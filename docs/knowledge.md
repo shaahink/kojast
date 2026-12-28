@@ -323,6 +323,15 @@ Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/
 - **Competitors moved in 2026** [claimed]: Windows Search began matching inside filenames; Raycast says it ships its own filename indexer on Mac and Windows, reading the NTFS file table. "Faster than the built-in search" has an expiry date; Linux coverage, completeness, an open protocol and visible honesty remain distinctive.
 - **Agents:** the dangerous failure is a false "nothing found"; needs are status, small capped answers, scope, ignore rules at query time, aggregates and "changed since". None of this is tested with an agent yet.
 
+## 5e. Listing tools as an oracle
+
+All [measured] on 2026-12-29, Windows 11 NTFS with `cmd` and PowerShell 7.6.4, and Docker image `ifs-bench:tools` on ext4 with GNU find 4.9.0. Asserted by the tests in `xtask/src/fixture.rs` unless marked.
+
+- **`dir /s` silently skips what is inside a folder named with a trailing dot.** `cmd /c dir /s /b /a C:\R` lists `trail.` but not `trail.\inside`, exit 0 [one manual run]; `dir /s /b /a \\?\C:\R` lists both.
+- **`find -printf %T@` is not a plain decimal before 1970.** After `touch -d '1969-12-31 23:59:58.5Z' f`, `find f -printf %T@` prints `-2.5000000000`; `stat -c %.9Y f` prints `-1.500000000`. The number before the point is the second rounded down, and the rest is added to it.
+- **`find` quotes a refused folder without loss only under `LC_ALL=C`**: `find: '/r/\330\263 it\'s\n\377': Permission denied`, exit 1. Under a UTF-8 locale the quote marks change and an apostrophe is not escaped [one manual run].
+- **`cmd /u /c dir /s /b /al` on a tree without links** prints "File Not Found" on stderr and exits 1, the same as for a folder it may not list.
+
 ## 6. Reusable MIT-licensed code
 
 | Source | Part | Use |
