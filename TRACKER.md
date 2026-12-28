@@ -40,11 +40,67 @@ The working list for the current phase. A session starts here, takes the first t
 Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 
 ### W1. Define "matches the disk"
-- **Status:** todo. Owner gate: the owner approves the page before W3.
+- **Status:** doing: page written, awaiting owner approval. Owner gate: the owner approves the page before W3.
 - **Read:** cold review section 6, first paragraph; `docs/verification.md` section 2.4.
 - **Do:** write `docs/matches.md`, one page. For a root that is live with no pending changes, state exactly what must be equal between the index and the disk: which fields; time resolution; whether folder times count; files open for writing; hard-link siblings; links and junctions; what "no pending changes" means and how a test knows it.
 - **Done when:** the page exists and the owner has written "approved" with a date under Evidence.
-- **Evidence:**
+- **Evidence:** page: `docs/matches.md`. Approval by the owner: pending.
+  - Decisions to approve or change, one by one:
+    1. Modified times are equal to the whole second, rounded down; the driver's edits must change size or second.
+    2. Folder modified times are excluded.
+    3. Folder sizes, and size and time of links and of pipes, sockets and devices, are excluded.
+    4. A symbolic link or junction is one entry of kind link; nothing below it is an entry.
+    5. Every hard-linked name must be present; after a write, size and time must match only for the name written through.
+    6. A file held open for writing must match on path and kind only, until it is closed.
+    7. A folder that could not be listed is an entry and is in the unlisted list; any index entry below it is a difference.
+    8. "Quiet" is a marker file seen through the feed plus zero pending work, with a 30 second limit; never a wait for silence.
+    9. Marker files are ordinary entries and are not hidden.
+    10. Linux fixtures live on an anonymous ext4 Docker volume mounted under `/tmp`, not on plain `/tmp` (overlayfs).
+  - Experiments, 2026-12-28, one run each, in temporary folders since deleted. Windows: `pwsh` 7, NTFS, not admin. Linux: `docker run --rm -i -v /tmp/vol ifs-bench:tools bash`, ext4. The commands below are the relevant lines of longer throwaway scripts and the output is trimmed to the lines that matter; `R` is the fixture root.
+
+    ```text
+    WINDOWS
+    # dir follows junctions and skips a denied folder silently (R\denied holds hidden.txt; icacls R\denied /deny USER:(RD))
+    > cmd /c dir /s /b /a R
+    R\d  R\denied  R\filelink  R\junc  R\target  R\junc\inside.txt  R\target\inside.txt
+    exit 0; stderr bytes: 0
+    > cmd /c dir /s /b /a R\denied        -> File Not Found, exit 1
+    > cmd /c dir /b /a R\empty            -> no output, exit 0
+    > ([IO.DirectoryInfo]'R\denied').EnumerateFileSystemInfos()   -> UnauthorizedAccessException
+    # with a junction R\loop pointing at R, dir /s /b /a printed about 1,600 lines for a fixture of about 20 entries (R\loop\loop\loop\...)
+    > cmd /c dir /s /b /al R              -> R\dangling R\dirlink R\filelink R\junc R\loop R\loop\dangling ...
+    # odd names: U+0633 ".txt", and an unpaired D800 followed by "lone"
+    > cmd /c dir /b /a R\d                -> ?.txt  ?lone
+    > cmd /u /c "dir /b /a R\d > out"     -> 0633 002E 0074 0078 0074 000D 000A D800 006C 006F 006E 0065 000D 000A
+    # a 410-unit path was listed by dir; LongPathsEnabled=1
+    # file open for writing, 5000 bytes per write, no flush: folder listing against [IO.FileInfo] by path
+    after write 1: listing 0,    listing 0,    by path 5000
+    then:          listing 5000 (refreshed by the by-path query)
+    after write 2: listing 5000, by path 10000, then listing 10000
+    # with Flush($true) the listing was right at once: size=5000
+    # hard links a.txt and sub\b.txt, 10 bytes appended through a.txt
+    a.txt listing 15, by path 15 | b.txt listing 5, by path 15 | after opening and closing b.txt: listing 15
+    # folder time (sub): start 47.438, edit child 47.438, add child 49.672, delete child 50.788
+    # symlink to a file: listing size=0
+    # FileSystemWatcher (over ReadDirectoryChangesW), recursive:
+    #   append x\a; move x\a to y\c; create y\open, write, keep open; create marker1; close y\open; create marker2
+    Changed x | Changed x\a | Deleted x\a | Created y\c | Changed y | Created y\open | Created marker1 | Changed y\open | Created marker2
+
+    LINUX
+    $ findmnt -T /tmp -o FSTYPE           -> overlay
+    $ findmnt -T /tmp/vol -o FSTYPE       -> ext4
+    # exec 3>open.bin; head -c 5000 /dev/zero >&3 ; find -printf '%s %T+'
+    still open: size=5000 21.2596421270 | closed: size=5000 21.2596421270
+    # ln a d/b; append through a          -> a size=12, d/b size=12, same mtime
+    # folder time (p/sub): start 22.380, edit child 22.380, add child 24.592, delete child 25.696
+    $ find . -mindepth 1 -printf '%y %s %p\n'
+    p 0 ./pipe | l 8 ./filelink | l 1 ./loop | f 2 ./t/inside | l 7 ./dangling | l 1 ./dirlink
+    $ setpriv --reuid=65534 --regid=65534 --clear-groups find . -mindepth 1 -path './ref*' -print    (ref is mode 700, root's)
+    ./ref | find: './ref': Permission denied | exit 1
+    $ touch -d '1969-12-31 23:59:58.5Z' neg; find neg -printf '%T@'   -> -2.5000000000
+    $ inotifywait -m -r r    (r/x/a and r/y/b are hard links; append x/a, mv x/a y/c, create and delete y/new, create marker)
+    r/x/a MODIFY | r/x/a CLOSE_WRITE | r/x/a MOVED_FROM | r/y/c MOVED_TO | r/y/new CREATE | MODIFY | CLOSE_WRITE | DELETE | r/marker CREATE | CLOSE_WRITE
+    ```
 
 ### W2. Walker, naive index, one-shot search
 - **Status:** todo
@@ -117,4 +173,5 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
 - 2026-12-28: the cold review cut `aggregate` from version one; the owner wants size reports kept. Largest files are in W2; folder totals follow the skeleton.
+- 2026-12-28: W1 page written, `docs/matches.md`; ten decisions wait for the owner, and W3 stays blocked until then. For W3 and W5: `dir /s` alone cannot be the Windows oracle (it follows junctions, hides refused folders, gives no sizes or seconds), so the page adds `dir /al` and a .NET script. Plain `/tmp` in the Docker image is overlayfs, not ext4. For W4: on Windows a move between folders arrived as a delete plus a create, not a rename (seen through .NET's `FileSystemWatcher`), and a write to an open file was reported only at close.
 - 2026-12-28: tracker created. No task started. Repository has one commit on `main`; branch `week-1` does not exist yet.
