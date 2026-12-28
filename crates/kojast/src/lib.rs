@@ -2,12 +2,13 @@
 //! load it, and search it by name.
 //!
 //! Built to be correct, not fast. What the index must hold is defined in
-//! `docs/matches.md`. Live updates and the compact index are left out on purpose.
+//! `docs/matches.md`. The compact index is left out on purpose.
 
 mod answer;
 mod error;
 mod exact_path;
 mod index;
+mod live;
 mod store;
 mod walk;
 
