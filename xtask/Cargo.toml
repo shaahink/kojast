@@ -1,0 +1,15 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+description = "Developer commands for Kojast, run as `cargo xtask`"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Not `kojast`: the oracle must share no code with what it judges.
+[dependencies]
+serde_json = "1"
