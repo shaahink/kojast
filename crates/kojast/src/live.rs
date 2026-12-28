@@ -126,53 +126,199 @@ pub struct Live {
     work: VecDeque<Work>,
 }
 
-/// A stand-in: applies whatever arrives, whenever it arrives.
 impl Live {
+    /// An empty index that asks for its root to be listed.
     pub fn new() -> Self {
         let mut live = Live::default();
         live.read_again(Path::new(""));
         live
     }
 
+    /// The next thing to do outside, if any.
     pub fn next_work(&mut self) -> Option<Work> {
         self.work.pop_front()
     }
 
+    /// How many folders wait to be listed.
     pub fn waiting(&self) -> usize {
         self.waiting
     }
 
+    /// Applies the next event of the feed. `look` reads one path from the disk; it
+    /// is called now, after the event was received (rule 1).
     pub fn apply(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) {
-        if let Event::Name(path, _) = event {
-            let seen = look(&path);
-            self.put(path, seen);
-        }
-    }
-
-    pub fn listed(&mut self, folder: &Path, _point: u64, listing: Listing) {
-        if let Listing::Names(names) = listing {
-            for (name, look) in names {
-                self.put(folder.join(name), look);
-            }
-        }
-    }
-
-    fn put(&mut self, path: PathBuf, seen: Look) {
-        match seen {
-            Look::Entry(entry) => {
-                if entry.kind == Kind::Folder {
-                    self.read_again(&path);
-                }
-                self.entries.insert(path, entry);
-            }
-            _ => drop(self.entries.remove(&path)),
-        }
-    }
-
-    fn read_again(&mut self, folder: &Path) {
         self.point += 1;
-        self.work.push_back(Work::List(folder.into(), self.point));
+        self.events += 1;
+        let (path, change) = match event {
+            Event::Name(path, change) => (path, change),
+            Event::Lost => {
+                self.lost += 1;
+                self.read_again(Path::new(""));
+                return;
+            }
+        };
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            if change != Change::Edited {
+                self.read_again(Path::new(""));
+            }
+            return;
+        };
+        // A folder that is not open is unknown, refused, or about to be read again.
+        // In the last case it will be listed after this moment and so after the
+        // change; in the others nothing below it belongs in the index.
+        let Some(open) = self.open.get_mut(folder) else {
+            return;
+        };
+        if let Some(touched) = &mut open.waiting {
+            touched.insert(name.to_os_string()); // Rule 4.
+        }
+        let is_marker = name.as_encoded_bytes().starts_with(MARKER.as_bytes());
+        if is_marker && change == Change::Appeared && folder.as_os_str().is_empty() {
+            self.marker = Some(name.to_os_string());
+        }
+        self.put(&path, look(&path), change != Change::Edited);
     }
+
+    /// Applies the listing of `folder` that was asked for at `point`.
+    pub fn listed(&mut self, folder: &Path, point: u64, listing: Listing) {
+        let Some(open) = self.open.get_mut(folder) else {
+            return; // Rule 5: no longer wanted.
+        };
+        if open.point != point {
+            return; // Rule 5: a newer listing has been asked for.
+        }
+        let Some(touched) = open.waiting.take() else {
+            return;
+        };
+        self.waiting -= 1;
+        match listing {
+            Listing::Names(names) => self.reconcile(folder, &touched, names),
+            Listing::Gone if folder.as_os_str().is_empty() => self.root_is_gone = true,
+            // The event that says so is still on its way.
+            Listing::Gone => self.remove(folder),
+            Listing::Refused(why) => {
+                for path in below(&self.entries, folder) {
+                    if path != folder {
+                        self.entries.remove(&path);
+                        self.refused.remove(&path);
+                    }
+                }
+                self.failed.retain(|path, _| !path.starts_with(folder));
+                self.close(folder);
+                self.refused.insert(folder.to_path_buf(), why.clone());
+                if folder.as_os_str().is_empty() {
+                    // No parent will report that it can be listed again.
+                    self.unwatched.insert(PathBuf::new(), why);
+                }
+            }
+        }
+        self.scanned |= self.waiting == 0;
+    }
+
+    /// `folder` could not be watched.
+    pub fn not_watched(&mut self, folder: &Path, why: String) {
+        self.unwatched.insert(folder.to_path_buf(), why);
+    }
+
+    /// Makes the names directly in `folder` those of its listing, except the ones
+    /// touched by later events (rule 4).
+    fn reconcile(
+        &mut self,
+        folder: &Path,
+        touched: &BTreeSet<OsString>,
+        names: Vec<(OsString, Look)>,
+    ) {
+        let listed: BTreeSet<&OsStr> = names.iter().map(|(name, _)| name.as_os_str()).collect();
+        let mut known = below(&self.entries, folder);
+        known.extend(below(&self.failed, folder));
+        for path in known {
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            let is_child = path.parent() == Some(folder);
+            if is_child && !listed.contains(name) && !touched.contains(name) {
+                self.remove(&path);
+            }
+        }
+        for (name, look) in names {
+            if !touched.contains(&name) {
+                self.put(&folder.join(name), look, false);
+            }
+        }
+    }
+
+    /// Makes the index say what was seen at `path`. With `again`, a folder there is
+    /// read again even if it is known.
+    fn put(&mut self, path: &Path, seen: Look, again: bool) {
+        match seen {
+            Look::Nothing => self.remove(path),
+            Look::Unreadable(why) => {
+                self.remove(path);
+                self.failed.insert(path.to_path_buf(), why);
+            }
+            Look::Entry(entry) => {
+                self.failed.remove(path);
+                let was_folder = self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder);
+                if entry.kind != Kind::Folder && was_folder {
+                    self.remove(path);
+                }
+                self.entries.insert(path.to_path_buf(), entry);
+                if entry.kind == Kind::Folder && (again || !self.open.contains_key(path)) {
+                    self.read_again(path);
+                }
+            }
+        }
+    }
+
+    /// Removes `path` and everything below it.
+    fn remove(&mut self, path: &Path) {
+        self.close(path);
+        for path in below(&self.entries, path) {
+            self.entries.remove(&path);
+        }
+        for problems in [&mut self.refused, &mut self.failed] {
+            for path in below(problems, path) {
+                problems.remove(&path);
+            }
+        }
+    }
+
+    /// Asks for `folder` to be watched and listed anew (rule 5). What is known below
+    /// it stays until the listings correct it, and nothing is live before that.
+    fn read_again(&mut self, folder: &Path) {
+        self.close(folder);
+        self.refused.remove(folder);
+        self.point += 1;
+        let open = Open {
+            point: self.point,
+            waiting: Some(BTreeSet::new()),
+        };
+        self.open.insert(folder.to_path_buf(), open);
+        self.waiting += 1;
+        let work = Work::List(folder.to_path_buf(), self.point);
+        self.work.push_back(work);
+    }
+
+    /// Gives up the watches of `folder` and all below it, and voids their listings.
+    fn close(&mut self, folder: &Path) {
+        for path in below(&self.open, folder) {
+            if let Some(open) = self.open.remove(&path) {
+                self.waiting -= usize::from(open.waiting.is_some());
+            }
+            self.unwatched.remove(&path);
+            self.work.push_back(Work::Forget(path));
+        }
+    }
+}
+
+/// The keys at or below `path`. They are neighbours, because paths are ordered name
+/// by name.
+fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
+    map.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
+        .map(|(key, _)| key)
+        .take_while(|key| key.starts_with(path))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
