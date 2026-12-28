@@ -31,7 +31,7 @@ The working list for the current phase. A session starts here, takes the first t
 - **Windows:** natively, from the repository root.
 - **Linux:** in Docker, image `ifs-bench:tools`. The repository is mounted read-only and the tests run as an ordinary user (uid 1000), because root can read every folder and the unreadable-folder tests then fail on purpose:
   `docker run --rm -v "C:/Code/kojast:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c 'install -d -o 1000 -g 1000 /build/kojast-user /tmp/kojast && cd /src && exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/build/kojast-user CARGO_HOME=/build/kojast-user/cargo RUSTUP_HOME=/build/kojast-user/rustup CARGO_TARGET_DIR=/build/kojast-user/target TMPDIR=/tmp/kojast cargo test --locked -p kojast'`
-  From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. For lints, replace the last command with `cargo clippy --locked -p kojast --all-targets -- -D warnings`. Toolchain, crates and build output are kept in the `ifs-build` volume under `kojast-user`; the first run downloads them. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
+  From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. For the W3 compare, replace the last command with `cargo xtask compare /tmp/kojast/w3`, adding `--with-deliberate-fault` for the faulted one. For lints, replace the last command with `cargo clippy --locked -p kojast --all-targets -- -D warnings`. Toolchain, crates and build output are kept in the `ifs-build` volume under `kojast-user`; the first run downloads them. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
 - **Trap:** file-change events do not arrive reliably for folders mounted from Windows. Linux fixture trees must live inside the container, under `/tmp`.
 - **Toolchain:** `rust-toolchain.toml` pins 1.101.0 on both systems; rustup installs it on first use. The copy built into the image is the same version but is named `stable`, so rustup does not use it for the pin.
 
@@ -267,11 +267,227 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     ```
 
 ### W3. Outside oracle and three-way compare
-- **Status:** todo. Needs W1 approved.
+- **Status:** done, but built on the unapproved W1 draft: if the owner changes a decision, change its item in `xtask/src/decisions.rs` and run the compare again.
 - **Read:** cold review section 6, the table row "Real file system".
 - **Do:** `cargo xtask compare ROOT` compares three things: the tree the test driver knows it created; a listing by the system's own tool (`find` on Linux, `cmd /c dir /s /b /a` on Windows); a dump of the index. It never uses Kojast's own walker as the truth. A disagreement between driver and OS tool is reported as a test or platform surprise; only a disagreement with the index is a product fault.
 - **Done when:** compare exits 0 on a clean fixture on both systems, and exits non-zero when built with a deliberate fault that drops every hundredth entry. Both outputs pasted.
-- **Evidence:**
+- **Evidence:** 2026-12-29. Windows commands, from the repository root (`ROOT` is any empty or missing folder; what is made there is removed again):
+  - `cargo test --locked -p kojast -p xtask`; `cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings`; `cargo fmt -p kojast -p xtask --check`: all pass on both systems.
+  - Clean: `cargo xtask compare ROOT`. Faulted: `cargo xtask compare ROOT --with-deliberate-fault`. Linux: the same with ROOT `/tmp/kojast/w3`, as in "Running on both systems".
+  - Exit codes: 0 match, 1 product fault, 2 driver and OS tool disagree, 3 could not compare. The clean compare was run six times on Windows, all green.
+  - The driver-against-OS case is shown firing by unit tests, by a driver lie on a real tree, and by running the Linux tests as root: `extra: "denied/must not appear"`, `wrong unlisted folder: "denied" (not reported)`, surprise, index not judged.
+  - Output is trimmed; from the red runs, one assertion per source line is kept. The one test green in the first red run checks a one-line rounding rule that was written with it.
+
+    ```text
+    WINDOWS, RED: comparison against a stub (commit 1836944)
+    FAILED: compare::tests::a_missing_entry_is_a_product_fault
+    FAILED: compare::tests::a_path_reported_twice_is_a_product_fault
+    FAILED: compare::tests::a_time_the_driver_did_not_set_is_checked_against_the_os_tool_alone
+    FAILED: compare::tests::a_wrong_kind_is_a_product_fault_and_reported_once
+    FAILED: compare::tests::a_wrong_or_absent_size_is_a_product_fault
+    FAILED: compare::tests::a_wrong_or_absent_time_is_a_product_fault
+    FAILED: compare::tests::agreement_is_a_match_and_exempt_files_are_counted
+    FAILED: compare::tests::an_extra_entry_is_a_product_fault
+    FAILED: compare::tests::decision_2_folder_times_are_excluded
+    FAILED: compare::tests::decision_3_sizes_and_times_of_folders_links_and_others_are_excluded
+    FAILED: compare::tests::decision_4_an_entry_below_a_link_is_extra
+    FAILED: compare::tests::decision_7_unlisted_folders_must_agree_and_hold_nothing
+    FAILED: compare::tests::decision_9_marker_files_are_ordinary_entries
+    FAILED: compare::tests::decisions_5_and_6_exempt_size_and_time_but_not_path_or_kind
+    FAILED: compare::tests::driver_and_os_tool_disagreeing_is_a_surprise_not_a_product_fault
+    FAILED: compare::tests::names_are_compared_exactly
+    FAILED: compare::tests::the_text_shows_every_count_and_whose_fault_it_is
+    thread 'compare::tests::a_wrong_or_absent_time_is_a_product_fault' panicked at xtask\src\compare.rs:220:9
+      assertion `left == right` failed
+      left: None
+      right: Some([(WrongTime, "d\\b")])
+    thread 'compare::tests::a_time_the_driver_did_not_set_is_checked_against_the_os_tool_alone' panicked at xtask\src\compare.rs:403:9
+      assertion `left == right` failed
+      left: None
+      right: Some([(WrongTime, "a")])
+    thread 'compare::tests::driver_and_os_tool_disagreeing_is_a_surprise_not_a_product_fault' panicked at xtask\src\compare.rs:367:9
+      assertion `left == right` failed
+      left: []
+      right: [(Missing, "a")]
+    thread 'compare::tests::the_text_shows_every_count_and_whose_fault_it_is' panicked at xtask\src\compare.rs:425:13
+      no "missing 1" in:
+    test result: FAILED. 1 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    LINUX, RED: the same commit
+    test result: FAILED. 1 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    WINDOWS, RED: OS listing and dump reader against stubs (commit 64c5074)
+    FAILED: fixture::tests::a_lie_by_the_driver_is_a_surprise
+    FAILED: fixture::tests::an_empty_root_is_an_empty_listing_and_a_missing_one_is_an_error
+    FAILED: fixture::tests::os_tools_agree_with_the_driver_on_a_link_loop
+    FAILED: fixture::tests::os_tools_agree_with_the_driver_on_the_awkward_tree
+    FAILED: index_dump::tests::a_dump_that_is_not_understood_is_an_error
+    FAILED: index_dump::tests::every_part_of_the_dump_is_read
+    thread 'index_dump::tests::a_dump_that_is_not_understood_is_an_error' panicked at xtask\src\index_dump.rs:95:13
+      accepted:
+    thread 'index_dump::tests::every_part_of_the_dump_is_read' panicked at xtask\src\index_dump.rs:74:9
+      assertion `left == right` failed
+      left: []
+      right: [Row { path: "a", kind: File, size: Some(5), modified: Some(-3) }, Row { path: "a", kind: Folder, size: None, modified: Some(7) }, Row { path:
+    thread 'fixture::tests::an_empty_root_is_an_empty_listing_and_a_missing_one_is_an_error' panicked at xtask\src\fixture.rs:463:13
+      assertion failed: os_listing::list(&root.join("missing")).is_err()
+    thread 'fixture::tests::a_lie_by_the_driver_is_a_surprise' panicked at xtask\src\fixture.rs:475:13
+      assertion `left == right` failed
+      left: 4
+      right: 1
+    thread 'fixture::tests::os_tools_agree_with_the_driver_on_a_link_loop' panicked at xtask\src\fixture.rs:452:13
+      assertion `left == right` failed:
+      driver against OS tool: missing 3, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      missing: "file" (File)
+      missing: "folder" (Folder)
+    thread 'fixture::tests::os_tools_agree_with_the_driver_on_the_awkward_tree' panicked at xtask\src\fixture.rs:441:13
+      assertion `left == right` failed:
+      driver against OS tool: missing 437, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 2
+      missing: ".hidden" (File)
+      missing: "before 1970" (File)
+    test result: FAILED. 19 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+    LINUX, RED: the same commit
+    FAILED: fixture::tests::a_lie_by_the_driver_is_a_surprise
+    FAILED: fixture::tests::an_empty_root_is_an_empty_listing_and_a_missing_one_is_an_error
+    FAILED: fixture::tests::os_tools_agree_with_the_driver_on_a_link_loop
+    FAILED: fixture::tests::os_tools_agree_with_the_driver_on_the_awkward_tree
+    FAILED: index_dump::tests::a_dump_that_is_not_understood_is_an_error
+    FAILED: index_dump::tests::every_part_of_the_dump_is_read
+    thread 'index_dump::tests::a_dump_that_is_not_understood_is_an_error' panicked at xtask/src/index_dump.rs:95:13
+      accepted:
+    thread 'index_dump::tests::every_part_of_the_dump_is_read' panicked at xtask/src/index_dump.rs:74:9
+      assertion `left == right` failed
+      left: []
+      right: [Row { path: "a", kind: File, size: Some(5), modified: Some(-3) }, Row { path: "a", kind: Folder, size: None, modified: Some(7) }, Row { path:
+    thread 'fixture::tests::an_empty_root_is_an_empty_listing_and_a_missing_one_is_an_error' panicked at xtask/src/fixture.rs:463:13
+      assertion failed: os_listing::list(&root.join("missing")).is_err()
+    thread 'fixture::tests::a_lie_by_the_driver_is_a_surprise' panicked at xtask/src/fixture.rs:475:13
+      assertion `left == right` failed
+      left: 4
+      right: 1
+    thread 'fixture::tests::os_tools_agree_with_the_driver_on_a_link_loop' panicked at xtask/src/fixture.rs:452:13
+      assertion `left == right` failed:
+      driver against OS tool: missing 3, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      missing: "file" (File)
+      missing: "folder" (Folder)
+    thread 'fixture::tests::os_tools_agree_with_the_driver_on_the_awkward_tree' panicked at xtask/src/fixture.rs:441:13
+      assertion `left == right` failed:
+      driver against OS tool: missing 440, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 3
+      missing: ".hidden" (File)
+      missing: "CASE" (File)
+    test result: FAILED. 19 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+    WINDOWS, GREEN: kojast (3 programs), xtask, doc tests
+    test result: ok. 2 passed; 0 failed
+    test result: ok. 0 passed; 0 failed
+    test result: ok. 8 passed; 0 failed
+    test result: ok. 26 passed; 0 failed
+    test result: ok. 0 passed; 0 failed
+
+    LINUX, GREEN: the same
+    test result: ok. 2 passed; 0 failed
+    test result: ok. 0 passed; 0 failed
+    test result: ok. 9 passed; 0 failed
+    test result: ok. 27 passed; 0 failed
+    test result: ok. 0 passed; 0 failed
+
+    WINDOWS, CLEAN: exit 0
+    fixture awkward
+      driver : 439 entries, 2 unlisted folders
+      OS tool: 437 entries, 2 unlisted folders
+      index  : 437 entries, 2 unlisted folders
+      index says: partial, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      exempt files 2
+      MATCH: the index matches the disk
+    fixture link-loop
+      driver : 3 entries, 0 unlisted folders
+      OS tool: 3 entries, 0 unlisted folders
+      index  : 3 entries, 0 unlisted folders
+      index says: complete, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      exempt files 0
+      MATCH: the index matches the disk
+    all fixtures: MATCH, exit code 0
+
+    WINDOWS, FAULTED: exit 1
+    kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry is dropped
+    fixture awkward
+      driver : 439 entries, 2 unlisted folders
+      OS tool: 437 entries, 2 unlisted folders
+      index  : 433 entries, 2 unlisted folders
+      index says: partial, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 4, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+        missing: "bulk2\\file21.dat" (File)
+        missing: "bulk4\\file38.dat" (File)
+        missing: "bulk7\\file17.dat" (File)
+        missing: "bulk9\\file33.dat" (File)
+      exempt files 2
+      PRODUCT FAULT: the index does not match the disk, on which the driver and the OS tool agree
+    kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry is dropped
+    fixture link-loop
+      driver : 3 entries, 0 unlisted folders
+      OS tool: 3 entries, 0 unlisted folders
+      index  : 3 entries, 0 unlisted folders
+      index says: complete, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      exempt files 0
+      MATCH: the index matches the disk
+    all fixtures: PRODUCT FAULT, exit code 1
+
+    LINUX, CLEAN: exit 0
+    fixture awkward
+      driver : 442 entries, 3 unlisted folders
+      OS tool: 440 entries, 3 unlisted folders
+      index  : 440 entries, 3 unlisted folders
+      index says: partial, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      exempt files 2
+      MATCH: the index matches the disk
+    fixture link-loop
+      driver : 3 entries, 0 unlisted folders
+      OS tool: 3 entries, 0 unlisted folders
+      index  : 3 entries, 0 unlisted folders
+      index says: complete, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      exempt files 0
+      MATCH: the index matches the disk
+    all fixtures: MATCH, exit code 0
+
+    LINUX, FAULTED: exit 1
+    kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry is dropped
+    fixture awkward
+      driver : 442 entries, 3 unlisted folders
+      OS tool: 440 entries, 3 unlisted folders
+      index  : 436 entries, 3 unlisted folders
+      index says: partial, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 4, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+        missing: "bulk2/file2.dat" (File)
+        missing: "bulk4/file36.dat" (File)
+        missing: "bulk7/file15.dat" (File)
+        missing: "bulk9/file31.dat" (File)
+      exempt files 2
+      PRODUCT FAULT: the index does not match the disk, on which the driver and the OS tool agree
+    kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry is dropped
+    fixture link-loop
+      driver : 3 entries, 0 unlisted folders
+      OS tool: 3 entries, 0 unlisted folders
+      index  : 3 entries, 0 unlisted folders
+      index says: complete, 0 failed entries
+      driver against OS tool: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      index against disk: missing 0, extra 0, duplicate 0, wrong kind 0, wrong size 0, wrong time 0, wrong unlisted folder 0
+      exempt files 0
+      MATCH: the index matches the disk
+    all fixtures: PRODUCT FAULT, exit code 1
+    ```
 
 ### W4. Live changes from real feeds
 - **Status:** todo. Needs W3.
@@ -329,6 +545,9 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W3 done on the unapproved W1 draft: `cargo xtask compare ROOT`. Nothing half-done. No product fault found in W2. Each decision has its own item in `xtask/src/decisions.rs`; decision 8 has none, since here the driver stops before the index is taken, and decision 9 is only a test. For W4: `fixture::Driver` makes changes and remembers them, `os_listing::list` lists, `compare::compare` takes the three as data; renames, deletes and closing a held-open file still have to be added to `Driver`. Windows needs PowerShell 7 (`pwsh`); without it the compare fails with exit 3.
+  Conflicts with `docs/matches.md`, for the owner: (a) `dir /s /b /a ROOT` as written silently omits everything inside a folder whose name ends in a dot (`trail.\inside`); given the root as `\\?\C:\...` it lists it, so the compare does that. (b) `find -printf %T@` is not a plain decimal before 1970: 1.5 s before 1970 is printed `-2.5000000000`, meaning second -2 plus a half (`stat` and Python say -1.5). The W1 evidence shows this value without remarking on it. The first Linux compare went red on it as a surprise; the fault was in the reader of `find`'s output, now fixed and tested.
+  For W5: the tests in `xtask/src/fixture.rs` already assert, on the real tools, F6 and F7 and the first half of F8; not covered is paths over 260 units. `find` names a refused folder exactly only under `LC_ALL=C`. `dir` gives exit 1 and "File Not Found" both for an empty folder and for one it may not list, so its result is always checked against .NET. Proposed design change: none beyond wording (a) and (b).
 - 2026-12-29: W2 done: `crates/kojast` with `index` and `search`. Nothing half-done. `kojast search "" --json` is the full dump W3 needs. Choices to know about: one saved index per user, in the cache folder (`--index-file` overrides), so indexing a second root replaces the first; a path that is not Unicode is `{"bytes": [...]}` or `{"units": [...]}` in JSON, any other is a plain string; answers are not capped. An entry whose details could not be read (seen in a folder that can be listed but not entered, which `docs/matches.md` leaves out of scope) is in the `failed` list but not searchable. A file deleted during the walk counts as failed, and a folder deleted during it as refused, so a busy tree will often answer "partial". The walk does not guard against a folder being swapped for a link between being seen and being listed. Surprise: `cargo fmt --check` over the whole workspace was already red because `spikes/layout` was never formatted; left alone, to be formatted or taken out of the workspace. Proposed design change: none.
 - 2026-12-28: the cold review cut `aggregate` from version one; the owner wants size reports kept. Largest files are in W2; folder totals follow the skeleton.
 - 2026-12-28: W1 page written, `docs/matches.md`; ten decisions wait for the owner, and W3 stays blocked until then. For W3 and W5: `dir /s` alone cannot be the Windows oracle (it follows junctions, hides refused folders, gives no sizes or seconds), so the page adds `dir /al` and a .NET script. Plain `/tmp` in the Docker image is overlayfs, not ext4. For W4: on Windows a move between folders arrived as a delete plus a create, not a rename (seen through .NET's `FileSystemWatcher`), and a write to an open file was reported only at close.
