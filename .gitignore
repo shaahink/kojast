@@ -1,0 +1,8 @@
+/target/
+**/*.rs.bk
+.DS_Store
+Thumbs.db
+*.kojast-index
+/eval/results/local/
+# Owner-only notes; never committed
+/private/

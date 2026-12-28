@@ -1,0 +1,10 @@
+[package]
+name = "layout-spike"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Throwaway measurement of the proposed index layout. Not product code."
+
+[dependencies]
+memchr = "2"

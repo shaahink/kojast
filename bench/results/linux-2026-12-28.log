@@ -1,0 +1,98 @@
+# baseline.sh (find, fd, plocate) on the ifs-corpus volume: 1,001,758 files + 144,741 folders, ext4, Docker Desktop WSL2 VM, 8 vCPU, 7.8 GB
+kernel 6.6.87.2-microsoft-standard-WSL2, cpus 8, fs ext2/ext3, inotify max_user_watches 1048576
+== plain walk (names only)
+find cold: 39.48 s wall, 5388 KB peak RSS, 0.97 user, 8.42 sys
+1146499
+find warm: 2.07 s wall, 5392 KB peak RSS, 0.46 user, 1.58 sys
+fd cold (8 threads): 6.01 s wall, 27648 KB peak RSS, 3.99 user, 12.95 sys
+fd warm (8 threads): 0.61 s wall, 23280 KB peak RSS, 1.52 user, 2.37 sys
+fd warm (1 thread): 1.78 s wall, 9804 KB peak RSS, 1.57 user, 1.51 sys
+== walk + stat (size and mtime for every entry)
+find+stat cold: 52.95 s wall, 5272 KB peak RSS, 2.35 user, 17.24 sys
+find+stat warm: 4.23 s wall, 5516 KB peak RSS, 0.97 user, 3.23 sys
+== plocate
+updatedb cold: 36.88 s wall, 197300 KB peak RSS, 3.44 user, 4.82 sys
+updatedb warm (full rebuild): 2.94 s wall, 200192 KB peak RSS, 2.39 user, 0.44 sys
+db size: 21.1 MB
+plocate -i -c 'kernel32': 55 matches, 6 ms
+plocate -i -c 'e': 1142706 matches, 206 ms
+plocate -i -c '.dll': 108152 matches, 82 ms
+plocate -i -c 'report': 5138 matches, 19 ms
+plocate -i -c 'zzqqxxyyzz': 0 matches, 3 ms
+plocate regex: 8575 matches, 162 ms
+
+
+# tools.sh (anything, FSearch, EverythingX)
+kernel 6.6.87.2-microsoft-standard-WSL2, cpus 8, mem 7794 MB, max_user_watches 1048576
+=== anything v0.8.3 (HrshD1eux)
+anything-cli --walk (cold, scan + 1 query): 108.26 s wall, 64896 KB peak RSS, 4.34 user, 65.30 sys
+/tmp/out:1130950 items | 82 matches | 71.30 ms | scan: 108074 ms (walk/usn) | mem: 58.7 MB
+anything-cli --walk (warm, scan + 1 query): 16.29 s wall, 65024 KB peak RSS, 2.70 user, 13.61 sys
+/tmp/out:1130950 items | 82 matches | 26.46 ms | scan: 16251 ms (walk/usn) | mem: 58.7 MB
+-- daemon
+daemon ready after 21895 ms: indexed: 1130950 | volumes: /corpus | memory: 58.7 MB | indexing: false | rev: 1130952
+daemon memory: VmHWM: 251 MB  VmRSS: 251 MB  RssAnon: 247 MB  
+inotify watches held: 0
+  query 'kernel32': wall 58 ms | 1130950 items | 55 matches | 26.54 ms
+  query 'e': wall 900 ms | 1130950 items | 752326 matches | 861.23 ms
+  query 'ext:dll': wall 101 ms | 1130950 items | 91809 matches | 47.46 ms
+  query '*.dll': wall 207 ms | 1130950 items | 91809 matches | 131.21 ms
+  query 'report 2026': wall 106 ms | 1130950 items | 20 matches | 51.33 ms
+  query 'zzqqxxyyzz': wall 56 ms | 1130950 items | 0 matches | 23.59 ms
+  query 'system': wall 89 ms | 1130950 items | 35613 matches | 70.42 ms
+  query 'config': wall 124 ms | 1130950 items | 13271 matches | 51.60 ms
+  query 'readme': wall 86 ms | 1130950 items | 2352 matches | 40.16 ms
+  query regex: wall 97 ms | 1130950 items | 6812 matches | 67.66 ms
+  query sort size desc ext:dll: wall 107 ms | 1130950 items | 91809 matches | 69.60 ms
+anything: new file NOT visible after 10 s
+anything: deletion visible after 46 ms
+anything: created 20000 files in 4807 ms
+anything: burst files reported after +2s: 50 (output may be capped by the tool's result limit)
+anything: burst files reported after +5s: 50 (output may be capped by the tool's result limit)
+anything: burst files reported after +10s: 50 (output may be capped by the tool's result limit)
+anything: burst files reported after +20s: 50 (output may be capped by the tool's result limit)
+daemon memory after tests: VmHWM: 370 MB  VmRSS: 370 MB  RssAnon: 364 MB  
+=== FSearch 
+fsearch -u (cold): 62.97 s wall, 179996 KB peak RSS, 40.54 user, 18.76 sys
+/tmp/out:[fsearch] database update finished successfully in 62.12 seconds
+fsearch -u (warm): 9.15 s wall, 180472 KB peak RSS, 31.48 user, 2.20 sys
+/tmp/out:[fsearch] database update finished successfully in 8.48 seconds
+database file fsearch.db: 54.0 MB
+-- GUI under Xvfb, typed queries (debug log gives ms per search)
+gui memory after database load: VmHWM: 257 MB  VmRSS: 249 MB  
+gui memory after queries: VmHWM: 257 MB  VmRSS: 249 MB  
+fsearch-database-index-store-DEBUG: 20:08:19.494: [index_store] search "": 1146499 of 1146499 matched (144741 folders, 1001758 files) in 1.044 ms, match-all, cancelled
+fsearch-database-index-store-DEBUG: 20:08:19.496: [index_store] search "": 1146499 of 1146499 matched (144741 folders, 1001758 files) in 1.117 ms, match-all, cancelled
+fsearch-database-index-store-DEBUG: 20:08:19.497: [index_store] search "": 1146499 of 1146499 matched (144741 folders, 1001758 files) in 1.034 ms, match-all, cancelled
+fsearch-database-index-store-DEBUG: 20:08:19.498: [index_store] search "": 1146499 of 1146499 matched (144741 folders, 1001758 files) in 0.989 ms, match-all
+=== EverythingX v1.3.0
+index complete and database quiet after 140039 ms (includes 5 s settle)
+2026/12/28 20:10:57 Scan complete. Files/dirs: 1001758/144741. Pipes: 0, Sockets: 0, Char Devices: 0, Block Devices: 0. Elapsed time: 2m15.728283446s
+daemon memory: VmHWM: 71 MB  VmRSS: 29 MB  RssAnon: 23 MB  
+database /work/evx.db: 627.3 MB
+database /work/evx.db-shm: 0.3 MB
+database /work/evx.db-wal: 150.1 MB
+  ev 'kernel32': 55 lines, wall 72 ms
+  ev 'e': 33991 lines, wall 1077 ms
+  ev '.dll': 106930 lines, wall 2227 ms
+  ev 'report': 1929 lines, wall 56 ms
+  ev 'zzqqxxyyzz': 0 lines, wall 31 ms
+everythingx: new file visible after 4579 ms
+everythingx: deletion visible after 9995 ms
+everythingx: created 20000 files in 907 ms
+everythingx: burst files reported after +2s: 0 (output may be capped by the tool's result limit)
+everythingx: burst files reported after +5s: 0 (output may be capped by the tool's result limit)
+everythingx: burst files reported after +10s: 20000 (output may be capped by the tool's result limit)
+everythingx: burst files reported after +20s: 20000 (output may be capped by the tool's result limit)
+daemon memory after tests: VmHWM: 71 MB  VmRSS: 22 MB  RssAnon: 16 MB  
+=== done
+
+
+# followup.sh (anything live updates with one fresh query per check; run after its 144,741 inotify watches were in place)
+inotify watches held: 144741   fanotify marks: 0   threads: 20
+A. file created in a folder that existed at scan time, queried once after 3 s: 1 match
+B. file created in a folder made after the scan, queried once after 3 s:      1 match
+C. rename: new name found, old name gone
+D. after delete: gone
+Self-reported index memory rose from 58.7 MB to 117.3 MB after these four changes.
+FSearch typed-query timing under Xvfb: not obtained (keystrokes never reached the search box).

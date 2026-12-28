@@ -1,0 +1,71 @@
+Layout prototype (spikes/layout), 2026-12-28. This file is a hand-tidied transcript, not raw program output:
+headings were shortened and the Windows section condensed. Raw output was not kept. Single runs on a machine that was also running Docker and an editor;
+treat differences under about 20% as noise. Query times are engine-only medians of 15.
+
+=== Linux, Docker Desktop WSL2 VM, ext4 volume ifs-corpus (the Windows tree recreated, names only)
+
+COLD, 8 threads
+walk: 1146499 entries in 11.88 s with 8 threads (0 folders unreadable)
+build: 1.11 s (single thread); peak heap during walk+build 148.6 MB
+
+WARM, 8 threads
+walk: 1146499 entries in 1.13 s with 8 threads (0 folders unreadable)
+build: 2.97 s (single thread); peak heap during walk+build 148.6 MB
+entries 1146499  distinct names 486757 (42.5%)  folders 144741
+
+memory, steady state:
+  name bytes (distinct, with separators)          12.66 MB   11.04 B/entry
+  name offsets (4 per distinct name)               1.95 MB    1.70 B/entry
+  first entry per name (4 per distinct name)       1.95 MB    1.70 B/entry
+  parent (4)                                       4.59 MB    4.00 B/entry
+  size (4)                                         4.59 MB    4.00 B/entry
+  mtime (4)                                        4.59 MB    4.00 B/entry
+  is_dir (1)                                       1.15 MB    1.00 B/entry
+  size order (4)                                   4.59 MB    4.00 B/entry
+  mtime order (4)                                  4.59 MB    4.00 B/entry
+  TOTAL of the above                              40.63 MB   35.44 B/entry
+  files over 4 GiB kept in the overflow map: 4
+  live heap, whole process: 40.63 MB = 35.44 B/entry
+  VmRSS: 48920 kB  RssAnon: 47000 kB
+
+queries (microseconds):
+  query              names   entries |       raw    folded |  top100nm  top100sz
+  kernel32              18        55 |   14011.0    1851.7 |     119.0     123.6
+  e                 342797    761260 |   31729.3   30675.5 |     208.4   16432.6
+  test               15465     31077 |   11861.5    3105.5 |     147.6     387.1
+  .dll$              15530     91882 |    7845.0    3857.5 |     186.1     665.6
+  ^readme              119      2275 |    6752.5    1268.2 |     128.8     282.2
+  node_modules          42        46 |    4715.8    1314.8 |      64.1      65.6
+  zzqqxx                 0         0 |    1069.4    1120.7 |       0.0       0.1
+
+  raw    = case-insensitive search over names as stored (no second copy)
+  folded = plain search over a lower-cased copy (the copy is not counted in the memory table)
+  top100nm / top100sz = first 100 rows in name order / size order, with full paths built
+
+lookup by (parent, name) with no extra map: 104228 of 104228 correct, 0.43 us each
+largest same-name group: 4735 entries
+
+WARM, 1 thread
+walk: 1146499 entries in 13.87 s
+  (slower than `find` with stat at 4.2 s; the prototype hands every folder between two threads,
+   so this figure reflects that hand-off and not the cost of walking)
+
+=== Windows, the code folder, not elevated, cache state unknown, Defender on
+
+walk: 629186 entries in 15.20 s with 8 threads (0 folders unreadable)
+build: 0.64 s (single thread); peak heap during walk+build 68.1 MB
+entries 629186  distinct names 165095 (26.2%)  folders 80347
+TOTAL 19.08 MB = 30.32 B/entry
+
+queries (microseconds):
+  query              names   entries |       raw    folded |  top100nm  top100sz
+  kernel32               0         0 |     593.4     178.5 |       0.0       0.1
+  e                 129918    472466 |    2823.3    2262.2 |     123.0    1762.0
+  test                6443     17447 |    4031.0     504.0 |     158.2     276.5
+  .dll$                667      7373 |    1723.2     558.2 |     136.1     152.4
+  ^readme               26      9522 |    1386.5     197.4 |     121.5     193.1
+  node_modules          17      2620 |     431.2     188.4 |     184.1     274.3
+  zzqqxx                 0         0 |     384.2     228.5 |       0.0       0.1
+
+lookup by (parent, name) with no extra map: 104865 of 104865 correct, 1.10 us each
+largest same-name group: 15681 entries

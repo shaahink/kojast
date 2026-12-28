@@ -1,0 +1,140 @@
+[19:48:17] === start; elevated=True; host 11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz; free RAM 3132 MB
+[19:48:17] --- 0. NTFS and change-journal facts (before)
+[19:48:17]    usn  | Usn Journal ID   : 0x01d6ceb94ecc44fd
+[19:48:17]    usn  | First Usn        : 0x00000024d1000000
+[19:48:17]    usn  | Next Usn         : 0x00000024d31a3a40
+[19:48:17]    usn  | Lowest Valid Usn : 0x0000000000000000
+[19:48:17]    usn  | Max Usn          : 0x00000fffffff0000
+[19:48:17]    usn  | Maximum Size     : 0x0000000002000000 (32.0 MB)
+[19:48:17]    usn  | Allocation Delta : 0x0000000000800000 ( 8.0 MB)
+[19:48:17]    usn  | Minimum record version supported : 2
+[19:48:17]    usn  | Maximum record version supported : 4
+[19:48:17]    usn  | Write range tracking: Disabled
+[19:48:17]    ntfs | Total Clusters    :                119,286,783  (455.0 GB)
+[19:48:17]    ntfs | Bytes Per Cluster :                4096  (4 KB)
+[19:48:17]    ntfs | Bytes Per FileRecord Segment    :  1024
+[19:48:17]    ntfs | Mft Valid Data Length :            3.28 GB
+[19:48:17]    ntfs | Mft Zone Start :                   0x0000000005a39960
+[19:48:17]    ntfs | Mft Zone End   :                   0x0000000005a45080
+[19:48:17]    ntfs | MFT Zone Size  :                   183.13 MB
+[19:48:17]    oldest journal record: Time stamp        : 28/12/2026 19:35:50   (now 28/12/2026 19:48:17)
+[19:48:17] --- 1. installed Everything 1.4 (index with your exclusion list)
+[19:48:18]    client process: private 120.9 MB, working set 144.6 MB, peak working set 412 MB, peak paged 387.1 MB
+[19:48:18]    es -n 5 kernel32                               wall median   138.3 ms (min 124.5, max 373.9) 
+[19:48:19]    es -n 5 e                                      wall median   112.1 ms (min 109.4, max 125.8) 
+[19:48:20]    es -n 5 ext:dll                                wall median   108.4 ms (min 101.7, max 114.6) 
+[19:48:20]    es -n 5 *.dll                                  wall median   106.8 ms (min 92.0, max 122.0) 
+[19:48:21]    es -n 5 report 2026                            wall median   142.6 ms (min 135.2, max 195.9) 
+[19:48:23]    es -n 5 regex:^test.*\.py$                     wall median   262.8 ms (min 198.1, max 539.1) 
+[19:48:24]    es -n 5 size:>100mb ext:mp4                    wall median   226.9 ms (min 187.5, max 381.2) 
+[19:48:27]    es -n 5 zzqqxxyyzz                             wall median   514.8 ms (min 154.3, max 1,407.4) 
+[19:48:30]    es -n 5 -sort size-descending ext:dll          wall median   301.2 ms (min 193.3, max 1,098.4) 
+[19:48:31]    es -n 5 -sort date-modified-descending e       wall median   332.3 ms (min 247.2, max 647.2) 
+[19:48:32] --- ifs14 full index of all NTFS volumes, fresh settings (1.4.1.1032)
+[19:48:58] ifs14 (first index build) ready after 26076 ms
+[19:49:03]    ifs14 after build: private 250.2 MB, working set 242.5 MB, peak working set 422.7 MB, peak paged 412.1 MB
+[19:49:14]    ifs14 entries 2,682,619 (export of all paths 9259 ms, 291.6 MB of text); private bytes per entry 91.1
+[19:49:18]    es -instance ifs14 -n 5 kernel32               wall median   435.1 ms (min 346.4, max 1,368.5) 
+[19:49:20]    es -instance ifs14 -n 5 e                      wall median   279.8 ms (min 228.7, max 631.2) 
+[19:49:21]    es -instance ifs14 -n 5 ext:dll                wall median   163.1 ms (min 142.8, max 383.9) 
+[19:49:22]    es -instance ifs14 -n 5 *.dll                  wall median   174.2 ms (min 127.6, max 190.0) 
+[19:49:23]    es -instance ifs14 -n 5 report 2026            wall median   186.1 ms (min 176.3, max 399.4) 
+[19:49:25]    es -instance ifs14 -n 5 regex:^test.*\.py$     wall median   314.2 ms (min 271.1, max 608.4) 
+[19:49:26]    es -instance ifs14 -n 5 size:>100mb ext:mp4    wall median   176.4 ms (min 166.2, max 646.7) 
+[19:49:27]    es -instance ifs14 -n 5 zzqqxxyyzz             wall median   198.4 ms (min 173.0, max 201.0) 
+[19:49:28]    es -instance ifs14 -n 5 -sort size-descending ext:dll wall median   134.6 ms (min 122.8, max 169.6) 
+[19:49:29]    es -instance ifs14 -n 5 -sort date-modified-descending e wall median   167.4 ms (min 163.1, max 181.9) 
+[19:49:29]    ifs14 after queries: private 228.5 MB, working set 240.1 MB, peak working set 870.1 MB, peak paged 878.2 MB
+[19:49:30]    ifs14 database on disk: 111.4 MB
+[19:49:31] ifs14 (restart from saved database) ready after 1483 ms
+[19:49:34] --- ifs15 full index of all NTFS volumes, fresh settings (1.5.0.1427b)
+[19:49:49] ifs15 (first index build) ready after 14354 ms
+[19:49:54]    ifs15 after build: private 239.9 MB, working set 254.2 MB, peak working set 423.2 MB, peak paged 409.3 MB
+[19:50:01]    ifs15 entries 2,683,514 (export of all paths 6128 ms, 291.8 MB of text); private bytes per entry 93.9
+[19:50:02]    es -instance ifs15 -n 5 kernel32               wall median   101.0 ms (min 88.8, max 109.4) 
+[19:50:02]    es -instance ifs15 -n 5 e                      wall median   103.0 ms (min 100.6, max 108.7) 
+[19:50:03]    es -instance ifs15 -n 5 ext:dll                wall median    80.3 ms (min 73.9, max 93.3) 
+[19:50:03]    es -instance ifs15 -n 5 *.dll                  wall median    85.7 ms (min 81.8, max 93.6) 
+[19:50:03]    es -instance ifs15 -n 5 report 2026            wall median    96.8 ms (min 86.7, max 106.8) 
+[19:50:05]    es -instance ifs15 -n 5 regex:^test.*\.py$     wall median   229.4 ms (min 202.5, max 237.3) 
+[19:50:05]    es -instance ifs15 -n 5 size:>100mb ext:mp4    wall median    92.9 ms (min 91.0, max 103.5) 
+[19:50:06]    es -instance ifs15 -n 5 zzqqxxyyzz             wall median   105.2 ms (min 95.8, max 112.0) 
+[19:50:06]    es -instance ifs15 -n 5 -sort size-descending ext:dll wall median    93.7 ms (min 84.1, max 100.9) 
+[19:50:07]    es -instance ifs15 -n 5 -sort date-modified-descending e wall median   125.0 ms (min 113.2, max 134.5) 
+[19:50:07]    ifs15 after queries: private 244.2 MB, working set 259.5 MB, peak working set 863.4 MB, peak paged 850.5 MB
+[19:50:08]    ifs15 database on disk: 92.9 MB
+[19:50:09] ifs15 (restart from saved database) ready after 1166 ms
+[19:50:12] --- 3. anything (HrshD1eux) v0.8.3: one-shot scan of C: plus one query
+[19:50:16] anything-scan: wall 3702 ms, exit 0, peak private 373.1 MB, peak working set 301.7 MB
+[19:50:16]    | 2543021 items | 140 matches | 15.31 ms | scan: 3369 ms (raw $MFT) | mem: 184.9 MB
+[19:50:16] --- 3b. anything daemon in console mode (no service installed)
+[19:50:20] anything daemon ready after 3750 ms
+[19:50:25]    status: indexed: 2543063 | volumes: C: | memory: 328.9 MB | indexing: false | rev: 5086153
+[19:50:25]    daemon process: private 379.6 MB, working set 235.9 MB, peak working set 307.9 MB, peak paged 389.4 MB
+[19:50:25]    anything-cli -n 5 kernel32                     wall median    20.1 ms (min 16.0, max 53.9) 2543063 items | 94 matches | 37.20 ms
+[19:50:26]    anything-cli -n 5 e                            wall median    18.1 ms (min 16.9, max 130.3) 2543063 items | 1780688 matches | 100.61 ms
+[19:50:26]    anything-cli -n 5 ext:dll                      wall median    16.7 ms (min 14.2, max 59.1) 2543063 items | 143150 matches | 30.10 ms
+[19:50:26]    anything-cli -n 5 *.dll                        wall median    16.4 ms (min 14.4, max 133.5) 2543063 items | 143150 matches | 112.74 ms
+[19:50:26]    anything-cli -n 5 report 2026                  wall median    15.2 ms (min 14.2, max 83.4) 2543063 items | 30 matches | 52.11 ms
+[19:50:26]    anything-cli -n 5 --regex ^test.*\.py$         wall median    18.0 ms (min 14.1, max 90.9) 2543063 items | 17509 matches | 73.75 ms
+[19:50:27]    anything-cli -n 5 zzqqxxyyzz                   wall median    16.6 ms (min 15.5, max 56.4) 2543063 items | 0 matches | 39.96 ms
+[19:50:27]    anything-cli -n 5 --sort size --desc ext:dll   wall median    17.0 ms (min 15.0, max 43.2) 2543063 items | 143150 matches | 17.36 ms
+[19:50:27]    anything-cli -n 5 --sort modified --desc e     wall median    92.0 ms (min 14.2, max 105.8) 2543063 items | 1780688 matches | 78.16 ms
+[19:50:27]    anything-cli -n 5 --fuzzy kernl32              wall median    17.6 ms (min 15.2, max 68.8) 2543063 items | 1074 matches | 49.98 ms
+[19:50:27]    anything-cli -n 5 system (single run)          wall median   104.5 ms (min 104.5, max 104.5)2543063 items | 54952 matches | 79.05 ms
+[19:50:27]    anything-cli -n 5 config (single run)          wall median    76.9 ms (min 76.9, max 76.9) 2543063 items | 24876 matches | 56.76 ms
+[19:50:28]    anything-cli -n 5 readme (single run)          wall median    67.8 ms (min 67.8, max 67.8)2543063 items | 13814 matches | 47.48 ms
+[19:50:28]    anything-cli -n 5 index (single run)           wall median    78.4 ms (min 78.4, max 78.4) 2543063 items | 53393 matches | 56.31 ms
+[19:50:28]    anything-cli -n 5 test (single run)            wall median    71.0 ms (min 71.0, max 71.0)2543063 items | 74186 matches | 51.48 ms
+[19:50:28]    daemon after queries: private 382.7 MB, working set 245.9 MB, peak working set 307.9 MB, peak paged 451.9 MB
+[19:50:28] anything daemon stopped
+[19:50:28]    snapshot on disk: 191.9 MB
+[19:50:28] --- 4. goz v0.9.0 (patched to leave the change journal size alone): one-shot scan
+[19:51:16] goz-scan: wall 48091 ms, exit 0, peak private 354.5 MB, peak working set 268 MB
+[19:51:16]    |   entries       2684497
+[19:51:16]    |   file_layout   47.43s
+[19:51:16]    |   journal       id=0x1d6ceb94ecc44fd next_usn=158169868096
+[19:51:16]    |   entries       36
+[19:51:16]    |   file_layout   0.00s
+[19:51:16]    |   journal       id=0x1dd9704b04c91e9 next_usn=0
+[19:51:16]    |   entries       245
+[19:51:16]    |   file_layout   0.00s
+[19:51:16]    |   journal       id=0x1d7b498063a67f4 next_usn=408672
+[19:51:16]    | indexed 2684778 entries across 3 volume(s) in 47.93s
+[19:51:16]    | query: "kernel32"
+[19:51:16] --- 4b. goz daemon in console mode (no service installed)
+[19:51:16] goz daemon (phase=live) ready after 134 ms
+[19:58:55] goz daemon (metadata complete) ready after 458777 ms
+[19:59:01]    status | gozd status: 3 volume(s)
+[19:59:02]    status |   C:\           2707255 entries  phase=live
+[19:59:03]    status |            journal max 32 MiB
+[19:59:03]    status |            721 name(s) waiting to join the sort order
+[19:59:03]    status |            2331 hard-link change(s) not reconciled: some names may be stale
+[19:59:05]    status |            drift: 484 stale slot(s), 28 unknown delete(s), 76678 placeholder(s)
+[19:59:06]    status |            mem MB used/alloc: total 252.8/264.6  entries 154.3/155.5  names 6.7/7.4  folded 41.5/43.7  frn[dense] 13.7/13.7  ntables 34.6/41.6  dirs 1.9/2.6
+[19:59:07]    status |   \\?\Volume{14f20fd1-2abd-4a45-b656-a29c92b151ee}\           36 entries  phase=live
+[19:59:08]    status |            journal max 2 MiB
+[19:59:08]    status |            mem MB used/alloc: total 0.0/0.0  entries 0.0/0.0  names 0.0/0.0  folded 0.0/0.0  frn[dense] 0.0/0.0  ntables 0.0/0.0  dirs 0.0/0.0
+[19:59:09]    status |   \\?\Volume{3902ca5b-bfbb-4091-97f9-7b17c4819f6a}\          245 entries  phase=live
+[19:59:09]    status |            journal max 32 MiB
+[19:59:09]    status |            mem MB used/alloc: total 0.0/0.0  entries 0.0/0.0  names 0.0/0.0  folded 0.0/0.0  frn[dense] 0.0/0.0  ntables 0.0/0.0  dirs 0.0/0.0
+[19:59:09]    status |   daemon: 285.2 MB private, 99.7 MB working set
+[19:59:09]    daemon process: private 273 MB, working set 95.2 MB, peak working set 295.3 MB, peak paged 362.4 MB
+[19:59:10]    goz -n 5 kernel32                              wall median   176.2 ms (min 147.9, max 254.2) goz: timing: process start 40.1 ms, connected at 7.6 ms, first page at 59.3 ms, last page at 59.3 ms, done at 59.4 ms; 1 page, 5 rows
+[19:59:13]    goz -n 5 e                                     wall median   429.1 ms (min 187.0, max 586.0) goz: timing: process start 98.1 ms, connected at 17.1 ms, first page at 203.8 ms, last page at 203.8 ms, done at 203.9 ms; 1 page, 5 rows
+[19:59:16]    goz -n 5 ext:dll                               wall median   545.1 ms (min 373.2, max 1,122.3) goz: timing: process start 182.7 ms, connected at 1.8 ms, first page at 191.2 ms, last page at 191.2 ms, done at 191.4 ms; 1 page, 5 rows
+[19:59:18]    goz -n 5 *.dll                                 wall median   228.8 ms (min 148.0, max 306.6) goz: timing: process start 43.6 ms, connected at 5.6 ms, first page at 100.6 ms, last page at 100.6 ms, done at 100.6 ms; 1 page, 5 rows
+[19:59:21]    goz -n 5 report 2026                           wall median   728.7 ms (min 263.9, max 910.7) goz: timing: process start 387.1 ms, connected at 2.0 ms, first page at 101.0 ms, last page at 101.0 ms, done at 101.2 ms; 1 page, 5 rows
+[19:59:26]    goz -n 5 regex:^test.*\.py$                    wall median   761.8 ms (min 697.9, max 970.6) goz: timing: process start 181.8 ms, connected at 12.8 ms, first page at 181.4 ms, last page at 181.4 ms, done at 181.4 ms; 1 page, 5 rows
+[19:59:30]    goz -n 5 size:>100mb ext:mp4                   wall median   732.5 ms (min 515.7, max 900.7) goz: timing: process start 336.6 ms, connected at 1.5 ms, first page at 32.3 ms, last page at 32.3 ms, done at 32.3 ms; 1 page, 5 rows
+[19:59:33]    goz -n 5 zzqqxxyyzz                            wall median   473.7 ms (min 388.6, max 673.3) goz: timing: process start 223.8 ms, connected at 30.6 ms, first page at 122.9 ms, last page at 122.9 ms, done at 122.9 ms; 1 page, 0 rows
+[19:59:37]    goz -n 5 -sort size ext:dll                    wall median   646.5 ms (min 515.8, max 849.7) goz: timing: process start 403.0 ms, connected at 1.7 ms, first page at 184.7 ms, last page at 184.7 ms, done at 184.7 ms; 1 page, 5 rows
+[19:59:40]    goz -n 5 -sort date-modified e                 wall median   593.1 ms (min 425.7, max 778.1) goz: timing: process start 180.4 ms, connected at 2.1 ms, first page at 144.8 ms, last page at 144.8 ms, done at 144.9 ms; 1 page, 5 rows
+[19:59:41]    daemon after queries: private 280 MB, working set 166.1 MB, peak working set 295.3 MB, peak paged 362.4 MB
+[19:59:41] goz daemon stopped
+[19:59:42] --- 5. after
+[19:59:43]    usn  | Usn Journal ID   : 0x01d6ceb94ecc44fd
+[19:59:44]    usn  | Maximum Size     : 0x0000000002000000 (32.0 MB)
+[19:59:46]    Everything process still running: pid 4440, 10.6 MB (expected: your own two)
+[19:59:47]    Everything process still running: pid 19452, 107.6 MB (expected: your own two)
+[19:59:48] === done

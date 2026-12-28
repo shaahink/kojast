@@ -1,0 +1,361 @@
+# Knowledge base: Kojast
+
+Everything learned so far, kept in one place so each later step can reuse it. Add to this file after every research or build step; correct entries that turn out wrong instead of appending contradictions.
+
+Last updated 2026-12-28. Each fact is marked by how it was obtained:
+
+- **[measured]** run on this machine on 2026-12-28, single run unless stated, so treat differences under about 20% as noise
+- **[code]** read from a tool's source, not run
+- **[claimed]** stated by a vendor or project author, not checked
+- **[estimate]** arithmetic or judgement
+
+Test machine: i7-1185G7 (4 cores, 8 threads), 15.7 GB RAM, one NVMe NTFS volume C: (455 GB), Windows 11. Linux tests ran in Docker Desktop's WSL2 VM (kernel 6.6, 8 vCPU, 7.8 GB) on an ext4 volume.
+
+## 1. Verdict of the tool trials
+
+**No existing tool is a good enough base to join. Start a new project, and reuse MIT-licensed parts and the design lessons below.**
+
+| Tool | Licence | Why not build on it |
+|---|---|---|
+| goz 0.9.0 (Rust, Windows) | MIT | Best engineered core, but NTFS assumptions run through it, it saves no index, and its scan was the slowest measured |
+| anything 0.8.3 (HrshD1eux, Rust, three platforms) | GPL-3.0 | Fastest Windows scan, but highest memory; macOS and Linux are a thin single-threaded walk; service exposes all filenames and file contents to any user |
+| Anything 0.2.0 (PierrunoYT, Rust) | GPL-3.0 | Single-process desktop app; no daemon, CLI or live updates outside Windows [code] |
+| Lertaro 5.15 (C#, Windows) | MIT | A launcher and file-dialog companion more than an Everything clone; not run here because even its portable build installs a SYSTEM service |
+| FSearch 0.3.3 (C/GTK3, Linux) | GPL-2.0 | Linux only; one allocation per entry; slow index build |
+| EverythingX 1.3.0 (Go, macOS/Linux) | MIT | SQLite index of full paths: 627 MB on disk for 1.1M entries, token search instead of substring |
+| Cardinal, Lokii (Rust, macOS) | MIT | macOS only; could not be run (no Mac). Lokii is the better back-end reference |
+
+GPL caution: anything, Anything, FSearch and Kerything are GPL. Their ideas are free to use; copying their code would put this project under the GPL.
+
+## 2. What was measured
+
+### Windows: full C: drive, 2.68 million entries
+
+| | Everything 1.4.1.1032 | Everything 1.5.0.1427b | anything 0.8.3 | goz 0.9.0 |
+|---|---|---|---|---|
+| Entries indexed | 2,682,619 | 2,683,514 | 2,543,063 | 2,684,497 to 2,707,255 |
+| First index ready | 26.1 s | 14.4 s | 3.7 s | 47.9 s one-shot, 90.3 s as daemon |
+| Restart with saved index | 1.5 s | 1.2 s | not measured | same as first index (saves nothing) |
+| Private memory, idle | 229 to 250 MB | 240 to 244 MB | 380 MB | 273 to 285 MB |
+| Bytes per entry | 85 to 93 | 89 to 94 | 149 | 101 to 105 |
+| Saved index on disk | 111 MB (41.5 B/entry) | 93 MB (34.6 B/entry) | 192 MB (75 B/entry) | none |
+| Scan method | not documented | not documented | raw `$MFT` read | `FSCTL_QUERY_FILE_LAYOUT` |
+
+All [measured]. Notes that change how to read the table:
+
+- **anything indexed 139,556 fewer entries (5.2%) than Everything.** The cause was not isolated; hard links and undisclosed built-in exclusions [code] are the likely ones. A fast scan that misses entries is not a win.
+- **goz reported drift within eight minutes** on a busy disk: 76,678 placeholders, 2,331 unreconciled hard-link changes, 484 stale slots. Its status output still showed pending work 7.6 minutes after start.
+- **Working set is misleading.** goz trimmed its working set to 95 MB while holding 273 MB private. Lertaro empties its working set after 3 s idle [code].
+- **Self-reported memory is misleading.** anything reported 329 MB against 380 MB private on Windows, and 58.7 MB against 251 MB resident on Linux.
+- **Peak memory is driven by results, not the index.** Both Everything versions peaked at 850 to 878 MB paged while exporting every path and running sorted queries, about 3.5 times their idle size.
+- The installed Everything (with the exclusion list, 1,146,042 entries) uses 120.9 MB private, 105 bytes per entry, and a 45 MB database.
+
+Raw `$MFT` reading: the table is 3.28 GB (1 KB records, about 3.44M records, 78% in use). anything read and parsed it in 3.4 s, roughly 1 GB/s and 750,000 entries/s. That is 4 times faster than Everything 1.5's first build and 14 times faster than goz's ioctl pass on the same disk.
+
+### Query times on Windows
+
+| Query | Everything 1.5, `es.exe` round trip | anything, engine-reported | goz, "first page" via CLI |
+|---|---|---|---|
+| `kernel32` | 101 ms | 37 ms | 59 ms |
+| `e` | 103 ms | 101 ms | 204 ms |
+| `ext:dll` | 80 ms | 30 ms | 191 ms |
+| `*.dll` | 86 ms | 113 ms | 101 ms |
+| regex `^test.*\.py$` | 229 ms | 74 ms | 181 ms |
+| no match | 105 ms | 40 ms | 123 ms |
+
+All [measured], but **these columns are not comparable with each other.** Everything's figure is a whole `es.exe` process run, where about 80 to 100 ms is process start and IPC whatever the query. goz's in-process engine answered `kernel32` in 3.9 ms; the same query through its CLI took 59 ms to the first page and 176 ms wall. The machine was also visibly loaded during the goz daemon run. The only safe conclusions: all three engines answer well inside a keystroke interval at 2.7M entries, and client overhead dominates what a user of the CLI sees.
+
+### Linux: 1,146,499 entries recreated from the real Windows tree
+
+| Step | Cold cache | Warm cache | Notes |
+|---|---|---|---|
+| `find` (1 thread, names only) | 39.5 s | 2.1 s | |
+| `find` with size and mtime | 53.0 s | 4.2 s | `stat` adds about a third cold, doubles warm |
+| `fd` (8 threads) | 6.0 s | 0.61 s | 1 thread warm: 1.78 s |
+| plocate `updatedb` | 36.9 s | 2.9 s | 21.1 MB database (18.4 B/entry) |
+| FSearch 0.3.3 index | 63.0 s | 8.5 s | 54 MB database (47 B/entry); warm run used 31 s of CPU |
+| anything 0.8.3 walk | 108.3 s | 16.3 s | single-threaded |
+| EverythingX 1.3.0 index | 136 s | not run | 627 MB database plus 150 MB write-ahead log |
+
+| Tool | Resident memory with index loaded | Live updates observed |
+|---|---|---|
+| anything daemon | 251 MB, 370 MB after a 20,000-file burst | Works once armed (144,741 inotify watches, one per folder). It reports ready before the watches exist, so a file created in that gap never appeared |
+| FSearch GUI (under Xvfb) | 249 MB | Not tested; query timing could not be captured |
+| EverythingX daemon | 29 MB (index is on disk) | New file visible after 4.6 s, deletion after 10 s, 20,000-file burst within 10 s; whole-filesystem fanotify worked in a privileged container |
+
+All [measured]. plocate answered `kernel32` in 6 ms, `e` (1.14M matches, count only) in 206 ms and a regex in 162 ms. EverythingX returned 33,991 results for `e` where plocate counts 1,142,706, because it matches tokens, not substrings.
+
+**The gap on Linux is index-build overhead, not the filesystem.** A parallel walk reads the whole tree in 6 s cold and 0.6 s warm. Every indexer tested takes 6 to 23 times longer cold.
+
+### Our own layout prototype
+
+[measured] with `spikes/layout`, a throwaway program: a parallel walk, then the layout from the arithmetic in section 3, then brute-force search. Log: `bench/results/layout-spike-2026-12-28.log`.
+
+| | Linux, the recreated tree | Windows, the code folder |
+|---|---|---|
+| Entries | 1,146,499 (matches the tree exactly) | 629,186 |
+| Walk with size and time, 8 threads | 11.9 s cold, 1.13 s warm | 15.2 s, not elevated, cache state unknown |
+| Build the index, one thread | 1.1 to 3.0 s | 0.64 s |
+| Index memory, live heap | 40.6 MB, **35.4 bytes per entry** | 19.1 MB, 30.3 bytes per entry |
+| Resident memory, whole process | 47.0 MB anonymous, 42 bytes per entry | not read |
+| Peak heap while building | 148.6 MB | 68.1 MB |
+
+Everything holds the same 1.15M entries in 120.9 MB private, 105 bytes per entry. The prototype's figure is for a static index: no live-update structures, no folder-id map, no case information for search.
+
+Where the 35.4 bytes go: distinct names 11.0, two offsets per distinct name 3.4, parent 4, size 4, time 4, folder flag 1, size order 4, time order 4.
+
+Engine time for one query on the Linux tree, one thread, median of 15:
+
+| Query | Distinct names matched | Entries | Case-insensitive over original names | Over a lower-cased copy |
+|---|---|---|---|---|
+| `kernel32` | 18 | 55 | 14.0 ms | 1.9 ms |
+| `e` | 342,797 | 761,260 | 31.7 ms | 30.7 ms |
+| `test` | 15,465 | 31,077 | 11.9 ms | 3.1 ms |
+| ends with `.dll` | 15,530 | 91,882 | 7.8 ms | 3.9 ms |
+| starts with `readme` | 119 | 2,275 | 6.8 ms | 1.3 ms |
+| no match | 0 | 0 | 1.1 ms | 1.1 ms |
+
+- **A lower-cased name store was up to 8 times faster to search, with no gain on two of seven queries** (single runs; the baseline is the prototype's own hand-written matcher). The case-insensitive method scans for the needle's rarest byte in both cases; on a tree full of hash-like names no byte is rare, so it keeps stopping to compare.
+- **The worst case is a one-letter query**, at 31 ms on one thread. It needs parallel chunks to reach a keystroke-safe time.
+- First 100 rows with full paths: 0.1 to 0.2 ms in name order. In size order 0.1 to 0.7 ms, except 16 ms for `e`, where the prototype marks 761,260 entries one bit at a time.
+- Finding an entry from its folder and name, as a change record needs, took 0.4 to 1.1 microseconds with no extra map.
+- The Windows figures for the same queries were 3 to 14 times lower, on 629,186 entries and a name store 2.8 times smaller. They are different trees on different systems, so compare within one tree only.
+- With one thread the prototype's walk took 13.9 s warm against 4.2 s for `find`. That is the prototype handing every folder between two threads, not the cost of walking.
+
+### The change journal on this machine
+
+- The NTFS change journal is 32 MB, the Windows default [measured].
+- **During compiling it held only 12.5 minutes of history** [measured]: the oldest record was 12.5 minutes old while two Rust builds and Docker were running. goz's author estimates 4.5 MB per hour for ordinary use, about 7 hours [claimed].
+- Consequence: journal replay cannot be the only way to catch up. A full rescan must be fast and routine. With a raw `$MFT` read it is, at about 3.4 s here.
+- goz and Lertaro both create or enlarge the journal without asking [code]. On this disk goz would have grown it from 32 MB to about 111 MB permanently. The trial used a patched build that does not.
+
+## 3. The development machine as one data point
+
+The owner's own Everything usage (run history, settings, exclusion list) was read on 2026-12-28 and is kept outside the repository. What it implies for the product, stated without the personal detail [measured, one user]:
+
+- An exclusion list for developer folders (`node_modules`, `.git`, build output, package caches) removed 57% of entries on this machine: 2.68M down to 1.15M. Such rules should not be the default at index time, since omission is what makes a file unfindable; the design applies ignore rules at query time instead (`architecture.md`, decision 10).
+- Run history exists and is already a ranking signal; Everything does not use it to order results.
+- The index is reached through a taskbar front end, so an IPC that existing front ends can use matters.
+- Size sort and date sort must be instant; regex and the advanced toggles were unused and can come later.
+- Use was light: on average under one opened item a day over five years.
+
+### Shape of the file names on this machine
+
+[measured] on the 1,146,498 entries of the installed index (`bench/corpus_stats.py`).
+
+| Property | Value |
+|---|---|
+| Name length, UTF-8 | mean 21.3 bytes, median 17, p99 88, max 234 |
+| Name length, UTF-16 | mean 42.6 bytes (twice UTF-8) |
+| Full path length | mean 105.7 bytes |
+| Non-ASCII names | 0.03% |
+| Distinct names | 42.5% of entries, holding 49.8% of name bytes |
+| Distinct after case folding | 483,236 against 486,757: folding saves under 1% |
+| Depth | mean 9, max 19 |
+| Children per folder | median 2, p99 91, max 10,051 |
+| Extensions | 3,542 distinct; the top 10 cover 57% of files |
+| Sizes | 4 files over 4 GiB; 30,771 empty |
+
+Layout arithmetic from these numbers [estimate]:
+
+| Design | Bytes per entry |
+|---|---|
+| Full paths stored | 119 |
+| Each name stored once per entry, parent index, 40-bit size, 32-bit time | 39 |
+| Names deduplicated | 28 |
+| Each pre-sorted order | +4 |
+
+With three sort orders that is 40 to 51 bytes per entry, before the file-ID map, child lists and hash tables that live updates need. **A target of 50 to 60 bytes per entry is realistic, against 89 to 149 measured for every existing tool.** That is the "less memory" claim, and it holds only if names are stored once, in UTF-8, without a second folded copy.
+
+The prototype has since measured 35.4 bytes per entry for a static index (section 2). It beats the arithmetic by numbering entries in name order, which removes the per-entry name column and the name-order array.
+
+## 4. Lessons by area
+
+### Index layout and memory
+
+- Store parent links, never paths. A folder rename then touches one entry [code: goz, Kerything].
+- Store names as UTF-8 and intern them; search the distinct names, then fan out to entries [code: goz, Lertaro].
+- Do not keep a second lower-cased copy. goz keeps a raw copy only when it differs from the folded one [code]. Folding barely helps deduplication (under 1% here), but it sped search by up to 8 times in single runs [measured], so store names lower-cased with one bit per byte for the original case [estimate: about 1.4 bytes per entry, not built].
+- Number entries in name order. Entries sharing a name become neighbours, so a matched name is a range of ids and no per-entry name column is needed [measured: prototype].
+- Folder-and-name lookup needs no hash table: binary search the sorted names, then scan the small group [measured: 0.4 to 1.1 microseconds].
+- Use column arrays indexed by a 32-bit id. One allocation and 8-byte pointers per entry is what puts FSearch at about 104 bytes [code].
+- Keep per-entry links small. goz spends 24 of its 57 fixed bytes on child and same-name links that most entries do not need [code].
+- 32-bit sizes and times with a small overflow map are enough: 4 files in 1.1M exceed 4 GiB [measured; idea from anything].
+- Grow arenas by a fraction, not by doubling. anything's reported index memory doubled from 58.7 to 117.3 MB after four file changes [measured].
+- Return large freed blocks to the OS [code: goz].
+
+### Windows back end
+
+- Read the raw `$MFT` with one sequential reader feeding parallel parsers. It gives names, sizes, dates and hard links in one pass [measured: anything; code: Lertaro].
+- Verify completeness against Everything's entry count on the same volume before trusting any scanner.
+- Handle the awkward records: extension records holding the size of fragmented files, update-sequence fix-ups, reused record numbers, hard links [code: Lertaro has bugs in the first two].
+- Capture the journal position before scanning and replay afterwards [code: goz, anything].
+- Compare the saved position with `FirstUsn`; `LowestValidUsn` is 0 on a live journal and hides wraps [code: Lertaro].
+- Journal records carry no size or date. Batch the follow-up lookups; goz does them one at a time [code].
+- Never resize or create the journal without asking.
+
+### Linux back end
+
+- Walk in parallel with `getdents64` and `statx`. The 8-thread walk is 6.6 times faster cold than one thread [measured].
+- Arm change notification before scanning and buffer events until the scan ends. anything gets this wrong [measured]; FSearch gets it right per folder [code].
+- Without root: per-folder watches. This tree needs 144,741 [measured]. The limit of 1,048,576 seen in the test was the Docker VM's setting, not a usual one: since kernel 5.11 the default is derived from memory, and by that formula a tree this size may not fit on an 8 to 16 GB machine [estimate, corrected 2026-12-28]. The watches would also hold roughly 170 to 260 MB of kernel memory, four to six times the index [estimate]. Past the limit, re-walk unwatched folders on a timer and say so; a warm walk of the whole tree took 1.13 s [measured].
+- With a root helper: whole-filesystem fanotify works [measured: EverythingX]. Keep the helper to two capabilities.
+- Queue overflow must trigger an automatic rescan [code: EverythingX does; FSearch ignores it].
+- There is no persistent change log. After downtime, compare folder modification times and re-read only changed folders; that misses size changes to existing files, which can be refreshed for visible rows [estimate, from the code read].
+- Reading ext4 metadata directly is possible [code: Kerything] and was not tested here.
+
+### macOS back end (source reading only, nothing run)
+
+- Crawl with `getattrlistbulk`, falling back to `readdir` [code: Lokii].
+- Store the FSEvents event ID and the volume's journal UUID together; neither Cardinal nor Lokii does so fully for the boot volume [code].
+- Advance the saved ID only after changes are applied. Cardinal logs a "must rescan" request and moves past it, losing those changes [code].
+- Guard against triggering iCloud downloads [code: Lokii].
+- Work without Full Disk Access and show what is missing; record "denied" per folder instead of treating it as empty.
+
+### Query engine
+
+- Brute-force SIMD substring search over distinct names is fast enough: goz's engine took 3.9 ms for a selective query over 2.68M entries [measured]; the prototype took 1.3 to 3.9 ms on one thread at 1.15M [measured].
+- Separate names with a zero byte and "starts with" and "ends with" become ordinary substring searches for a needle with a zero byte at one end [measured to work].
+- Search in parallel chunks; a one-letter query costs 31 ms on one thread at 1.15M entries [measured].
+- Keep result sets as small references and build paths only for rows that are shown [code: goz].
+- Pre-sort name, size and date orders. Sorting at query time, or in the UI as Lertaro does, is where the time goes [code].
+- Cancel per client with a generation number, checked in chunks; one global cancel flag reports cancelled searches as "0 results" [code: anything].
+- Substring semantics must not depend on term length [measured: EverythingX].
+- A character-presence mask per name is a cheap prefilter [code: Lertaro, Lokii].
+
+### Persistence and start-up
+
+- Everything restarts in 1.2 to 1.5 s from a 93 to 111 MB file [measured]. That, not first-index speed, is the number users feel daily.
+- goz saves nothing and pays 48 to 90 s at every start [measured].
+- A read-only memory-mapped base plus a small delta and tombstones gives instant start and evictable memory [code: Lokii, Kerything, Lertaro].
+- Do not rewrite the whole file on compaction; Lertaro rewrites about 190 MB for 4,096 changes [code].
+- Validate a saved index fully before trusting it [code: PierrunoYT].
+- Serve the old index while a rebuild runs, then swap [code: FSearch, goz].
+
+### Privilege and security
+
+- Every privileged daemon reviewed serves every filename to any local user: Everything by design, goz, anything, Kerything, EverythingX [code]. Filtering results by the caller's permissions is an open gap and a real differentiator.
+- anything's service will also test file contents on behalf of any user [code]. Content search must run as the user.
+- Keep the privileged part tiny and read-only; run plugins and the UI as the user. Lertaro loads plugins inside its SYSTEM service [code].
+- Offer a true one-session elevated mode. "Portable" builds that install a service, autostart and folder locks cause recurring permission bugs [code: Lertaro].
+- Clients should verify who owns the pipe before trusting it [code: goz].
+
+### GUI and product
+
+- Lertaro's fast adoption (about 1,600 stars in five months) appears to come from integration, not speed: search inside Open/Save dialogs and file managers, launcher functions, ranked fuzzy matching, pinyin [code, inference].
+- Most issue numbers cited in its code concern UX and integration [code].
+- A native virtual list fetches rows on demand in blocks; goz's GUI holds 5 to 6 MB [claimed].
+- Never send whole result sets across a webview boundary; request windows by offset [code: Cardinal].
+- Emulating Everything's IPC lets existing front ends such as EverythingToolbar work unchanged [code: Lertaro does this].
+
+### Benchmarking method
+
+- Compare bytes per entry using private bytes, on the same volume, with entry counts stated.
+- Time the engine separately from the client. A CLI round trip costs 80 to 100 ms on this machine before any searching.
+- Output is slow: streaming 1.0M paths to a console took 112 s, exporting them to a file 8 s [measured].
+- Build a `stats --json` and `--timing` switch into our own tool from the first version.
+- `es.exe` 1.1.0.9 has no result-count switch and prints its whole help text on an unknown switch.
+- Raw-volume tools need admin, and `sudo` is disabled on this machine: batch elevated work into one prompt.
+- Heavy builds churn the disk and wrap the change journal; pause them during timed runs.
+
+## 5. Targets that would beat everything measured
+
+[estimate] on this machine and disk.
+
+| Measure | Best measured today | Target |
+|---|---|---|
+| Bytes per entry, private | 85 to 94 (Everything) | 50 to 60 |
+| First index, Windows, 2.7M entries | 3.7 s (anything, incomplete) | under 5 s with entry-count parity |
+| Restart from saved index | 1.2 s (Everything 1.5) | under 1 s |
+| First index, Linux, 1.1M entries | 36.9 s cold, 2.9 s warm (plocate) | under 10 s cold, under 2 s warm |
+| Engine time, selective query | 3.9 ms (goz) | under 10 ms at 2.7M entries |
+| Live update visible | not timed on Windows (goz polls the journal every 50 ms [code]); 4.6 s on Linux (EverythingX) | under 1 s on all three |
+
+## 5a. Product direction
+
+Decided by the project owner on 2026-12-28.
+
+- **Name:** Kojast, Persian for "where is it?". Free on crates.io and without a notable GitHub project on that date; trademarks, domains and package managers were not checked.
+- **Pitch:** Everything, on every OS, with an index you can trust. After the user-needs research the weight is on the last clause: complete, current, and explicit about what it cannot see, for people and for AI agents alike.
+- **Speed and memory need only be near Everything's.** The reasons to exist are reliability, the same tool on three systems, live updates, large-file and disk-use views, and platform-specific integrations.
+- **Audience:** Linux and macOS users with no equivalent; people working across systems; programs that want an index to query; anyone wanting an open, auditable tool. On Windows alone Everything already serves well.
+- Design, engineering rules and the verification plan are in `architecture.md`, `engineering.md` and `verification.md`.
+
+## 5b. User feedback on Everything
+
+All [claimed]: what users and the developer wrote (voidtools forum, Hacker News, GitHub), read on 2026-12-28. Reddit and AlternativeTo could not be retrieved. Sources and counts are in `research_notes/Kojast user needs and scale/everything_feedback.md`.
+
+- **Valued:** as-you-type results, an index current within moments, complete results, plain sorting with no web results, a hotkey, small footprint.
+- **Complaints:** content search, network, cloud, exFAT and removable volumes, offline shares wiped on rescan, blocked drive ejection, memory on very large indexes, all filenames visible to all users.
+- **Demand:** tags and properties, taskbar, launcher and file-dialog integration, a CLI, searching archives, dark mode, Linux and macOS.
+- **On Linux and macOS:** people miss live updates, file actions on results (drag, rename, move), no rescan wait at launch and Everything-like syntax.
+- **Status:** Everything 1.5 went beta on 2026-10-06, after an alpha from March 2021.
+- **Trust incidents:** code-signing certificate abused (May 2025), CVE-2025-12683 (service pipe open to all local users), Mimic ransomware using Everything's API.
+
+## 5c. AI agents as users
+
+All [claimed]: web and repository research on 2026-12-28, nothing run. Sources, confidence marks and gaps are in `research_notes/Kojast user needs and scale/agent_perspective.md`.
+
+- **Current practice:** terminal agents mostly search live (ripgrep, find, glob), newest first, with result caps (50 to 100 where stated) and a search subagent. Cursor built a local regex index because `rg` can exceed 15 s in large monorepos.
+- **Cost:** in one 300-run study, reading and searching took 56% of tool turns and 47% of tokens. No source isolates filename discovery.
+- **Failures seen:** search timeouts on large ignored trees, one of them reported as "no files found"; hangs on Windows.
+- **Existing tools:** the reference filesystem MCP server walks live, with no result limit and a 100,000-entry cap that errors. Everything wrappers are small (375 stars at most). None found offers "changed since" or per-client scoping.
+- **Interface lessons:** counts and summaries before rows, small caps with a cursor, errors that say how to fix the query, ignore rules as a query-time switch, never an ambiguous empty result. CLI costs less context than MCP, and MCP does not paginate tool results.
+- **Safety:** file names are a demonstrated prompt-injection channel; agent sandboxes limit writes more than reads, and local MCP servers run outside them.
+- **Not validated:** no requirement above has been tested with a real agent.
+
+## 5d. Findings from the user-needs research
+
+Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/Kojast user needs and scale/`. Figures marked with a dagger there were seen only in search summaries. The design consequences are applied in `architecture.md` and `verification.md`.
+
+- **Plain mode on Windows reaches almost everything, slowly** [measured, one run]: a non-elevated walk of the system drive found 2,294,076 files and 362,078 folders in 149 s and was refused at 105 folders, about 99% of Everything's count.
+- **The unprivileged journal call works without admin but carries no names** [measured, undocumented call]: 204,600 records, file and parent ids only. Enough to know which folders to re-list after downtime.
+- **A recursive watch reports names from folders the user cannot list** [measured]: 174 of 180 events under `C:\Windows`. The index must drop events for folders it could not list, or it will differ from a fresh walk.
+- These three were measured under an account that may be a filtered administrator; repeat under a true standard account.
+- **Names are not always valid Unicode** on NTFS or Linux, so "stored in UTF-8" was wrong; store lossless bytes.
+- **macOS 27.3 steers users from Full Disk Access to per-folder grants**, which background daemons normally cannot hold [claimed]. Needs a real Mac.
+- **Scale:** no population data newer than 2009. Reported Everything indexes reach 4.7M, 6.7M and about 100M entries, with trouble during mass updates at the top [claimed]. Tiers adopted: budgets at 10M, usable at 30M, no silent loss at 100M [estimate].
+- **Private memory is the wrong measure for a mapped index**; count private plus mapped.
+- **How people search** [claimed, studies from 2003 to 2015]: search is 4 to 15% of retrievals for ordinary users and about half for a small group; queries average 1.6 words; typed operators are rare; date sort is preferred.
+- **What users praise in Everything:** as-you-type results, a live index, complete results, plain ordering. **What they complain about:** offline and network volumes losing entries, blocked ejection, disk writes, memory at very large sizes, names visible to all users.
+- **Every platform's built-in search failed quietly**: scope was narrowed to contain cost, and then files that exist could not be found with no explanation.
+- **Competitors moved in 2026** [claimed]: Windows Search began matching inside filenames; Raycast says it ships its own filename indexer on Mac and Windows, reading the NTFS file table. "Faster than the built-in search" has an expiry date; Linux coverage, completeness, an open protocol and visible honesty remain distinctive.
+- **Agents:** the dangerous failure is a false "nothing found"; needs are status, small capped answers, scope, ignore rules at query time, aggregates and "changed since". None of this is tested with an agent yet.
+
+## 6. Reusable MIT-licensed code
+
+| Source | Part | Use |
+|---|---|---|
+| Cardinal | `cardinal-syntax` (2,084 lines, no dependencies) | Everything-style query parser |
+| Cardinal | `search-cancel`, `query-segmentation` | Cancellation tokens, path-segment matching |
+| Lokii | `scanner/macos_bulk.rs`, `platform/fsevents.rs` | macOS crawl and FSEvents, nearly standalone |
+| goz | `goz-core` USN and file-layout parsers, no `unsafe` | Windows change-journal parsing; property tests against a naive evaluator as a testing model |
+
+## 7. Not yet known
+
+- Lertaro and Kerything were not run. Nothing was run on macOS.
+- FSearch's query latency was not captured.
+- Everything's engine time was not separated from `es.exe` round-trip time.
+- Why anything indexes 5.2% fewer entries than Everything.
+- Cold-boot timings, GUI idle memory for any toolkit, and behaviour at 10M entries.
+- Whether Everything's main source will be published (announced May 2025, not done as of December 2026).
+
+## 8. Where the evidence is
+
+| What | Where |
+|---|---|
+| Literature and web research report | `reports/Everything search open source alternative.md` |
+| Notes behind that report | `research_notes/Everything search open source alternative/` |
+| Source-reading notes per tool | `research_notes/Hands-on tool trials/` |
+| Windows results log | `bench/results/windows-2026-12-28.log` |
+| Linux results log | `bench/results/linux-2026-12-28.log` |
+| Windows elevated benchmark script | `bench/windows/elevated_bench.ps1` |
+| Linux scripts and image | `bench/linux/` (`Dockerfile`, `make_corpus.py`, `baseline.sh`, `tools.sh`, `followup.sh`) |
+| Name statistics script | `bench/corpus_stats.py` |
+| Layout prototype and its results | `spikes/layout/`, `bench/results/layout-spike-2026-12-28.log` |
+
+The project folder was renamed from `instant-file-search` to `kojast` on 2026-12-28; the Docker names keep the old `ifs-` prefix.
+
+Outside this folder: Docker volumes `ifs-corpus` (the recreated file tree, names only, no content) and `ifs-build`, and images `ifs-bench:base` and `ifs-bench:tools`. They are kept so our own tool can be measured against the same tree.
+
+Three estimates in the earlier research report are now replaced by measurements: Windows first index (it said 1 to 5 s per million; measured 3.4 s for 2.5M with a raw read, 14 to 48 s for the others), Linux walk (it said 0.2 to 2 s warm; measured 0.6 s), and bytes per entry (it said 50 to 60; the name statistics support that).
