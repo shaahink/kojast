@@ -29,11 +29,11 @@ The working list for the current phase. A session starts here, takes the first t
 ## Running on both systems
 
 - **Windows:** natively, from the repository root.
-- **Linux:** in Docker, image `ifs-bench:tools` (has Rust). Mount the repository read-only and build into the `ifs-build` volume:
-  `docker run --rm -v "C:/Code/kojast:/src:ro" -v ifs-build:/build -e CARGO_TARGET_DIR=/build/kojast-target ifs-bench:tools bash -c "cd /src && cargo test"`
-  From Git Bash, prefix with `MSYS_NO_PATHCONV=1`.
+- **Linux:** in Docker, image `ifs-bench:tools`. The repository is mounted read-only and the tests run as an ordinary user (uid 1000), because root can read every folder and the unreadable-folder tests then fail on purpose:
+  `docker run --rm -v "C:/Code/kojast:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c 'install -d -o 1000 -g 1000 /build/kojast-user /tmp/kojast && cd /src && exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/build/kojast-user CARGO_HOME=/build/kojast-user/cargo RUSTUP_HOME=/build/kojast-user/rustup CARGO_TARGET_DIR=/build/kojast-user/target TMPDIR=/tmp/kojast cargo test --locked -p kojast'`
+  From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. For lints, replace the last command with `cargo clippy --locked -p kojast --all-targets -- -D warnings`. Toolchain, crates and build output are kept in the `ifs-build` volume under `kojast-user`; the first run downloads them. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
 - **Trap:** file-change events do not arrive reliably for folders mounted from Windows. Linux fixture trees must live inside the container, under `/tmp`.
-- **Trap:** the two toolchains differ (Windows had cargo 1.94, the Docker image 1.101 on 2026-12-28). W2 adds a `rust-toolchain.toml` so both build with the same version.
+- **Toolchain:** `rust-toolchain.toml` pins 1.101.0 on both systems; rustup installs it on first use. The copy built into the image is the same version but is named `stable`, so rustup does not use it for the pin.
 
 ## Tasks
 
@@ -103,11 +103,168 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     ```
 
 ### W2. Walker, naive index, one-shot search
-- **Status:** todo
+- **Status:** done
 - **Read:** `docs/architecture.md` section 3 ("What a user is shown") and section 6 rules 1 to 3.
 - **Do:** one crate, `crates/kojast`, a library and a binary. A parallel walk that counts every refused folder and every failed entry. A naive index: a sorted map from path to kind, size and modified time. `kojast index --root DIR` walks and saves the index to a file. `kojast search QUERY [--json]` loads that file and searches by case-insensitive substring of the name, so a search does not pay for a walk. `--sort size` lists largest first. The answer states its status: complete, or partial with the refused folders listed, and how old the index is.
 - **Done when:** `cargo test -p kojast` passes on Windows and Linux, including: a fixture tree built by the test is returned exactly; a folder made unreadable is reported as refused and the answer says partial; a name that is not valid Unicode survives a round trip on Linux.
-- **Evidence:**
+- **Evidence:** 2026-12-29. Commands: Windows `cargo test -p kojast`; Linux as in "Running on both systems". Both also pass `cargo clippy -p kojast --all-targets -- -D warnings`, and the package passes `cargo fmt -p kojast --check` (plain `cargo fmt --check` fails on `spikes/layout`, see Notes).
+  - Ten more runs of the acceptance tests on each system: all green. Three deliberate faults, on Windows, each turned one test red: lossy names in the index file, refused folders not recorded, root not opened in its `\\?\` form.
+  - Output below is trimmed to test names, assertions and totals. Red is against stubs that find nothing.
+
+    ```text
+    WINDOWS, RED
+    running 8 tests
+    test answer_states_its_status_and_age ... FAILED
+    test sort_by_size_puts_the_largest_first ... FAILED
+    test search_matches_part_of_the_name_in_any_case ... FAILED
+    test what_cannot_be_used_is_an_error_not_an_empty_answer ... FAILED
+    test name_that_is_not_unicode_survives_the_round_trip ... FAILED
+    test unreadable_folder_is_refused_and_the_answer_is_partial ... FAILED
+    test links_are_entries_and_are_never_followed ... FAILED
+    test fixture_tree_is_returned_exactly ... FAILED
+    thread 'answer_states_its_status_and_age' panicked at acceptance.rs:423
+    assertion `left == right` failed
+      left: (0, 0)
+     right: (1000, 90)
+    thread 'sort_by_size_puts_the_largest_first' panicked at acceptance.rs:415
+    assertion `left == right` failed
+      left: []
+     right: ["d", "b", "c", "a", "Folder"]
+    thread 'search_matches_part_of_the_name_in_any_case' panicked at acceptance.rs:398
+    assertion `left == right` failed
+      left: []
+     right: ["Report.TXT", "x/my REPORT"]
+    thread 'what_cannot_be_used_is_an_error_not_an_empty_answer' panicked at acceptance.rs:434
+    assertion failed: walk(&missing).is_err()
+    thread 'name_that_is_not_unicode_survives_the_round_trip' panicked at acceptance.rs:162
+    assertion `left == right` failed: differences, first ten: [
+        "\"bad\\u{d800}.txt\": expected (File, Some((4, 0))), found None",
+        "\"bad�.txt\": expected (File, Some((6, 0))), found None",
+      left: 2
+     right: 0
+    thread 'unreadable_folder_is_refused_and_the_answer_is_partial' panicked at acceptance.rs:285
+    assertion `left == right` failed
+      left: []
+     right: ["secret"]
+    thread 'links_are_entries_and_are_never_followed' panicked at acceptance.rs:162
+    assertion `left == right` failed: differences, first ten: [
+        "\"dangling\": expected (Link, None), found None",
+        "\"loop\": expected (Link, None), found None",
+        "\"out\": expected (Link, None), found None",
+      left: 3
+     right: 0
+    thread 'fixture_tree_is_returned_exactly' panicked at acceptance.rs:162
+    assertion `left == right` failed: differences, first ten: [
+        "\".hidden\": expected (Folder, None), found None",
+        "\".hidden/old\": expected (File, Some((1, -2))), found None",
+        "\"a\": expected (Folder, None), found None",
+        "\"a/b\": expected (Folder, None), found None",
+        "\"a/b/c\": expected (Folder, None), found None",
+        "\"a/b/c/deep.bin\": expected (File, Some((70000, 1700000000))), found None",
+        "\"a/zero\": expected (File, Some((0, 1))), found None",
+        "\"empty\": expected (Folder, None), found None",
+        "\"many0\": expected (Folder, None), found None",
+        "\"many0\\\\f0\": expected (File, Some((0, 10))), found None",
+      left: 613
+     right: 0
+    test result: FAILED. 0 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+    LINUX, RED
+    running 9 tests
+    test answer_states_its_status_and_age ... FAILED
+    test search_matches_part_of_the_name_in_any_case ... FAILED
+    test sort_by_size_puts_the_largest_first ... FAILED
+    test what_cannot_be_used_is_an_error_not_an_empty_answer ... FAILED
+    test entry_that_cannot_be_read_is_counted ... FAILED
+    test name_that_is_not_unicode_survives_the_round_trip ... FAILED
+    test unreadable_folder_is_refused_and_the_answer_is_partial ... FAILED
+    test links_are_entries_and_are_never_followed ... FAILED
+    test fixture_tree_is_returned_exactly ... FAILED
+    thread 'answer_states_its_status_and_age' panicked at acceptance.rs:423
+    assertion `left == right` failed
+      left: (0, 0)
+     right: (1000, 90)
+    thread 'search_matches_part_of_the_name_in_any_case' panicked at acceptance.rs:398
+    assertion `left == right` failed
+      left: []
+     right: ["Report.TXT", "x/my REPORT"]
+    thread 'sort_by_size_puts_the_largest_first' panicked at acceptance.rs:415
+    assertion `left == right` failed
+      left: []
+     right: ["d", "b", "c", "a", "Folder"]
+    thread 'what_cannot_be_used_is_an_error_not_an_empty_answer' panicked at acceptance.rs:434
+    assertion failed: walk(&missing).is_err()
+    thread 'entry_that_cannot_be_read_is_counted' panicked at acceptance.rs:336
+    assertion `left == right` failed
+      left: []
+     right: ["names-only/file"]
+    thread 'name_that_is_not_unicode_survives_the_round_trip' panicked at acceptance.rs:162
+    assertion `left == right` failed: differences, first ten: [
+        "\"bad��.txt\": expected (File, Some((6, 0))), found None",
+        "\"bad\\xFF\\xFE.txt\": expected (File, Some((4, 0))), found None",
+      left: 2
+     right: 0
+    thread 'unreadable_folder_is_refused_and_the_answer_is_partial' panicked at acceptance.rs:285
+    assertion `left == right` failed
+      left: []
+     right: ["secret"]
+    thread 'links_are_entries_and_are_never_followed' panicked at acceptance.rs:162
+    assertion `left == right` failed: differences, first ten: [
+        "\"dangling\": expected (Link, None), found None",
+        "\"loop\": expected (Link, None), found None",
+        "\"out\": expected (Link, None), found None",
+        "\"socket\": expected (Other, None), found None",
+      left: 4
+     right: 0
+    thread 'fixture_tree_is_returned_exactly' panicked at acceptance.rs:162
+    assertion `left == right` failed: differences, first ten: [
+        "\".hidden\": expected (Folder, None), found None",
+        "\".hidden/old\": expected (File, Some((1, -2))), found None",
+        "\"a\": expected (Folder, None), found None",
+        "\"a/b\": expected (Folder, None), found None",
+        "\"a/b/c\": expected (Folder, None), found None",
+        "\"a/b/c/deep.bin\": expected (File, Some((70000, 1700000000))), found None",
+        "\"a/zero\": expected (File, Some((0, 1))), found None",
+        "\"empty\": expected (Folder, None), found None",
+        "\"many0\": expected (Folder, None), found None",
+        "\"many0/f0\": expected (File, Some((0, 10))), found None",
+      left: 613
+     right: 0
+    test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+    WINDOWS, GREEN
+    test answer::tests::a_name_with_a_line_break_stays_on_one_line ... ok
+    test answer::tests::age_is_rounded_down_and_never_hides_a_wrong_clock ... ok
+    test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    test answer_states_its_status_and_age ... ok
+    test search_matches_part_of_the_name_in_any_case ... ok
+    test sort_by_size_puts_the_largest_first ... ok
+    test what_cannot_be_used_is_an_error_not_an_empty_answer ... ok
+    test name_that_is_not_unicode_survives_the_round_trip ... ok
+    test links_are_entries_and_are_never_followed ... ok
+    test unreadable_folder_is_refused_and_the_answer_is_partial ... ok
+    test fixture_tree_is_returned_exactly ... ok
+    test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+    test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    LINUX, GREEN
+    test answer::tests::a_name_with_a_line_break_stays_on_one_line ... ok
+    test answer::tests::age_is_rounded_down_and_never_hides_a_wrong_clock ... ok
+    test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    test answer_states_its_status_and_age ... ok
+    test search_matches_part_of_the_name_in_any_case ... ok
+    test sort_by_size_puts_the_largest_first ... ok
+    test entry_that_cannot_be_read_is_counted ... ok
+    test links_are_entries_and_are_never_followed ... ok
+    test what_cannot_be_used_is_an_error_not_an_empty_answer ... ok
+    test unreadable_folder_is_refused_and_the_answer_is_partial ... ok
+    test name_that_is_not_unicode_survives_the_round_trip ... ok
+    test fixture_tree_is_returned_exactly ... ok
+    test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+    test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    ```
 
 ### W3. Outside oracle and three-way compare
 - **Status:** todo. Needs W1 approved.
@@ -172,6 +329,7 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W2 done: `crates/kojast` with `index` and `search`. Nothing half-done. `kojast search "" --json` is the full dump W3 needs. Choices to know about: one saved index per user, in the cache folder (`--index-file` overrides), so indexing a second root replaces the first; a path that is not Unicode is `{"bytes": [...]}` or `{"units": [...]}` in JSON, any other is a plain string; answers are not capped. An entry whose details could not be read (seen in a folder that can be listed but not entered, which `docs/matches.md` leaves out of scope) is in the `failed` list but not searchable. A file deleted during the walk counts as failed, and a folder deleted during it as refused, so a busy tree will often answer "partial". The walk does not guard against a folder being swapped for a link between being seen and being listed. Surprise: `cargo fmt --check` over the whole workspace was already red because `spikes/layout` was never formatted; left alone, to be formatted or taken out of the workspace. Proposed design change: none.
 - 2026-12-28: the cold review cut `aggregate` from version one; the owner wants size reports kept. Largest files are in W2; folder totals follow the skeleton.
 - 2026-12-28: W1 page written, `docs/matches.md`; ten decisions wait for the owner, and W3 stays blocked until then. For W3 and W5: `dir /s` alone cannot be the Windows oracle (it follows junctions, hides refused folders, gives no sizes or seconds), so the page adds `dir /al` and a .NET script. Plain `/tmp` in the Docker image is overlayfs, not ext4. For W4: on Windows a move between folders arrived as a delete plus a create, not a rename (seen through .NET's `FileSystemWatcher`), and a write to an open file was reported only at close.
 - 2026-12-28: tracker created. No task started. Repository has one commit on `main`; branch `week-1` does not exist yet.

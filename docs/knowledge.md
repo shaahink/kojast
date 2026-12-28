@@ -193,6 +193,7 @@ The prototype has since measured 35.4 bytes per entry for a static index (sectio
 - Compare the saved position with `FirstUsn`; `LowestValidUsn` is 0 on a live journal and hides wraps [code: Lertaro].
 - Journal records carry no size or date. Batch the follow-up lookups; goz does them one at a time [code].
 - Never resize or create the journal without asking.
+- A folder whose name ends in a dot is not listed correctly through an ordinary path: the file inside `trail.` was missed. Opening the root in its `\\?\` form (`fs::canonicalize` in Rust) fixes it [measured 2026-12-29: `cargo test -p kojast fixture_tree`, red when `walk` uses `std::path::absolute` instead].
 
 ### Linux back end
 
