@@ -78,14 +78,15 @@ mod find {
         })
     }
 
-    /// `-2.5000000000` is two and a half seconds before 1970, so second -3.
+    /// Not a decimal number, though it looks like one: `find` prints the second,
+    /// already rounded down, and then the part of a second after it. One and a half
+    /// seconds before 1970 is second -2 plus a half, printed `-2.5000000000`.
     fn seconds(text: &str) -> Option<i128> {
-        let (whole, part) = text.split_once('.')?;
+        let (second, part) = text.split_once('.')?;
         let per_second = 10_i128.checked_pow(u32::try_from(part.len()).ok()?)?;
-        Some(whole_second(
-            format!("{whole}{part}").parse().ok()?,
-            per_second,
-        ))
+        let second = second.parse::<i128>().ok()?.checked_mul(per_second)?;
+        let part: u64 = part.parse().ok()?;
+        Some(whole_second(second + i128::from(part), per_second))
     }
 
     /// The folders `find` says it could not list. Any other complaint is an error.
@@ -161,7 +162,9 @@ mod find {
             assert_eq!(refused(&line), Some(path));
             assert_eq!(refused(b"find: '/r/x': Input/output error\n"), None);
             assert_eq!(refused(b"find: '/r/\\q': Permission denied\n"), None);
-            assert_eq!(seconds("-0.5000000000"), Some(-1));
+            // As printed for 1.5 and 0.25 seconds before 1970.
+            assert_eq!(seconds("-2.5000000000"), Some(-2));
+            assert_eq!(seconds("-1.7500000000"), Some(-1));
             assert_eq!(seconds("1700000000.9999999990"), Some(1_700_000_000));
             assert_eq!(seconds("7"), None);
         }

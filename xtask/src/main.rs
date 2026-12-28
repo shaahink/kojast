@@ -105,10 +105,10 @@ fn compare_fixtures(kojast: &Path, workspace: &mut Workspace) -> Result<Verdict>
 fn judge(name: &str, kojast: &Path, driver: &Driver, index_files: &Path) -> Result<Verdict> {
     // As a user types it, not in the form that spares Kojast the odd names.
     #[cfg(windows)]
-    let root = plain(driver.root())?;
+    let root = &plain(driver.root())?;
     #[cfg(not(windows))]
     let root = driver.root();
-    let dump = index_dump::take(kojast, root.as_ref(), &index_files.join(name))?;
+    let dump = index_dump::take(kojast, root, &index_files.join(name))?;
     let os = os_listing::list(driver.root())?;
     let report = compare::compare(&driver.tree, &os, &dump.listing);
 
