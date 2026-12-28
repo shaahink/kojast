@@ -107,24 +107,175 @@ pub enum Verdict {
 
 /// Compares the driver with the OS tool and then, only if they agree, the index
 /// with what they agree on.
-pub fn compare(_driver: &Tree, _os: &OsListing, _index: &Listing) -> Report {
+pub fn compare(driver: &Tree, os: &OsListing, index: &Listing) -> Report {
+    let unlisted = driver.unlisted.iter().map(OsString::as_os_str).collect();
+    let mut wanted = driver.clone();
+    wanted
+        .entries
+        .retain(|path, _| !decisions::is_below_an_unlisted_folder(path, &unlisted));
+    let exempt = |entry: &&Expected| entry.exempt.is_some_and(decisions::excuses_size_and_time);
+    let surprises = differences(&wanted, &os.listing);
+    let agreed = surprises.is_empty() && os.conflicts.is_empty();
     Report {
-        surprises: Vec::new(),
-        conflicts: Vec::new(),
-        product_faults: None,
-        exempt: 0,
+        exempt: wanted.entries.values().filter(exempt).count(),
+        product_faults: agreed.then(|| differences(&confirmed(&wanted, &os.listing), index)),
+        surprises,
+        conflicts: os.conflicts.clone(),
     }
+}
+
+/// What the OS tool listed, which the driver has already agreed with, as the truth
+/// for the index. It adds the times the driver did not set; only the driver knows
+/// which files are exempt.
+fn confirmed(driver: &Tree, os: &Listing) -> Tree {
+    let entry = |row: &Row| Expected {
+        kind: row.kind,
+        size: row.size,
+        modified: row.modified,
+        exempt: driver.entries.get(&row.path).and_then(|e| e.exempt),
+    };
+    let entries = os.rows.iter().map(|row| (row.path.clone(), entry(row)));
+    Tree {
+        entries: entries.collect(),
+        unlisted: os.unlisted.iter().cloned().collect(),
+    }
+}
+
+/// Every way `found` differs from `truth`.
+fn differences(truth: &Tree, found: &Listing) -> Vec<Difference> {
+    let mut all = Vec::new();
+    let mut add = |fault, path: &OsStr, detail| {
+        all.push(Difference {
+            fault,
+            path: path.to_os_string(),
+            detail,
+        });
+    };
+
+    let listed: BTreeSet<&OsStr> = found.rows.iter().map(|row| row.path.as_os_str()).collect();
+    for (path, expected) in &truth.entries {
+        if !listed.contains(path.as_os_str()) {
+            add(Fault::Missing, path, format!("{:?}", expected.kind));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for row in &found.rows {
+        let path = row.path.as_os_str();
+        if !seen.insert(path) {
+            add(Fault::Duplicate, path, "listed again".into());
+            continue;
+        }
+        let Some(expected) = truth.entries.get(path) else {
+            add(Fault::Extra, path, format!("{:?}", row.kind));
+            continue;
+        };
+        if row.kind != expected.kind {
+            let detail = format!("expected {:?}, found {:?}", expected.kind, row.kind);
+            add(Fault::WrongKind, path, detail);
+            continue;
+        }
+        if expected
+            .exempt
+            .is_some_and(decisions::excuses_size_and_time)
+        {
+            continue;
+        }
+        if decisions::size_counts(row.kind) && differs(&expected.size, &row.size) {
+            let detail = format!("expected {:?}, found {:?}", expected.size, row.size);
+            add(Fault::WrongSize, path, detail);
+        }
+        if decisions::time_counts(row.kind) && differs(&expected.modified, &row.modified) {
+            let detail = format!("expected {:?}, found {:?}", expected.modified, row.modified);
+            add(Fault::WrongTime, path, detail);
+        }
+    }
+
+    let unlisted: BTreeSet<OsString> = found.unlisted.iter().cloned().collect();
+    for path in truth.unlisted.difference(&unlisted) {
+        add(Fault::WrongUnlisted, path, "not reported".into());
+    }
+    for path in unlisted.difference(&truth.unlisted) {
+        add(Fault::WrongUnlisted, path, "should be listable".into());
+    }
+    all
+}
+
+/// An expected value that is not known allows any found value, but a found value
+/// must always be there.
+fn differs<T: PartialEq>(expected: &Option<T>, found: &Option<T>) -> bool {
+    found.is_none() || (expected.is_some() && expected != found)
 }
 
 impl Report {
     pub fn verdict(&self) -> Verdict {
-        Verdict::Match
+        match &self.product_faults {
+            None => Verdict::Surprise,
+            Some(faults) if faults.is_empty() => Verdict::Match,
+            Some(_) => Verdict::ProductFault,
+        }
     }
 }
 
+/// Every count `docs/matches.md` asks for, zero or not.
+const FAULTS: [(Fault, &str); 7] = [
+    (Fault::Missing, "missing"),
+    (Fault::Extra, "extra"),
+    (Fault::Duplicate, "duplicate"),
+    (Fault::WrongKind, "wrong kind"),
+    (Fault::WrongSize, "wrong size"),
+    (Fault::WrongTime, "wrong time"),
+    (Fault::WrongUnlisted, "wrong unlisted folder"),
+];
+
+/// Differences shown one by one; the counts always cover all of them.
+const SHOWN: usize = 20;
+
+fn counts(differences: &[Difference]) -> String {
+    let count = |fault| differences.iter().filter(|d| d.fault == fault).count();
+    let counts = FAULTS.map(|(fault, name)| format!("{name} {}", count(fault)));
+    counts.join(", ")
+}
+
+fn write_details(f: &mut fmt::Formatter<'_>, differences: &[Difference]) -> fmt::Result {
+    for d in differences.iter().take(SHOWN) {
+        let name = FAULTS.iter().find(|(fault, _)| *fault == d.fault);
+        let name = name.map_or("difference", |(_, name)| name);
+        writeln!(f, "    {name}: {:?} ({})", d.path, d.detail)?;
+    }
+    if differences.len() > SHOWN {
+        writeln!(f, "    and {} more", differences.len() - SHOWN)?;
+    }
+    Ok(())
+}
+
 impl fmt::Display for Report {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "  driver against OS tool: {}", counts(&self.surprises))?;
+        write_details(f, &self.surprises)?;
+        for conflict in &self.conflicts {
+            writeln!(f, "    OS tools contradict each other: {conflict}")?;
+        }
+        match &self.product_faults {
+            None => writeln!(f, "  index against disk: not judged")?,
+            Some(faults) => {
+                writeln!(f, "  index against disk: {}", counts(faults))?;
+                write_details(f, faults)?;
+            }
+        }
+        writeln!(f, "  exempt files {}", self.exempt)?;
+        match self.verdict() {
+            Verdict::Match => writeln!(f, "  MATCH: the index matches the disk"),
+            Verdict::ProductFault => writeln!(
+                f,
+                "  PRODUCT FAULT: the index does not match the disk, on which the \
+                 driver and the OS tool agree"
+            ),
+            Verdict::Surprise => writeln!(
+                f,
+                "  TEST OR PLATFORM SURPRISE: the driver and the OS tool disagree, \
+                 so this says nothing about the index"
+            ),
+        }
     }
 }
 

@@ -86,6 +86,9 @@ fn is_below_any(path: &OsStr, folders: &BTreeSet<&OsStr>) -> bool {
     // Compared as raw bytes: `Path` would treat some different spellings as equal.
     let path = path.as_encoded_bytes();
     folders.iter().any(|folder| {
+        if folder.is_empty() {
+            return !path.is_empty(); // The root itself.
+        }
         let rest = path.strip_prefix(folder.as_encoded_bytes());
         rest.is_some_and(|rest| rest.starts_with(std::path::MAIN_SEPARATOR_STR.as_bytes()))
     })
