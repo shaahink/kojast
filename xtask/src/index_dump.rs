@@ -2,8 +2,19 @@
 //! the JSON it prints. The reader is written apart from the product's own, so that
 //! a fault in how the product writes paths cannot cancel itself out.
 
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
 use crate::Result;
-use crate::compare::Listing;
+use crate::compare::{Kind, Listing, Row};
+
+/// The cargo feature that breaks the walker, and the variable that must be set as
+/// well for it to build. Both are explained in `crates/kojast/Cargo.toml`.
+const FAULT: &str = "deliberate-fault-drops-every-hundredth-entry";
+const FAULT_ALLOWED: &str = "KOJAST_ALLOW_DELIBERATE_FAULT";
 
 /// What the index said about a root.
 #[derive(Debug)]
@@ -15,13 +26,132 @@ pub struct Dump {
     pub failed: usize,
 }
 
+/// Builds `kojast`, with the deliberate fault if asked, and returns the program.
+pub fn build(with_fault: bool) -> Result<PathBuf> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
+    let mut build = Command::new(cargo);
+    build
+        .args(["build", "--locked", "--quiet", "--package", "kojast"])
+        .args(["--message-format", "json-render-diagnostics"])
+        .arg("--manifest-path")
+        .arg(manifest);
+    if with_fault {
+        // Built in a place of its own, so that it never replaces the good program.
+        let this = std::env::current_exe()?;
+        let beside = this.parent().ok_or("this program is in no folder")?;
+        build
+            .args(["--features", FAULT])
+            .env(FAULT_ALLOWED, "1")
+            .arg("--target-dir")
+            .arg(beside.join("deliberate-fault"));
+    }
+    let output = build.stderr(Stdio::inherit()).output()?;
+    if !output.status.success() {
+        return Err(format!("kojast did not build: {}", output.status).into());
+    }
+    let mut program = None;
+    for line in output.stdout.split(|b| *b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let message: Value = serde_json::from_slice(line)?;
+        if message["target"]["name"] == "kojast"
+            && let Some(path) = message["executable"].as_str()
+        {
+            program = Some(PathBuf::from(path));
+        }
+    }
+    program.ok_or_else(|| "cargo did not say where it put kojast".into())
+}
+
+/// Indexes `root` into the new file `index_file` and returns all of it.
+pub fn take(kojast: &Path, root: &Path, index_file: &Path) -> Result<Dump> {
+    let run = |command: &mut Command| -> Result<Vec<u8>> {
+        // What it says on stderr goes straight to the person watching.
+        let output = command.stderr(Stdio::inherit()).output()?;
+        if !output.status.success() {
+            return Err(format!("{command:?} failed: {}", output.status).into());
+        }
+        Ok(output.stdout)
+    };
+    let index_file = [OsString::from("--index-file"), index_file.into()];
+    run(Command::new(kojast)
+        .args(["index", "--root"])
+        .arg(root)
+        .args(&index_file))?;
+    parse(&run(Command::new(kojast)
+        .args(["search", "", "--json"])
+        .args(&index_file))?)
+}
+
 /// Reads the output of `kojast search "" --json`.
-fn parse(_json: &[u8]) -> Result<Dump> {
+fn parse(json: &[u8]) -> Result<Dump> {
+    let answer: Value =
+        serde_json::from_slice(json).map_err(|e| format!("the index dump is not JSON: {e}"))?;
+    let list = |name: &str| {
+        let list = answer[name].as_array();
+        list.ok_or_else(|| format!("the index dump has no list {name:?}"))
+    };
+    let mut listing = Listing::default();
+    for result in list("results")? {
+        let row = row(result).ok_or_else(|| format!("the index dump has a row {result}"))?;
+        listing.rows.push(row);
+    }
+    for refused in list("refused")? {
+        let path = exact(&refused["path"]);
+        let path = path.ok_or_else(|| format!("the index dump refuses {refused}"))?;
+        listing.unlisted.push(path);
+    }
+    let status = answer["status"].as_str();
     Ok(Dump {
-        listing: Listing::default(),
-        status: String::new(),
-        failed: 0,
+        listing,
+        status: status.ok_or("the index dump has no status")?.to_string(),
+        failed: list("failed")?.len(),
     })
+}
+
+fn row(value: &Value) -> Option<Row> {
+    let size = &value["size"];
+    Some(Row {
+        path: exact(&value["path"])?,
+        kind: match value["kind"].as_str()? {
+            "file" => Kind::File,
+            "folder" => Kind::Folder,
+            "link" => Kind::Link,
+            "other" => Kind::Other,
+            _ => return None,
+        },
+        size: if size.is_null() {
+            None
+        } else {
+            Some(size.as_u64()?)
+        },
+        modified: Some(value["modified"].as_i64()?.into()),
+    })
+}
+
+/// A path: a string, or for one that is not Unicode a list of the numbers this
+/// system writes names in.
+fn exact(path: &Value) -> Option<OsString> {
+    if let Some(text) = path.as_str() {
+        return Some(text.into());
+    }
+    #[cfg(unix)]
+    return Some(std::os::unix::ffi::OsStringExt::from_vec(numbers(
+        &path["bytes"],
+    )?));
+    #[cfg(windows)]
+    return Some(std::os::windows::ffi::OsStringExt::from_wide(&numbers::<
+        u16,
+    >(
+        &path["units"],
+    )?));
+}
+
+fn numbers<T: TryFrom<u64>>(list: &Value) -> Option<Vec<T>> {
+    let numbers = list.as_array()?.iter();
+    numbers.map(|n| T::try_from(n.as_u64()?).ok()).collect()
 }
 
 #[cfg(test)]

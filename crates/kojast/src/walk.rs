@@ -56,6 +56,9 @@ pub fn walk(root: &Path) -> Result<Index, Error> {
         all.append(found);
     }
 
+    #[cfg(feature = "deliberate-fault-drops-every-hundredth-entry")]
+    drop_every_hundredth(&mut all.entries);
+
     all.refused.sort_by(|a, b| a.path.cmp(&b.path));
     all.failed.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Index {
@@ -65,6 +68,23 @@ pub fn walk(root: &Path) -> Result<Index, Error> {
         failed: all.failed,
         entries: BTreeMap::from_iter(all.entries),
     })
+}
+
+/// The deliberate fault described in `Cargo.toml`: exactly one entry in a hundred,
+/// by path order, is lost and nothing in the index admits it.
+#[cfg(feature = "deliberate-fault-drops-every-hundredth-entry")]
+fn drop_every_hundredth(entries: &mut Vec<(PathBuf, Entry)>) {
+    const _: () = assert!(
+        option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
+        "this feature breaks Kojast on purpose; see crates/kojast/Cargo.toml"
+    );
+    eprintln!("kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry is dropped");
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut count = 0;
+    entries.retain(|_| {
+        count += 1;
+        count % 100 != 0
+    });
 }
 
 /// Lists all `folders`, shared out over the threads.

@@ -10,6 +10,14 @@ publish = false
 [lints]
 workspace = true
 
+# For `cargo xtask compare --with-deliberate-fault` only: the walker silently drops
+# every hundredth entry, to prove that the outside oracle notices. Never a default,
+# and not enough by itself: unless KOJAST_ALLOW_DELIBERATE_FAULT is set during the
+# build, the build fails, so `--all-features` cannot turn it on by accident. The
+# program built this way says so on stderr each time it runs.
+[features]
+deliberate-fault-drops-every-hundredth-entry = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
