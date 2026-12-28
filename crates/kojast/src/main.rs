@@ -1,0 +1,151 @@
+//! The `kojast` command line. Reads arguments, calls the library, prints the
+//! answer. Exit code 0 means answered (even if partial or empty), 1 that it
+//! failed, 2 that the arguments were wrong.
+
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::SystemTime;
+
+use kojast::{Index, Sort, search, unix_seconds, walk};
+
+const USAGE: &str = "\
+usage: kojast index --root DIR [--index-file FILE]
+       kojast search QUERY [--json] [--sort path|size] [--index-file FILE]
+
+index   walks DIR and saves what it finds, replacing the previous index
+search  lists entries whose name contains QUERY, in any case; \"\" lists all
+        put -- before a QUERY that starts with a dash
+";
+
+enum Command {
+    Index {
+        root: PathBuf,
+        file: Option<PathBuf>,
+    },
+    Search {
+        query: String,
+        json: bool,
+        sort: Sort,
+        file: Option<PathBuf>,
+    },
+}
+
+fn main() -> ExitCode {
+    let command = match parse(std::env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(why) => {
+            eprintln!("kojast: {why}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("kojast: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
+    let command = args.next().ok_or("no command given")?;
+    let (mut root, mut file, mut query) = (None, None, None);
+    let (mut json, mut sort) = (false, None);
+    let mut options_ended = false;
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
+        match arg.to_str() {
+            Some("--") if !options_ended => options_ended = true,
+            Some("--root") if !options_ended => root = Some(PathBuf::from(value()?)),
+            Some("--index-file") if !options_ended => file = Some(PathBuf::from(value()?)),
+            Some("--json") if !options_ended => json = true,
+            Some("--sort") if !options_ended => {
+                sort = Some(match value()?.to_str() {
+                    Some("path") => Sort::Path,
+                    Some("size") => Sort::Size,
+                    _ => return Err("--sort takes path or size".into()),
+                });
+            }
+            Some(option) if !options_ended && option.starts_with('-') => {
+                return Err(format!("unknown option {option}"));
+            }
+            Some(text) if query.is_none() => query = Some(text.to_string()),
+            Some(text) => return Err(format!("unexpected argument {text:?}")),
+            None => return Err(format!("{arg:?} is not valid Unicode")),
+        }
+    }
+    match (command.to_str(), root, query) {
+        (Some("index"), Some(root), None) if !json && sort.is_none() => {
+            Ok(Command::Index { root, file })
+        }
+        (Some("index"), ..) => Err("index takes --root DIR and --index-file only".into()),
+        (Some("search"), None, Some(query)) => Ok(Command::Search {
+            query,
+            json,
+            sort: sort.unwrap_or(Sort::Path),
+            file,
+        }),
+        (Some("search"), ..) => Err("search takes one QUERY and no --root".into()),
+        _ => Err(format!("unknown command {command:?}")),
+    }
+}
+
+fn run(command: Command) -> Result<(), Box<dyn Error>> {
+    let mut out = io::stdout().lock();
+    match command {
+        Command::Index { root, file } => {
+            let index = walk(&root)?;
+            let file = match file {
+                Some(file) => file,
+                None => {
+                    let file = default_index_file()?;
+                    if let Some(folder) = file.parent() {
+                        fs::create_dir_all(folder)?;
+                    }
+                    file
+                }
+            };
+            index.save(&file)?;
+            let now = unix_seconds(SystemTime::now())?;
+            writeln!(out, "{} entries saved to {file:?}", index.entries.len())?;
+            write!(out, "{}", index.status_text(now))?;
+        }
+        Command::Search {
+            query,
+            json,
+            sort,
+            file,
+        } => {
+            let file = file.map_or_else(default_index_file, Ok)?;
+            let index = Index::load(&file)?;
+            let answer = search(&index, &query, sort, unix_seconds(SystemTime::now())?);
+            if json {
+                serde_json::to_writer(&mut out, &answer)?;
+                writeln!(out)?;
+            } else {
+                write!(out, "{}", answer.to_text(sort))?;
+            }
+        }
+    }
+    out.flush()?;
+    Ok(())
+}
+
+/// One index per user, in the system's place for files that can be rebuilt.
+fn default_index_file() -> Result<PathBuf, String> {
+    let folder = |name| {
+        let folder = std::env::var_os(name).map(PathBuf::from);
+        folder.filter(|folder| folder.is_absolute())
+    };
+    let cache = if cfg!(windows) {
+        folder("LOCALAPPDATA")
+    } else {
+        folder("XDG_CACHE_HOME").or_else(|| Some(folder("HOME")?.join(".cache")))
+    };
+    let cache = cache.ok_or("no cache folder is set for this user; use --index-file FILE")?;
+    Ok(cache.join("kojast").join("index.kojast-index"))
+}
