@@ -1,18 +1,138 @@
-//! Stub: finds nothing.
+//! The parallel walk: lists every folder under a root once and records what it
+//! could not read. It does not follow links and does not watch for changes.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use std::time::SystemTime;
 
-use crate::{Error, Index, unix_seconds};
+use crate::{Entry, Error, Index, Kind, Problem, unix_seconds};
 
-/// Stub.
+const THREADS: usize = 8;
+
+/// What one thread found, or what one folder held.
+#[derive(Default)]
+struct Found {
+    entries: Vec<(PathBuf, Entry)>,
+    refused: Vec<Problem>,
+    failed: Vec<Problem>,
+}
+
+impl Found {
+    fn append(&mut self, mut other: Found) {
+        self.entries.append(&mut other.entries);
+        self.refused.append(&mut other.refused);
+        self.failed.append(&mut other.failed);
+    }
+}
+
+/// Indexes everything under `root`, as the user running this.
+///
+/// A folder that cannot be listed, or an entry that cannot be read, is recorded
+/// in the index. It is an error only if `root` is not a folder that can be reached,
+/// or the walk itself could not run.
 pub fn walk(root: &Path) -> Result<Index, Error> {
+    let taken_at = unix_seconds(SystemTime::now())?;
+    let shown_root = std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?;
+    // On Windows this is the `\\?\` form, which takes names literally. Without it
+    // a folder named "x." would be listed as "x".
+    let disk_root = fs::canonicalize(root).map_err(|e| Error::io("open", root, e))?;
+    let meta = fs::metadata(&disk_root).map_err(|e| Error::io("open", root, e))?;
+    if !meta.is_dir() {
+        let why = io::Error::from(io::ErrorKind::NotADirectory);
+        return Err(Error::io("index", root, why));
+    }
+
+    let mut all = Found::default();
+    // One level of folders at a time, so threads share nothing but a counter.
+    let mut level = vec![PathBuf::new()];
+    while !level.is_empty() {
+        let found = list_level(&disk_root, &level)?;
+        let folders = found.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
+        level = folders.map(|(path, _)| path.clone()).collect();
+        all.append(found);
+    }
+
+    all.refused.sort_by(|a, b| a.path.cmp(&b.path));
+    all.failed.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Index {
-        root: root.to_path_buf(),
-        taken_at: unix_seconds(SystemTime::now())?,
-        refused: Vec::new(),
-        failed: Vec::new(),
-        entries: BTreeMap::new(),
+        root: shown_root,
+        taken_at,
+        refused: all.refused,
+        failed: all.failed,
+        entries: BTreeMap::from_iter(all.entries),
     })
+}
+
+/// Lists all `folders`, shared out over the threads.
+fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut found = Found::default();
+        while let Some(folder) = folders.get(next.fetch_add(1, Ordering::Relaxed)) {
+            match list_folder(root, folder) {
+                Ok(listing) => found.append(listing),
+                Err(e) => found.refused.push(problem(folder, &e)),
+            }
+        }
+        found
+    };
+    thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for _ in 0..THREADS.min(folders.len()) {
+            let started = thread::Builder::new().spawn_scoped(scope, work);
+            threads.push(started.map_err(|e| Error::Worker(e.to_string()))?);
+        }
+        let mut all = Found::default();
+        for thread in threads {
+            let found = thread.join();
+            all.append(found.map_err(|_| Error::Worker("it panicked".into()))?);
+        }
+        Ok(all)
+    })
+}
+
+/// The entries directly inside `folder`. All or nothing: if the listing breaks off
+/// halfway the folder counts as refused, and nothing below a refused folder is
+/// an entry (`docs/matches.md`, decision 7).
+fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
+    let mut found = Found::default();
+    for item in fs::read_dir(root.join(folder))? {
+        let item = item?;
+        let path = folder.join(item.file_name());
+        match read_entry(&item) {
+            Ok(entry) => found.entries.push((path, entry)),
+            Err(e) => found.failed.push(problem(&path, &e)),
+        }
+    }
+    Ok(found)
+}
+
+fn read_entry(item: &fs::DirEntry) -> io::Result<Entry> {
+    // Describes a link itself, not its target.
+    let meta = item.metadata()?;
+    let kind = if meta.is_symlink() {
+        Kind::Link
+    } else if meta.is_dir() {
+        Kind::Folder
+    } else if meta.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
+    };
+    Ok(Entry {
+        kind,
+        size: (kind == Kind::File).then_some(meta.len()),
+        modified: unix_seconds(meta.modified()?).map_err(io::Error::other)?,
+    })
+}
+
+fn problem(path: &Path, error: &io::Error) -> Problem {
+    Problem {
+        path: path.to_path_buf(),
+        error: error.to_string(),
+    }
 }

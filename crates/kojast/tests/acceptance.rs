@@ -88,6 +88,11 @@ fn plain(dir: &Path) -> PathBuf {
     }
 }
 
+#[cfg(unix)]
+fn plain(dir: &Path) -> PathBuf {
+    dir.to_path_buf()
+}
+
 fn run(command: &mut Command) -> io::Result<Output> {
     let output = command.output()?;
     if output.status.success() {
@@ -225,7 +230,8 @@ fn fixture_tree_is_returned_exactly() -> TestResult {
         expected.insert(folder, (Kind::Folder, None));
     }
 
-    let index = walk(&root)?;
+    // As a user types it: on Windows that form would open "trail." as "trail".
+    let index = walk(&plain(&root))?;
     assert_tree(&index, &expected);
     assert_eq!(paths(&index.refused), Vec::<&Path>::new());
     assert_eq!(paths(&index.failed), Vec::<&Path>::new());
