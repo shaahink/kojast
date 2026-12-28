@@ -1,0 +1,5 @@
+# One compiler for Windows and the Docker image, so a check means the same on both.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
