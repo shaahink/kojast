@@ -35,7 +35,7 @@ New in phase two:
 - **The detectors must still detect.** After any change to `watch`, `live`, the feeds or the compare: `cargo xtask compare ROOT --with-deliberate-fault` exits 1, and the faulted churn is red for at least 5 of seeds 1 to 10 (`cargo xtask check` does both).
 - **`unsafe` stays in `feed/windows_calls.rs`** or one new file like it, each block with its `SAFETY` comment, and is listed for the owner.
 - **Nothing from the owner's disk goes into a tracked file.** Raw files hold counts and timings only: no file name, no path below the root. Anything with names goes to `private/` or `eval/results/local/`. Before every push the orchestrator searches the outgoing diff for paths under `C:\Users` and for the owner's names.
-- **One answer shape.** W11 and W12 change what an answer looks like. They change `xtask` and the bench scripts in the same commit; no other task changes the shape.
+- **One answer shape.** W11, W12 and W19 change what an answer looks like (W19 adds two fields). They change `xtask` and the bench scripts in the same commit; no other task changes the shape.
 - **A figure counts only when measured by the orchestrator** on mains with no worker running: release build, the script's own run counts, median of 10. Never straight after a gate or a build: first the Linux machine of Docker is told to let go of its file cache (`wsl -d docker-desktop sh -c "sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory"`; after a gate it holds about 4 GB of this machine's 16), then two runs of `kojast index` on the same root with `--index-file` under `target/` bring the folder back into the file cache, then two minutes of rest. The script is run in the foreground: a measurement left in the background while the session waits was stopped by the system for want of memory. If the first scan is still more than 1.5 times the row before with no reason in the code, the run is repeated once and both files are kept. Between two runs of unchanged code this machine has given 259 to 323 ms for the same search, so a difference under a fifth is not a result. On battery the raw file's name ends in `-battery`, the figure is marked provisional, and it is repeated at the close (W20).
 
 ## Running on both systems
@@ -349,13 +349,97 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The figures**, `bench/results/raw/engine-w13-windows-2026-12-29.log`, mains, after the Linux machine had dropped its cache, two plain walks and two minutes of rest. No match: 62.0 ms (target under 150; 301.3 before). All twelve searches: 46.6 to 72.5 ms. Private memory: 157 MB after the scan, 158 MB after the questions (target under 200; 303 before), peak working set 183 MB (404 before). Counts as in W12: equal for all but the empty search, which keeps its 20 second names of hard-linked files. A new file is returned by a search 52 ms after it is made (220 ms before), against a median of about 200 to 330 ms for Everything. First scan 42.9 s and one-shot search 4.9 s, which this task did not touch. **Both targets met; the map is not tuned further in this phase.**
 
 ### W19. Ignore view, first slice
-- **Status:** todo. Added by the orchestrator when hardening the plan; the owner may cut it.
+- **Status:** done, 2026-12-29, on G6 unapproved. Built on G6 unapproved. Added by the orchestrator when hardening the plan; the owner may cut it.
 - **Why:** with a limit of 100 in path order, useful rows drown: `readme` has 9,544 matches under `C:\Code` and 421 outside build and package folders. The owner's requirement (below) is a view at query time that counts what it hides.
 - **Read:** "Owner's requirements to carry forward" below; `docs/architecture.md` section 13, decision 10.
 - **Do:** a request may name a view. `all` hides nothing. `tidy` hides, with everything below them: folders named `.git`, `node_modules`, `target`, `__pycache__`, `.venv`, `bin` and `obj` beside a project file, folders holding a `CACHEDIR.TAG`; and the files `Thumbs.db` and `.DS_Store`. Nothing is left out of the index. The answer gives `hidden`, the number of matches the view hid, and `total` counts only what is shown. The list is one table in one file. `.gitignore` and `.ignore` files are not read in this slice: that needs a crate (gate G6).
 - **Gate G6** below. Built as: the default view is `all`.
 - **Done when:** tests on a fixture tree were red and are green on both systems: `total + hidden` under `tidy` equals `total` under `all` for every query tried; a hidden folder's own name is hidden with it; the gate is green. In the script, `readme` under `tidy` is reported beside Everything's 421, with the difference explained by counts only.
-- **Evidence:**
+- **Evidence:** 2026-12-29. Red: commit "W19: tests for a view that hides and counts, red", after a commit that only makes what a search asks for one value (`Query`). Green: the commit after it, `c1a85a0`. **Built on G6, unapproved:** that the default view is `all`.
+  - **The table**, `TIDY` in `crates/kojast/src/view.rs`. A hidden folder is hidden with its own name and everything below it.
+
+    | Hidden | Rule | Why this rule |
+    |---|---|---|
+    | folder `.git` | by name | git's own name; as a file (a work tree) it is shown |
+    | folders `node_modules`, `__pycache__`, `.venv` | by name | no ordinary words |
+    | folder `target` | a file `Cargo.toml` or `pom.xml` beside it | an ordinary word |
+    | folders `bin`, `obj` | a file `*.csproj`, `*.fsproj` or `*.vbproj` beside it | ordinary words |
+    | folder of any name | a file `CACHEDIR.TAG` directly in it | it says so itself; also finds a `target` with no project file beside it |
+    | files `Thumbs.db`, `.DS_Store` | by name | made by the system |
+
+    Names are compared exactly on Linux and without regard to ASCII case on Windows.
+  - **The request forms and the fields.** `view` is the one applied, `hidden` the matches it hid; both stand after `limit` (release build, a folder made for this):
+
+    ```
+    kojast search QUERY --view tidy        {"search":"TEXT","limit":N,"view":"tidy"}        without a view, and for `search TEXT`: DEFAULT_VIEW
+
+    {"search":"readme","limit":1,"view":"tidy"}   ->   ..."total":3,"truncated":true,"limit":1,"view":"tidy","hidden":2,"results":[{"path":"app\\readme",...}]}
+    {"search":"readme","view":"none"}             ->   {"error":"request not understood: unknown variant `none`, expected `all` or `tidy` at line 1 column 32"}
+    for people                                    ->   3 matches, 1 shown; --limit 0 shows all
+                                                       2 more hidden by the view tidy; --view all shows them
+    ```
+  - **How it is found.** One look through the entries for `CACHEDIR.TAG`, since the tag sorts after some of what it hides. Then the pass there was: a hidden folder is remembered until the first entry after it, and only folders outside hidden ones are judged. The names beside a `target`, `bin` or `obj` are gone over in the map, skipping what is below each. Nothing is kept between searches and nothing is read from the disk.
+  - **Red**, `cargo test --locked --no-fail-fast -p kojast` and `-p xtask` (on Windows, of `xtask` its `index_dump` tests only): these nine, the same on both systems, and no other. In the red commit `View` exists and is ignored.
+
+    ```
+    tidy_hides_what_its_table_says_with_everything_below_and_nothing_else ... FAILED   left: [..., "basic/bin", ...]  right: (without it)
+    tidy_agrees_with_the_model_on_generated_trees ... FAILED                           left: [".git ", ".git \\.DS_Store", ...]  right: [".git ", ".git \\.DS_Store", "b", ...]
+    the_root_itself_is_never_hidden ... FAILED                                         left: [".git", ".git/c", ...]  right: ["CACHEDIR.TAG", ...]
+    what_a_view_hides_is_counted_whatever_is_asked ... FAILED                          (no such field)
+    names_are_compared_as_the_system_does ... FAILED                                   left: ["a", "a/Node_Modules", ...]  right: ["a", "b", ...]
+    a_link_with_the_name_of_a_hidden_folder_is_shown ... FAILED                        left: Null  right: 0
+    the_command_line_takes_a_view_and_tells_people_what_it_hid ... FAILED              (unknown option)
+    a_folder_is_hidden_from_the_search_after_its_tag_appears ... FAILED                left: [Null, Null, Null]  right: ["tidy", 3, 0]
+    a_dump_without_all_its_rows_is_an_error ... FAILED                                 accepted: an answer with "hidden":1
+    ```
+    The four lines with an unknown view, added to `a_request_that_is_not_understood_is_an_error_and_not_a_guess`, were already errors in the red commit, because `view` itself was unknown; they were not seen red.
+  - **Green**, `pwsh tools/gate.ps1`, exit 0, on `c1a85a0`, first run. 322 tests on the two systems together, none failed.
+
+    ```
+    full gate on windows:                                    full gate on linux:
+      tests             passed    35.5 s                       tests             passed    19.7 s
+      compare           passed     2.8 s                       compare           passed     0.2 s
+      compare, faulted  passed     5.7 s  exit 1               compare, faulted  passed     2.9 s  exit 1
+      churn             passed    99.6 s  ten times 0          churn             passed    15.4 s  ten times 0
+      churn, faulted    passed   114.8 s  9 of 10 red          churn, faulted    passed    15.5 s  9 of 10 red
+    the gate is GREEN                                        the gate is GREEN
+    ```
+  - **The model** in the tests asks of every entry, and of every folder above it, what it is, and compares with 400 generated trees whose names sort closely around those of the table (`target `, `target!`, `target.d`).
+  - **With the default view answers are what they were.** Against a build of `week-2`, without `taken_at` and `age_seconds` and with `"view":"all","hidden":0,` cut out, byte for byte: `watch`, the twelve searches of the script with the default limit and with 0, 24 of 24 equal on the test's tree and 24 of 24 on `C:\Code` (1,289,061 rows); one-shot `search` on the test's tree, text and JSON, by path and by size, 64 of 64.
+  - **Turning G6** was tried: with `DEFAULT_VIEW` set to `View::Tidy` and nothing else changed, the quick gate on Windows is green and the help text follows.
+  - **Informal cost**, by the worker, release build, `C:\Code`, 641,719 entries, medians of 40 with the two builds asked in turn, ms:
+
+    | Search | `week-2` | `all` | `tidy` |
+    |---|---|---|---|
+    | no match | 61.5 | 62.8 | 88.9 |
+    | `e` | 64.1 | 68.3 | 98.1 |
+    | (empty) | 52.0 | 56.2 | 87.4 |
+
+    In a run before, medians of ten for all twelve searches: `all` 53 to 76, `tidy` 82 to 103. So `tidy` adds about 30 ms. `all` was 1 to 4 ms slower than `week-2` in this run, less than a difference this machine can prove.
+  - **Counts on `C:\Code`.** `total` + `hidden` under `tidy` was `total` under `all` for all twelve searches.
+
+    | Search | `all` | `tidy` | hidden | after the exclusion list | in both | only `tidy` shows | only the list shows |
+    |---|---|---|---|---|---|---|---|
+    | `readme` | 9,544 | 429 | 9,115 | 421 | 421 | 8 | 0 |
+    | `package json` | 11,849 | 157 | 11,692 | 153 | 153 | 4 | 0 |
+    | `cargo.toml` | 75 | 74 | 1 | 75 | 74 | 0 | 1 |
+    | (empty) | 641,806 | 103,710 | 538,096 | 102,645 | 99,841 | 3,869 | 2,804 |
+
+    So for `readme` the 429 are the 421 of the list and 8 more, which lie in folders on the owner's list for which the table has no rule. Of the 2,804 that only the list shows, 2,536 are in or are a `target`, 203 a `bin`, and 65 are hidden by a tag alone. Taken from a saved index, with the list applied by the script's own functions; Everything itself was not asked.
+  - **Choices.**
+    - No line was added to the tracker's list.
+    - A link, or a Windows junction, with a hidden name is shown: it is one row and nothing is below it. A project file or a tag counts only if it is a file.
+    - The root is never hidden, not even with a `CACHEDIR.TAG` in it: whoever indexes a folder wants to see into it. What lies directly in it is judged as anywhere else.
+    - `bin` and `obj` are hidden beside the project files of .NET only; C++ projects use other names, and a `bin` beside anything else is often a person's own.
+    - The signature in a `CACHEDIR.TAG` is not checked: it is content, and nothing is read from the disk during a search.
+    - While the first scan runs, a neighbour may not be in the index yet, so more may be shown than later. The answer says `scanning` then.
+    - `xtask` asks with the default view, as told. Should the default become `tidy`, its compare of a real tree with such folders stops with an error that says how many were hidden.
+    - The bench script names `all` in its request for all rows, so it does not depend on G6. Its timed request stays the default one.
+  - **Existing tests changed.** `search` in `acceptance.rs` is now a helper around `kojast::search` with the view `all`; the tests in `watch.rs` pass a `Query`. No existing check was altered.
+  - **The bench script** compiles. Its new method and table were run for all twelve searches against a real `watch` on a folder made for this; it was not run whole.
+  - **Checked by the orchestrator:** at the red commit `3643d49` the tests of the view failed, eleven in all, and no others. `view.rs` was read: the run of a hidden folder ends at the first path that is not below it, found by one lookup in the map, and a neighbour is looked for only among the names in the folder's own parent. The full gate at the last code commit, both systems, exit 0 (faulted churn red for 9 of 10 seeds on Windows, 10 of 10 on Linux).
+  - **The figures**, `bench/results/raw/engine-w19-windows-2026-12-29.log`, mains, after the usual rest. With the default view a search costs what it did: no match 63.0 ms (62.0 after W13), memory 157 and 158 MB. The owner was using the machine during this run (a browser and sound were among the busiest programs), and the rows in the middle of the table are up to a third slower than W13's for both programs alike. The time under `tidy` is not in the script; the worker's informal figure is 89 ms without a match.
+  - **`tidy` beside the owner's exclusion list in the other tool**, counts only: `readme` 429 shown and 9,115 hidden, against 421 after that list; `package json` 157 against 153; `test` 4,563 against 4,513; the empty search 103,711 against 102,645, of 641,798. So a fixed table of ten rules lands within about 1% to 15% of a list of 47 patterns kept by hand, on this folder. Where it shows more, the folders are on the owner's list and have no rule here; where it shows fewer (`.json` 9,711 against 9,731, `co` 10,509 against 10,558), it hides something that list keeps.
 
 ### W14. Faster first scan in `watch`
 - **Status:** todo
@@ -405,6 +489,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | W11 honest answers | mains | 308.5 | 986.6 | 46.4 | 5.4 | 156 / 324 | `engine-w11-windows-2026-12-29.log` |
 | W12 limit, total, "and" | mains | 301.3 | 299.9 (the first 100 rows, from here on) | 38.6 | 5.2 | 156 / 303 | `engine-w12-windows-2026-12-29.log` |
 | W13 cheaper search | mains | 62.0 | 64.0 | 42.9 | 4.9 | 157 / 158 | `engine-w13-windows-2026-12-29.log` |
+| W19 ignore view (default view timed) | mains, machine in use | 63.0 | 63.8 | 38.4 | 5.0 | 157 / 158 | `engine-w19-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
@@ -415,7 +500,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | G3 (W14) | A file open during the scan may show an old size until its next event | Built so; decision 6 allows it | Ask per entry again, at the old scan time |
 | G4 (W16) | The design note | Built on the note after an independent review of it; marked as built on an unapproved note | Depends on what the owner changes |
 | G5 (W17) | Go or stop for the compact index | Nothing | |
-| G6 (W19) | Which view is the default; whether the `ignore` crate may be added to read `.gitignore` | Default `all`; no crate, no `.gitignore` | One constant; a later task |
+| G6 (W19) | Which view is the default; whether the `ignore` crate may be added to read `.gitignore` | Default `all`; no crate, no `.gitignore` | `DEFAULT_VIEW` in `answer.rs`; a later task |
 
 ## Left for later, on purpose
 
@@ -424,6 +509,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 - **Saved index and start after downtime:** after W17 settles the layout.
 - **The agent trial** (experiment 5 of `docs/architecture.md` section 14; the review's action 6): after W16, which gives an agent a command worth trying. It needs the owner's list of tasks.
 - **Folder totals and largest folders:** with the compact index.
+- **Steadier measurements**, and the owner's other ideas for later: `IDEAS.md`.
 
 ## Owner's requirements to carry forward
 
@@ -457,6 +543,10 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W19 done, on G6 unapproved: a request names a view, `all` or `tidy`; the answer has `view` and `hidden`. Half-done: the official figures, which are the orchestrator's.
+  - *For a task that reads `.gitignore`:* the place is `view.rs`; `answer.rs` asks it about every entry in path order and about a match once more, for a file. Four things do not fit yet. (1) The rules are in the content of files, and a search reads nothing from the disk, so the parsed rules have to be kept beside the index and renewed when an event names such a file; `tidy` needs nothing kept. (2) Rules apply below the folder of their file, so the pass needs a stack of them, not one remembered folder. (3) `!` can show again what an earlier line hid, though not inside a hidden folder, so "hidden until the run ends" still holds for folders. (4) git also reads files outside the root (a `.gitignore` above it, the user's own, `.git/info/exclude`), which the index may not have. A file that sorts after what it decides about, as `.gitignore` does after `.a`, needs a look ahead, as `CACHEDIR.TAG` has.
+  - *For W16:* the request to carry over has a third field, `view`, and is `Query` in the library (text, order, limit, view); `Request` in `watch.rs` is its JSON form and still has no order. An older engine answers a request with `view` with an error about an unknown field, and never with rows that were not filtered; an engine with fewer views says "unknown variant". A client that leaves `view` out gets the engine's `DEFAULT_VIEW`, not its own, so the command should send the view it means. The help says what the default is, from the same constant.
+  - *A view costs one more look through all entries*, about 30 ms here. With the compact index the tags and the folder names can be found by name, once.
 - 2026-12-29: W13 done: a search copies nothing, makes no string per name, and answers through one buffer. Half-done: the official figures, which are the orchestrator's.
   - *For W19:* the place for a view is the chain in `search_trusting` in `answer.rs`: entries become `Found`, then are filtered by `name_contains`. A match has its whole path, borrowed, and the map (`Searched::entries`) can be asked about any folder above it. Entries come in path order, so all that is below a folder follows it in one run, and one remembered "hidden folder" answers for the whole run without a look upwards per match; but the folder itself may not match, so either the check comes before the name's, for every entry, or a match asks for its folders. What depends on a neighbour (`CACHEDIR.TAG`, a project file beside `bin`) may sort after the names it decides about, so it may not have been seen yet: it needs a look into the map. In path order the matches after the limit are only counted, so `hidden` has to be counted in the same pass. An entry costs about 90 ns now [informal measurement], so a new string or a chain of map lookups per entry would show.
   - *For W16:* an `Answer` borrows from `Live`, so it has to be written, or turned into bytes, before the next event is applied. As it is, a reader that does not read holds up the index once the pipe is full, as before W13. To answer a slow client, turn the answer into bytes first and let another thread write them: 7 kB by default, but 98 MB for all rows of this root, so that needs a bound. `answer` in `watch.rs` expects a buffered output and flushes it; a client's connection needs a `BufWriter` of its own. One-shot search uses the same `Answer`.

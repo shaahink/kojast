@@ -143,9 +143,16 @@ class Kojast:
 
     def search_all(self, search):
         """The answer with every match."""
-        answer, size = self.search(ev.json.dumps({"search": search, "limit": 0}))
+        answer, size = self.search(ev.json.dumps({"search": search, "limit": 0, "view": "all"}))
         require(not answer["truncated"], "an answer to a request for all rows was cut")
+        require(answer["hidden"] == 0, "an answer to a request for all rows left out what its view hides")
         return answer, size
+
+    def tidy_counts(self, search):
+        """How many matches the view `tidy` shows and how many it hides. All rows are sent, untimed."""
+        answer, _ = self.search(ev.json.dumps({"search": search, "limit": 0, "view": "tidy"}))
+        require(answer["view"] == "tidy", f"asked for the view tidy, the answer is of {str(answer['view'])[:20]}")
+        return answer["total"], answer["hidden"]
 
     def status(self):
         return ev.json.loads(self.ask("status")[0])
@@ -206,6 +213,16 @@ def times_line(label, times):
     shown = " ".join(f"{t:.1f}{'*' if t > 1.5 * median else ''}" for t in times)
     say(f"  {label:<26} median {median:8.1f}  min {min(times):8.1f}  max {max(times):8.1f}   runs {shown}")
     return median
+
+
+def say_tidy_table(counts):
+    say("KOJAST'S VIEW `tidy` beside the exclusion list")
+    say("The view hides what tools make, by rules of its own; the list is what this machine's owner chose. So the")
+    say("first count and the other two need not be equal. `hidden` is what the view hid; with the first count it makes")
+    say("all of Kojast's matches, unless the disk changed between the two questions.")
+    say(f"  {'search':<14} {'kojast, tidy':>12} {'after exclusions':>17} {'everything':>11} {'hidden':>9}")
+    for search, _, kept, total_root, tidy, hidden in counts:
+        say(f"  {search or '(empty)':<14} {tidy:>12} {kept:>17} {total_root:>11} {hidden:>9}")
 
 
 def everything_times(library, search, maximum):
@@ -330,15 +347,17 @@ def main():
         say(f"  matches: kojast {kojast_count} (timed: {default_rows} rows, {default_size / 1e3:.1f} kB; all rows: "
             f"{size / 1e6:.2f} MB; {odd} names not Unicode), everything all {total_all}, everything root {total_root}")
         table.append((search, k_first, k_full, e_first, e_full, s_first, s_full, kojast_count, total_all))
-        counts.append((search, kojast_count, kept, total_root))
+        counts.append((search, kojast_count, kept, total_root, *kojast.tidy_counts(search)))
 
     say()
     say("COUNTS COMPARED under the root")
     say("Kojast's matches, the same after leaving out what Everything's exclusion list leaves out, and Everything's")
     say("matches limited to the root. The last two should be equal if both see the same disk and match alike.")
     say(f"  {'search':<14} {'kojast':>9} {'after exclusions':>17} {'everything':>11}  difference")
-    for search, kojast_count, kept, total_root in counts:
+    for search, kojast_count, kept, total_root, _, _ in counts:
         say(f"  {search or '(empty)':<14} {kojast_count:>9} {kept:>17} {total_root:>11}  {kept - total_root:+d}")
+    say()
+    say_tidy_table(counts)
 
     say()
     say("The empty search path by path, case ignored; the two answers are a few seconds apart:")

@@ -89,8 +89,9 @@ pub fn take(kojast: &Path, root: &Path, index_file: &Path) -> Result<Dump> {
 }
 
 /// Reads the output of `kojast search "" --json --limit 0`, or the answer of
-/// `kojast watch` to the same search. An answer that was cut is an error: the rows left
-/// out would look like entries missing from the index.
+/// `kojast watch` to the same search. An answer that was cut, or from which a view hid
+/// something, is an error: the rows left out would look like entries missing from the
+/// index.
 pub fn parse(json: &[u8]) -> Result<Dump> {
     let answer: Value =
         serde_json::from_slice(json).map_err(|e| format!("the index dump is not JSON: {e}"))?;
@@ -108,6 +109,10 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
         let (total, truncated) = (&answer["total"], &answer["truncated"]);
         let said = format!("{rows} rows, total {total}, truncated {truncated}");
         return Err(format!("the index dump is not whole: {said}").into());
+    }
+    if answer["hidden"].as_u64() != Some(0) {
+        let (view, hidden) = (&answer["view"], &answer["hidden"]);
+        return Err(format!("the index dump is not whole: view {view} hid {hidden}").into());
     }
     for refused in list("refused")? {
         let path = exact(&refused["path"]);
@@ -220,7 +225,8 @@ mod tests {
             r#"{{"status":"partial","state":"saved","reasons":["denied"],"pending":null,
                 "unwatched":null,"root":"r","taken_at":1,"age_seconds":0,
                 "refused":[{{"path":"shut","error":"no"}}],"failed":[],
-                "total":{total},"truncated":false,"limit":0,"results":[{results}]}}"#
+                "total":{total},"truncated":false,"limit":0,
+                "view":"all","hidden":0,"results":[{results}]}}"#
         )
     }
 
@@ -280,6 +286,9 @@ mod tests {
             (r#""total":1"#, r#""total":2"#),
             (r#""total":1"#, r#""total":0"#),
             (r#""total":1,"#, ""),
+            // What a view hid is in the index too.
+            (r#""hidden":0"#, r#""hidden":1"#),
+            (r#""hidden":0,"#, ""),
         ] {
             let bad = good.replace(part, wrong);
             assert_ne!(bad, good);
