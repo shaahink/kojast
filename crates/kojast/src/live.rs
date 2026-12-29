@@ -26,7 +26,10 @@
 //!    says nothing about names an event has touched since that point. Names no event
 //!    touched are taken from the listing, and names it does not have are removed: a
 //!    name that nothing happened to is in every listing
-//!    (`a_listing_during_changes_has_every_name_that_did_not_change`).
+//!    (`a_listing_during_changes_has_every_name_that_did_not_change`). In the same
+//!    way, a listing that says the folder may not be listed loses to any later event
+//!    about the folder itself: on Windows that event can be the only sign that it may
+//!    be listed again, and the folder is then asked for once more.
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
 //!    up and made anew, because a moved folder changes the path of every watch below.
@@ -100,6 +103,8 @@ struct Open {
     point: u64,
     /// Until the listing is applied: the names that events have touched since.
     waiting: Option<BTreeSet<OsString>>,
+    /// An event about the folder itself came while its listing was awaited.
+    touched: bool,
 }
 
 /// The index of one root, and what is still to be done to make it true.
@@ -149,6 +154,12 @@ impl Live {
     /// Applies the next event of the feed. `look` reads one path from the disk; it
     /// is called now, after the event was received (rule 1).
     pub fn apply(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) {
+        self.apply_one(event, look);
+        // An event can take away the last folder that waited; no listing follows then.
+        self.scanned |= self.waiting == 0;
+    }
+
+    fn apply_one(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) {
         self.point += 1;
         self.events += 1;
         let (path, change) = match event {
@@ -165,6 +176,9 @@ impl Live {
             }
             return;
         };
+        if let Some(itself) = self.open.get_mut(&path) {
+            itself.touched = itself.waiting.is_some(); // Rule 4, for a refusal.
+        }
         // A folder that is not open is unknown, refused, or about to be read again.
         // In the last case it will be listed after this moment and so after the
         // change; in the others nothing below it belongs in the index.
@@ -192,12 +206,16 @@ impl Live {
         let Some(touched) = open.waiting.take() else {
             return;
         };
+        let is_touched = open.touched;
         self.waiting -= 1;
         match listing {
             Listing::Names(names) => self.reconcile(folder, &touched, names),
             Listing::Gone if folder.as_os_str().is_empty() => self.root_is_gone = true,
             // The event that says so is still on its way.
             Listing::Gone => self.remove(folder),
+            // Rule 4: it may be listable since that event. Another refusal with no
+            // event before it stands, so this does not go on without end.
+            Listing::Refused(_) if is_touched => self.read_again(folder),
             Listing::Refused(why) => {
                 for path in below(&self.entries, folder) {
                     if path != folder {
@@ -295,6 +313,7 @@ impl Live {
         let open = Open {
             point: self.point,
             waiting: Some(BTreeSet::new()),
+            touched: false,
         };
         self.open.insert(folder.to_path_buf(), open);
         self.waiting += 1;
