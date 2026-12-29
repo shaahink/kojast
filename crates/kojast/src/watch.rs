@@ -16,10 +16,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::SystemTime;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::answer::{Following, Trust, search_trusting};
+use crate::answer::{DEFAULT_LIMIT, Following, Trust, search_trusting};
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
@@ -40,6 +40,20 @@ struct Report {
     entries: usize,
     refused: usize,
     failed: usize,
+}
+
+/// A line of input that begins with `{`. A field that is unknown, missing or of the
+/// wrong kind is an error, so that a misspelt limit is not passed over.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    search: String,
+    #[serde(default = "default_limit")]
+    limit: usize,
+}
+
+fn default_limit() -> usize {
+    DEFAULT_LIMIT
 }
 
 enum Message {
@@ -63,9 +77,13 @@ struct Root {
 /// First writes `{"watching": ROOT}` to `out`, when no change can be missed any more
 /// and before the first folder is listed. Then answers each line of `commands` with
 /// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
-/// that of `kojast search --json` (`search` alone lists all). Both say how far the index
+/// that of `kojast search --json` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
 /// `pending` and `unwatched`.
+///
+/// `search` sends at most [`DEFAULT_LIMIT`] rows. `{"search":"QUERY","limit":N}` is the
+/// same search with a limit of its own, 0 for all rows. A line that is not understood is
+/// answered with `{"error": WHY}`.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
 ///
@@ -217,21 +235,35 @@ impl Watcher {
     }
 
     fn command(&self, line: &str, out: &mut impl Write) -> Result<(), Error> {
+        if line.starts_with('{') {
+            return match serde_json::from_str::<Request>(line) {
+                Ok(request) => self.search(&request.search, request.limit, out),
+                Err(e) => {
+                    let why = format!("request not understood: {e}");
+                    answer(out, &json!({ "error": why }))
+                }
+            };
+        }
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let unapplied = self.unapplied.load(Ordering::SeqCst);
         match command {
-            "status" => answer(out, &report(&self.live, unapplied)),
-            "search" => {
-                let now = unix_seconds(SystemTime::now())?;
-                let root = &self.root.shown;
-                let found = find(&self.live, unapplied, root, self.started_at, rest, now);
-                answer(out, &found)
+            "status" => {
+                let unapplied = self.unapplied.load(Ordering::SeqCst);
+                answer(out, &report(&self.live, unapplied))
             }
+            "search" => self.search(rest, DEFAULT_LIMIT, out),
             _ => answer(
                 out,
                 &json!({"error": format!("unknown command {command:?}")}),
             ),
         }
+    }
+
+    fn search(&self, query: &str, limit: usize, out: &mut impl Write) -> Result<(), Error> {
+        let unapplied = self.unapplied.load(Ordering::SeqCst);
+        let now = unix_seconds(SystemTime::now())?;
+        let (root, started_at) = (&self.root.shown, self.started_at);
+        let found = find(&self.live, unapplied, root, started_at, query, limit, now);
+        answer(out, &found)
     }
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
@@ -272,6 +304,7 @@ fn find(
     root: &Path,
     started_at: i64,
     query: &str,
+    limit: usize,
     now: i64,
 ) -> Answer {
     let trust = trust(live, unapplied);
@@ -286,7 +319,7 @@ fn find(
         failed: problems(&live.failed),
         entries: live.entries.clone(),
     };
-    search_trusting(&index, trust, query, Sort::Path, now)
+    search_trusting(&index, trust, query, Sort::Path, limit, now)
 }
 
 #[derive(Serialize)]
@@ -490,7 +523,7 @@ mod tests {
         reasons: &[&str],
         found: usize,
     ) -> Result<Value, Box<dyn Error>> {
-        let answer = serde_json::to_value(find(live, unapplied, Path::new("r"), 1, query, 9))?;
+        let answer = serde_json::to_value(find(live, unapplied, Path::new("r"), 1, query, 0, 9))?;
         let is_complete = reasons.is_empty();
         let expected = if is_complete { "complete" } else { "partial" };
         assert_eq!(answer["status"], expected, "{answer}");

@@ -175,7 +175,7 @@ impl Watcher {
 
     /// Everything in the index.
     pub fn dump(&mut self) -> Result<Dump> {
-        self.send("search")?;
+        self.send(r#"{"search":"","limit":0}"#)?;
         index_dump::parse(self.answer()?.as_bytes())
     }
 

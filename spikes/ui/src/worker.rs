@@ -148,9 +148,9 @@ impl Worker {
             }
             let started = Instant::now();
             let order = if asked.is_some() {
-                // A line break would end the command; no name a person types holds one.
+                // A line break pasted in separates words, as a space does.
                 let clean: String = query.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-                let line = engine.ask(&format!("search {clean}"))?;
+                let line = engine.ask(&serde_json::json!({"search": clean, "limit": 0}).to_string())?;
                 (engine_time, bytes) = (started.elapsed(), line.len());
                 let status = engine.status()?;
                 let mut first = Top::new(by, down);

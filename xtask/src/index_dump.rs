@@ -84,12 +84,13 @@ pub fn take(kojast: &Path, root: &Path, index_file: &Path) -> Result<Dump> {
         .arg(root)
         .args(&index_file))?;
     parse(&run(Command::new(kojast)
-        .args(["search", "", "--json"])
+        .args(["search", "", "--json", "--limit", "0"])
         .args(&index_file))?)
 }
 
-/// Reads the output of `kojast search "" --json`, or of `search` given to
-/// `kojast watch`.
+/// Reads the output of `kojast search "" --json --limit 0`, or the answer of
+/// `kojast watch` to the same search. An answer that was cut is an error: the rows left
+/// out would look like entries missing from the index.
 pub fn parse(json: &[u8]) -> Result<Dump> {
     let answer: Value =
         serde_json::from_slice(json).map_err(|e| format!("the index dump is not JSON: {e}"))?;
@@ -101,6 +102,12 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
     for result in list("results")? {
         let row = row(result).ok_or_else(|| format!("the index dump has a row {result}"))?;
         listing.rows.push(row);
+    }
+    let (rows, total) = (listing.rows.len(), answer["total"].as_u64());
+    if answer["truncated"].as_bool() != Some(false) || total != Some(u64::try_from(rows)?) {
+        let (total, truncated) = (&answer["total"], &answer["truncated"]);
+        let said = format!("{rows} rows, total {total}, truncated {truncated}");
+        return Err(format!("the index dump is not whole: {said}").into());
     }
     for refused in list("refused")? {
         let path = exact(&refused["path"]);

@@ -12,18 +12,27 @@ use std::time::SystemTime;
 
 use kojast::{DEFAULT_LIMIT, Index, Sort, search, unix_seconds, walk, watch};
 
-const USAGE: &str = "\
+fn usage() -> String {
+    format!(
+        "\
 usage: kojast index --root DIR [--index-file FILE]
-       kojast search QUERY [--json] [--sort path|size] [--index-file FILE]
+       kojast search QUERY [--json] [--sort path|size] [--limit N]
+                     [--index-file FILE]
        kojast watch --root DIR [--record-feed FILE]
 
 index   walks DIR and saves what it finds, replacing the previous index
-search  lists entries whose name contains QUERY, in any case; \"\" lists all
+search  lists entries whose name contains every word of QUERY, in any case and order;
+        words in double quotes are one, and the quotes must reach kojast through the
+        shell: '\"two words\"'; an empty QUERY lists all
         put -- before a QUERY that starts with a dash
+        --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT}
 watch   indexes DIR in memory and keeps up with its changes until its input ends;
-        answers each input line, status or search QUERY, with one line of JSON
+        answers each input line with one line of JSON; a line is status, search QUERY
+        or, to give a limit, {{\"search\":\"QUERY\",\"limit\":N}}
         --record-feed also writes the raw bytes of the change feed to a new FILE
-";
+"
+    )
+}
 
 enum Command {
     Index {
@@ -34,6 +43,7 @@ enum Command {
         query: String,
         json: bool,
         sort: Sort,
+        limit: usize,
         file: Option<PathBuf>,
     },
     Watch {
@@ -46,7 +56,7 @@ fn main() -> ExitCode {
     let command = match parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(why) => {
-            eprintln!("kojast: {why}\n{USAGE}");
+            eprintln!("kojast: {why}\n{}", usage());
             return ExitCode::from(2);
         }
     };
@@ -62,7 +72,7 @@ fn main() -> ExitCode {
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
     let (mut root, mut file, mut query) = (None, None, None);
-    let (mut json, mut sort, mut record) = (false, None, None);
+    let (mut json, mut sort, mut limit, mut record) = (false, None, None, None);
     let mut options_ended = false;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
@@ -79,6 +89,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
                     _ => return Err("--sort takes path or size".into()),
                 });
             }
+            Some("--limit") if !options_ended => {
+                let number = value()?.to_str().and_then(|text| text.parse().ok());
+                limit = Some(number.ok_or("--limit takes a whole number, 0 for all")?);
+            }
             Some(option) if !options_ended && option.starts_with('-') => {
                 return Err(format!("unknown option {option}"));
             }
@@ -90,6 +104,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     if record.is_some() && command != "watch" {
         return Err("only watch takes --record-feed".into());
     }
+    if limit.is_some() && command != "search" {
+        return Err("only search takes --limit".into());
+    }
     match (command.to_str(), root, query) {
         (Some("index"), Some(root), None) if !json && sort.is_none() => {
             Ok(Command::Index { root, file })
@@ -99,6 +116,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             query,
             json,
             sort: sort.unwrap_or(Sort::Path),
+            limit: limit.unwrap_or(DEFAULT_LIMIT),
             file,
         }),
         (Some("search"), ..) => Err("search takes one QUERY and no --root".into()),
@@ -134,17 +152,13 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             query,
             json,
             sort,
+            limit,
             file,
         } => {
             let file = file.map_or_else(default_index_file, Ok)?;
             let index = Index::load(&file)?;
-            let answer = search(
-                &index,
-                &query,
-                sort,
-                DEFAULT_LIMIT,
-                unix_seconds(SystemTime::now())?,
-            );
+            let now = unix_seconds(SystemTime::now())?;
+            let answer = search(&index, &query, sort, limit, now);
             if json {
                 serde_json::to_writer(&mut out, &answer)?;
                 writeln!(out)?;
