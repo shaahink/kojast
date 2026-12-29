@@ -22,6 +22,7 @@ The working list for the current phase. A session starts here, takes the first t
 - **Do not grow code from `spikes/`.** Do not open the source of GPL tools (anything, Anything, FSearch, Kerything).
 - **Dependencies allowed without asking:** `serde`, `serde_json`, `rustix`, `windows-sys`. Anything else is `blocked: owner`.
 - **A platform behaviour the code relies on gets a small test that asserts it** on the real system ("fact test"). No fact test, no reliance.
+- **Code cites a fact test by its name in backticks in a comment**, in lower case and of four or more words joined by `_`; nothing else is written so. `xtask/tests/citations.rs` fails if there is no such test.
 - **Keep raw output.** Measurements go to `bench/results/raw/` as the program printed them, with the command, run count and machine state.
 - **Do not edit `docs/`** except to add measured results to `docs/knowledge.md`. Design changes are proposed under Notes here.
 - **Stop and ask** when a fact test contradicts the design, a check is red three times for the same reason, or a task has taken twice the effort expected.
@@ -629,10 +630,142 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - Relied on without a fact test: watch numbers are not used again even after two thousand million of them (only the next number is tested); a full watch limit is reported as an error by the call that adds the watch (testing it would mean changing a system setting); a folder listing taken while names change still gives every name that did not change; F1 is tested with one program making the changes, not several at once.
 
 ### W5. Fact tests
-- **Status:** todo. Grows alongside W4.
+- **Status:** done, with a list of what is relied on and cannot be tested here (below). Two product faults found and fixed. Built on the unapproved W1 draft, as W3 and W4.
 - **Do:** one small test per platform behaviour W2 to W4 rely on. Start with: a recursive Windows watch reports names under a folder the user cannot list; a Linux rename arrives as a paired event; what each feed reports when its buffer overflows.
 - **Done when:** every behaviour named in a code comment as relied upon has a fact test, and they pass on the real systems.
-- **Evidence:**
+- **Evidence:** 2026-12-29. Windows natively as an ordinary user on NTFS; Linux in Docker as in "Running on both systems" (uid 1000, ext4). The same commands on both:
+  - `cargo test --locked -p kojast -p xtask`: 130 tests on Windows, 111 on Linux, all pass. `cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings` and `cargo fmt -p kojast -p xtask --check`: clean. `cargo xtask compare ROOT`: exit 0. `cargo xtask churn --seed N --ops 200`, N from 1 to 10: exit 0, no differences.
+  - Fact tests alone: `cargo test --locked -p kojast --test disk_facts --test inotify_facts --test windows_facts` and `cargo test --locked -p xtask --test listing_facts`. 19 on inotify, 29 on `ReadDirectoryChangesW`, 19 on files and folders (9 on both systems, 5 more on Linux, 5 more on Windows), 20 on the listing tools (7 Linux, 13 Windows).
+  - Repeated: the four files of fact tests and `tests/watch.rs`, 20 rounds on each system, the second ten with every core kept busy: no failure. An earlier series of 30 on Windows had 2, both in the new test on replacing a file, whose reading thread got too few turns under load; it now goes on until it had enough.
+  - The three named above exist and assert the behaviour: `names_below_a_folder_that_cannot_be_listed_are_reported`; `a_rename_is_a_pair_with_one_cookie` (not relied on; that both names come is, and is in `events_arrive_in_order_across_folders`); `an_overflow_is_one_event_after_the_last_one_kept_and_the_feed_recovers` and `an_overflow_is_a_read_without_bytes_and_the_feed_recovers`.
+  - **Inventory.** All pass on the system given. L is Linux, W is Windows; "new" was added by W5, "stricter" existed and was changed. Files are below `crates/kojast/src` or `xtask/src`.
+
+    | Relied on | Where | Fact test | System |
+    |---|---|---|---|
+    | An inotify watch covers one folder only | `feed/linux.rs` | `a_watch_covers_one_folder_and_not_what_is_below_it` | L |
+    | Every kind of edit is reported, under the name used, and size and time are right by then | `feed/linux.rs`, `decisions.rs` | `every_kind_of_edit_is_reported_under_the_name_used` (stricter) | L |
+    | A link or a refused folder cannot be watched | `feed/linux.rs` | `a_folder_that_cannot_be_read_or_is_a_link_cannot_be_watched` | L |
+    | A read gives whole records; the layout | `feed/linux.rs` | `a_read_gives_whole_events_or_none` | L |
+    | A watch follows its folder; watched twice, same number | `feed/linux.rs` | `a_watch_follows_its_folder_and_a_second_watch_has_the_same_number` | L |
+    | A removed watch's number is not used next | `feed/linux.rs` | `a_removed_watch_says_so_last_and_its_number_is_not_used_again` | L |
+    | A deleted folder's watch ends; the parent reports the deletion | `feed/linux.rs` | `a_deleted_folder_loses_its_watch` (stricter) | L |
+    | A moved root says so itself | `feed/linux.rs` | `a_moved_folder_says_so_itself` | L |
+    | It says nothing when a folder above it moves | `feed/linux.rs` | `a_folder_whose_parent_was_moved_says_nothing` (new) | L |
+    | Device and inode number tell which folder it is | `feed/linux.rs` | `a_folder_keeps_its_numbers_when_it_is_moved` (new) | L |
+    | A change of access is reported by parent and folder | `feed/linux.rs` | `a_change_of_access_is_reported_by_the_parent_and_by_the_folder` | L |
+    | An overflow is one event, and nothing before it is missing | `feed/linux.rs`, `watcher.rs` | `an_overflow_is_one_event_after_the_last_one_kept_and_the_feed_recovers` | L |
+    | Both names of a rename are reported, in order | `feed/linux.rs` | `events_arrive_in_order_across_folders` | L |
+    | Equal events are joined only while unread | `live.rs`, `churn.rs` | `equal_events_in_a_row_are_joined_until_they_are_read` (new) | L |
+    | Looking causes no events | `live.rs` | `looking_at_files_and_folders_is_not_reported` (new) | L |
+    | A name is found by its exact bytes only | `feed/linux.rs` | `a_name_is_found_by_its_exact_bytes_and_nothing_else` (new) | L |
+    | Nothing is captured before the first read | `feed/windows.rs` | `capture_begins_with_the_first_read_and_not_with_opening` | W |
+    | Changes between reads are kept, in order | `feed/windows.rs` | `changes_between_two_reads_are_kept_in_order_across_folders` | W |
+    | An overflow is a read of no bytes | `feed/windows.rs`, `windows_calls.rs`, `watcher.rs` | `an_overflow_is_a_read_without_bytes_and_the_feed_recovers` | W |
+    | The first read's size is what is kept | `feed/windows.rs` | `what_is_kept_between_reads_has_the_size_of_the_first_read` | W |
+    | One change too long for the read is an overflow | `feed/windows.rs` | `a_change_that_does_not_fit_the_waiting_read_is_an_overflow` | W |
+    | The layout of the records | `feed/windows.rs` | `a_read_gives_whole_records_and_the_last_ends_with_its_name` (new) | W |
+    | A rename is an old and a new name; a move is removed and added | `feed/windows.rs` | `a_rename_in_a_folder_is_an_old_and_a_new_name`, `a_move_to_another_folder_is_removed_and_added` | W |
+    | A change made through a short name is reported so | `feed/windows.rs`, `churn.rs` | `a_change_through_a_short_name_is_reported_under_the_short_name` | W |
+    | Short names made by the system have the known form | `feed/windows.rs` | `a_short_name_made_by_the_system_has_a_tilde_and_a_number` (new) | W |
+    | Another case still finds a name; the open file tells the real one | `feed/windows.rs` | `names_have_the_case_that_is_on_the_disk`, `the_path_of_an_open_file_is_spelled_as_on_the_disk` | W |
+    | A file opened by one program alone can be asked about | `feed/windows.rs` | `a_file_that_is_open_for_one_program_alone_can_be_asked_about` (new) | W |
+    | One that cannot be opened even to ask is named by its folder | `feed/windows.rs` | `a_file_that_cannot_be_opened_even_to_ask_is_named_by_its_folder` (new) | W |
+    | Names below an unlisted folder are reported | `feed/windows.rs`, `churn.rs` | `names_below_a_folder_that_cannot_be_listed_are_reported` | W |
+    | A change of access is "modified", and nothing for the root | `feed/windows.rs` | `a_change_of_access_is_a_modified_folder_but_not_for_the_root` (stricter) | W |
+    | A moved root is not reported; its handle knows | `feed/windows.rs` | `a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path` | W |
+    | A deleted root ends the read with an error | `feed/windows.rs` | `a_root_that_is_deleted_ends_the_read_with_an_error` (stricter) | W |
+    | A new junction is added, then modified | `feed/windows.rs` | `a_new_junction_is_reported_as_added_and_then_modified` | W |
+    | A write is reported under the hard link used; the other listing stays old | `walk.rs`, `decisions.rs` | `a_write_through_one_hard_link_is_reported_under_that_name_only` | W |
+    | A closed file was reported after its last write | `decisions.rs` | `a_closed_file_is_reported_after_its_last_write` | W |
+    | Size and time at the last event of a file are final | `live.rs` | `a_look_at_the_last_event_of_a_file_sees_its_final_size_and_time` (new) | W |
+    | Looking causes at most one late event | `live.rs` | `looking_again_at_what_has_not_changed_is_not_reported` (new) | W |
+    | No rename of a folder with something open below | `windows_calls.rs`, `fixture.rs`, `script.rs` | `a_folder_cannot_be_renamed_while_something_below_it_is_open` | W |
+    | What an event says is already so on the disk | `live.rs` | `what_an_event_says_is_already_so_on_the_disk` (new) | L, W |
+    | Several at once: each in order, all before a later marker | `live.rs`, `watcher.rs` | `changes_by_several_threads_at_once_come_in_order_before_a_later_one` (new) | L, W |
+    | Odd names are reported unchanged | both feeds | `odd_names_are_reported_unchanged` (new on L) | L, W |
+    | A listing has every name that did not change meanwhile | `live.rs` | `a_listing_during_changes_has_every_name_that_did_not_change` (new) | L, W |
+    | A link is described itself | `walk.rs` | `a_link_to_a_folder_is_described_itself_and_not_followed` (new) | L, W |
+    | A refused folder is an error, never empty | `walk.rs` | `a_folder_that_may_not_be_listed_says_permission_denied` (new) | L, W |
+    | How "gone" is said | `watch.rs` | `a_path_that_leads_nowhere_is_not_found_or_not_a_folder` (new) | L, W |
+    | A listing is right for closed files | `walk.rs` | `a_listing_has_the_final_size_and_time_of_a_closed_file` (new) | L, W |
+    | Names need not be Unicode and are not normalised | `exact_path.rs` | `a_name_need_not_be_unicode_and_is_listed_unchanged` (new) | L, W |
+    | Times before 1970 and parts of a second are kept | `index.rs` | `the_disk_keeps_times_before_1970_and_parts_of_a_second` (new) | L, W |
+    | A rename replaces a file in one step | `store.rs` | `a_file_is_replaced_by_a_rename_in_one_step` (new) | L, W |
+    | What changes a folder's time | `decisions.rs` | `a_folder_has_a_new_time_when_a_child_comes_or_goes_but_not_when_one_is_edited` (new) | L, W |
+    | A socket or pipe is of no other kind | `walk.rs` | `a_socket_or_pipe_is_no_file_no_folder_and_no_link` (new) | L |
+    | A file can be made for its owner alone | `store.rs` | `a_file_can_be_made_that_only_its_owner_can_read` (new) | L |
+    | A rename between names of one file does nothing | `fixture.rs` | `a_rename_between_two_names_of_one_file_does_nothing` (new) | L |
+    | "trail." is literal only after `\\?\` | `walk.rs`, `fixture.rs` | `a_dot_at_the_end_of_a_name_counts_only_in_the_long_form` (new) | W |
+    | Hidden and system files are listed | `walk.rs` | `hidden_and_system_files_are_listed_like_any_other` (new) | W |
+    | An open file's listing is old until it is asked | `walk.rs`, `main.rs` | `the_listing_of_an_open_file_is_old_until_the_file_is_asked` (new) | W |
+    | A junction is deleted as a folder | `fixture.rs` | `a_junction_is_deleted_as_a_folder_and_its_target_stays` (new) | W |
+    | A deleted name is free at once | `fixture.rs` | `a_deleted_name_is_free_at_once_though_the_file_is_still_open` (new) | W |
+    | `find` does not enter links | `os_listing.rs`, `decisions.rs` | `find_lists_a_link_and_does_not_enter_it` (new) | L |
+    | Its letters, names, times, refusals and escapes | `os_listing.rs` | `find_calls_a_pipe_p_and_a_socket_s`, `find_prints_every_byte_of_a_name_with_printf_p`, `find_prints_the_second_rounded_down_and_then_the_part_after_it`, `find_names_a_folder_it_cannot_list_and_only_then_exits_with_1`, `find_escapes_odd_names_in_its_messages` (new) | L |
+    | How `stat` names ext4 | `os_listing.rs`, `decisions.rs` | `stat_calls_ext4_by_the_name_of_ext2_and_ext3` (new) | L |
+    | `dir` enters links, `dir /al` lists them, a loop ends | `os_listing.rs`, `decisions.rs`, `fixture.rs` | `dir_enters_links_and_dir_al_lists_them_all`, `dir_walks_a_loop_until_the_path_is_too_long` (new) | W |
+    | What `dir` hides, and its exit codes | `os_listing.rs` | `dir_is_silent_about_a_folder_it_cannot_list`, `dir_that_finds_nothing_exits_with_1_and_prints_nothing` (new) | W |
+    | `/u`, the long form, long paths, hidden files | `os_listing.rs` | `dir_prints_every_unit_of_a_name_only_with_u`, `dir_sees_into_a_folder_named_with_a_dot_only_in_the_long_form`, `dir_and_dot_net_list_paths_longer_than_260_units`, `dir_and_dot_net_list_hidden_and_system_files` (new) | W |
+    | .NET: refusals, links, sizes by path, dots, units | `list.ps1` | `dot_net_throws_for_a_folder_it_cannot_list`, `dot_net_tells_links_from_folders_and_gives_their_target`, `dot_net_gives_the_size_a_file_has_now_when_asked_by_path`, `dot_net_takes_a_dot_at_the_end_literally_only_in_the_long_form`, `dot_net_encoders_replace_a_unit_that_stands_alone` (new) | W |
+
+    Not relied on, and said so in the tests: `a_rename_is_a_pair_with_one_cookie`, `a_rename_onto_a_file_reports_no_delete`, `a_read_that_waits_for_a_rename_gets_both_names`, `a_write_to_an_open_file_can_go_unreported_until_it_is_closed`.
+  - **Relied on, not tested**, and what happens if it is false:
+    1. A short name set by hand also has the form that `may_be_short` knows. Setting one needs a right that an ordinary user lacks. **If false the index is silently wrong**: a change made through such a name is looked up under a name that is not the real one, nothing is entered, and the old entry stays while the state says `live`. The only one here without a safe outcome; see Notes.
+    2. A full watch limit is an error of the call that adds the watch. The limit is 1,048,576 for all programs of the user together, so filling it is not staying in a temp folder. Any error makes the state `degraded`; if there were none, changes in that folder would be missed.
+    3. Watch numbers are not used again after two thousand million of them. If they were, an old event would cost a needless look, and an old "watch ended" a new listing of the wrong folder; nothing would be missed (by reading the code).
+    4. A listing has every name that did not change: tested, but a test can only find a counterexample, here in 200 listings that met changes. If false, an entry is missing until something happens to it.
+    5. Changes by several programs at once: tested with eight threads of one program.
+    6. An overflow on Windows never comes as an error code. If it did, `watch` would end with that error.
+    7. A rename that replaces the index file also survives a power cut. If not, loading refuses a damaged file.
+    8. The memory of an overlapped read is the system's until it has ended (the `SAFETY` comments in `windows_calls.rs`); from the documentation.
+    9. File systems other than NTFS and ext4; Windows with `LongPathsEnabled=0` (it is 1 here, and changing it is a system setting); folders on Linux that were set to ignore case.
+    10. For the oracle: `/d` keeps `cmd` from running the user's AutoRun and `DIRCMD` is the only variable that changes `dir`; `find` prints b and c for devices, which only root can make. If false, the compare fails loudly.
+  - **Claims in `docs/matches.md` now settled**, for the owner to apply:
+
+    | Claim | Test | Result |
+    |---|---|---|
+    | Decision 8 and F1, order across folders `[to verify]` | `events_arrive_in_order_across_folders`, `changes_between_two_reads_are_kept_in_order_across_folders`, `changes_by_several_threads_at_once_come_in_order_before_a_later_one` | confirmed on both |
+    | Decision 5 and F2, Windows reports a hard-link write under one name `[to verify]`, and the other listing stays old | `a_write_through_one_hard_link_is_reported_under_that_name_only`, `every_kind_of_edit_is_reported_under_the_name_used` | confirmed on both |
+    | F3 | `a_closed_file_is_reported_after_its_last_write`, `a_look_at_the_last_event_of_a_file_sees_its_final_size_and_time`, `every_kind_of_edit_is_reported_under_the_name_used` | confirmed on both |
+    | Decision 2 and F4 | `a_folder_has_a_new_time_when_a_child_comes_or_goes_but_not_when_one_is_edited` | confirmed on both |
+    | F5 | the two overflow tests | confirmed. Linux: one event after the last one kept. Windows: a successful read of no bytes. A marker made after that arrives |
+    | F6 | `dir_enters_links_and_dir_al_lists_them_all`, `dir_walks_a_loop_until_the_path_is_too_long`, `find_lists_a_link_and_does_not_enter_it` | confirmed |
+    | F7 | `dir_is_silent_about_a_folder_it_cannot_list`, `dot_net_throws_for_a_folder_it_cannot_list`, `find_names_a_folder_it_cannot_list_and_only_then_exits_with_1` | confirmed |
+    | F8 | `dir_prints_every_unit_of_a_name_only_with_u`, `dir_and_dot_net_list_paths_longer_than_260_units` | confirmed for a root in the `\\?\` form; still only with `LongPathsEnabled=1` |
+    | Asking a file for its size refreshes a stale listing `[measured]`; the listing lags for an open file `[measured]` | `the_listing_of_an_open_file_is_old_until_the_file_is_asked` | confirmed |
+    | Decision 3, size of a link `[measured]` | `a_link_to_a_folder_is_described_itself_and_not_followed` | confirmed: its target's length on ext4, 0 on NTFS (a junction) |
+    | Decision 6, "the change event came only at close" `[measured]` | `a_write_to_an_open_file_can_go_unreported_until_it_is_closed`, `a_look_at_the_last_event_of_a_file_sees_its_final_size_and_time` | **too strong as worded**: true for a plain write that nobody looks at. Setting the length or time, or anyone asking about the file, gets it reported while it is open, and then the closing can be silent. The rule itself holds |
+
+    Not asserted: that plain `/tmp` in the image is overlayfs. The compare refuses anything but ext4.
+  - **Fact tests that were weak**, all corrected, none removed. The inotify tests asked for `DELETE_SELF` as well, which the product does not, so the test on deleted folders showed events the product never gets; they use the product's mask now, and it asserts all events and not only the last. The Windows test on access to the root passed whatever was reported as long as names were not empty; it asserts that nothing is reported, and that access was really refused. The one on a deleted root also passed if the deletion failed; it checks the deletion and the error code. The Windows tests waited without end if the system said nothing; they give up after 20 s. Two could leave a folder without access if they failed; a guard gives it back. The Linux test on edits read only the size, and only after closing.
+  - **The rule keeps itself:** `cargo test --locked -p xtask --test citations`. The form of a citation is in the rules above.
+
+    ```text
+    RED: with the comment // `a_listing_is_always_sorted_by_name` put into walk.rs
+    test citations_and_tests_are_told_from_other_text ... ok
+    test every_test_that_a_comment_names_exists ... FAILED
+    thread 'every_test_that_a_comment_names_exists' panicked at xtask\tests\citations.rs:108:5:
+    C:\Code\kojast\xtask\..\crates\kojast\src\walk.rs:15: no test a_listing_is_always_sorted_by_name
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+    GREEN: without it
+    test citations_and_tests_are_told_from_other_text ... ok
+    test every_test_that_a_comment_names_exists ... ok
+    test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+    ```
+  - **Product faults, both on Linux, found by asking what a root reports about itself:**
+
+    ```text
+    1. A folder above the root is renamed: nothing is reported, and the index went on as live.
+    RED   a_root_that_moves_with_the_folder_above_it_ends_it_with_an_error
+          left: "{\"state\":\"live\",\"pending\":0, ... \"entries\":1, ...}"   right: ""
+    2. The root is renamed and another folder takes its name before the program notices: it followed the
+       other folder without a word. The test of W4 for this passed only if the program was fast enough:
+       run alone 60 times on the unchanged product (c6199e2), it hung in 40.
+    RED   a_root_that_was_replaced_before_it_was_noticed_ends_it_with_an_error
+          Error: "it does not end"   (the program is stopped with SIGSTOP meanwhile, so every time)
+    GREEN both, and all of tests/watch.rs 60 times in a row
+    ```
 
 ### W6. Measurements to repeat
 - **Status:** todo. Second part `blocked: owner` (needs a standard Windows account, which needs admin to create).
@@ -677,6 +810,11 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W5 done: fact tests for everything the code and `docs/matches.md` rely on, code that names them, and a check that the names exist. Nothing half-done. What cannot be tested here is listed under W5.
+  Product changes, both for Linux and each with its test: `watch` now ends with an error when a folder above its root is moved, and when another folder has taken the root's place. Before, it said `live` in the first case and followed the wrong folder in the second. `check_root` compares device and inode number before each answer, and `watch.rs` asks it at every event about the root itself. Between two questions a move of a folder above the root still goes unnoticed, as a moved root does on Windows.
+  No contradiction with a rule of `docs/matches.md` or the design. One reason in it is worded too strongly (decision 6, see the table under W5). Two comments of ours were wrong and are corrected: a deleted name can be used again at once on Windows even if the file is still open, and `dir` answers an empty folder with exit code 0, not 1 (so the W3 note below is wrong on that).
+  Proposed, not done: a cheap fallback for short names set by hand, the one untested reliance that could make the index silently wrong. When an event gives a name that is not spelled so on the disk, or says that a name went which the index does not have, read its folder again (`Unsure` for the folder). This costs a listing for files that come and go quickly, so measure it first.
+  Surprise: the first look at a new folder is itself reported on Windows, once, as a change to it. That may be why most records in the golden recording are modified folders; not looked into further.
 - 2026-12-29: W4, Windows half done, so W4 is done: the `ReadDirectoryChangesW` feed, `crates/kojast/src/feed/windows.rs`, with all `unsafe` (three calls) in `feed/windows_calls.rs`. Nothing half-done.
   Changed in the shared core: `Feed::open` also gives the reader; the feed is asked about an empty batch too, which is how Windows says that changes were lost; before each answer it is asked whether the root is still there and can be listed (`check_root`; Linux has nothing to say); an event's name must be spelled exactly as on the disk (`is_spelled_so`; always so on Linux), because after a rename from `a` to `A` Windows still finds `a`; and a root that can be listed again is no longer called unwatched. The ordering rule did not change.
   Choices to know about: a name that looks like a short 8.3 name is replaced by the real one, and where that cannot be told, as after a deletion, the folder it was in is read again with all below it; that is slow if it is the root. A moved root is noticed at the next question and not before. The thread that reads the feed is not stopped when `watch` returns: `kojast watch` ends as a program then, but a program that uses the library keeps that thread and an open folder until the next change below the root. Kojast sometimes makes other programs' folder renames fail for a moment ("Access is denied"), because it has something below open; collecting the names of a folder before looking at each might make that rarer.

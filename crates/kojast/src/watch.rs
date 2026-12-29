@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::feed::{Feed, Reader, is_spelled_so};
-use crate::live::{Listing, Live, Look, Work};
+use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
 use crate::{Error, Index, Problem, Sort, exact_path, search, unix_seconds};
 
@@ -180,8 +180,13 @@ impl Watcher {
                 if self.fault.ignores(&event) {
                     continue;
                 }
+                // Another folder may have its path by now.
+                let is_about_root = matches!(&event, Event::Name(path, _) if path == Path::new(""));
                 let disk = &self.root.disk;
                 self.live.apply(event, |path| look_for(&disk.join(path)));
+                if is_about_root {
+                    self.check_root()?; // Before its path is watched and listed again.
+                }
                 self.do_work()?;
             }
             if batch.is_empty() {
@@ -392,7 +397,8 @@ fn look(path: &Path) -> Look {
     }
 }
 
-/// The path is not there, or something on the way to it is no longer a folder.
+/// The path is not there, or something on the way to it is no longer a folder
+/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
 fn is_gone(error: &io::Error) -> bool {
     matches!(
         error.kind(),

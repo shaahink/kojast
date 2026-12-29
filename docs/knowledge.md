@@ -325,12 +325,13 @@ Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/
 
 ## 5e. Listing tools as an oracle
 
-All [measured] on 2026-12-29, Windows 11 NTFS with `cmd` and PowerShell 7.6.4, and Docker image `ifs-bench:tools` on ext4 with GNU find 4.9.0. Asserted by the tests in `xtask/src/fixture.rs` unless marked.
+All [measured] on 2026-12-29, Windows 11 NTFS with `cmd` and PowerShell 7.6.4, and Docker image `ifs-bench:tools` on ext4 with GNU find 4.9.0. Asserted by `cargo test --locked -p xtask --test listing_facts` unless marked.
 
-- **`dir /s` silently skips what is inside a folder named with a trailing dot.** `cmd /c dir /s /b /a C:\R` lists `trail.` but not `trail.\inside`, exit 0 [one manual run]; `dir /s /b /a \\?\C:\R` lists both.
+- **`dir /s` silently skips what is inside a folder named with a trailing dot.** `cmd /c dir /s /b /a C:\R` lists `trail.` but not `trail.\inside`, exit 0; `dir /s /b /a \\?\C:\R` lists both.
 - **`find -printf %T@` is not a plain decimal before 1970.** After `touch -d '1969-12-31 23:59:58.5Z' f`, `find f -printf %T@` prints `-2.5000000000`; `stat -c %.9Y f` prints `-1.500000000`. The number before the point is the second rounded down, and the rest is added to it.
 - **`find` quotes a refused folder without loss only under `LC_ALL=C`**: `find: '/r/\330\263 it\'s\n\377': Permission denied`, exit 1. Under a UTF-8 locale the quote marks change and an apostrophe is not escaped [one manual run].
-- **`cmd /u /c dir /s /b /al` on a tree without links** prints "File Not Found" on stderr and exits 1, the same as for a folder it may not list.
+- **`cmd /u /c dir /s /b /al` on a tree without links** prints "File Not Found" on stderr and exits 1, the same as for a folder it may not list or that is missing. With `/a` an empty folder is exit 0 and prints nothing.
+- **`dir` and .NET list paths over 260 units** when the root is in the `\\?\` form (measured with `LongPathsEnabled=1` only), and .NET's text encoders replace an unpaired 16-bit unit.
 
 ## 5f. What inotify really does
 
@@ -342,6 +343,9 @@ All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6
 - **A watch belongs to the folder, not to its path.** It follows a rename, and watching the folder again under its new path gives the same number. After a watch is removed the next one gets a higher number.
 - **A rename onto an existing file reports no delete** for the file that was replaced.
 - **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
+- **A folder says nothing when a folder above it is moved.** Its watch goes on, so a program has to ask whether the path still leads to it, for example by device and inode number.
+- **Equal events in a row are joined only while unread**: two writes are one `MODIFY`, but a write after a read is a new one.
+- **An event arrives when the change is already on the disk**, and changes by eight threads at once come in the order of each thread and before a later one.
 - **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
 
 ## 5g. What ReadDirectoryChangesW really does
@@ -359,6 +363,21 @@ All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not ad
 - **A new junction is "added" and then "modified"**; in between it is an empty folder.
 - **A folder cannot be renamed while anything below it is open**, even if opened with no access rights and all sharing. So an indexer that looks at files makes other programs' renames fail with "Access is denied" now and then: in 13 of 50 churn runs of 200 changes each, 32 refusals in all, each gone when tried again [`cargo xtask churn --seed N --ops 200`, N from 11 to 60; not asserted].
 - **Most of what arrives says only that something was modified.** In the recorded session that is 1,503 of 1,756 records, 1,229 of them for names two levels below the root, mostly folders made shortly before the watching began [`tests/golden/windows/feed.bin`; not asserted, cause not looked into].
+- **Closing a file is not always reported**, but then nothing changed since the last event about it: in 18 orders of writing, setting time or length, asking and closing, the size and time seen by path at the last event were the final ones. A plain write to an open file can stay unreported until the file is closed or somebody asks about it.
+- **The first look at a new folder is reported once**, as a change to it; more looks are not. This may be the cause of the many modified folders above [inference].
+- **A denial of listing makes `icacls` touch what is directly in the folder too**: each child is reported as modified, the root itself is not.
+- **Short names made by the system** have at most eight units with `~` and a number at the end, and an extension of at most three (310 names tried).
+- **A file that another program opened for itself alone can still be asked for its name and size.** One that denies everything cannot, but its folder's listing names it.
+
+## 5h. Files and folders in general
+
+All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locked -p kojast --test disk_facts`.
+
+- **A deleted name can be used again at once on Windows**, even while the file or folder is still open (deleted by Rust's standard library, NTFS, Windows 11).
+- **An open file's size in its folder's listing is old on NTFS** until somebody asks for the file by its path, or it is closed.
+- **Names that did not change are in every listing** taken while two threads create, rename and delete others in the same folder of 3,000: no counterexample in 200 listings per run.
+- **A rename over an existing file is seen as one step** by a program that reads it all the time, on both systems.
+- **A path below what is now a file** is "not a directory" on Linux and "not found" on Windows.
 
 ## 6. Reusable MIT-licensed code
 

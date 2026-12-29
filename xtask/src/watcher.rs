@@ -137,7 +137,11 @@ impl Watcher {
     /// Waits until every change made so far is in the index: "live with no pending
     /// changes" of `docs/matches.md`. Makes a marker file and waits until the feed has
     /// delivered it and nothing is left to do. If the feed lost events, the marker may
-    /// be among them, and once the index is live again there is a new one.
+    /// be among them, and once the index is live again there is a new one. That works
+    /// because the marker comes after every earlier change
+    /// (`changes_by_several_threads_at_once_come_in_order_before_a_later_one`) and a feed
+    /// recovers (`an_overflow_is_one_event_after_the_last_one_kept_and_the_feed_recovers`,
+    /// `an_overflow_is_a_read_without_bytes_and_the_feed_recovers`).
     pub fn settle(
         &mut self,
         driver: &mut Driver,

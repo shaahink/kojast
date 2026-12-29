@@ -10,6 +10,10 @@
 //! Test names in comments are in `tests/windows_facts.rs`. Every one of them asserts,
 //! on the real system, the behaviour relied on where it is named. The system calls are
 //! in `windows_calls.rs`; everything here is safe code.
+//!
+//! The feed also names what is in folders that the user cannot list
+//! (`names_below_a_folder_that_cannot_be_listed_are_reported`). Those names are passed
+//! on, and `live.rs` drops them.
 
 #[path = "windows_calls.rs"]
 mod calls;
@@ -34,7 +38,8 @@ use calls::{Changes, open_to_ask, path_of};
 /// (`what_is_kept_between_reads_has_the_size_of_the_first_read`).
 const ROOM: u32 = 64 * 1024;
 
-/// Bytes in a record before its name: three numbers of four bytes.
+/// Bytes in a record before its name: three numbers of four bytes
+/// (`a_read_gives_whole_records_and_the_last_ends_with_its_name`).
 const HEAD: usize = 12;
 
 pub struct Feed {
@@ -95,6 +100,8 @@ impl Feed {
     /// The feed says nothing when the root is moved or its access changes
     /// (`a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path`,
     /// `a_change_of_access_is_a_modified_folder_but_not_for_the_root`), so it is asked.
+    /// If the root is deleted the feed ends, and this then says why
+    /// (`a_root_that_is_deleted_ends_the_read_with_an_error`).
     pub fn check_root(&mut self) -> io::Result<Option<Event>> {
         if path_of(&self.place)? != self.root {
             return Err(io::ErrorKind::NotFound.into());
@@ -111,8 +118,10 @@ impl Feed {
             return Ok(vec![Event::Lost]);
         }
         let record = Record::take(batch)?;
-        // A rename is two records and a move removes and adds, and neither is put
-        // together again: each name is looked at.
+        // A rename is two records (`a_rename_in_a_folder_is_an_old_and_a_new_name`) and a
+        // move removes and adds (`a_move_to_another_folder_is_removed_and_added`), and
+        // neither is put together again: each name is looked at. What was added can still
+        // turn into a link (`a_new_junction_is_reported_as_added_and_then_modified`).
         let change = match record.action {
             FILE_ACTION_ADDED | FILE_ACTION_RENAMED_NEW_NAME => Change::Appeared,
             FILE_ACTION_REMOVED | FILE_ACTION_RENAMED_OLD_NAME => Change::Vanished,
@@ -152,7 +161,9 @@ impl Feed {
         Event::Name(path, change)
     }
 
-    /// How `path` is spelled on the disk, if anything can be found out about it.
+    /// How `path` is spelled on the disk, if anything can be found out about it. That
+    /// others have it open does not matter
+    /// (`a_file_that_is_open_for_one_program_alone_can_be_asked_about`).
     fn real_name(&self, path: &Path) -> Option<OsString> {
         let real = open_to_ask(&self.root.join(path)).and_then(|file| path_of(&file));
         real.ok()?.file_name().map(OsStr::to_os_string)
@@ -172,7 +183,8 @@ pub fn is_spelled_so(path: &Path) -> io::Result<bool> {
     match open_to_ask(path).and_then(|file| path_of(&file)) {
         Ok(real) => Ok(real.file_name() == path.file_name()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err(e),
-        // It cannot be opened even to ask. Its folder may still name it.
+        // It cannot be opened even to ask. Its folder may still name it
+        // (`a_file_that_cannot_be_opened_even_to_ask_is_named_by_its_folder`).
         Err(e) => {
             for item in fs::read_dir(path.parent().ok_or(e)?)? {
                 if Some(item?.file_name().as_os_str()) == path.file_name() {
@@ -185,7 +197,9 @@ pub fn is_spelled_so(path: &Path) -> io::Result<bool> {
 }
 
 /// Whether a name has the form of the short names that Windows makes: eight units and
-/// an extension of three, with `~` and a number at the end of the first part.
+/// an extension of three, with `~` and a number at the end of the first part
+/// (`a_short_name_made_by_the_system_has_a_tilde_and_a_number`). One set by hand can look
+/// different, and is not recognised.
 fn may_be_short(name: &OsStr) -> bool {
     let units: Vec<u16> = name.encode_wide().collect();
     let mut parts = units.split(|unit| *unit == u16::from(b'.'));
@@ -201,7 +215,8 @@ fn may_be_short(name: &OsStr) -> bool {
 }
 
 impl Reader {
-    /// Waits for changes. An empty batch means that some were lost.
+    /// Waits for changes. An empty batch means that some were lost, also when a single
+    /// one was too long (`a_change_that_does_not_fit_the_waiting_read_is_an_overflow`).
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
         let begun = self.begun.take();
         let read = self.changes.read(ROOM, begun.clone());
@@ -215,7 +230,8 @@ impl Reader {
 }
 
 /// One `FILE_NOTIFY_INFORMATION`: the distance to the next one, the action and the
-/// length of the name, four bytes each, then the name in 16-bit units.
+/// length of the name, four bytes each, then the name in 16-bit units, as they are on
+/// the disk (`odd_names_are_reported_unchanged`).
 struct Record {
     action: u32,
     name: OsString,

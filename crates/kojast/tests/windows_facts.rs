@@ -1,7 +1,7 @@
 //! Fact tests: what the Windows change feed really does, asserted on the real system.
 //! Of Kojast only the thin layer over the system calls runs here, because `unsafe` is
 //! allowed in that one file. Code that relies on one of these behaviours names the
-//! test in a comment. Run as an ordinary user, on NTFS.
+//! test in a comment. Run as an ordinary user, on NTFS. Every wait has an end.
 #![cfg(windows)]
 
 #[path = "../src/feed/windows_calls.rs"]
@@ -15,14 +15,18 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
 use std::thread;
+use std::time::{Duration, UNIX_EPOCH};
 
 use calls::{Changes, open_to_ask, path_of};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const ROOM: u32 = 64 * 1024;
+
+/// How long to wait for something the system is expected to say at once.
+const LIMIT: Duration = Duration::from_secs(20);
 
 /// What happened, as the numbers in `FILE_ACTION_*` say it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +40,9 @@ enum Did {
 use Did::*;
 
 type Seen = (Did, OsString);
+
+/// A read that was issued: what it gives, and the feed back.
+type Pending = Receiver<(io::Result<Vec<u8>>, Changes)>;
 
 /// A folder `root` in a new folder, and a feed of its changes.
 struct Probe {
@@ -79,26 +86,38 @@ impl Probe {
         Ok(probe)
     }
 
+    /// Issues one read, on a thread of its own so that waiting for it can have an end.
+    fn begin(&mut self) -> Result<Pending, Box<dyn Error>> {
+        let mut changes = self.changes.take().ok_or("no feed")?;
+        let (issued, is_issued) = channel();
+        let (send, pending) = channel();
+        let room = self.room;
+        thread::spawn(move || send.send((changes.read(room, Some(issued)), changes)));
+        is_issued.recv_timeout(LIMIT)??;
+        Ok(pending)
+    }
+
+    /// The bytes of a read that was begun.
+    fn end(&mut self, pending: &Pending) -> Result<io::Result<Vec<u8>>, Box<dyn Error>> {
+        let ended = pending.recv_timeout(LIMIT);
+        let (bytes, changes) = ended.map_err(|e| format!("nothing was reported: {e}"))?;
+        self.changes = Some(changes);
+        Ok(bytes)
+    }
+
     /// What one read gives that is waiting while `change` is made.
     fn read_while(
         &mut self,
         change: impl FnOnce(&Path) -> io::Result<()>,
     ) -> Result<Vec<Seen>, Box<dyn Error>> {
-        let mut changes = self.changes.take().ok_or("no feed")?;
-        let (issued, is_issued) = channel();
-        let room = self.room;
-        let read = thread::spawn(move || (changes.read(room, Some(issued)), changes));
-        is_issued.recv()??;
+        let pending = self.begin()?;
         change(&self.root)?;
-        let (bytes, changes) = read.join().map_err(|_| "the reader panicked")?;
-        self.changes = Some(changes);
-        records(&bytes?)
+        records(&self.end(&pending)??)
     }
 
-    /// What one read gives now. Waits if there is nothing.
+    /// What one read gives now. An error if there is nothing for too long.
     fn read(&mut self) -> Result<Vec<Seen>, Box<dyn Error>> {
-        let changes = self.changes.as_mut().ok_or("no feed")?;
-        records(&changes.read(self.room, None)?)
+        self.read_while(|_| Ok(()))
     }
 
     /// Everything reported up to now: makes one more folder and reads until it comes.
@@ -179,12 +198,33 @@ fn run(program: &str, args: &[&str]) -> TestResult {
     }
 }
 
-fn deny_listing(folder: &Path) -> TestResult {
-    run("icacls", &[plain(folder)?, "/deny", "*S-1-1-0:(RD)"])
+/// Takes rights away from everyone (S-1-1-0 in any language) until dropped.
+struct Denied(PathBuf);
+
+impl Denied {
+    /// The right to list a folder. The system must really refuse it then.
+    fn listing(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
+        let denied = Denied::rights(folder, "RD")?;
+        let refused = fs::read_dir(&denied.0).map(drop).map_err(|e| e.kind());
+        assert_eq!(refused, Err(io::ErrorKind::PermissionDenied));
+        Ok(denied)
+    }
+
+    fn rights(path: PathBuf, rights: &str) -> Result<Self, Box<dyn Error>> {
+        let denied = Denied(path); // First, so that half a change is undone as well.
+        let change = format!("*S-1-1-0:({rights})");
+        run("icacls", &[plain(&denied.0)?, "/deny", &change])?;
+        Ok(denied)
+    }
 }
 
-fn allow_listing(folder: &Path) -> TestResult {
-    run("icacls", &[plain(folder)?, "/remove:d", "*S-1-1-0"])
+impl Drop for Denied {
+    fn drop(&mut self) {
+        let given = plain(&self.0).and_then(|p| run("icacls", &[p, "/remove:d", "*S-1-1-0"]));
+        if let Err(e) = given {
+            eprintln!("could not give back access to {:?}: {e}", self.0);
+        }
+    }
 }
 
 /// Opening the folder is not enough to start the feed.
@@ -327,7 +367,6 @@ fn a_change_through_a_short_name_is_reported_under_the_short_name() -> TestResul
     fs::write(probe.at(r"alongf~1\alongf~1.tex"), "xyz")?;
     fs::remove_file(probe.at(r"ALONGF~1\ALONGF~1.TEX"))?;
     let seen = probe.all()?;
-    println!("{seen:?}");
     assert!(has(&seen, Added, r"ALONGF~1\new"));
     assert!(has(&seen, Modified, r"ALONGF~1\ALONGF~1.TEX"));
     assert!(has(&seen, Removed, r"ALONGF~1\ALONGF~1.TEX"));
@@ -394,16 +433,9 @@ fn odd_names_are_reported_unchanged() -> TestResult {
 #[test]
 fn names_below_a_folder_that_cannot_be_listed_are_reported() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("denied")))?;
-    deny_listing(&probe.at("denied"))?;
-    let made = fs::create_dir(probe.at(r"denied\hidden"));
-    let refused = fs::read_dir(probe.at("denied")).map(drop);
+    let _denied = Denied::listing(probe.at("denied"))?;
+    fs::create_dir(probe.at(r"denied\hidden"))?;
     let seen = probe.all()?;
-    allow_listing(&probe.at("denied"))?;
-    made?;
-    assert_eq!(
-        refused.map_err(|e| e.kind()),
-        Err(io::ErrorKind::PermissionDenied)
-    );
     assert!(has(&seen, Added, r"denied\hidden"), "{seen:?}");
     Ok(())
 }
@@ -412,19 +444,30 @@ fn names_below_a_folder_that_cannot_be_listed_are_reported() -> TestResult {
 #[test]
 fn a_change_of_access_is_a_modified_folder_but_not_for_the_root() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("d")))?;
-    deny_listing(&probe.at("d"))?;
+    let access = Denied::listing(probe.at("d"))?;
     let denied = probe.all()?;
-    allow_listing(&probe.at("d"))?;
+    drop(access);
     let allowed = probe.all()?;
     for seen in [denied, allowed] {
         assert!(has(&seen, Modified, "d"), "{seen:?}");
         assert!(seen.iter().all(|(did, _)| *did == Modified));
     }
-    deny_listing(&probe.root)?;
-    // The open handle still works.
-    let seen = probe.all();
-    allow_listing(&probe.root)?;
-    assert!(seen?.iter().all(|(_, name)| !name.is_empty()));
+    // With nothing in the root, because `icacls` touches what is in a folder as well.
+    for item in fs::read_dir(&probe.root)? {
+        fs::remove_dir(item?.path())?;
+    }
+    probe.all()?;
+    for item in fs::read_dir(&probe.root)? {
+        fs::remove_dir(item?.path())?;
+    }
+    let access = Denied::listing(probe.root.clone())?;
+    let removed = probe.all()?; // The open handle still works.
+    drop(access);
+    assert!(
+        removed.iter().all(|(did, _)| *did == Removed),
+        "{removed:?}"
+    );
+    assert_eq!(removed.len(), 1);
     Ok(())
 }
 
@@ -452,9 +495,11 @@ fn a_root_that_is_deleted_ends_the_read_with_an_error() -> TestResult {
     for delete in delete {
         let mut probe = Probe::new(ROOM, |_| Ok(()))?;
         let place = open_to_ask(&probe.root)?;
-        let read =
-            probe.read_while(|root| delete(root).map_err(|e| io::Error::other(e.to_string())));
-        assert!(read.is_err(), "{read:?}");
+        let pending = probe.begin()?;
+        delete(&probe.root)?;
+        assert!(!fs::exists(&probe.root)?);
+        let read = probe.end(&pending)?.map_err(|e| e.raw_os_error());
+        assert_eq!(read, Err(Some(5)), "not ERROR_ACCESS_DENIED");
         assert_ne!(path_of(&place).ok(), Some(probe.root.clone()));
     }
     Ok(())
@@ -485,22 +530,108 @@ fn a_write_through_one_hard_link_is_reported_under_that_name_only() -> TestResul
     Ok(())
 }
 
-/// F3 of `docs/matches.md`.
+/// F3 of `docs/matches.md`: also if all changes before the last write were read already.
 #[test]
 fn a_closed_file_is_reported_after_its_last_write() -> TestResult {
     let mut probe = Probe::started(ROOM, |_| Ok(()))?;
     for n in 0..50_u64 {
-        let path = probe.at(&format!("f{n}"));
+        let name = format!("f{n}");
+        let path = probe.at(&name);
         let mut file = fs::File::create_new(&path)?;
         file.write_all(b"some")?;
         let before = probe.all()?;
-        assert!(has(&before, Added, format!("f{n}")), "{before:?}");
+        assert!(has(&before, Added, &name), "{before:?}");
         file.write_all(b"more")?;
         drop(file);
         let after = probe.all()?;
-        assert!(has(&after, Modified, format!("f{n}")), "{after:?}");
+        assert!(has(&after, Modified, &name), "{after:?}");
         assert_eq!(fs::symlink_metadata(&path)?.len(), 8);
     }
+    Ok(())
+}
+
+/// Closing a file is not always reported, but then nothing has changed since the last
+/// event about it. So whoever looks at a file by its path at every event has its final
+/// size and time after the last one. Each plan is one order of writing (w), setting the
+/// time (t) or the length (l), someone else asking about the file (q), reading the feed
+/// and looking (r), and closing (c).
+#[test]
+fn a_look_at_the_last_event_of_a_file_sees_its_final_size_and_time() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    let time = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let mut silent = 0;
+    for (n, plan) in [
+        "wrc",
+        "wrwrc",
+        "wwtrc",
+        "wtrwrc",
+        "wtrwc",
+        "trwrc",
+        "wrtrwrc",
+        "wqrwrc",
+        "wrqwrc",
+        "lrc",
+        "wrlrc",
+        "lrwrc",
+        "wtrwrwrc",
+        "trwrwrwrc",
+        "wrwqrc",
+        "trwqrc",
+        "wtrlc",
+        "wtrlrc",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let name = format!("f{n}");
+        let path = probe.at(&name);
+        let look = || -> io::Result<_> {
+            let meta = fs::symlink_metadata(&path)?;
+            Ok((meta.len(), meta.modified()?))
+        };
+        let mut file = fs::File::create_new(&path)?;
+        let mut last = None;
+        let mut look_if_reported = |probe: &mut Probe| -> TestResult {
+            let reported = probe.all()?.iter().any(|(_, seen)| *seen == *name);
+            silent += usize::from(!reported);
+            if reported {
+                last = Some(look()?);
+            }
+            Ok(())
+        };
+        let steps = plan.strip_suffix('c').ok_or("not closed")?;
+        for (length, step) in (100..).zip(steps.chars()) {
+            match step {
+                'w' => file.write_all(b"more")?,
+                't' => file.set_modified(time)?,
+                'l' => file.set_len(length)?,
+                'q' => drop(look()?),
+                _ => look_if_reported(&mut probe)?,
+            }
+        }
+        drop(file);
+        look_if_reported(&mut probe)?;
+        assert_eq!(last, Some(look()?), "{plan}");
+    }
+    assert!(silent > 0, "every step was reported, so nothing was tested");
+    Ok(())
+}
+
+/// Not relied on: decision 6 of `docs/matches.md` gives it as a reason. The system may
+/// write to the disk by itself at any time and report that, so one case is enough.
+#[test]
+fn a_write_to_an_open_file_can_go_unreported_until_it_is_closed() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    let mut unreported = 0;
+    for n in 0..20 {
+        let name = format!("f{n}");
+        let mut file = fs::File::create_new(probe.at(&name))?;
+        file.write_all(b"some")?;
+        unreported += usize::from(probe.all()? == [(Added, name.clone().into())]);
+        drop(file);
+        assert!(has(&probe.all()?, Modified, &name));
+    }
+    assert!(unreported > 0);
     Ok(())
 }
 
@@ -560,5 +691,216 @@ fn a_folder_cannot_be_renamed_while_something_below_it_is_open() -> TestResult {
     assert_eq!(rename(), Err(io::ErrorKind::PermissionDenied));
     drop(open);
     assert_eq!(rename(), Ok(()));
+    Ok(())
+}
+
+/// What F1 needs, with eight threads that change the same folders at once: the changes
+/// of each are in their order, none is missing, and all come before a later marker.
+#[test]
+fn changes_by_several_threads_at_once_come_in_order_before_a_later_one() -> TestResult {
+    let folders = |root: &Path| (0..8).try_for_each(|n| fs::create_dir(root.join(n.to_string())));
+    let mut probe = Probe::started(ROOM, folders)?;
+    let paths = |t: usize, n: usize| [t, (t + 1) % 8].map(|d| format!(r"{d}\{t}-{n}"));
+    let change = |t: usize| -> io::Result<()> {
+        for [from, to] in (0..20).map(|n| paths(t, n)) {
+            fs::create_dir(probe.at(&from))?;
+            fs::rename(probe.at(&from), probe.at(&to))?;
+            fs::remove_dir(probe.at(&to))?;
+        }
+        Ok(())
+    };
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..8).map(|t| scope.spawn(move || change(t))).collect();
+        threads
+            .into_iter()
+            .try_for_each(|t| t.join().map_err(|_| io::Error::other("it panicked"))?)
+    })?;
+    let mut seen = probe.all()?;
+    seen.retain(|(did, _)| *did != Modified);
+    let mut turns = 0;
+    for t in 0..8 {
+        let of_this = |(_, name): &&Seen| name.to_string_lossy()[2..].starts_with(&format!("{t}-"));
+        let expected = (0..20).flat_map(|n| {
+            let [from, to] = paths(t, n).map(OsString::from);
+            [
+                (Added, from.clone()),
+                (Removed, from),
+                (Added, to.clone()),
+                (Removed, to),
+            ]
+        });
+        assert!(seen.iter().filter(of_this).cloned().eq(expected), "{t}");
+        turns += seen.iter().filter(of_this).count();
+    }
+    assert_eq!(turns, seen.len());
+    Ok(())
+}
+
+/// A change, the event for it, and whether each of two names is there after it.
+type Step<'a> = (&'a (dyn Fn() -> io::Result<()> + Sync), Seen, [bool; 2]);
+
+/// Whoever looks at a name as soon as its event is there sees what the event is about,
+/// and not what was there before.
+#[test]
+fn what_an_event_says_is_already_so_on_the_disk() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    let there = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    for n in 0..300 {
+        let (a, b) = (format!("a{n}"), format!("b{n}"));
+        let (at_a, at_b) = (probe.at(&a), probe.at(&b));
+        let make = || fs::create_dir(&at_a);
+        let rename = || fs::rename(&at_a, &at_b);
+        let delete = || fs::remove_dir(&at_b);
+        let steps: [Step; 3] = [
+            (&make, (Added, a.into()), [true, false]),
+            (&rename, (NewName, b.clone().into()), [false, true]),
+            (&delete, (Removed, b.into()), [false, false]),
+        ];
+        for (change, expected, on_disk) in steps {
+            let found = thread::scope(|scope| -> Result<_, Box<dyn Error>> {
+                let pending = probe.begin()?;
+                let changing = scope.spawn(change);
+                let mut seen = records(&probe.end(&pending)??)?;
+                while !seen.contains(&expected) {
+                    seen = probe.read()?;
+                }
+                let found = [there(&at_a)?, there(&at_b)?];
+                changing.join().map_err(|_| "it panicked")??;
+                Ok(found)
+            })?;
+            assert_eq!(found, on_disk, "{expected:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A first look at something new can be reported once, as a change to it: the system
+/// then writes down what it had put off. More looks are not, or an indexer that looks
+/// at whatever is reported would never come to rest.
+#[test]
+fn looking_again_at_what_has_not_changed_is_not_reported() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| {
+        fs::create_dir(root.join("d"))?;
+        fs::write(root.join(r"d\f"), "x")
+    })?;
+    let mut open = fs::File::create_new(probe.at("open"))?;
+    open.write_all(b"some")?;
+    let look = |probe: &Probe| -> TestResult {
+        for path in [probe.root.clone(), probe.at("d")] {
+            assert!(fs::read_dir(&path)?.count() > 0);
+        }
+        for path in ["d", r"d\f", "open"].map(|path| probe.at(path)) {
+            path_of(&open_to_ask(&path)?)?;
+            fs::symlink_metadata(&path)?;
+        }
+        fs::read(probe.at(r"d\f"))?;
+        Ok(())
+    };
+    look(&probe)?;
+    let first = probe.all()?;
+    assert!(
+        first
+            .iter()
+            .all(|(did, name)| *did == Modified || name == "open"),
+        "{first:?}"
+    );
+    for _ in 0..20 {
+        look(&probe)?;
+        assert_eq!(probe.all()?, []);
+    }
+    drop(open);
+    Ok(())
+}
+
+/// The layout our own parser in `feed/windows.rs` expects; `records` checks it: twelve
+/// bytes, the name, and room up to a multiple of four before the next one.
+#[test]
+fn a_read_gives_whole_records_and_the_last_ends_with_its_name() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    let names = (1..10).map(|n| "123456789"[..n].to_string());
+    let names: Vec<String> = names.collect();
+    for name in &names {
+        fs::create_dir(probe.at(name))?;
+    }
+    let expected = names.iter().map(|name| (Added, OsString::from(name)));
+    assert_eq!(probe.read()?, expected.collect::<Vec<_>>());
+    Ok(())
+}
+
+/// Eight units and three, `~` and a number: of the names the system makes. One set by
+/// hand can be any, but that needs a right an ordinary user does not have.
+#[test]
+fn a_short_name_made_by_the_system_has_a_tilde_and_a_number() -> TestResult {
+    let probe = Probe::new(ROOM, |root| {
+        for n in 0..300 {
+            fs::write(root.join(format!("many of the same {n}.text")), "")?;
+        }
+        for name in [
+            ".gitignore",
+            "a.text",
+            "two.dots.txt",
+            "sp ace.txt",
+            "a+b,c;d=[e].txt",
+            "سلام این یک نام بلند است.txt",
+            "\u{1f4d6}\u{1f4d6}\u{1f4d6}",
+            "caf\u{e9} with a long name",
+            "ends in a number 1234567",
+            "no~tilde~here~at all",
+        ] {
+            fs::write(root.join(name), "")?;
+        }
+        Ok(())
+    })?;
+    let list = format!(
+        "cd /d {} && for %I in (*) do @echo %~snxI",
+        plain(&probe.root)?
+    );
+    let output = Command::new("cmd").args(["/d", "/c", &list]).output()?;
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut count = 0;
+    for name in said.lines() {
+        let (first, extension) = name.split_once('.').unwrap_or((name, ""));
+        let (_, number) = first.rsplit_once('~').ok_or(format!("{name:?}"))?;
+        assert!(first.encode_utf16().count() <= 8 && extension.encode_utf16().count() <= 3);
+        assert!(!extension.contains('.'), "{name}");
+        assert!(!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+        count += 1;
+    }
+    assert_eq!(count, 310, "{output:?}");
+    Ok(())
+}
+
+/// Another program that lets nobody else in is not in the way of asking.
+#[test]
+fn a_file_that_is_open_for_one_program_alone_can_be_asked_about() -> TestResult {
+    use std::os::windows::fs::OpenOptionsExt;
+    let probe = Probe::new(ROOM, |root| fs::write(root.join("Mine"), "123"))?;
+    let mut alone = OpenOptions::new();
+    let alone = alone.write(true).share_mode(0).open(probe.at("Mine"))?;
+    assert!(fs::File::open(probe.at("Mine")).is_err());
+    assert_eq!(path_of(&open_to_ask(&probe.at("mine"))?)?, probe.at("Mine"));
+    assert_eq!(fs::symlink_metadata(probe.at("Mine"))?.len(), 3);
+    drop(alone);
+    Ok(())
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_even_to_ask_is_named_by_its_folder() -> TestResult {
+    let probe = Probe::new(ROOM, |root| fs::write(root.join("Shut"), "123"))?;
+    let _denied = Denied::rights(probe.at("Shut"), "F")?;
+    for name in ["Shut", "shut"] {
+        let asked = open_to_ask(&probe.at(name)).map(drop);
+        let refused = asked.map_err(|e| e.kind());
+        assert_eq!(refused, Err(io::ErrorKind::PermissionDenied));
+    }
+    let items = fs::read_dir(&probe.root)?.map(|item| Ok(item?.file_name()));
+    let names = items.collect::<io::Result<Vec<_>>>()?;
+    assert_eq!(names, ["Shut"]);
+    // The standard library then takes the details from the folder too.
+    assert_eq!(fs::symlink_metadata(probe.at("Shut"))?.len(), 3);
     Ok(())
 }

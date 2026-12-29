@@ -150,7 +150,8 @@ fn compare_fixtures(kojast: &Path, workspace: &mut Workspace) -> Result<Verdict>
 
 /// Compares one tree and prints the outcome. The index is taken before the OS tool
 /// runs, because asking a file for its size can refresh a stale folder listing
-/// (`docs/matches.md`, "Who is compared with whom").
+/// (`docs/matches.md`, "Who is compared with whom";
+/// `the_listing_of_an_open_file_is_old_until_the_file_is_asked`).
 fn judge(name: &str, kojast: &Path, driver: &Driver, index_files: &Path) -> Result<Verdict> {
     let dump = index_dump::take(kojast, &as_typed(driver.root())?, &index_files.join(name))?;
     println!("fixture {name}");

@@ -132,7 +132,8 @@ impl Changes {
 
 /// Opens whatever `path` names to ask about it, not to read it. A link is opened
 /// itself and not followed. Nobody else is hindered, except that Windows does not
-/// rename a folder while something below it is open.
+/// rename a folder while something below it is open
+/// (`a_folder_cannot_be_renamed_while_something_below_it_is_open`).
 pub fn open_to_ask(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .access_mode(0)

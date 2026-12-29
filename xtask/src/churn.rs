@@ -358,7 +358,8 @@ mod tests {
             let signal = |name: &str| said_by("kill", &[name, &program]);
             signal("-STOP")?;
             for n in 0..limit / 2 {
-                // Two different events each, so that none are joined.
+                // Two different events each, so that none are joined
+                // (`equal_events_in_a_row_are_joined_until_they_are_read`).
                 live.tree.folder(system_path(&format!("many/{n}")))?;
                 live.tree.delete_folder(system_path(&format!("many/{n}")))?;
             }
@@ -447,8 +448,7 @@ mod tests {
         })
     }
 
-    /// Windows reports these under the short names (`tests/windows_facts.rs` in
-    /// `crates/kojast`).
+    /// See `a_change_through_a_short_name_is_reported_under_the_short_name`.
     #[cfg(windows)]
     #[test]
     fn changes_made_through_short_names_are_found_under_the_long_ones() -> Result<()> {
@@ -505,7 +505,8 @@ mod tests {
         })
     }
 
-    /// Windows reports what happens in there, and lets the user do it. It is no entry
+    /// Windows reports what happens in there
+    /// (`names_below_a_folder_that_cannot_be_listed_are_reported`). It is no entry
     /// all the same (`docs/matches.md`, decision 7), until the folder can be listed.
     #[cfg(windows)]
     #[test]

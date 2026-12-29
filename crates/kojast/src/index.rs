@@ -74,7 +74,8 @@ pub struct Index {
     pub entries: BTreeMap<PathBuf, Entry>,
 }
 
-/// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1.
+/// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1. Files
+/// can have such times (`the_disk_keeps_times_before_1970_and_parts_of_a_second`).
 pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
     let (seconds, before_1970) = match time.duration_since(UNIX_EPOCH) {
         Ok(after) => (after.as_secs(), false),
