@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,8 @@ impl std::error::Error for NotAnswered {}
 /// What the file of an engine says; see `serve.rs`.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct EngineFile {
+    /// First in every version, and looked at before the rest.
+    pub protocol: u32,
     #[serde(with = "exact_path")]
     pub watching: PathBuf,
     #[serde(with = "exact_path")]
@@ -73,7 +75,17 @@ pub(crate) struct EngineFile {
     pub pipe: Option<String>,
 }
 
+/// What every version of a file and of a first line has.
+#[derive(Deserialize)]
+struct Version {
+    protocol: u32,
+}
+
 const EXTENSION: &str = "engine";
+
+/// How long a file that is held may be empty before a client that only looks which engines
+/// there are passes it over. An engine fills it within milliseconds.
+const TO_START: Duration = Duration::from_secs(2);
 
 /// The file for this root in `folder`. The hash is FNV-1a with 64 bits, written out here
 /// because the one of the standard library may change with its version.
@@ -85,11 +97,25 @@ pub(crate) fn engine_file(folder: &Path, resolved: &Path) -> PathBuf {
     folder.join(format!("{hash:016x}.{EXTENSION}"))
 }
 
-/// `None` if it cannot be understood, as while it is being written.
-pub(crate) fn read_engine_file(path: &Path) -> Option<EngineFile> {
-    fs::read(path)
-        .ok()
-        .and_then(|text| serde_json::from_slice(&text).ok())
+/// `None` if nothing, or not all, is written yet. An error says why it is of no use.
+pub(crate) fn read_engine_file(path: &Path) -> Result<Option<EngineFile>, String> {
+    let text = match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        text => text.map_err(|e| format!("{path:?} cannot be read: {e}"))?,
+    };
+    let strange = |e| format!("{path:?} is held by an engine and is not understood: {e}");
+    let protocol = match serde_json::from_slice(&text) {
+        Err(e) if e.is_eof() => return Ok(None),
+        version => version.map(|Version { protocol }| protocol),
+    };
+    let protocol = protocol.map_err(strange)?;
+    if protocol != PROTOCOL {
+        return Err(format!(
+            "{path:?} is of an engine that speaks version {protocol} of the protocol and this \
+             program version {PROTOCOL}; restart that engine with this program"
+        ));
+    }
+    serde_json::from_slice(&text).map(Some).map_err(strange)
 }
 
 /// What came of a question.
@@ -109,9 +135,11 @@ pub struct Asked {
 /// to the same folder. Gives up after `give_up`; then a thread may be left that still
 /// waits, so this is for programs that end soon.
 pub fn ask(folder: &Path, root: Option<&Path>, request: &str, give_up: Duration) -> Asked {
+    let (pass_over, passed_over) = channel();
+    let answer = answer(folder, root, request, give_up, pass_over);
     Asked {
-        answer: answer(folder, root, request, give_up),
-        passed_over: Vec::new(),
+        answer,
+        passed_over: passed_over.try_iter().collect(),
     }
 }
 
@@ -120,6 +148,7 @@ fn answer(
     root: Option<&Path>,
     request: &str,
     give_up: Duration,
+    pass_over: Sender<String>,
 ) -> Result<Vec<u8>, NotAnswered> {
     let user = system::this_user().map_err(|e| failed(format!("who is asking? {e}")))?;
     let (folder, request) = (folder.to_path_buf(), request.to_string());
@@ -128,8 +157,9 @@ fn answer(
     let (send, answer) = channel();
     // Neither system lets a client of the standard library stop waiting by itself.
     let started = start(move || {
+        let root = root.as_deref();
         // If nobody listens, it was too late.
-        drop(send.send(exchange(&folder, root.as_deref(), &request, &user, until)));
+        drop(send.send(exchange(&folder, root, &request, &user, until, &pass_over)));
     });
     started.map_err(|e| failed(e.to_string()))?;
     // A little longer, so that the thread can say itself what it was waiting for.
@@ -154,8 +184,9 @@ pub(crate) fn exchange(
     request: &str,
     user: &system::User,
     until: Instant,
+    pass_over: &Sender<String>,
 ) -> Result<Vec<u8>, NotAnswered> {
-    let mut engine = reach(folder, root, user, until)?;
+    let mut engine = reach(folder, root, user, until, pass_over)?;
     let line = format!("{request}\n");
     let sent = engine.get_mut().write_all(line.as_bytes());
     // An engine that does not want to read all of it may still have said why.
@@ -186,18 +217,24 @@ enum Look {
     Runs(EngineFile),
 }
 
-fn look(path: &Path) -> Result<Look, NotAnswered> {
+/// An error names the file.
+fn look(path: &Path) -> Result<Look, String> {
     match system::is_held(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Look::NoEngine),
-        Err(e) => Err(failed(format!("cannot look at {path:?}: {e}"))),
+        Err(e) => Err(format!("cannot look at {path:?}: {e}")),
         Ok(false) => Ok(Look::NoEngine),
-        Ok(true) => Ok(read_engine_file(path).map_or(Look::Starting, Look::Runs)),
+        Ok(true) => Ok(read_engine_file(path)?.map_or(Look::Starting, Look::Runs)),
     }
 }
 
 /// The files that are held, and the roots they are for, in the order of the roots. One
-/// that says nothing yet is waited for.
-fn running(folder: &Path, until: Instant) -> Result<Vec<(PathBuf, PathBuf)>, NotAnswered> {
+/// that says nothing yet is waited for, not long. One that is of no use costs only its own
+/// engine: why is sent to `pass_over`.
+fn running(
+    folder: &Path,
+    until: Instant,
+    pass_over: &Sender<String>,
+) -> Result<Vec<(PathBuf, PathBuf)>, NotAnswered> {
     let broken = |e: io::Error| failed(format!("cannot list {folder:?}: {e}"));
     let items = match fs::read_dir(folder) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -209,43 +246,54 @@ fn running(folder: &Path, until: Instant) -> Result<Vec<(PathBuf, PathBuf)>, Not
         if path.extension() != Some(EXTENSION.as_ref()) {
             continue;
         }
-        loop {
-            match look(&path)? {
-                Look::NoEngine => break,
-                Look::Runs(engine) => {
-                    all.push((engine.watching, path));
-                    break;
+        let until = until.min(Instant::now() + TO_START);
+        let looked = loop {
+            match look(&path) {
+                Ok(Look::Starting) if Instant::now() < until => thread::sleep(PAUSE),
+                Ok(Look::Starting) => {
+                    break Err(format!("{path:?} is held by an engine and says nothing"));
                 }
-                Look::Starting => wait(until, "it is still starting")?,
+                looked => break looked,
             }
+        };
+        match looked {
+            Ok(Look::Runs(engine)) => all.push((engine.watching, path)),
+            Ok(_) => {}
+            // If nobody listens, the client has given up.
+            Err(why) => drop(pass_over.send(format!("passed over: {why}"))),
         }
     }
     all.sort();
     Ok(all.into_iter().map(|(root, path)| (path, root)).collect())
 }
 
+/// Between two looks at what may change soon.
+const PAUSE: Duration = Duration::from_millis(5);
+
 fn wait(until: Instant, why: &str) -> Result<(), NotAnswered> {
     if Instant::now() >= until {
         return Err(failed(format!("no answer from the engine: {why}")));
     }
-    thread::sleep(Duration::from_millis(5));
+    thread::sleep(PAUSE);
     Ok(())
 }
 
 /// Connects to an engine and reads its first line. Nothing is sent before it is certain
-/// that the engine belongs to `user`, speaks our version, and serves this root.
+/// that the engine belongs to `user`, speaks our version, and serves this root. For
+/// `pass_over` see [`running`].
 pub(crate) fn reach(
     folder: &Path,
     root: Option<&Path>,
     user: &system::User,
     until: Instant,
+    pass_over: &Sender<String>,
 ) -> Result<BufReader<system::Client>, NotAnswered> {
     let resolved = root.map(folder_on_disk).transpose();
     let resolved = resolved.map_err(|e| failed(e.to_string()))?;
     let roots = |all: Vec<(PathBuf, PathBuf)>| all.into_iter().map(|(_, root)| root).collect();
     let no_engine = || -> Result<_, NotAnswered> {
         let asked = root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.into()));
-        let served = roots(running(folder, until)?);
+        let served = roots(running(folder, until, pass_over)?);
         Err(NotAnswered::NoEngine { asked, served })
     };
     if !folder.exists() {
@@ -255,9 +303,14 @@ pub(crate) fn reach(
     let path = if let Some(resolved) = &resolved {
         engine_file(folder, resolved)
     } else {
-        let mut all = running(folder, until)?;
+        let mut all = running(folder, until, pass_over)?;
         match (all.pop(), all.is_empty()) {
-            (None, _) => return no_engine(),
+            (None, _) => {
+                return Err(NotAnswered::NoEngine {
+                    asked: None,
+                    served: Vec::new(),
+                });
+            }
             (Some((path, _)), true) => path,
             (Some(last), false) => {
                 all.push(last);
@@ -266,7 +319,7 @@ pub(crate) fn reach(
         }
     };
     loop {
-        let engine = match look(&path)? {
+        let engine = match look(&path).map_err(failed)? {
             Look::NoEngine => return no_engine(),
             Look::Starting => {
                 wait(until, "it is still starting")?;
@@ -314,11 +367,6 @@ pub(crate) fn greet(
         return Err(failed(format!(
             "what answers for {root:?} belongs to another user, so nothing was asked"
         )));
-    }
-    /// The part of the first line that every version has.
-    #[derive(Deserialize)]
-    struct Version {
-        protocol: u32,
     }
     let mut client = BufReader::new(client);
     let line = whole_line(&mut client)?;

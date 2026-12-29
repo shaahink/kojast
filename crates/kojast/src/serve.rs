@@ -14,9 +14,11 @@
 //! bytes. So a client that is silent, slow or gone holds up its own place, for some
 //! seconds, and nothing else.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -157,16 +159,17 @@ pub(crate) fn claim(
     let path = engine_file(folder, resolved);
     let broken = |e| Error::io("hold", &path, e);
     let start = Instant::now();
+    let mut why = "it does not answer".to_string();
     let mut file = loop {
         if let Some(file) = system::hold(&path).map_err(broken)? {
             break file;
         }
         let Some(left) = TO_TAKE_OVER.checked_sub(start.elapsed()) else {
-            let why = format!("an engine already serves {watching:?}, but it does not answer");
+            let why = format!("an engine already serves {watching:?}, but cannot be asked: {why}");
             return Err(Error::Service(why));
         };
         // Not there yet if that engine has only just begun.
-        if let Some(other) = read_engine_file(&path)
+        if let Ok(Some(other)) = read_engine_file(&path)
             && other.resolved != resolved
         {
             let other = other.watching;
@@ -180,37 +183,56 @@ pub(crate) fn claim(
                 let why = format!("an engine already serves {watching:?}");
                 return Err(Error::Service(why));
             }
-            Err(NotAnswered::NoEngine { .. } | NotAnswered::Failed(_)) => {}
+            Err(NotAnswered::NoEngine { .. }) => {}
+            Err(NotAnswered::Failed(e)) => why = e,
             Err(e) => return Err(Error::Service(e.to_string())),
         }
         thread::sleep(Duration::from_millis(20));
     };
+    // At once, so that what an engine before has left is not taken for ours.
+    file.set_len(0).map_err(|e| Error::io("empty", &path, e))?;
     let listened = system::listen(&path, user, places);
     let (listeners, pipe) = listened.map_err(|e| Error::io("listen beside", &path, e))?;
     let engine = EngineFile {
+        protocol: PROTOCOL,
         watching: watching.into(),
         resolved: resolved.into(),
         pipe,
     };
     let text = serde_json::to_vec(&engine).map_err(|e| Error::Service(e.to_string()))?;
-    let written = file.set_len(0).and_then(|()| file.write_all(&text));
-    written.map_err(|e| Error::io("write", &path, e))?;
+    file.write_all(&text)
+        .map_err(|e| Error::io("write", &path, e))?;
     Ok(Place {
         _file: file,
         listeners,
     })
 }
 
-/// STUB. Where an engine that goes on says what went wrong.
+/// Where an engine that goes on says what went wrong. A thread of its own writes, because
+/// whoever has the other end may not read; and it writes the same words only once.
 #[derive(Clone)]
-pub(crate) struct Complaints;
+pub(crate) struct Complaints(Sender<String>);
 
 impl Complaints {
-    pub fn to(_errors: impl io::Write + Send + 'static) -> Result<Self, Error> {
-        Ok(Complaints)
+    pub fn to(mut errors: impl Write + Send + 'static) -> Result<Self, Error> {
+        let (send, complaints) = channel::<String>();
+        start(move || {
+            let mut said = HashSet::new();
+            for what in complaints {
+                if !said.contains(&what) {
+                    // If this fails, there is no other place to say so.
+                    drop(errors.write_all(format!("kojast: {what}\n").as_bytes()));
+                    said.insert(what);
+                }
+            }
+        })?;
+        Ok(Complaints(send))
     }
 
-    pub fn say(&self, _what: String) {}
+    pub fn say(&self, what: String) {
+        // The thread ends after the last of these is gone.
+        drop(self.0.send(what));
+    }
 }
 
 /// Attends to clients, each listener on a thread of its own, until the owner of the
@@ -220,10 +242,10 @@ pub(crate) fn attend(
     hello: &[u8],
     post: &Post,
     bounds: Bounds,
-    _complaints: &Complaints,
+    complaints: &Complaints,
 ) -> Result<(), Error> {
     for mut listener in listeners {
-        let (hello, post) = (hello.to_vec(), post.clone());
+        let (hello, post, complaints) = (hello.to_vec(), post.clone(), complaints.clone());
         start(move || {
             loop {
                 match listener.accept() {
@@ -234,7 +256,10 @@ pub(crate) fn attend(
                         Ok(Owner::There) | Err(_) => {}
                     },
                     // Such as too many open files. The place must not be lost for it.
-                    Err(_) => thread::sleep(Duration::from_millis(100)),
+                    Err(e) => {
+                        complaints.say(format!("clients cannot be answered: {e}; trying again"));
+                        thread::sleep(Duration::from_millis(100));
+                    }
                 }
             }
         })?;
@@ -273,12 +298,18 @@ fn talk(
     Ok(Owner::There)
 }
 
+/// Until there is no more, or until the deadline: a client that always has more to send
+/// never makes a single read late.
 fn drop_the_rest(
     mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
-    _until: Instant,
+    until: Instant,
 ) -> io::Result<()> {
     let mut rest = [0; 4096];
-    while read(&mut rest)? > 0 {}
+    while read(&mut rest)? > 0 {
+        if Instant::now() >= until {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+    }
     Ok(())
 }
 

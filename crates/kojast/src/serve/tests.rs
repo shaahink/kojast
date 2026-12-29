@@ -158,13 +158,19 @@ impl Engine {
     /// A client that has read the first line and sent nothing.
     fn connect(&self) -> Fallible<BufReader<system::Client>> {
         let user = system::this_user()?;
-        Ok(reach(&self.service_folder(), None, &user, soon())?)
+        Ok(reach(
+            &self.service_folder(),
+            None,
+            &user,
+            soon(),
+            &channel().0,
+        )?)
     }
 
     /// A client that has only connected.
     fn open(&self) -> Fallible<system::Client> {
         let file = engine_file(&self.service_folder(), &self.root());
-        let engine = read_engine_file(&file).ok_or("no file")?;
+        let engine = read_engine_file(&file)?.ok_or("no file")?;
         Ok(system::open(&file, engine.pipe.as_deref())?)
     }
 
@@ -491,7 +497,17 @@ impl StandIn {
     /// What a client gets that takes `expected` for its own user.
     fn asked_by(&self, expected: system::User) -> JoinHandle<Result<Vec<u8>, NotAnswered>> {
         let (folder, root) = (self.folder.join("run/kojast"), self.folder.join("root"));
-        thread::spawn(move || exchange(&folder, Some(&root), "status", &expected, soon()))
+        thread::spawn(move || {
+            let pass_over = channel().0;
+            exchange(
+                &folder,
+                Some(&root),
+                "status",
+                &expected,
+                soon(),
+                &pass_over,
+            )
+        })
     }
 
     fn hello(&self, protocol: u32) -> Fallible<Vec<u8>> {
@@ -530,7 +546,7 @@ fn a_client_sends_nothing_to_an_engine_of_another_user() -> Result<(), String> {
         let theirs = StandIn::new(&system::this_user()?)?;
         let root = theirs.folder.join("root");
         let file = engine_file(&theirs.folder.join("run/kojast"), &root);
-        let engine = read_engine_file(&file).ok_or("no file")?;
+        let engine = read_engine_file(&file)?.ok_or("no file")?;
         let expected = somebody_else()?;
         let lines = vec![theirs.hello(PROTOCOL)?];
         let client = system::open(&file, engine.pipe.as_deref())?;
@@ -876,7 +892,7 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::write(&shut, "")?;
-            fs::set_permissions(&shut, fs::Permissions::from_mode(0))?;
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
         }
         assert_passed_over("4.engine", "os error")
     })

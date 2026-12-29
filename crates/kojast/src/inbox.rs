@@ -1,6 +1,9 @@
 //! What waits for the thread that owns the index: questions, and everything else. It
-//! takes them in turn, one question and one message. So a question does not wait behind
-//! a burst of events, and whoever never stops asking cannot stop the index.
+//! takes them in turn: after a question come messages, until they have taken as long as
+//! the question did or none is left. So a question does not wait behind a burst of events,
+//! and while questions wait, the index gets at least as much time as they do. One by one
+//! would not do: a message can be a single event, and a question can cost a thousand times
+//! as much.
 //!
 //! A thread cannot wait for two channels at once. So everything it can wait for comes
 //! through one: a question goes into a channel of its own first, and then a bare wake-up
@@ -27,8 +30,16 @@ pub struct Inbox<M, Q> {
     held: Option<M>,
     /// A wake-up was met, and its question perhaps not.
     is_woken: bool,
-    /// The last thing taken was a question.
-    is_message_next: bool,
+    /// How long messages go first, for the question before them; at least one, even if
+    /// that took no time. `None` if nothing is owed.
+    owed: Option<Duration>,
+    /// What the owner has taken and not said the time of.
+    in_hand: Option<Kind>,
+}
+
+enum Kind {
+    Message,
+    Question,
 }
 
 /// The end of all others.
@@ -71,25 +82,29 @@ impl<M, Q> Inbox<M, Q> {
             questions,
             held: None,
             is_woken: false,
-            is_message_next: false,
+            owed: None,
+            in_hand: None,
         };
         (post, inbox)
     }
 
     /// What is there already, if anything.
     pub fn take(&mut self) -> Option<Next<M, Q>> {
-        if self.is_message_next
-            && let Some(message) = self.message()
-        {
-            self.is_message_next = false;
-            return Some(Next::Message(message));
+        debug_assert!(self.in_hand.is_none(), "the time of the last is not known");
+        if self.owed.is_some() {
+            if let Some(message) = self.message() {
+                self.in_hand = Some(Kind::Message);
+                return Some(Next::Message(message));
+            }
+            self.owed = None;
         }
         if let Ok(question) = self.questions.try_recv() {
-            self.is_message_next = true;
+            self.in_hand = Some(Kind::Question);
             return Some(Next::Question(question));
         }
-        self.is_message_next = false;
-        self.message().map(Next::Message)
+        let message = self.message()?;
+        self.in_hand = Some(Kind::Message);
+        Some(Next::Message(message))
     }
 
     fn message(&mut self) -> Option<M> {
@@ -105,8 +120,17 @@ impl<M, Q> Inbox<M, Q> {
         None
     }
 
-    /// STUB. To be told how long the owner was busy with what it took last.
-    pub fn took(&mut self, _time: Duration) {}
+    /// To be told, before the next is taken, how long the owner was busy with the last.
+    pub fn took(&mut self, time: Duration) {
+        match self.in_hand.take() {
+            Some(Kind::Question) => self.owed = Some(time),
+            Some(Kind::Message) => {
+                let left = self.owed.and_then(|owed| owed.checked_sub(time));
+                self.owed = left.filter(|left| !left.is_zero());
+            }
+            None => {}
+        }
+    }
 
     /// Waits until there may be something to take. To be called when [`Self::take`] gave
     /// nothing. It may end for nothing. An error if nobody can send any more.

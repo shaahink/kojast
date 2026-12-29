@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -34,7 +34,7 @@ use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::{Listers, is_gone, look, usual_count};
 use crate::live::{Event, Listing, Live, Look, Work};
-use crate::serve::{self, NOT_TEXT, PROTOCOL, Service, system};
+use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service, system};
 use crate::walk::folder_on_disk;
 use crate::{Answer, Error, Problem, Sort, State, View, unix_seconds};
 
@@ -99,7 +99,8 @@ pub(crate) enum Message {
     /// A batch from the feed, or why there will be no more.
     Feed(io::Result<Vec<u8>>),
     Listed(PathBuf, u64, Listing),
-    /// Our own input has ended and all of it is answered, or it broke, or our output.
+    /// Our own input has ended and all of it is answered, or it broke, or our output. Not
+    /// sent by an engine that serves others.
     InputEnded(Result<(), Error>),
 }
 
@@ -162,16 +163,18 @@ pub fn watch(
 
 /// As [`watch`], and lets other programs of this user ask as well, one line on each
 /// connection. Its own input is a second way in, if there is any, and its end is not the
-/// end: that is only an error, or the end of the program.
+/// end: that is only an error, or the end of the program. If its input or output breaks,
+/// or no client can be taken, it says so once on `errors` and goes on.
 pub fn watch_and_serve(
     root: &Path,
     record: Option<File>,
     commands: Option<Box<dyn BufRead + Send>>,
     out: impl Write + Send + 'static,
     service: &Service,
-    _errors: impl Write + Send + 'static,
+    errors: impl Write + Send + 'static,
 ) -> Result<(), Error> {
-    run(root, record, commands, out, Some(service))
+    let complaints = Complaints::to(errors)?;
+    run(root, record, commands, out, Some((service, complaints)))
 }
 
 fn run(
@@ -179,7 +182,7 @@ fn run(
     record: Option<File>,
     commands: Option<impl BufRead + Send + 'static>,
     mut out: impl Write + Send + 'static,
-    service: Option<&Service>,
+    service: Option<(&Service, Complaints)>,
 ) -> Result<(), Error> {
     let root = Root {
         shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
@@ -187,7 +190,8 @@ fn run(
     };
     // First, so that a second engine does not begin to scan.
     let mut place = service
-        .map(|service| {
+        .as_ref()
+        .map(|(service, _)| {
             let user = system::this_user().map_err(|e| Error::Service(e.to_string()))?;
             let places = service.bounds.places;
             serve::claim(&service.folder, &root.shown, &root.disk, places, &user)
@@ -205,7 +209,15 @@ fn run(
     })?;
     let (send_out, later_out) = channel();
     if let Some(commands) = commands {
-        converse(commands, later_out, &post, &root.shown)?;
+        let ending = post.clone();
+        let complaints = service.as_ref().map(|(_, complaints)| complaints.clone());
+        converse(commands, later_out, &post, &root.shown, move |how| {
+            match (&complaints, how) {
+                (None, how) => drop(ending.send(Message::InputEnded(how))),
+                (Some(complaints), Err(e)) => complaints.say(goes_on(&e)),
+                (Some(_), Ok(())) => {}
+            }
+        })?;
     }
 
     let mut watcher = Watcher {
@@ -215,7 +227,6 @@ fn run(
         listers,
         unapplied,
         age: Age(unix_seconds(SystemTime::now())?),
-        outlives_input: service.is_some(),
         #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
         fault: fault::Fault::new(),
     };
@@ -223,16 +234,27 @@ fn run(
     let watched = watcher.feed.watch(Path::new(""));
     watched.map_err(|e| Error::io("watch", &watcher.root.shown, e))?;
     let hello = serve::hello(&watcher.root.shown, &watcher.root.disk, PROTOCOL)?;
-    if let (Some(place), Some(service)) = (&mut place, service) {
+    if let (Some(place), Some((service, complaints))) = (&mut place, &service) {
         let listeners = std::mem::take(&mut place.listeners);
-        let complaints = serve::Complaints::to(io::sink())?;
-        serve::attend(listeners, &hello, &post, service.bounds, &complaints)?;
+        serve::attend(listeners, &hello, &post, service.bounds, complaints)?;
     }
     drop(post); // Those who still can send have their own.
-    write_line(&mut out, &hello)?;
-    // Nobody takes it if there is no input. It is dropped then.
-    drop(send_out.send(out));
+    match (write_line(&mut out, &hello), &service) {
+        // Nobody takes it if there is no input. It is dropped then.
+        (Ok(()), _) => drop(send_out.send(out)),
+        // Then our own input is not read either, since nothing could be answered.
+        (Err(e), Some((_, complaints))) => {
+            drop(send_out);
+            complaints.say(goes_on(&e));
+        }
+        (Err(e), None) => return Err(e),
+    }
     watcher.serve(inbox)
+}
+
+/// What is said when our own input or output is lost and clients can still ask.
+fn goes_on(error: &Error) -> String {
+    format!("{error}; nothing more is answered there, but kojast search is")
 }
 
 struct Watcher {
@@ -243,8 +265,6 @@ struct Watcher {
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
     age: Age,
-    /// The end of our own input is not the end.
-    outlives_input: bool,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
     fault: fault::Fault,
 }
@@ -253,6 +273,7 @@ impl Watcher {
     fn serve(&mut self, mut inbox: Inbox<Message, Question>) -> Result<(), Error> {
         self.do_work()?;
         loop {
+            let begin = Instant::now();
             match inbox.take() {
                 Some(Next::Question(question)) => {
                     self.check_root()?;
@@ -272,11 +293,7 @@ impl Watcher {
                     self.live.listed(&folder, point, listing);
                     self.do_work()?;
                 }
-                Some(Next::Message(Message::InputEnded(how))) => {
-                    if !self.outlives_input {
-                        return how;
-                    }
-                }
+                Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
                     // If it is live now, it is until something comes.
                     let state = trust(&self.live, self.unapplied(), 1).state;
@@ -285,6 +302,8 @@ impl Watcher {
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
             }
+            // Nothing was in hand after a wait, and then this says nothing.
+            inbox.took(begin.elapsed());
             if self.live.root_is_gone {
                 let gone = io::Error::from(io::ErrorKind::NotFound);
                 return Err(self.broken("keep watching", gone));
@@ -474,7 +493,8 @@ fn find<'a>(
     search_trusting(searched, trust, query, now)
 }
 
-/// Bytes in memory, up to a bound.
+/// Bytes in memory, up to a bound, with room for the end of the line. No more is reserved
+/// than that.
 struct Bounded {
     bytes: Vec<u8>,
     bound: usize,
@@ -486,6 +506,13 @@ impl Write for Bounded {
         if bytes.len() > self.bound - self.bytes.len() {
             self.is_full = true;
             return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        // Doubled as a `Vec` does it, but not beyond the bound and the end of the line.
+        let needed = self.bytes.len() + bytes.len() + 1;
+        if needed > self.bytes.capacity() {
+            let most = self.bound.saturating_add(1);
+            let room = needed.max(self.bytes.capacity() * 2).min(most);
+            self.bytes.reserve_exact(room - self.bytes.len());
         }
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -550,14 +577,14 @@ fn read_feed(
 ) {
     loop {
         let mut batch = next();
+        // Before anything else, so that no answer overlooks it.
+        unapplied.fetch_add(1, Ordering::SeqCst);
         if let (Ok(bytes), Some(file)) = (&batch, &mut record)
             && let Err(e) = file.write_all(bytes)
         {
             batch = Err(e);
         }
         let ended = batch.is_err();
-        // Before it is sent, so that no answer overlooks it.
-        unapplied.fetch_add(1, Ordering::SeqCst);
         if !post.send(Message::Feed(batch)) || ended {
             return;
         }
@@ -567,22 +594,24 @@ fn read_feed(
 /// Attends to our own input and output: one thread reads and asks, one writes. A line is
 /// asked when the answer before it has been written, so a parent process that does not
 /// read holds up only itself. It is read before that, so the first line can be asked
-/// while the first line of output, after which `out` comes, is still held up.
+/// while the first line of output, after which `out` comes, is still held up. `ended` is
+/// told once how it came to an end.
 fn converse<W: Write + Send + 'static>(
     mut commands: impl BufRead + Send + 'static,
     out: Receiver<W>,
     post: &Post,
     root: &Path,
+    ended: impl Fn(Result<(), Error>) + Clone + Send + 'static,
 ) -> Result<(), Error> {
     let (reply, answers) = channel::<Vec<u8>>();
     let (written, turns) = channel();
-    let (reading, writing, root) = (post.clone(), post.clone(), root.to_path_buf());
+    let (reading, broken, root) = (post.clone(), ended.clone(), root.to_path_buf());
     start(move || {
         // An error means that nobody is left to be told anything.
         let Ok(mut out) = out.recv() else { return };
         for answer in answers {
             if let Err(e) = write_line(&mut out, &answer) {
-                writing.send(Message::InputEnded(Err(e)));
+                broken(Err(e));
                 return;
             }
             if written.send(()).is_err() {
@@ -620,7 +649,7 @@ fn converse<W: Write + Send + 'static>(
                 return;
             }
         };
-        reading.send(Message::InputEnded(how));
+        ended(how);
     })
 }
 

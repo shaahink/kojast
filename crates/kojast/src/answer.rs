@@ -376,6 +376,11 @@ fn contains(name: &str, lower_part: &str) -> bool {
 }
 
 /// The fragments of a query in lower case, by the rules at [`search`]. None is empty.
+///
+/// All of them have to be in a name, so order and repeats change no answer. Repeats are
+/// dropped, and a name of n letters has at most n of each length, so however long the
+/// query is, a name is soon found to lack one. The longest are first, as they are in the
+/// fewest names, and in none that is shorter.
 fn fragments(query: &str) -> Vec<String> {
     let mut fragments = Vec::new();
     let mut rest = query;
@@ -392,6 +397,8 @@ fn fragments(query: &str) -> Vec<String> {
             fragments.push(lower(&fragment));
         }
     }
+    fragments.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    fragments.dedup();
     fragments
 }
 
