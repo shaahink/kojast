@@ -225,6 +225,38 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// Counts the writes and flushes that reach it.
+    #[derive(Default)]
+    struct Counting {
+        text: Vec<u8>,
+        writes: usize,
+        flushes: usize,
+    }
+
+    impl Write for Counting {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
+            self.text.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    /// Whatever the state is when a line is answered: the count does not depend on it.
+    #[test]
+    fn an_answer_is_one_write_and_one_flush() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let mut out = Counting::default();
+        let commands = std::io::Cursor::new("status\nsearch\nsearch file\nnonsense\n");
+        kojast::watch(&folder.0.join("root"), None, commands, &mut out)?;
+        let lines = out.text.iter().filter(|byte| **byte == b'\n').count();
+        assert_eq!((lines, out.writes, out.flushes), (5, 5, 5));
+        Ok(())
+    }
+
     #[test]
     fn a_request_that_is_not_understood_is_an_error_and_not_a_guess() -> TestResult {
         let mut watch = Watch::start()?;

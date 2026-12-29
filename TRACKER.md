@@ -235,7 +235,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The figure, and a lesson about measuring.** `bench/results/raw/engine-w11-windows-2026-12-29.log`, mains: no match 308.5 ms, first scan 46.4 s, one-shot 5.4 s, 156 and 324 MB. The searches are 19% slower than in W10's run (259.0 ms) with no change in the code they run; the same code gave 296.5 ms on battery, so this is the spread between runs of this machine, not an effect of W11. A first run, started the moment the gate had ended, gave 86.8 s for the first scan and 323.1 ms: kept as `engine-w11-windows-2026-12-29-right-after-the-gate.log`. The gate's builds and the container had pushed the folder's details out of the system's file cache. The rule for measuring is changed accordingly.
 
 ### W12. Limit, total, and a space as "and"
-- **Status:** done, 2026-12-29; the two measured parts of "Done when" are the orchestrator's and still to come.
+- **Status:** done, 2026-12-29, on G1 and G2 unapproved. The measured parts are at the end of the Evidence.
 - **Read:** `docs/architecture.md` sections 7 ("Search", the default query) and 9 (rows "Size", "Summary first"); `3 Response.md` part B, "Where we do not simply follow the review".
 - **Do:** an answer always gives `total`, the number of matches, and `truncated` when rows were left out. Rows are cut to a limit; a request may give its own, and 0 means all. Matches are counted without building rows that will not be sent. A query is split at spaces into fragments, all required, in any order, each matched against the name as before; a fragment in double quotes keeps its spaces. The bench script asks for all rows where it compares counts and for the default where it times.
 - **Gate G1 and G2** below. Built as: default limit 100, one constant, `DEFAULT_LIMIT` in `answer.rs`.
@@ -307,11 +307,46 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The measured half of "Done when"**, `bench/results/raw/engine-w12-windows-2026-12-29.log`, mains, after two plain walks and two minutes of rest. The default request for `e`: first byte 299.8 ms, whole answer 299.9 ms; for the empty search 259.5 and 259.6 ms. Before, with every row sent, they were 314 and 929, and 348 and 1,197. `package json`: 11,849 matches, 153 after exclusions, Everything 153. All twelve searches now have equal counts but the empty one, which keeps its 20 second names of hard-linked files. First scan 38.6 s; no match 301.3 ms; one-shot 5.2 s; memory 156 MB after the scan and 303 MB after the questions, the latter because the script still asks once per search for every row, to count and compare them.
 
 ### W13. Cheaper search
-- **Status:** todo
+- **Status:** done, 2026-12-29
 - **Read:** `3 Response.md` section A1; `2 Review.md` section 2, first two rows.
 - **Do:** no copy of the map per search; names compared without a new string per name; output through one large buffer. Measure before and after with the script. **Then stop:** no further tuning of the map in this phase, whatever the figure.
 - **Done when:** results are equal to before for every query of the script (counts, and paths for the empty search); the gate is green; on mains the no-match row is under 150 ms and private memory after the questions is under 200 MB. If a figure is missed after these three changes, record it and close the task as done with the miss stated: the cure is W17, not more tuning.
-- **Evidence:**
+- **Evidence:** 2026-12-29. Red: commit "W13: tests that matching keeps its meaning and an answer is one write, red". Then one commit per change.
+  - **The changes.**
+    1. *Names compared without a new string* (`name_contains`, `contains`, `lower_letters` in `answer.rs`). An all-ASCII name is compared byte by byte, ignoring case; any other letter by letter over the same lower-case letters as before, and a match may begin at any of them. Only a name that is not valid Unicode still gets a string of its own, from `to_string_lossy`.
+    2. *No copy.* A search takes `Searched`, which borrows the entries; the rows of an `Answer` are `Found`, a path and an entry borrowed from the index (24 bytes a row), and are written from there.
+    3. *One buffer*, `OUTPUT_BUFFER` in `answer.rs`, 256 KB: around the output of `watch` for its whole life, and around the one-shot answer. Flushed at the end of each answer.
+  - **Red**, the same three on both systems and no other. The new matching was wrong on purpose: it took only the first of several lower-case letters.
+
+    ```
+    matching_agrees_with_the_model_on_nasty_names ... FAILED        "İstanbul" with ["İstanbul"]  left: false  right: true
+    matching_agrees_with_the_model_on_generated_names ... FAILED    "Kİ\u{307}ßЖİẞ\\" with ["İ\u{307}", "\u{307}ẞ"]  left: false  right: true
+    an_answer_is_one_write_and_one_flush ... FAILED                 lines, writes, flushes: left: (5, 342, 5) (Linux: 5, 300, 5)  right: (5, 5, 5)
+    ```
+  - **Green**, `pwsh tools/gate.ps1`, exit 0, on the last code commit `c807a4d`, first run. 306 tests on the two systems together, none failed. Faulted churn red for 8 of 10 seeds on Windows and 9 of 10 on Linux.
+  - **The model** is the old matching, kept in the tests of `answer.rs`. The table crosses every text, alone and with a part that is not Unicode, with every text and every part of its lower case, one and two fragments at a time; the generator makes 6,000 pairs from a fixed seed, and the test checks that neither "match" nor "no match" is rare among them.
+  - **Whole answers, byte for byte**, against a build of `week-2`, both programs running at once, without `taken_at` and `age_seconds`; half of the requests with the default limit, half with 0:
+
+    | Tree | Requests equal | With matches | Rows compared |
+    |---|---|---|---|
+    | made for this, odd names, Windows (80 entries) | 58 of 58 | 54 | 658 |
+    | the same on Linux (89 entries) | 58 of 58 | 54 | 718 |
+    | `C:\Code` | 26 of 26 | 16 | 1,169,327 (179 MB) |
+
+    No request had to be repeated. The one-shot `search`, JSON and text, by path and by size, on one saved index of `C:\Code`: 6 of 6 outputs equal but for the age, 233 MB.
+  - **Informal figures**, by the worker, one run each, shortly after builds, ten searches after one to warm up, medians; memory in MiB after the scan, and after 22 searches and one request for all rows. The first three rows are of one run, the last of the next, in which the build before W13 gave 293, 284 and 1,191 ms:
+
+    | Build | No match, ms | `e`, ms | All rows, ms | Private memory |
+    |---|---|---|---|---|
+    | before | 290 | 286 | 1,231 | 156 / 213 |
+    | and 1, no new string | 185 | 177 | 1,131 | 156 / 213 |
+    | and 2, no copy | 61 | 69 | 1,075 | 156 / 157 |
+    | and 3, one buffer | 56 | 63 | 356 | 156 / 157 |
+
+    After eight more requests for all rows: 158 MiB.
+  - **Different in meaning:** nothing found. In the library, `Answer` now borrows from the index, and its rows are `Found` where they were `Row`; the helper `result_paths` in `acceptance.rs` was changed to that type, and no check was altered.
+  - **Checked by the orchestrator:** at the red commit `c289e7e` the two model tests and the one-write test failed, and no other. The matching was read: for a name that is all ASCII it compares bytes without regard to case, which is what lower-casing letter by letter gives for such a name; for any other it walks the same lower-case letters as before, and a match may begin at any of them. The full gate at the last code commit, both systems, exit 0 (faulted churn red for 9 of 10 seeds on Windows, 8 of 10 on Linux).
+  - **The figures**, `bench/results/raw/engine-w13-windows-2026-12-29.log`, mains, after the Linux machine had dropped its cache, two plain walks and two minutes of rest. No match: 62.0 ms (target under 150; 301.3 before). All twelve searches: 46.6 to 72.5 ms. Private memory: 157 MB after the scan, 158 MB after the questions (target under 200; 303 before), peak working set 183 MB (404 before). Counts as in W12: equal for all but the empty search, which keeps its 20 second names of hard-linked files. A new file is returned by a search 52 ms after it is made (220 ms before), against a median of about 200 to 330 ms for Everything. First scan 42.9 s and one-shot search 4.9 s, which this task did not touch. **Both targets met; the map is not tuned further in this phase.**
 
 ### W19. Ignore view, first slice
 - **Status:** todo. Added by the orchestrator when hardening the plan; the owner may cut it.
@@ -369,6 +404,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | W10, the same code | mains | 259.0 | 928.5 | 45.9 | 5.5 | 156 / 320 | `engine-w10-windows-2026-12-29.log` |
 | W11 honest answers | mains | 308.5 | 986.6 | 46.4 | 5.4 | 156 / 324 | `engine-w11-windows-2026-12-29.log` |
 | W12 limit, total, "and" | mains | 301.3 | 299.9 (the first 100 rows, from here on) | 38.6 | 5.2 | 156 / 303 | `engine-w12-windows-2026-12-29.log` |
+| W13 cheaper search | mains | 62.0 | 64.0 | 42.9 | 4.9 | 157 / 158 | `engine-w13-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
@@ -421,6 +457,10 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W13 done: a search copies nothing, makes no string per name, and answers through one buffer. Half-done: the official figures, which are the orchestrator's.
+  - *For W19:* the place for a view is the chain in `search_trusting` in `answer.rs`: entries become `Found`, then are filtered by `name_contains`. A match has its whole path, borrowed, and the map (`Searched::entries`) can be asked about any folder above it. Entries come in path order, so all that is below a folder follows it in one run, and one remembered "hidden folder" answers for the whole run without a look upwards per match; but the folder itself may not match, so either the check comes before the name's, for every entry, or a match asks for its folders. What depends on a neighbour (`CACHEDIR.TAG`, a project file beside `bin`) may sort after the names it decides about, so it may not have been seen yet: it needs a look into the map. In path order the matches after the limit are only counted, so `hidden` has to be counted in the same pass. An entry costs about 90 ns now [informal measurement], so a new string or a chain of map lookups per entry would show.
+  - *For W16:* an `Answer` borrows from `Live`, so it has to be written, or turned into bytes, before the next event is applied. As it is, a reader that does not read holds up the index once the pipe is full, as before W13. To answer a slow client, turn the answer into bytes first and let another thread write them: 7 kB by default, but 98 MB for all rows of this root, so that needs a bound. `answer` in `watch.rs` expects a buffered output and flushes it; a client's connection needs a `BufWriter` of its own. One-shot search uses the same `Answer`.
+  - *Untouched:* saving an index still makes a copy of each path, one at a time while it writes (`rows` in `index.rs`), and `to_text` still builds the whole text before it is written.
 - 2026-12-29: W12 done, on G1 and G2 unapproved: `total`, `truncated` and `limit` in every answer, `--limit N`, a line of JSON as a request to `watch`, a space as "and", quotes for a text with spaces. Half-done: the two measured parts of its "Done when", which are the orchestrator's.
   - *For `docs/matches.md`, if G2 is approved* (the page now covers what is in the index, not what a search matches, so this is a section of its own): "**What a search matches.** A query is split at spaces; an entry matches if its name, not its folder, contains every part, in any order, ignoring case. A part in double quotes keeps its spaces; a quote that is not closed runs to the end; a quote inside a word is an ordinary letter, and between quotes it is written twice."
   - *For `docs/architecture.md` section 9*, beside W11's proposal to make `truncated` a field: the row "Size" speaks of a continuation token. There is none; more rows come by asking again with a higher limit.

@@ -34,7 +34,7 @@ pub struct Entry {
     pub modified: i64,
 }
 
-/// One entry with its path, as saved in the index file and given in answers.
+/// One entry with its path, as saved in the index file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     /// Path relative to the root.
