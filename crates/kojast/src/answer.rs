@@ -8,6 +8,10 @@ use serde::Serialize;
 
 use crate::{Index, Problem, Row, exact_path};
 
+/// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
+/// That there is a limit by default is not approved yet: gate G1 in `TRACKER.md`.
+pub const DEFAULT_LIMIT: usize = 100;
+
 /// The order of results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -159,7 +163,7 @@ pub struct Answer {
 ///
 /// Case is ignored letter by letter in any script; accents still count. A part of
 /// a name that is not valid Unicode can only be matched by the text around it.
-pub fn search(index: &Index, query: &str, sort: Sort, now: i64) -> Answer {
+pub fn search(index: &Index, query: &str, sort: Sort, _limit: usize, now: i64) -> Answer {
     search_trusting(index, index.trust(), query, sort, now)
 }
 

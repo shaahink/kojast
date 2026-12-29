@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use kojast::{Index, Sort, search, unix_seconds, walk, watch};
+use kojast::{DEFAULT_LIMIT, Index, Sort, search, unix_seconds, walk, watch};
 
 const USAGE: &str = "\
 usage: kojast index --root DIR [--index-file FILE]
@@ -138,7 +138,13 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         } => {
             let file = file.map_or_else(default_index_file, Ok)?;
             let index = Index::load(&file)?;
-            let answer = search(&index, &query, sort, unix_seconds(SystemTime::now())?);
+            let answer = search(
+                &index,
+                &query,
+                sort,
+                DEFAULT_LIMIT,
+                unix_seconds(SystemTime::now())?,
+            );
             if json {
                 serde_json::to_writer(&mut out, &answer)?;
                 writeln!(out)?;

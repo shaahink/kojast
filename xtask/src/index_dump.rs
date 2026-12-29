@@ -208,11 +208,12 @@ mod tests {
     }
 
     fn answer(results: &str) -> String {
+        let total = results.matches("\"path\"").count();
         format!(
             r#"{{"status":"partial","state":"saved","reasons":["denied"],"pending":null,
                 "unwatched":null,"root":"r","taken_at":1,"age_seconds":0,
                 "refused":[{{"path":"shut","error":"no"}}],"failed":[],
-                "results":[{results}]}}"#
+                "total":{total},"truncated":false,"limit":0,"results":[{results}]}}"#
         )
     }
 
@@ -254,6 +255,24 @@ mod tests {
             (r#"["denied"]"#, r#"["failed"]"#),
             (r#""state":"saved""#, r#""state":"scanning""#),
             (r#""failed":[]"#, r#""failed":[{"path":"a","error":"no"}]"#),
+        ] {
+            let bad = good.replace(part, wrong);
+            assert_ne!(bad, good);
+            assert!(parse(bad.as_bytes()).is_err(), "accepted: {bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_dump_without_all_its_rows_is_an_error() -> Result<()> {
+        let good = answer(r#"{"path":"a","kind":"file","size":1,"modified":1}"#);
+        parse(good.as_bytes())?;
+        for (part, wrong) in [
+            (r#""truncated":false"#, r#""truncated":true"#),
+            (r#""truncated":false,"#, ""),
+            (r#""total":1"#, r#""total":2"#),
+            (r#""total":1"#, r#""total":0"#),
+            (r#""total":1,"#, ""),
         ] {
             let bad = good.replace(part, wrong);
             assert_ne!(bad, good);
