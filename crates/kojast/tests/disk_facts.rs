@@ -11,11 +11,14 @@ use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// How long two threads may take to get in each other's way often enough.
+const LIMIT: Duration = Duration::from_secs(60);
 
 /// A new folder, removed when dropped. On Windows in the `\\?\` form.
 struct Temp(PathBuf);
@@ -158,6 +161,12 @@ fn a_link_to_a_folder_is_described_itself_and_not_followed() -> TestResult {
         for meta in [item.metadata()?, fs::symlink_metadata(item.path())?] {
             assert_eq!(meta.is_symlink(), is_link, "{item:?}");
             assert_eq!(meta.is_dir(), !is_link, "{item:?}");
+            if is_link {
+                // Decision 3 of `docs/matches.md`: it differs by system.
+                let target = fs::read_link(item.path())?.as_os_str().len();
+                let size = if cfg!(windows) { 0 } else { target };
+                assert_eq!(meta.len(), size as u64, "{item:?}");
+            }
         }
         links += usize::from(is_link);
     }
@@ -262,7 +271,8 @@ fn a_listing_during_changes_has_every_name_that_did_not_change() -> TestResult {
         let others = ["x", "y"].map(|who| scope.spawn(move || change(who)));
         let mut last = BTreeSet::new();
         let mut missing = Ok(());
-        for _ in 0..200 {
+        let start = Instant::now();
+        while changed < 200 && start.elapsed() < LIMIT {
             missing = temp.names().and_then(|found| {
                 changed += usize::from(found != last);
                 let missing: Vec<_> = stay.difference(&found).take(5).collect();
@@ -283,7 +293,7 @@ fn a_listing_during_changes_has_every_name_that_did_not_change() -> TestResult {
         Ok::<_, Box<dyn Error>>(missing?)
     });
     found?;
-    assert!(changed > 100, "only {changed} listings met a change");
+    assert!(changed >= 200, "only {changed} listings met a change");
     Ok(())
 }
 
@@ -354,6 +364,7 @@ fn a_listing_has_the_final_size_and_time_of_a_closed_file() -> TestResult {
 fn a_file_is_replaced_by_a_rename_in_one_step() -> TestResult {
     let temp = Temp::new()?;
     let (place, stop) = (temp.at("place"), AtomicBool::new(false));
+    let met = AtomicUsize::new(0);
     let content = |n: u8| vec![n; 20_000];
     fs::write(&place, content(0))?;
     let read = || -> io::Result<BTreeSet<u8>> {
@@ -365,13 +376,18 @@ fn a_file_is_replaced_by_a_rename_in_one_step() -> TestResult {
                 return Err(io::Error::other("half a file"));
             }
             seen.insert(first);
+            met.store(seen.len(), Ordering::Relaxed);
         }
         Ok(seen)
     };
     let seen = thread::scope(|scope| {
         let reader = scope.spawn(read);
         let replace = || -> io::Result<()> {
-            for n in 0..500_u32 {
+            let start = Instant::now();
+            let enough = || {
+                met.load(Ordering::Relaxed) >= 50 || reader.is_finished() || start.elapsed() > LIMIT
+            };
+            for n in (0..u32::MAX).take_while(|_| !enough()) {
                 fs::write(temp.at("new"), content(n.to_le_bytes()[0]))?;
                 fs::rename(temp.at("new"), &place)?;
             }
@@ -383,7 +399,7 @@ fn a_file_is_replaced_by_a_rename_in_one_step() -> TestResult {
         replaced?;
         Ok::<_, Box<dyn Error>>(seen?)
     })?;
-    assert!(seen.len() > 10, "the reader met {} files", seen.len());
+    assert!(seen.len() >= 50, "the reader met {} files", seen.len());
     assert_eq!(temp.names()?, BTreeSet::from(["place".into()]));
     Ok(())
 }

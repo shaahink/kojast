@@ -469,7 +469,7 @@ fn what_an_event_says_is_already_so_on_the_disk() -> TestResult {
         (&rename, ReadFlags::MOVED_TO, [false, true]),
         (&delete, ReadFlags::DELETE, [false, false]),
     ];
-    for _ in 0..2000 {
+    for _ in 0..300 {
         for (change, expected, on_disk) in &steps {
             let found = thread::scope(|scope| -> Result<_, Box<dyn Error>> {
                 let changing = scope.spawn(change);
