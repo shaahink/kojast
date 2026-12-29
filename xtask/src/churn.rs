@@ -228,9 +228,7 @@ mod tests {
     #[cfg(windows)]
     use crate::compare::Kind;
     use crate::fixture::system_path;
-    use crate::watcher::Status;
-    #[cfg(target_os = "linux")]
-    use crate::watcher::{LIMIT, PAUSE};
+    use crate::watcher::{LIMIT, PAUSE, Status};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -255,6 +253,25 @@ mod tests {
         fn quiet(&mut self) -> Result<Status> {
             let settled = self.watcher.settle(&mut self.tree)?;
             Ok(settled.map_err(|NeverQuiet(s)| format!("never quiet: {}", s.text))?)
+        }
+
+        /// Checks, then says how many events have been applied, with none on its way. The
+        /// marker is not enough for that: it is seen when it is created, and that it was
+        /// closed is an event of its own, which can come after the answer. So the marker
+        /// is renamed: only the last event of all puts the new name into the index.
+        fn events(&mut self) -> Result<u64> {
+            let marker = self.check()?.marker.ok_or("no marker")?;
+            let last = format!("seen{marker}");
+            self.tree.rename(&marker, &last)?;
+            let start = Instant::now();
+            while start.elapsed() < LIMIT {
+                let rows = self.watcher.dump()?.listing.rows;
+                if rows.iter().any(|row| row.path == last.as_str()) {
+                    return Ok(self.watcher.status()?.events);
+                }
+                std::thread::sleep(PAUSE);
+            }
+            Err(format!("{last:?} never came").into())
         }
 
         fn matches(&mut self) -> Result<()> {
@@ -340,13 +357,13 @@ mod tests {
     fn a_folder_that_left_the_root_is_no_longer_watched() -> Result<()> {
         live(&["a/", "a/b/", "a/b/file"], |live| {
             live.tree.move_to("a", &mut live.outside, "gone")?;
-            let before = live.check()?.events;
-            let marker = live.check()?.events - before;
+            let before = live.events()?;
+            let marker = live.events()? - before;
             for n in 0..50 {
                 live.outside
                     .file(system_path(&format!("gone/b/{n}")), 1, Some(0))?;
             }
-            let after = live.check()?.events;
+            let after = live.events()?;
             assert_eq!(after - before, 2 * marker, "events from outside the root");
             live.outside.move_to("gone", &mut live.tree, "back")?;
             live.check()?;
