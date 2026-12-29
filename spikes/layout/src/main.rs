@@ -83,7 +83,11 @@ impl Raw {
         id
     }
     fn name(&self, id: u32) -> &[u8] {
-        let start = if id == 0 { 0 } else { self.name_end[id as usize - 1] };
+        let start = if id == 0 {
+            0
+        } else {
+            self.name_end[id as usize - 1]
+        };
         &self.names[start as usize..self.name_end[id as usize] as usize]
     }
     fn len(&self) -> usize {
@@ -123,7 +127,12 @@ fn read_one(dir: &Path) -> Option<Vec<Child>> {
             ),
             Err(_) => (0, 0),
         };
-        out.push(Child { name: name_bytes(&ent.file_name()), size, mtime, is_dir: ft.is_dir() });
+        out.push(Child {
+            name: name_bytes(&ent.file_name()),
+            size,
+            mtime,
+            is_dir: ft.is_dir(),
+        });
     }
     Some(out)
 }
@@ -262,7 +271,8 @@ impl Index {
                 prev = Some(name);
             }
             let p = raw.parent[old as usize];
-            ix.parent.push(if p == u32::MAX { p } else { new_id[p as usize] });
+            ix.parent
+                .push(if p == u32::MAX { p } else { new_id[p as usize] });
             let s = raw.size[old as usize];
             if s >= u32::MAX as u64 {
                 ix.big.insert(rank as u32, s);
@@ -306,7 +316,10 @@ impl Index {
         }
     }
     fn name_bytes(&self, name: u32) -> &[u8] {
-        let (a, b) = (self.name_off[name as usize], self.name_off[name as usize + 1]);
+        let (a, b) = (
+            self.name_off[name as usize],
+            self.name_off[name as usize + 1],
+        );
         &self.arena[a as usize..b as usize - 1]
     }
     fn name_of_entry(&self, e: u32) -> u32 {
@@ -360,10 +373,17 @@ impl Index {
         let (hay, len) = (&self.arena[..], needle.len());
         let (mut pos, mut cur) = (0usize, 0usize);
         while pos < hay.len() {
-            let found = if up == b { memchr(b, &hay[pos..]) } else { memchr2(b, up, &hay[pos..]) };
+            let found = if up == b {
+                memchr(b, &hay[pos..])
+            } else {
+                memchr2(b, up, &hay[pos..])
+            };
             let Some(rel) = found else { break };
             let p = pos + rel;
-            if p >= idx && p - idx + len <= hay.len() && hay[p - idx..p - idx + len].eq_ignore_ascii_case(needle) {
+            if p >= idx
+                && p - idx + len <= hay.len()
+                && hay[p - idx..p - idx + len].eq_ignore_ascii_case(needle)
+            {
                 cur = self.name_at(cur, (p - idx + lead) as u32);
                 hits.push(cur as u32);
                 pos = self.name_off[cur + 1] as usize;
@@ -387,7 +407,9 @@ impl Index {
     }
 
     fn entries(&self, hits: &[u32]) -> usize {
-        hits.iter().map(|&h| (self.name_first[h as usize + 1] - self.name_first[h as usize]) as usize).sum()
+        hits.iter()
+            .map(|&h| (self.name_first[h as usize + 1] - self.name_first[h as usize]) as usize)
+            .sum()
     }
 
     fn top_by_name(&self, hits: &[u32], k: usize) -> Vec<String> {
@@ -400,7 +422,9 @@ impl Index {
 
     fn top_by_size(&self, hits: &[u32], k: usize) -> Vec<String> {
         let total = self.entries(hits);
-        let ranges = hits.iter().map(|&h| self.name_first[h as usize]..self.name_first[h as usize + 1]);
+        let ranges = hits
+            .iter()
+            .map(|&h| self.name_first[h as usize]..self.name_first[h as usize + 1]);
         let picked: Vec<u32> = if total <= 4096 {
             let mut v: Vec<u32> = ranges.flatten().collect();
             v.sort_unstable_by_key(|&e| std::cmp::Reverse(self.size_of(e)));
@@ -411,7 +435,12 @@ impl Index {
             for e in ranges.flatten() {
                 bits[e as usize / 64] |= 1 << (e % 64);
             }
-            self.by_size.iter().copied().filter(|&e| bits[e as usize / 64] >> (e % 64) & 1 == 1).take(k).collect()
+            self.by_size
+                .iter()
+                .copied()
+                .filter(|&e| bits[e as usize / 64] >> (e % 64) & 1 == 1)
+                .take(k)
+                .collect()
         };
         picked.into_iter().map(|e| self.path(e)).collect()
     }
@@ -436,9 +465,18 @@ impl Index {
     fn report_memory(&self) {
         let n = self.len() as f64;
         let rows: [(&str, usize); 9] = [
-            ("name bytes (distinct, with separators)", self.arena.capacity()),
-            ("name offsets (4 per distinct name)", self.name_off.capacity() * 4),
-            ("first entry per name (4 per distinct name)", self.name_first.capacity() * 4),
+            (
+                "name bytes (distinct, with separators)",
+                self.arena.capacity(),
+            ),
+            (
+                "name offsets (4 per distinct name)",
+                self.name_off.capacity() * 4,
+            ),
+            (
+                "first entry per name (4 per distinct name)",
+                self.name_first.capacity() * 4,
+            ),
             ("parent (4)", self.parent.capacity() * 4),
             ("size (4)", self.size.capacity() * 4),
             ("mtime (4)", self.mtime.capacity() * 4),
@@ -449,10 +487,22 @@ impl Index {
         let mut total = 0;
         for (what, bytes) in rows {
             total += bytes;
-            println!("  {what:<44} {:>8.2} MB  {:>6.2} B/entry", bytes as f64 / 1e6, bytes as f64 / n);
+            println!(
+                "  {what:<44} {:>8.2} MB  {:>6.2} B/entry",
+                bytes as f64 / 1e6,
+                bytes as f64 / n
+            );
         }
-        println!("  {:<44} {:>8.2} MB  {:>6.2} B/entry", "TOTAL of the above", total as f64 / 1e6, total as f64 / n);
-        println!("  files over 4 GiB kept in the overflow map: {}", self.big.len());
+        println!(
+            "  {:<44} {:>8.2} MB  {:>6.2} B/entry",
+            "TOTAL of the above",
+            total as f64 / 1e6,
+            total as f64 / n
+        );
+        println!(
+            "  files over 4 GiB kept in the overflow map: {}",
+            self.big.len()
+        );
     }
 }
 
@@ -481,7 +531,10 @@ fn us(d: Duration) -> String {
 #[cfg(target_os = "linux")]
 fn rss_line() -> String {
     let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    s.lines().filter(|l| l.starts_with("VmRSS") || l.starts_with("RssAnon")).collect::<Vec<_>>().join("  ")
+    s.lines()
+        .filter(|l| l.starts_with("VmRSS") || l.starts_with("RssAnon"))
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 #[cfg(not(target_os = "linux"))]
 fn rss_line() -> String {
@@ -490,31 +543,55 @@ fn rss_line() -> String {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let root = PathBuf::from(args.next().expect("usage: layout-spike <root> [--threads N] [query ...]"));
+    let root = PathBuf::from(
+        args.next()
+            .expect("usage: layout-spike <root> [--threads N] [query ...]"),
+    );
     let mut threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let mut queries: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
         if a == "--threads" {
-            threads = args.next().and_then(|v| v.parse().ok()).expect("--threads N");
+            threads = args
+                .next()
+                .and_then(|v| v.parse().ok())
+                .expect("--threads N");
         } else {
             queries.push(a);
         }
     }
     if queries.is_empty() {
-        queries = ["kernel32", "e", "test", ".dll$", "^readme", "node_modules", "zzqqxx"].map(String::from).to_vec();
+        queries = [
+            "kernel32",
+            "e",
+            "test",
+            ".dll$",
+            "^readme",
+            "node_modules",
+            "zzqqxx",
+        ]
+        .map(String::from)
+        .to_vec();
     }
 
     let t = Instant::now();
     let (raw, denied) = walk(&root, threads);
     let walk_time = t.elapsed();
-    println!("walk: {} entries in {:.2} s with {threads} threads ({denied} folders unreadable)", raw.len(), walk_time.as_secs_f64());
+    println!(
+        "walk: {} entries in {:.2} s with {threads} threads ({denied} folders unreadable)",
+        raw.len(),
+        walk_time.as_secs_f64()
+    );
 
     let t = Instant::now();
     let ix = Index::build(&raw);
     let build_time = t.elapsed();
     let peak = PEAK.load(Relaxed);
     drop(raw);
-    println!("build: {:.2} s (single thread); peak heap during walk+build {:.1} MB", build_time.as_secs_f64(), peak as f64 / 1e6);
+    println!(
+        "build: {:.2} s (single thread); peak heap during walk+build {:.1} MB",
+        build_time.as_secs_f64(),
+        peak as f64 / 1e6
+    );
     println!(
         "entries {}  distinct names {} ({:.1}%)  folders {}",
         ix.len(),
@@ -525,12 +602,19 @@ fn main() {
     println!("\nmemory, steady state:");
     ix.report_memory();
     let live = LIVE.load(Relaxed);
-    println!("  live heap, whole process: {:.2} MB = {:.2} B/entry", live as f64 / 1e6, live as f64 / ix.len() as f64);
+    println!(
+        "  live heap, whole process: {:.2} MB = {:.2} B/entry",
+        live as f64 / 1e6,
+        live as f64 / ix.len() as f64
+    );
     println!("  {}", rss_line());
 
     let folded = ix.arena.to_ascii_lowercase();
     println!("\nqueries (median of 15, microseconds, engine only):");
-    println!("  {:<14} {:>9} {:>9} | {:>9} {:>9} | {:>9} {:>9}", "query", "names", "entries", "raw", "folded", "top100nm", "top100sz");
+    println!(
+        "  {:<14} {:>9} {:>9} | {:>9} {:>9} | {:>9} {:>9}",
+        "query", "names", "entries", "raw", "folded", "top100nm", "top100sz"
+    );
     let mut hits = Vec::new();
     for q in &queries {
         let mut needle = q.to_ascii_lowercase().into_bytes();
@@ -568,7 +652,13 @@ fn main() {
     let probes: Vec<(u32, Vec<u8>, u32)> = (0..ix.len() as u32)
         .step_by(step)
         .filter(|&e| ix.parent[e as usize] != u32::MAX)
-        .map(|e| (ix.parent[e as usize], ix.name_bytes(ix.name_of_entry(e)).to_vec(), e))
+        .map(|e| {
+            (
+                ix.parent[e as usize],
+                ix.name_bytes(ix.name_of_entry(e)).to_vec(),
+                e,
+            )
+        })
         .collect();
     let t = Instant::now();
     let mut found = 0;
@@ -582,6 +672,9 @@ fn main() {
         probes.len(),
         el.as_secs_f64() * 1e6 / probes.len() as f64
     );
-    let biggest = (0..ix.names()).map(|g| ix.name_first[g + 1] - ix.name_first[g]).max().unwrap_or(0);
+    let biggest = (0..ix.names())
+        .map(|g| ix.name_first[g + 1] - ix.name_first[g])
+        .max()
+        .unwrap_or(0);
     println!("largest same-name group: {biggest} entries");
 }

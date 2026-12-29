@@ -1,6 +1,8 @@
 # Kojast
 
-An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Design stage: no product code yet, only research, benchmarks, a throwaway layout prototype in `spikes/`, and the design documents.
+An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Early stage: a walking skeleton in `crates/kojast` (walk, naive index, live changes on Linux and Windows, search) with its checks in `xtask`, beside the research, the benchmarks, throwaway prototypes in `spikes/`, and the design documents. The index layout of the design is not built yet.
+
+- **Branches:** `main` is the owner's and only the owner merges into it. Work lands on the phase branch named in `TRACKER.md`. The repository is public: nothing from the owner's disk (file names, paths under the home folder) goes into a tracked file.
 
 - **Start from `TRACKER.md`.** It lists the current tasks, the rules for doing them, and what to read for each.
 - Version one scope and the open design faults are in `docs/architecture.md` section 0; read that first. An independent critique is in `reports/Cold review 2026-12-28.md`.

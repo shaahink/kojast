@@ -6,3 +6,5 @@ Thumbs.db
 /eval/results/local/
 # Owner-only notes; never committed
 /private/
+
+__pycache__/
