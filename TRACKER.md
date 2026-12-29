@@ -80,7 +80,7 @@ Order and what depends on what:
 Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 
 ### W18. The gate as one command
-- **Status:** done, 2026-12-29, except that CI has not run on it yet (the branch is not pushed).
+- **Status:** done, 2026-12-29. CI: see the last line of the Evidence.
 - **Why:** eleven tasks are checked on two systems by a worker and again by the orchestrator. The week-one commands are long, were pasted by hand, and the Docker line is easy to get wrong.
 - **Read:** "Running on both systems" above; `docs/engineering.md` section 2, which names `cargo xtask check` as the single gate; `tracker/week-1.md`, Evidence of W3 and W4, for the commands.
 - **Do:** `cargo xtask check`, for the system it runs on. Steps, each printed with its exit code and time: format check, lints, tests with `--no-fail-fast`, compare, compare with the deliberate fault (must exit 1), churn seeds 1 to 10 (all exit 0), churn with the deliberate fault for seeds 1 to 10 (at least 5 red; it was 7 when the task was written, see the Evidence). `--quick` leaves out the two faulted steps and runs churn seed 1 only. It goes on after a red step, ends with one line per step, and exits non-zero if any step was red. Then `tools/gate.ps1` (PowerShell 7), a thin wrapper: `-System windows|linux|both`, default `both`, the Linux half being the Docker command above with `cargo xtask check` at its end. The Linux and Windows jobs of CI call `cargo xtask check --quick` in place of their five steps, so the local gate and CI cannot drift; the macOS job is left as it is. No new dependency. Of the other rows in the table of `docs/engineering.md` section 2, none is added here.
@@ -149,6 +149,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     the gate is RED
     ```
 
+  - **Checked by the orchestrator, and one change:** the tests were run at the red commit and failed, all seven. The faulted churn now has to be red for 5 of 10 seeds, not 7. Which events the fault ignores depends on how the scan and the changes fall together: on Windows 33 of 40 faulted runs were red (7 and 9 of 10 in week one, 9 and 8 here), so asking for 7 would fail about one honest gate in fourteen. A churn that has stopped seeing the fault is red for none, as the run above shows. The full gate on that commit, both systems, exit 0: faulted churn red for 8 of 10 on Windows and 9 of 10 on Linux; 230 s and 35 s.
   - **A running `xtask.exe` cannot be replaced.** Tried: with `xtask` changed while its old program ran, `cargo test -p kojast -p xtask --no-run` said `failed to remove file ...\xtask.exe`, `Access is denied. (os error 5)`. So the tests step builds in a target folder of its own, `gate-tests` beside the running program, on both systems; the price is a second build of two small crates. Lints build no program and use the usual folder. Compare and churn are run as child processes of the current program, so that each has a real exit code and a crash in one cannot end the gate.
 
 ### W10. Baseline on mains
