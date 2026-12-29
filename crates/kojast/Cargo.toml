@@ -18,7 +18,7 @@ workspace = true
 [features]
 deliberate-fault-drops-every-hundredth-entry = []
 # The same, for `cargo xtask churn --with-deliberate-fault`: `kojast watch` silently
-# ignores every fiftieth event of the change feed. It says which ones on stderr, so
+# ignores every fiftieth event of the change feed. It lists all events on stderr, so
 # that a run it does not spoil can be explained.
 deliberate-fault-ignores-every-fiftieth-event = []
 

@@ -395,9 +395,8 @@ mod fault {
         pub fn ignores(&mut self, event: &Event) -> bool {
             self.events += 1;
             let ignored = self.events % 50 == 0;
-            if ignored {
-                eprintln!("kojast: ignored event {}: {event:?}", self.events);
-            }
+            let what = if ignored { "IGNORED" } else { "applied" };
+            eprintln!("kojast: {what} event {}: {event:?}", self.events);
             ignored
         }
     }
