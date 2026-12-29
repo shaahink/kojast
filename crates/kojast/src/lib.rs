@@ -7,12 +7,15 @@
 mod answer;
 mod error;
 mod exact_path;
+mod feed;
 mod index;
 mod live;
 mod store;
 mod walk;
+mod watch;
 
 pub use answer::{Answer, Sort, Status, search};
 pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
 pub use walk::walk;
+pub use watch::watch;

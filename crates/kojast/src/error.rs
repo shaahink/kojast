@@ -27,6 +27,8 @@ pub enum Error {
     },
     /// A time is too far from 1970 to be counted in 64-bit seconds.
     Time,
+    /// This program cannot do that on this system.
+    Unsupported(&'static str),
     /// A walker thread could not be started or did not finish.
     Worker(String),
 }
@@ -51,6 +53,7 @@ impl fmt::Display for Error {
             } => write!(f, "cannot {doing} {path:?}: {source}"),
             Error::Format { path, why } => write!(f, "index file {path:?}: {why}"),
             Error::Time => write!(f, "a time is out of range"),
+            Error::Unsupported(what) => write!(f, "{what}"),
             Error::Worker(why) => write!(f, "a walker thread failed: {why}"),
         }
     }
@@ -60,7 +63,9 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io { source, .. } => Some(source),
-            Error::Format { .. } | Error::Time | Error::Worker(_) => None,
+            Error::Format { .. } | Error::Time | Error::Unsupported(_) | Error::Worker(_) => {
+                None
+            },
         }
     }
 }
