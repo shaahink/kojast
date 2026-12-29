@@ -17,7 +17,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use calls::{Changes, open_to_ask, path_of};
 
@@ -624,6 +624,138 @@ fn a_look_at_the_last_event_of_a_file_sees_its_final_size_and_time() -> TestResu
     }
     assert!(silent > 0, "every step was reported, so nothing was tested");
     Ok(())
+}
+
+/// The listing of a folder can be old about a file that is open, but never for good: if
+/// what it says is not final, an event about the file is still to come. So after a
+/// listing nobody has to ask for each file. The feed is read empty before each listing,
+/// so that no event from before it counts. Every order of up to three of these steps is
+/// tried, each followed by a listing, and then the file is closed: writing (w), setting
+/// the time (t) or the length (l), someone else asking about the file (q), a new name (n)
+/// and a write through a second handle that is closed again (x).
+#[test]
+fn a_listing_that_is_old_about_a_file_is_followed_by_an_event() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    let time = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let mut plans = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..3 {
+        let shorter = plans[from..].to_vec();
+        from = plans.len();
+        for plan in shorter {
+            plans.extend("wtlqnx".chars().map(|step| format!("{plan}{step}")));
+        }
+    }
+    let mut old = 0;
+    for (n, plan) in plans.iter().enumerate() {
+        let mut name = format!("f{n}");
+        let mut file = fs::File::create_new(probe.at(&name))?;
+        // What the listings said, and those of them that no event has followed.
+        let (mut said, mut standing) = (Vec::new(), Vec::new());
+        for (length, step) in (100..).zip(plan.chars()) {
+            let path = probe.at(&name);
+            match step {
+                'w' => file.write_all(b"more")?,
+                't' => file.set_modified(time)?,
+                'l' => file.set_len(length)?,
+                'q' => drop(fs::symlink_metadata(&path)?),
+                'n' => {
+                    name.push('n');
+                    fs::rename(&path, probe.at(&name))?;
+                }
+                _ => OpenOptions::new()
+                    .append(true)
+                    .open(&path)?
+                    .write_all(b"other")?,
+            }
+            if probe.all()?.iter().any(|(_, seen)| *seen == *name) {
+                standing.clear();
+            }
+            let now = listed(&probe.at(&name))?;
+            said.push(now);
+            standing.push(now);
+        }
+        drop(file);
+        if probe.all()?.iter().any(|(_, seen)| *seen == *name) {
+            standing.clear();
+        }
+        standing.push(listed(&probe.at(&name))?);
+        let meta = fs::symlink_metadata(probe.at(&name))?;
+        let last = (meta.len(), meta.modified()?);
+        assert!(
+            standing.iter().all(|says| *says == last),
+            "{plan}: {standing:?} {last:?}"
+        );
+        old += said.iter().filter(|says| **says != last).count();
+        fs::remove_file(probe.at(&name))?;
+    }
+    assert!(old > 0, "no listing was old, so nothing was tested");
+    Ok(())
+}
+
+/// The same for a listing taken at once when an event is read, while the changes go on:
+/// the listing after the last event about a file has its final size, and that of a new
+/// junction says that it is a link. If an event could come before the listing knows,
+/// this would find it only sometimes.
+#[test]
+fn a_listing_after_the_last_event_of_a_name_is_final() -> TestResult {
+    const FILES: usize = 300;
+    let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("to")))?;
+    let root = probe.root.clone();
+    let writer = thread::spawn(move || -> io::Result<()> {
+        for n in 0..FILES {
+            let mut file = fs::File::create_new(root.join(format!("f{n}")))?;
+            file.write_all(&vec![0; n + 1])?;
+            drop(file);
+        }
+        fs::create_dir(root.join("end"))
+    });
+    let mut sizes = vec![None; FILES];
+    let mut ended = false;
+    while !ended {
+        let seen = probe.read()?;
+        assert!(!seen.is_empty(), "changes were lost");
+        // One listing for all events of a read: it is later than each of them.
+        let mut now = std::collections::HashMap::new();
+        for item in fs::read_dir(&probe.root)? {
+            let item = item?;
+            now.insert(item.file_name(), item.metadata()?.len());
+        }
+        for (_, name) in seen {
+            ended |= name == "end";
+            let number = name.to_str().and_then(|n| n.strip_prefix('f'));
+            if let Some(Ok(n)) = number.map(str::parse::<usize>) {
+                sizes[n] = now.get(&name).copied();
+            }
+        }
+    }
+    writer.join().map_err(|_| "it panicked")??;
+    let expected: Vec<_> = (1..=FILES as u64).map(Some).collect();
+    assert_eq!(sizes, expected);
+
+    let (link, to) = (probe.at("link"), probe.at("to"));
+    run(
+        "cmd",
+        &["/d", "/c", "mklink", "/J", plain(&link)?, plain(&to)?],
+    )?;
+    assert!(has(&probe.all()?, Modified, "link"));
+    for item in fs::read_dir(&probe.root)? {
+        let item = item?;
+        assert_eq!(item.metadata()?.is_symlink(), item.file_name() == "link");
+    }
+    Ok(())
+}
+
+/// What the listing of its folder says about a file: its size and modified time.
+fn listed(path: &Path) -> Result<(u64, SystemTime), Box<dyn Error>> {
+    for item in fs::read_dir(path.parent().ok_or("no folder")?)? {
+        let item = item?;
+        if Some(item.file_name().as_os_str()) == path.file_name() {
+            let meta = item.metadata()?;
+            return Ok((meta.len(), meta.modified()?));
+        }
+    }
+    Err(format!("{path:?} is not listed").into())
 }
 
 /// Not relied on: decision 6 of `docs/matches.md` gives it as a reason. The system may

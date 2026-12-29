@@ -9,6 +9,7 @@ mod error;
 mod exact_path;
 mod feed;
 mod index;
+mod lister;
 mod live;
 mod store;
 mod view;

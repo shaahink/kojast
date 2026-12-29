@@ -2,12 +2,13 @@
 //! changes, and answers questions about it. This file does the input and output that
 //! `live.rs` asks for; the rules about what is newer than what are there.
 //!
-//! Four threads. One waits for the feed, one lists folders, one reads commands, and
-//! the one that called [`watch`] owns the index. The first three only send messages,
-//! which arrive in one queue, so batches of the feed are applied in order.
+//! One thread waits for the feed, some list folders (`lister.rs`), one reads commands,
+//! and the one that called [`watch`] owns the index. All others only send messages,
+//! which arrive in one queue, so batches of the feed are applied in order. Listings of
+//! different folders arrive in any order; each has its own point in the feed.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,8 +24,9 @@ use crate::answer::{
     DEFAULT_LIMIT, DEFAULT_VIEW, Following, OUTPUT_BUFFER, Query, Searched, Trust, search_trusting,
 };
 use crate::feed::{Feed, Reader, is_spelled_so};
+use crate::lister::{Listers, is_gone, look, usual_count};
 use crate::live::{Event, Listing, Live, Look, Work};
-use crate::walk::{entry_of, folder_on_disk};
+use crate::walk::folder_on_disk;
 use crate::{Answer, Error, Problem, Sort, State, View, exact_path, unix_seconds};
 
 /// The answer to `status`.
@@ -110,20 +112,22 @@ pub fn watch(
     };
     let (feed, reader) = Feed::open(&root.disk)?;
     let (send, messages) = channel();
-    let (ask, asked) = channel();
     let unapplied = Arc::new(AtomicUsize::new(0));
 
     let (feed_send, counter) = (send.clone(), Arc::clone(&unapplied));
     start(move || read_feed(reader, record, &counter, &feed_send))?;
-    let (disk, list_send) = (root.disk.clone(), send.clone());
-    start(move || list_folders(&disk, &asked, &list_send))?;
+    let list_send = send.clone();
+    let listers = Listers::start(usual_count(), &root.disk, move |folder, point, listing| {
+        let sent = list_send.send(Message::Listed(folder, point, listing));
+        sent.is_ok()
+    })?;
     start(move || read_commands(commands, &send))?;
 
     let mut watcher = Watcher {
         root,
         feed,
         live: Live::new(),
-        ask,
+        listers,
         unapplied,
         started_at: unix_seconds(SystemTime::now())?,
         #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
@@ -136,7 +140,7 @@ struct Watcher {
     root: Root,
     feed: Feed,
     live: Live,
-    ask: Sender<(PathBuf, u64)>,
+    listers: Listers,
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
     started_at: i64,
@@ -164,6 +168,7 @@ impl Watcher {
                     self.unapplied.fetch_sub(1, Ordering::SeqCst);
                 }
                 Message::Listed(folder, point, listing) => {
+                    self.listers.taken()?;
                     self.live.listed(&folder, point, listing);
                     self.do_work()?;
                 }
@@ -235,8 +240,7 @@ impl Watcher {
                     {
                         self.live.not_watched(&folder, e.to_string());
                     }
-                    let asked = self.ask.send((folder, point));
-                    asked.map_err(|_| Error::Worker("the lister ended".into()))?;
+                    self.listers.ask(folder, point)?;
                 }
             }
         }
@@ -368,7 +372,8 @@ fn problems(all: &BTreeMap<PathBuf, String>) -> Vec<Problem> {
     all.iter().map(problem).collect()
 }
 
-fn start(work: impl FnOnce() + Send + 'static) -> Result<(), Error> {
+/// Starts a thread that ends by itself.
+pub fn start(work: impl FnOnce() + Send + 'static) -> Result<(), Error> {
     let started = thread::Builder::new().spawn(work);
     started.map(drop).map_err(|e| Error::Worker(e.to_string()))
 }
@@ -396,15 +401,6 @@ fn read_feed(
     }
 }
 
-fn list_folders(root: &Path, asked: &Receiver<(PathBuf, u64)>, send: &Sender<Message>) {
-    for (folder, point) in asked {
-        let listing = list(&root.join(&folder));
-        if send.send(Message::Listed(folder, point, listing)).is_err() {
-            return;
-        }
-    }
-}
-
 fn read_commands(commands: impl BufRead, send: &Sender<Message>) {
     for line in commands.lines() {
         let ended = line.is_err();
@@ -416,24 +412,6 @@ fn read_commands(commands: impl BufRead, send: &Sender<Message>) {
     drop(send.send(Message::Command(Ok(None))));
 }
 
-/// The names in one folder. All or nothing, as in `walk.rs`.
-fn list(folder: &Path) -> Listing {
-    let names = || -> io::Result<Vec<_>> {
-        let mut names = Vec::new();
-        for item in fs::read_dir(folder)? {
-            let name = item?.file_name();
-            let seen = look(&folder.join(&name));
-            names.push((name, seen));
-        }
-        Ok(names)
-    };
-    match names() {
-        Ok(names) => Listing::Names(names),
-        Err(e) if is_gone(&e) => Listing::Gone,
-        Err(e) => Listing::Refused(e.to_string()),
-    }
-}
-
 /// What has the name `path` now. An event can give a name that is no longer the right
 /// one and still leads to something; a listing cannot.
 fn look_for(path: &Path) -> Look {
@@ -443,26 +421,6 @@ fn look_for(path: &Path) -> Look {
         Err(e) if is_gone(&e) => Look::Nothing,
         Err(e) => Look::Unreadable(e.to_string()),
     }
-}
-
-/// What is at `path` now. That nothing is there is an answer and not a problem: by
-/// the time an event or a name is followed up, the file may have gone again.
-fn look(path: &Path) -> Look {
-    let entry = fs::symlink_metadata(path).and_then(|meta| entry_of(&meta));
-    match entry {
-        Ok(entry) => Look::Entry(entry),
-        Err(e) if is_gone(&e) => Look::Nothing,
-        Err(e) => Look::Unreadable(e.to_string()),
-    }
-}
-
-/// The path is not there, or something on the way to it is no longer a folder
-/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
-fn is_gone(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
 }
 
 /// The deliberate fault described in `Cargo.toml`. Placed after the feed, so that it
