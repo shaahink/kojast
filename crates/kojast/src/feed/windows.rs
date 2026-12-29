@@ -325,6 +325,30 @@ mod tests {
         Ok(())
     }
 
+    /// The start-up of `watch.rs`: the scan begins when `watch` has returned, so any
+    /// change after that must come through the feed.
+    #[test]
+    fn a_change_right_after_watch_has_returned_is_seen() -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("kojast-feed-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let mut missed = 0;
+        for n in 0..100 {
+            let (mut feed, mut reader) = Feed::open(&fs::canonicalize(&root)?)?;
+            let (send, batches) = channel();
+            std::thread::spawn(move || send.send(reader.next().is_ok()));
+            feed.watch(Path::new(""))?;
+            fs::create_dir(root.join(n.to_string()))?;
+            let limit = std::time::Duration::from_secs(5);
+            missed += usize::from(batches.recv_timeout(limit) != Ok(true));
+            if missed > 0 {
+                break;
+            }
+        }
+        fs::remove_dir_all(&root)?;
+        assert_eq!(missed, 0);
+        Ok(())
+    }
+
     /// A real session, recorded by `cargo xtask churn --record`; its `manifest.txt`
     /// says how. The parser must take it apart without a remainder and find the
     /// marker last.
