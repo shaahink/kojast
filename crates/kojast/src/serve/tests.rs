@@ -44,11 +44,19 @@ fn soon() -> Instant {
     Instant::now() + LIMIT
 }
 
+/// The number of a process is used again, so a folder of this name can be left from a run
+/// that was stopped. Then the next number is taken.
 fn new_folder() -> Fallible<PathBuf> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let folder = std::env::temp_dir().join(format!("kojast-serve-{}-{n}", std::process::id()));
-    fs::create_dir(&folder)?;
+    let folder = loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("kojast-serve-{}-{n}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        match fs::create_dir(&folder) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => break made.map(|()| folder)?,
+        }
+    };
     let folder = fs::canonicalize(folder)?;
     fs::create_dir(folder.join("root"))?;
     fs::create_dir(folder.join("run"))?;

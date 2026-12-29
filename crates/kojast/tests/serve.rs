@@ -31,9 +31,16 @@ struct Home(PathBuf);
 impl Home {
     fn new() -> Fallible<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("kojast-two-{}-{n}", std::process::id());
-        let home = Home(std::env::temp_dir().join(name));
+        let home = loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("kojast-two-{}-{n}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            match fs::create_dir(&folder) {
+                // Left from a stopped run whose process had the same number.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                made => break made.map(|()| Home(folder))?,
+            }
+        };
         for folder in ["run", "one/sub", "two"] {
             fs::create_dir_all(home.0.join(folder))?;
         }
