@@ -137,6 +137,8 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - **Mains against battery made little difference here:** no match 259 against 297 ms, first scan 45.9 against 51.2 s (and 40.5 s in an unsaved run before that).
 - The machine was not quite idle at the start: a background download used most of one core in the 10 s sample before the run.
 - **The first scan in `watch` took 86.8 s, not 46 s, when started straight after five minutes of builds and a container run**, and 46.4 s again in the next run [measured, `engine-w11-windows-2026-12-29-right-after-the-gate.log` and `engine-w11-windows-2026-12-29.log`]. The likely cause is that the folder's details had left the system's file cache [estimate]. So this scan costs about twice as much when the cache is cold, and a scan time means nothing without the state of the cache.
+- **Since 2026-12-29 (W12) a space means "and" and an answer is cut to 100 rows with the total given.** `package json` then has 153 matches after exclusions, as Everything has, and the whole answer for `e` takes 300 ms, the time of the pass, where sending all 479,663 rows took 929 ms [measured, `engine-w12-windows-2026-12-29.log`].
+- **After a gate run, Docker's Linux machine held 4.1 GB of this machine's 15.7 GB**, and a measurement started then was stopped for want of memory. Telling it to drop its file cache gave 2.5 GB back within 20 s [measured]. Do that before any measurement that follows work in the container.
 - **The same search on unchanged code gave 259, 297, 309 and 323 ms in four runs** (mains, battery, mains, mains straight after builds). Treat a difference under a fifth between two runs as noise.
 
 ### Linux: 1,146,499 entries recreated from the real Windows tree

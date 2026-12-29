@@ -84,12 +84,13 @@ pub fn take(kojast: &Path, root: &Path, index_file: &Path) -> Result<Dump> {
         .arg(root)
         .args(&index_file))?;
     parse(&run(Command::new(kojast)
-        .args(["search", "", "--json"])
+        .args(["search", "", "--json", "--limit", "0"])
         .args(&index_file))?)
 }
 
-/// Reads the output of `kojast search "" --json`, or of `search` given to
-/// `kojast watch`.
+/// Reads the output of `kojast search "" --json --limit 0`, or the answer of
+/// `kojast watch` to the same search. An answer that was cut is an error: the rows left
+/// out would look like entries missing from the index.
 pub fn parse(json: &[u8]) -> Result<Dump> {
     let answer: Value =
         serde_json::from_slice(json).map_err(|e| format!("the index dump is not JSON: {e}"))?;
@@ -101,6 +102,12 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
     for result in list("results")? {
         let row = row(result).ok_or_else(|| format!("the index dump has a row {result}"))?;
         listing.rows.push(row);
+    }
+    let (rows, total) = (listing.rows.len(), answer["total"].as_u64());
+    if answer["truncated"].as_bool() != Some(false) || total != Some(u64::try_from(rows)?) {
+        let (total, truncated) = (&answer["total"], &answer["truncated"]);
+        let said = format!("{rows} rows, total {total}, truncated {truncated}");
+        return Err(format!("the index dump is not whole: {said}").into());
     }
     for refused in list("refused")? {
         let path = exact(&refused["path"]);
@@ -208,11 +215,12 @@ mod tests {
     }
 
     fn answer(results: &str) -> String {
+        let total = results.matches("\"path\"").count();
         format!(
             r#"{{"status":"partial","state":"saved","reasons":["denied"],"pending":null,
                 "unwatched":null,"root":"r","taken_at":1,"age_seconds":0,
                 "refused":[{{"path":"shut","error":"no"}}],"failed":[],
-                "results":[{results}]}}"#
+                "total":{total},"truncated":false,"limit":0,"results":[{results}]}}"#
         )
     }
 
@@ -254,6 +262,24 @@ mod tests {
             (r#"["denied"]"#, r#"["failed"]"#),
             (r#""state":"saved""#, r#""state":"scanning""#),
             (r#""failed":[]"#, r#""failed":[{"path":"a","error":"no"}]"#),
+        ] {
+            let bad = good.replace(part, wrong);
+            assert_ne!(bad, good);
+            assert!(parse(bad.as_bytes()).is_err(), "accepted: {bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_dump_without_all_its_rows_is_an_error() -> Result<()> {
+        let good = answer(r#"{"path":"a","kind":"file","size":1,"modified":1}"#);
+        parse(good.as_bytes())?;
+        for (part, wrong) in [
+            (r#""truncated":false"#, r#""truncated":true"#),
+            (r#""truncated":false,"#, ""),
+            (r#""total":1"#, r#""total":2"#),
+            (r#""total":1"#, r#""total":0"#),
+            (r#""total":1,"#, ""),
         ] {
             let bad = good.replace(part, wrong);
             assert_ne!(bad, good);

@@ -36,7 +36,7 @@ New in phase two:
 - **`unsafe` stays in `feed/windows_calls.rs`** or one new file like it, each block with its `SAFETY` comment, and is listed for the owner.
 - **Nothing from the owner's disk goes into a tracked file.** Raw files hold counts and timings only: no file name, no path below the root. Anything with names goes to `private/` or `eval/results/local/`. Before every push the orchestrator searches the outgoing diff for paths under `C:\Users` and for the owner's names.
 - **One answer shape.** W11 and W12 change what an answer looks like. They change `xtask` and the bench scripts in the same commit; no other task changes the shape.
-- **A figure counts only when measured by the orchestrator** on mains with no worker running: release build, the script's own run counts, median of 10. Never straight after a gate or a build: first two runs of `kojast index` on the same root to bring the folder back into the file cache, then two minutes of rest. If the first scan is still more than 1.5 times the row before with no reason in the code, the run is repeated once and both files are kept. Between two runs of unchanged code this machine has given 259 to 323 ms for the same search, so a difference under a fifth is not a result. On battery the raw file's name ends in `-battery`, the figure is marked provisional, and it is repeated at the close (W20).
+- **A figure counts only when measured by the orchestrator** on mains with no worker running: release build, the script's own run counts, median of 10. Never straight after a gate or a build: first the Linux machine of Docker is told to let go of its file cache (`wsl -d docker-desktop sh -c "sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory"`; after a gate it holds about 4 GB of this machine's 16), then two runs of `kojast index` on the same root with `--index-file` under `target/` bring the folder back into the file cache, then two minutes of rest. The script is run in the foreground: a measurement left in the background while the session waits was stopped by the system for want of memory. If the first scan is still more than 1.5 times the row before with no reason in the code, the run is repeated once and both files are kept. Between two runs of unchanged code this machine has given 259 to 323 ms for the same search, so a difference under a fifth is not a result. On battery the raw file's name ends in `-battery`, the figure is marked provisional, and it is repeated at the close (W20).
 
 ## Running on both systems
 
@@ -235,12 +235,76 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The figure, and a lesson about measuring.** `bench/results/raw/engine-w11-windows-2026-12-29.log`, mains: no match 308.5 ms, first scan 46.4 s, one-shot 5.4 s, 156 and 324 MB. The searches are 19% slower than in W10's run (259.0 ms) with no change in the code they run; the same code gave 296.5 ms on battery, so this is the spread between runs of this machine, not an effect of W11. A first run, started the moment the gate had ended, gave 86.8 s for the first scan and 323.1 ms: kept as `engine-w11-windows-2026-12-29-right-after-the-gate.log`. The gate's builds and the container had pushed the folder's details out of the system's file cache. The rule for measuring is changed accordingly.
 
 ### W12. Limit, total, and a space as "and"
-- **Status:** todo
+- **Status:** done, 2026-12-29; the two measured parts of "Done when" are the orchestrator's and still to come.
 - **Read:** `docs/architecture.md` sections 7 ("Search", the default query) and 9 (rows "Size", "Summary first"); `3 Response.md` part B, "Where we do not simply follow the review".
 - **Do:** an answer always gives `total`, the number of matches, and `truncated` when rows were left out. Rows are cut to a limit; a request may give its own, and 0 means all. Matches are counted without building rows that will not be sent. A query is split at spaces into fragments, all required, in any order, each matched against the name as before; a fragment in double quotes keeps its spaces. The bench script asks for all rows where it compares counts and for the default where it times.
 - **Gate G1 and G2** below. Built as: default limit 100, one constant, `DEFAULT_LIMIT` in `answer.rs`.
 - **Done when:** tests for limit, total, truncation, fragments in any order and a quoted fragment were red and are green on both systems; the gate is green; and in the script the whole answer for `e` and for the empty search takes no more than 1.5 times its first-byte time, and `package json` has Everything's count after exclusions.
-- **Evidence:**
+- **Evidence:** 2026-12-29. Red: commit "W12: tests for limit, total, fragments and requests in JSON, red". Green: the commit after it. **Built on G1 and G2, both unapproved:** that there is a default limit, and that a space means "and".
+  - **The fields**, in every answer to a search, live or saved, just before `results`: `total`, the matches found; `truncated`, true exactly when `results` has fewer rows than that; `limit`, the limit applied, 0 for none. `status` keeps W11's meaning: this answer is cut and complete (release build, a folder of 135 entries):
+
+    ```
+    {"status":"complete","state":"live","reasons":[],"pending":0,"unwatched":[],"root":"ROOT","taken_at":1798555021,"age_seconds":0,"refused":[],"failed":[],"total":130,"truncated":true,"limit":1,"results":[{"path":"file 1","kind":"file","size":2,"modified":1798555021}]}
+    ```
+  - **The request forms.**
+
+    ```
+    kojast search QUERY               DEFAULT_LIMIT       kojast search QUERY --limit N     N rows, 0 for all
+    search TEXT                       DEFAULT_LIMIT       {"search":"TEXT","limit":0}       the same in `watch`; without "limit", DEFAULT_LIMIT
+    {"search":"file","limt":1}   ->   {"error":"request not understood: unknown field `limt`, expected `search` or `limit` at line 1 column 23"}
+    file --limit 2, for people   ->   130 matches, 2 shown; --limit 0 shows all
+    ```
+  - **The fragments.**
+    1. Spaces separate them; empty ones are dropped; each must be in the name, in any case, any order.
+    2. One that begins with `"` goes on to the next `"`, spaces included, or to the end if it is not closed, so the list does not jump while the closing quote is still to be typed.
+    3. Any other `"` is a letter (`5"` finds `5" disk`); between quotes it is written twice, so `""""` finds a quote.
+  - **Turning G1** is the one line `DEFAULT_LIMIT` in `answer.rs`. Tried with 0 (no limit unless asked for) and with 7: all tests of `kojast` pass, the help text follows, and the bench script reads the limit from the answer.
+  - **Choices.**
+    - A line of `watch` that begins with `{` is JSON. An unknown field, a missing `search`, a `null` or negative limit, a field given twice, or text after the object is an error: a misspelt `limit` passed over would give a cut answer nobody asked for. JSON also makes a text with a line break searchable.
+    - Only the space separates, not a tab or another white space. Two fragments may match the same letters: `json son` finds `package.json`.
+    - After a closing quote the next fragment begins, with or without a space.
+    - In path order the rows after the limit are only counted. In size order the matches are held as references while they are sorted; a path is copied only for a row that is sent.
+    - On the command line the shell takes away its own quotes, so a quoted fragment is written `'"two words"'`. The help says so.
+    - `spikes/ui` had to change, by one line: with the plain `search` line its window would have shown 100 rows and called them all the matches. It now asks for all. It was built, not opened. Its marking of the typed text in the rows still looks for the whole text, so with two fragments nothing is marked [read].
+    - The bench script takes counts and paths from a request for all rows, once per search and untimed, and times `search TEXT`. It checks rows, `total`, `truncated` and `limit` against each other. **Its "whole answer" is therefore not the figure of earlier rows** under "Figures by task", which timed all rows; the script says so.
+  - **Existing tests changed.** The calls of `search` in `acceptance.rs`, and of `find` in the tests of `watch.rs`, now pass a limit, 0, which is what they had. The answer made by hand in `xtask/src/index_dump.rs` has the new fields. No existing check was altered: none searched for a text with a space that matched, and no test that uses the plain `search` line reaches 100 rows. `Watcher::dump` and `index_dump::take` ask for all rows.
+  - **Red**, `cargo test --locked --no-fail-fast -p kojast` and `-p xtask`: these eleven, the same on both systems, and no other. In the red commit `search` takes the limit and ignores it, and `DEFAULT_LIMIT` exists; nothing else is there.
+
+    ```
+    a_space_means_and_and_the_order_does_not_matter ... FAILED                     left: ["package json"]  right: ["package.json", "my Package (JSON).txt", "package json"]
+    a_fragment_in_quotes_keeps_its_spaces ... FAILED                               left: []  right: ["my package json.txt"]
+    a_quote_that_is_not_closed_runs_to_the_end ... FAILED                          left: []  right: ["my package json.txt"]
+    a_quote_inside_a_word_or_doubled_in_quotes_is_a_letter ... FAILED              left: []  right: ["5\" disk"]
+    a_limit_cuts_the_rows_and_the_answer_says_so ... FAILED                        left: ["a1", "a2", "a3", "a4"]  right: ["a1"]
+    a_limit_in_size_order_keeps_the_largest ... FAILED                             left: ["d", "b", "c", "e", "a"]  right: ["d"]
+    a_cut_answer_tells_people_how_many_there_are_and_how_to_get_them ... FAILED    (no such line)
+    the_command_line_has_a_default_limit_and_takes_another ... FAILED              left: (Null, Null, Null)  right: (Number(105), Bool(true), Number(100))
+    a_plain_search_has_the_default_limit_and_a_request_in_json_its_own ... FAILED  left: [Null, Null, Null, 105]  right: [105, true, 100, 100]
+    a_request_that_is_not_understood_is_an_error_and_not_a_guess ... FAILED        ("unknown command")
+    a_dump_without_all_its_rows_is_an_error ... FAILED                             accepted: ..."total":1,"truncated":true...
+    ```
+    On Windows the red run of `xtask` was its `index_dump` tests only; on Linux all but its churn and compare tests.
+  - **Green**, `pwsh tools/gate.ps1`, exit 0, on the code commit, first run. 159 tests on Windows, 141 on Linux. The two new tests that start `watch`, 20 times in a row: 20 of 20 on both.
+
+    ```
+    full gate on windows:
+      tests             passed    29.8 s  exit 0
+      compare           passed     2.4 s  exit 0
+      compare, faulted  passed     4.3 s  exit 1  (wanted: exit 1, 1 or more times)
+      churn             passed    81.3 s  exit 0 0 0 0 0 0 0 0 0 0
+      churn, faulted    passed    86.5 s  exit 1 1 1 0 1 1 1 0 1 0  (wanted: exit 1, 5 or more times)
+    the gate is GREEN
+    full gate on linux:
+      tests             passed    13.6 s  exit 0
+      compare           passed     0.2 s  exit 0
+      compare, faulted  passed     1.7 s  exit 1  (wanted: exit 1, 1 or more times)
+      churn             passed    10.7 s  exit 0 0 0 0 0 0 0 0 0 0
+      churn, faulted    passed    42.1 s  exit 1 1 1 1 1 1 0 1 1 1  (wanted: exit 1, 5 or more times)
+    the gate is GREEN
+    ```
+  - **The bench script** compiles. Its class `Kojast`, with the two functions that read an answer, and its exclusions were run against the release build on a folder of 135 entries: `package json` 3 names, `"package json"` 1, the empty search 135 with 100 rows sent by default; an error answer stops it. It was not run whole, and the lines that need Everything were not run.
+  - **Checked by the orchestrator:** at the red commit `89d5b2e` eleven tests failed for the stated reasons. The full gate at the last code commit, both systems, exit 0 (faulted churn red for 10 of 10 seeds on Windows, 7 of 10 on Linux).
+  - **The measured half of "Done when"**, `bench/results/raw/engine-w12-windows-2026-12-29.log`, mains, after two plain walks and two minutes of rest. The default request for `e`: first byte 299.8 ms, whole answer 299.9 ms; for the empty search 259.5 and 259.6 ms. Before, with every row sent, they were 314 and 929, and 348 and 1,197. `package json`: 11,849 matches, 153 after exclusions, Everything 153. All twelve searches now have equal counts but the empty one, which keeps its 20 second names of hard-linked files. First scan 38.6 s; no match 301.3 ms; one-shot 5.2 s; memory 156 MB after the scan and 303 MB after the questions, the latter because the script still asks once per search for every row, to count and compare them.
 
 ### W13. Cheaper search
 - **Status:** todo
@@ -304,6 +368,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | week one | battery | 296.5 | 1086.9 | 51.2 | 5.6 | 156 / 321 | `kojast-vs-everything-engine-windows-2026-12-29.log` |
 | W10, the same code | mains | 259.0 | 928.5 | 45.9 | 5.5 | 156 / 320 | `engine-w10-windows-2026-12-29.log` |
 | W11 honest answers | mains | 308.5 | 986.6 | 46.4 | 5.4 | 156 / 324 | `engine-w11-windows-2026-12-29.log` |
+| W12 limit, total, "and" | mains | 301.3 | 299.9 (the first 100 rows, from here on) | 38.6 | 5.2 | 156 / 303 | `engine-w12-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
@@ -356,6 +421,11 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W12 done, on G1 and G2 unapproved: `total`, `truncated` and `limit` in every answer, `--limit N`, a line of JSON as a request to `watch`, a space as "and", quotes for a text with spaces. Half-done: the two measured parts of its "Done when", which are the orchestrator's.
+  - *For `docs/matches.md`, if G2 is approved* (the page now covers what is in the index, not what a search matches, so this is a section of its own): "**What a search matches.** A query is split at spaces; an entry matches if its name, not its folder, contains every part, in any order, ignoring case. A part in double quotes keeps its spaces; a quote that is not closed runs to the end; a quote inside a word is an ordinary letter, and between quotes it is written twice."
+  - *For `docs/architecture.md` section 9*, beside W11's proposal to make `truncated` a field: the row "Size" speaks of a continuation token. There is none; more rows come by asking again with a higher limit.
+  - *For W13:* `search_trusting` in `answer.rs` still makes one lower-cased string per name, now in `name_contains`, and `find` in `watch.rs` still copies the map; neither was touched. The first fragment that is missing ends the look at a name. In size order there is a list of references to all matches, 16 bytes each: a new cost, small beside the map's copy, and only the one-shot search sorts by size. A default answer is about 7 kB, so one large output buffer shows only in a request for all rows, which the script no longer times. For "results equal to before", compare answers to `{"search":TEXT,"limit":0}`.
+  - *For W16:* the request to carry over is the JSON line, `Request` in `watch.rs`. It refuses unknown fields, so a newer client that adds a field gets an error from an older engine: the version line has to settle that. It has no sort order yet, which one-shot `--sort size` will need. And a line that is not valid UTF-8 still ends `watch` with an error, as before W12 [read in the code]: fine for its own input, not for a client on a pipe. There is no bound on the length of a line either.
 - 2026-12-29: W11 done: every answer of `watch` and of the one-shot `search` says `status`, `state`, `reasons`, `pending`, `unwatched`, from one function. Nothing half-done. For W12: `Trust` says how far the index can be trusted and does not know about rows, so `total` and `truncated` belong in `Answer` beside it, and a cut answer from a live index stays `complete`, as W12 has a field of its own for the cut. Proposed for `docs/architecture.md` section 9, row "Status": there `truncated` is a third status, but an answer can be both cut and partial, so make it a field; and add the reasons `behind`, `degraded` and `failed`, which are built. Open: a search of the index file never says that a saved index is out of date, only its age.
 - 2026-12-29: W18 done: `cargo xtask check [--quick]`, `tools/gate.ps1`, and CI's Linux and Windows jobs through the same program. Half-done: CI has not run on it. Two things to know. In CI the compare now builds its tree in the system's temp folder, where churn already did, not in `RUNNER_TEMP`. And which seeds find the churn fault changes from run to run: 9 then 8 of 10 on Windows, 9 and 9 on Linux, against a limit of 7, so a red faulted churn with 6 may be chance and not a broken detector.
 - 2026-12-29: phase two opened. `week-2` cut from `week-1`. The engine comparison (reports, scripts, the raw file measured on battery) and the try-out window `spikes/ui` are committed. The week-one task branches are now the tags `history/week-1/wN`. The week-one tracker moved to `tracker/week-1.md`, unchanged but for a line at its top. `spikes/layout` was formatted, so plain `cargo fmt --check` passes. No task started.

@@ -14,7 +14,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
-use kojast::{Entry, Index, Kind, Problem, Row, Sort, Status, search, walk};
+use kojast::{DEFAULT_LIMIT, Entry, Index, Kind, Problem, Row, Sort, Status, search, walk};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -296,7 +296,7 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
     assert_tree(&index, &expected);
     // Partial even when the refused folder has nothing to do with the query.
     assert_eq!(
-        search(&index, "open", Sort::Path, 0).status,
+        search(&index, "open", Sort::Path, 0, 0).status,
         Status::Partial
     );
 
@@ -342,7 +342,7 @@ fn entry_that_cannot_be_read_is_counted() -> TestResult {
 
     let index = walk(&temp.0)?;
     assert_eq!(paths(&index.failed), [Path::new("names-only/file")]);
-    assert_eq!(search(&index, "", Sort::Path, 0).status, Status::Partial);
+    assert_eq!(search(&index, "", Sort::Path, 0, 0).status, Status::Partial);
     Ok(())
 }
 
@@ -401,12 +401,12 @@ fn search_matches_part_of_the_name_in_any_case() {
         ("x/my REPORT", 3),
         ("ÉTÉ", 4),
     ]);
-    let found = search(&index, "rePort", Sort::Path, 0);
+    let found = search(&index, "rePort", Sort::Path, 0, 0);
     let expected = [Path::new("Report.TXT"), Path::new("x/my REPORT")];
     assert_eq!(result_paths(&found.results), expected);
-    let found = search(&index, "été", Sort::Path, 0);
+    let found = search(&index, "été", Sort::Path, 0, 0);
     assert_eq!(result_paths(&found.results), [Path::new("ÉTÉ")]);
-    assert_eq!(search(&index, "", Sort::Path, 0).results.len(), 4);
+    assert_eq!(search(&index, "", Sort::Path, 0, 0).results.len(), 4);
 }
 
 #[test]
@@ -418,15 +418,191 @@ fn sort_by_size_puts_the_largest_first() {
         modified: 0,
     };
     index.entries.insert("Folder".into(), folder);
-    let found = search(&index, "", Sort::Size, 0);
+    let found = search(&index, "", Sort::Size, 0, 0);
     let expected = ["d", "b", "c", "a", "Folder"].map(Path::new);
     assert_eq!(result_paths(&found.results), expected);
+}
+
+/// The names found by `query` in a list of names, in path order.
+fn found<'a>(names: &[&'a str], query: &str) -> Vec<&'a str> {
+    let index = index_of(&names.iter().map(|name| (*name, 0)).collect::<Vec<_>>());
+    let answer = search(&index, query, Sort::Path, 0, 0);
+    let is_found = |name: &&&str| answer.results.iter().any(|row| row.path == Path::new(name));
+    names.iter().filter(is_found).copied().collect()
+}
+
+#[test]
+fn a_space_means_and_and_the_order_does_not_matter() {
+    let names = [
+        "package.json",
+        "my Package (JSON).txt",
+        "package json",
+        "package.txt",
+        "a.json",
+    ];
+    let both = &names[..3];
+    for query in [
+        "package json",
+        "json package",
+        "JSON pack",
+        "package    json",
+        "  package json ",
+        "json package json age",
+    ] {
+        assert_eq!(found(&names, query), both, "{query:?}");
+    }
+    assert_eq!(found(&names, "package json txt"), names[1..2]);
+    assert_eq!(found(&names, "package json zzz"), [""; 0]);
+    for query in ["", " ", "    "] {
+        assert_eq!(found(&names, query), names, "{query:?}");
+    }
+    // Every fragment is looked for in the name, none of them in the folder.
+    assert_eq!(found(&["package/a.json"], "package json"), [""; 0]);
+}
+
+#[test]
+fn a_fragment_in_quotes_keeps_its_spaces() {
+    let names = ["my package json.txt", "package  json", "package.json"];
+    assert_eq!(found(&names, "\"package json\""), names[..1]);
+    assert_eq!(found(&names, "\"PACKAGE  json\""), names[1..2]);
+    assert_eq!(found(&names, "txt \"package json\" my"), names[..1]);
+    assert_eq!(found(&names, "\"package json\"txt"), names[..1]);
+    assert_eq!(found(&names, "\" json\""), names[..2]);
+    assert_eq!(found(&names, "\"json\" \"package\""), names);
+}
+
+/// So that the list does not jump while the closing quote is still to be typed.
+#[test]
+fn a_quote_that_is_not_closed_runs_to_the_end() {
+    let names = ["my package json.txt", "package  json", "package.json"];
+    assert_eq!(found(&names, "\"package json"), names[..1]);
+    assert_eq!(found(&names, "txt \"package js"), names[..1]);
+    assert_eq!(found(&names, "\"package "), names[..2]);
+    for nothing in ["\"", "\"\"", "package \"", "package \"\""] {
+        assert_eq!(found(&names, nothing), names, "{nothing:?}");
+    }
+}
+
+#[test]
+fn a_quote_inside_a_word_or_doubled_in_quotes_is_a_letter() {
+    let names = ["5\" disk", "a \"b\" c", "5 disk"];
+    assert_eq!(found(&names, "5\""), names[..1]);
+    assert_eq!(found(&names, "disk 5\""), names[..1]);
+    assert_eq!(found(&names, "\"5\"\" d\""), names[..1]);
+    assert_eq!(found(&names, "\"a \"\"b\"\" c\""), names[1..2]);
+    assert_eq!(found(&names, "\"\"\"\""), names[..2]);
+}
+
+/// What an answer says of its rows: `total`, `truncated`, `limit`, and how many it has.
+fn cut(answer: &Value) -> (Value, Value, Value, Option<usize>) {
+    let field = |name: &str| answer[name].clone();
+    let rows = answer["results"].as_array().map(Vec::len);
+    (field("total"), field("truncated"), field("limit"), rows)
+}
+
+#[test]
+fn a_limit_cuts_the_rows_and_the_answer_says_so() -> TestResult {
+    let mut index = index_of(&[("a1", 1), ("a2", 1), ("a3", 1), ("a4", 1), ("b", 1)]);
+    for (limit, truncated, rows) in [
+        (1, true, 1),
+        (3, true, 3),
+        (4, false, 4),
+        (9, false, 4),
+        (0, false, 4),
+    ] {
+        for sort in [Sort::Path, Sort::Size] {
+            let answer = search(&index, "a", sort, limit, 0);
+            // The first in the order asked for.
+            let expected = &["a1", "a2", "a3", "a4"].map(Path::new)[..rows];
+            assert_eq!(result_paths(&answer.results), expected);
+            let answer = serde_json::to_value(answer)?;
+            let expected = (json!(4), json!(truncated), json!(limit), Some(rows));
+            assert_eq!(cut(&answer), expected);
+            // Nothing is missing from the index, only from the rows.
+            assert_eq!(answer["status"], "complete");
+        }
+    }
+    let answer = serde_json::to_value(search(&index, "none", Sort::Path, 1, 0))?;
+    assert_eq!(cut(&answer), (json!(0), json!(false), json!(1), Some(0)));
+
+    index.refused.push(Problem {
+        path: "b".into(),
+        error: "no".into(),
+    });
+    let answer = serde_json::to_value(search(&index, "a", Sort::Path, 1, 0))?;
+    assert_eq!(cut(&answer), (json!(4), json!(true), json!(1), Some(1)));
+    assert_eq!(answer["status"], "partial");
+    Ok(())
+}
+
+#[test]
+fn a_limit_in_size_order_keeps_the_largest() {
+    let index = index_of(&[("a", 1), ("b", 30), ("c", 30), ("d", 200), ("e", 2)]);
+    for (limit, expected) in [
+        (1, &["d"][..]),
+        (2, &["d", "b"]),
+        (4, &["d", "b", "c", "e"]),
+    ] {
+        let answer = search(&index, "", Sort::Size, limit, 0);
+        let expected: Vec<_> = expected.iter().map(Path::new).collect();
+        assert_eq!(result_paths(&answer.results), expected);
+    }
+}
+
+#[test]
+fn a_cut_answer_tells_people_how_many_there_are_and_how_to_get_them() {
+    let index = index_of(&[("a", 1), ("b", 1), ("c", 1)]);
+    let text = |limit| search(&index, "", Sort::Path, limit, 0).to_text(Sort::Path);
+    let cut = text(2);
+    let expected = "\n3 matches, 2 shown; --limit 0 shows all\n";
+    assert!(cut.contains(expected), "{cut}");
+    assert!(text(3).contains("\n3 matches\n"), "{}", text(3));
+}
+
+#[test]
+fn the_command_line_has_a_default_limit_and_takes_another() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    let total = DEFAULT_LIMIT + 5;
+    let names: Vec<String> = (0..total).map(|n| format!("f{n}")).collect();
+    let files: Vec<(&str, u64)> = names.iter().map(|name| (name.as_str(), 1)).collect();
+    index_of(&files).save(&file)?;
+    let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let output = kojast(&file, &[&["search", "f", "--json"], more].concat(), None)?;
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    // 0 as the default, should it be chosen, sends all.
+    let rows = if DEFAULT_LIMIT == 0 {
+        total
+    } else {
+        DEFAULT_LIMIT
+    };
+    let expected = (json!(total), json!(rows < total), json!(DEFAULT_LIMIT));
+    let (all, truncated, limit, sent) = cut(&ask(&[])?);
+    assert_eq!((all, truncated, limit), expected);
+    assert_eq!(sent, Some(rows));
+    let three = (json!(total), json!(true), json!(3), Some(3));
+    assert_eq!(cut(&ask(&["--limit", "3"])?), three);
+    let all = (json!(total), json!(false), json!(0), Some(total));
+    assert_eq!(cut(&ask(&["--limit", "0"])?), all);
+
+    for bad in [&["--limit"][..], &["--limit", "-1"], &["--limit", "few"]] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kojast"));
+        let output = command.args(["search", "f"]).args(bad).output()?;
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let said = String::from_utf8(output.stderr)?;
+        assert!(
+            said.contains("--limit\" needs") || said.contains("--limit takes"),
+            "{said}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
 fn answer_states_its_status_and_age() {
     let index = index_of(&[]);
-    let answer = search(&index, "nothing", Sort::Path, 1090);
+    let answer = search(&index, "nothing", Sort::Path, 0, 1090);
     assert_eq!(answer.status, Status::Complete);
     assert_eq!((answer.taken_at, answer.age_seconds), (1000, 90));
     let text = answer.to_text(Sort::Path);
@@ -440,7 +616,7 @@ fn answer_states_its_status_and_age() {
 #[test]
 fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
     let mut index = index_of(&[("a", 1)]);
-    let answer = serde_json::to_value(search(&index, "none", Sort::Path, 1000))?;
+    let answer = serde_json::to_value(search(&index, "none", Sort::Path, 0, 1000))?;
     assert_eq!(answer["status"], "complete");
     assert_eq!(answer["state"], "saved");
     assert_eq!(answer["reasons"], json!([]));
@@ -453,7 +629,7 @@ fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
     };
     index.refused.push(problem("shut"));
     index.failed.push(problem("odd"));
-    let answer = search(&index, "none", Sort::Path, 1000);
+    let answer = search(&index, "none", Sort::Path, 0, 1000);
     let text = answer.to_text(Sort::Path);
     assert!(text.contains("partial (denied, failed)"), "{text}");
     let answer = serde_json::to_value(answer)?;

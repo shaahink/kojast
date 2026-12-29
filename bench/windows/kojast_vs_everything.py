@@ -13,6 +13,13 @@ The two do not hold the same entries: Everything leaves out the folders on its e
 Kojast leaves out nothing. So Everything is timed twice, over all it holds and limited to the
 root, and the counts are compared after the same exclusions are applied to Kojast's answer.
 
+Kojast is timed on the default request, `search TEXT`: every match is counted and the first rows
+are sent, 100 unless the engine's DEFAULT_LIMIT was changed; the limit is read from the answer and
+printed. Both of its timings, first byte and whole answer, are of that request, so the row of
+Everything to hold beside them is "first 100". (Up to W11 Kojast always sent every match, so older
+files' "whole answer" is another figure.) For counts and paths it is asked once per search for all
+rows, untimed.
+
 The output holds counts and timings only. Names and paths are compared in memory and never
 printed; of the exclusion list only its length is.
 """
@@ -120,6 +127,25 @@ class Kojast:
             self.errors.seek(0)
             require(False, f"kojast watch ended: {self.errors.read().decode(errors='replace').strip()}")
         return reply, (first - begin) / 1e6, (end - begin) / 1e6
+
+    def search(self, line):
+        """The answer to a request that searches, checked, and its size in bytes."""
+        reply = self.ask(line)[0]
+        answer = ev.json.loads(reply)
+        require("results" in answer, f"kojast watch answered a search with {str(answer.get('error'))[:200]}")
+        # A reason such as `denied` or `behind` may stand on a real disk; an unfinished scan would make every
+        # count meaningless, and an answer without the field is not the shape this script reads.
+        require("scanning" not in answer["reasons"], "an answer was given during the first scan")
+        rows, total, limit = len(answer["results"]), answer["total"], answer["limit"]
+        require(rows == (min(total, limit) if limit else total) and answer["truncated"] == (rows < total),
+                f"an answer with {rows} rows, limit {limit}, says total {total}, truncated {answer['truncated']}")
+        return answer, len(reply)
+
+    def search_all(self, search):
+        """The answer with every match."""
+        answer, size = self.search(ev.json.dumps({"search": search, "limit": 0}))
+        require(not answer["truncated"], "an answer to a request for all rows was cut")
+        return answer, size
 
     def status(self):
         return ev.json.loads(self.ask("status")[0])
@@ -261,25 +287,27 @@ def main():
 
     say()
     say(f"TIMINGS in milliseconds, {RUNS} runs after one warm-up. * marks a run over 1.5 times the median; it is kept.")
-    say("Kojast: from writing `search TEXT` to its pipe until the reply's first byte, and until its last. It always")
-    say("sends every match, in path order. Everything: from calling Everything_QueryW(wait) until it returns, by name,")
-    say("for the first 100 rows and for all rows; once over all it holds, once limited to the root with a path term.")
+    default_limit = kojast.search("search")[0]["limit"]
+    sends = f"the first {default_limit} in path order" if default_limit else "all of them, in path order"
+    say("Kojast: from writing `search TEXT` to its pipe until the reply's first byte, and until its last. This is the")
+    say(f"default request: it counts every match and sends {sends}. Everything: from calling")
+    say("Everything_QueryW(wait) until it returns, by name, for the first 100 rows and for all rows; once over all it")
+    say("holds, once limited to the root with a path term. Kojast's count is from a request for all rows, not timed.")
     table, counts = [], []
     for label, search in QUERIES:
         say()
         say(f"{label} | {search or '(empty)'}")
-        reply, _, _ = kojast.ask("search " + search)  # warm-up, and the answer that is counted and compared
-        answer = ev.json.loads(reply)
-        # A reason such as `denied` or `behind` may stand on a real disk; an unfinished scan would make every
-        # count below meaningless, and an answer without the field is not the shape this script reads.
-        require("scanning" not in answer["reasons"], "an answer was given during the first scan")
-        rows = answer["results"]
+        answer, size = kojast.search_all(search)  # counted and compared
+        rows, kojast_count = answer["results"], answer["total"]
         kept = sum(1 for row in rows if not excluded(row))
         odd = sum(1 for row in rows if not isinstance(row["path"], str))
-        size = len(reply)
         if search == "":
             ours = {full_path(root, row["path"]) for row in rows if isinstance(row["path"], str) and not excluded(row)}
-        del rows, answer, reply
+        del rows, answer
+        answer, default_size = kojast.search("search " + search)  # warm-up of what is timed
+        require(answer["limit"] == default_limit, "the default limit changed")
+        default_rows = len(answer["results"])
+        del answer
         firsts, fulls = [], []
         for _ in range(RUNS):
             reply, first, full = kojast.ask("search " + search)
@@ -299,11 +327,8 @@ def main():
         s_full = times_line("everything root, whole", s_full)
         if search == "":
             theirs = {library.path(row).lower() for row in range(library.GetNumResults())}
-        reply, _, _ = kojast.ask("search " + search)
-        kojast_count = reply.count(b'"kind":')
-        del reply
-        say(f"  matches: kojast {kojast_count} ({size / 1e6:.2f} MB of answer, {odd} names not Unicode), "
-            f"everything all {total_all}, everything root {total_root}")
+        say(f"  matches: kojast {kojast_count} (timed: {default_rows} rows, {default_size / 1e3:.1f} kB; all rows: "
+            f"{size / 1e6:.2f} MB; {odd} names not Unicode), everything all {total_all}, everything root {total_root}")
         table.append((search, k_first, k_full, e_first, e_full, s_first, s_full, kojast_count, total_all))
         counts.append((search, kojast_count, kept, total_root))
 
@@ -428,6 +453,8 @@ def main():
     say()
     say("SUMMARY, medians in milliseconds")
     say(f"Kojast holds {entries} entries; Everything {all_everything}, of which {under_root} under the root.")
+    say("Kojast's two timings are of the default request, which counts every match and sends "
+        f"{sends}; beside it stands Everything's first 100.")
     say(f"{'search':<14} {'kojast':>9} {'kojast':>9} | {'ev. all':>9} {'ev. all':>9} | {'ev. root':>9} {'ev. root':>9} | "
         f"{'kojast':>8} {'ev. all':>8}")
     say(f"{'':<14} {'1st byte':>9} {'whole':>9} | {'first 100':>9} {'whole':>9} | {'first 100':>9} {'whole':>9} | "

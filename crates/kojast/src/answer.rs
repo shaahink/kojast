@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::{Index, Problem, Row, exact_path};
+use crate::{Entry, Index, Problem, Row, exact_path};
+
+/// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
+/// That there is a limit by default is not approved yet: gate G1 in `TRACKER.md`.
+pub const DEFAULT_LIMIT: usize = 100;
 
 /// The order of results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,19 +152,34 @@ pub struct Answer {
     pub refused: Vec<Problem>,
     /// Entries whose details could not be read.
     pub failed: Vec<Problem>,
-    /// The matching entries, all of them.
+    /// How many entries match, sent or not.
+    pub total: usize,
+    /// Whether `results` holds fewer than `total`. This is not a reason for `Partial`:
+    /// the index has the others, and a higher limit gives them.
+    pub truncated: bool,
+    /// The most rows that were to be sent; 0 for all.
+    pub limit: usize,
+    /// The matching entries, the first `limit` in the order asked for.
     pub results: Vec<Row>,
 }
 
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
-/// Finds every entry whose name (not its folder) contains `query`, ignoring case.
-/// An empty query matches everything. `now` is in seconds since 1970 UTC.
+/// Finds every entry whose name (not its folder) contains each fragment of `query`, in
+/// any order, ignoring case. An empty query matches everything. The answer counts them
+/// all and holds the first `limit` in the order of `sort`, or all if `limit` is 0.
+/// `now` is in seconds since 1970 UTC.
+///
+/// The fragments:
+/// - Spaces separate them.
+/// - One that begins with `"` goes on to the next `"`, spaces included, or to the end if
+///   there is none.
+/// - Any other `"` is a letter like the rest; between quotes it is written twice.
 ///
 /// Case is ignored letter by letter in any script; accents still count. A part of
 /// a name that is not valid Unicode can only be matched by the text around it.
-pub fn search(index: &Index, query: &str, sort: Sort, now: i64) -> Answer {
-    search_trusting(index, index.trust(), query, sort, now)
+pub fn search(index: &Index, query: &str, sort: Sort, limit: usize, now: i64) -> Answer {
+    search_trusting(index, index.trust(), query, sort, limit, now)
 }
 
 /// [`search`], with what is known about how far `index` can be trusted.
@@ -169,22 +188,36 @@ pub(crate) fn search_trusting(
     trust: Trust,
     query: &str,
     sort: Sort,
+    limit: usize,
     now: i64,
 ) -> Answer {
-    let query = lower(query);
-    let mut results: Vec<Row> = index
+    let fragments = fragments(query);
+    let most = if limit == 0 { usize::MAX } else { limit };
+    let mut matches = index
         .entries
         .iter()
-        .filter(|(path, _)| name_contains(path, &query))
-        .map(|(path, entry)| Row {
-            path: path.clone(),
-            entry: *entry,
-        })
-        .collect();
-    if sort == Sort::Size {
-        // Stable, so ties keep the path order; "no size" is below every size.
-        results.sort_by_key(|row| Reverse(row.entry.size));
-    }
+        .filter(|(path, _)| name_contains(path, &fragments));
+    // Rows are built only for what is sent; the rest is counted.
+    let (first, total) = match sort {
+        Sort::Path => {
+            let first: Vec<_> = matches.by_ref().take(most).collect();
+            let total = first.len() + matches.count();
+            (first, total)
+        }
+        Sort::Size => {
+            let mut all: Vec<_> = matches.collect();
+            let total = all.len();
+            // Stable, so ties keep the path order; "no size" is below every size.
+            all.sort_by_key(|(_, entry)| Reverse(entry.size));
+            all.truncate(most);
+            (all, total)
+        }
+    };
+    let row = |(path, entry): (&PathBuf, &Entry)| Row {
+        path: path.clone(),
+        entry: *entry,
+    };
+    let results: Vec<Row> = first.into_iter().map(row).collect();
     Answer {
         status: trust.status,
         state: trust.state,
@@ -196,13 +229,52 @@ pub(crate) fn search_trusting(
         age_seconds: now.saturating_sub(index.taken_at),
         refused: index.refused.clone(),
         failed: index.failed.clone(),
+        total,
+        truncated: results.len() < total,
+        limit,
         results,
     }
 }
 
-fn name_contains(path: &Path, lower_query: &str) -> bool {
-    path.file_name()
-        .is_some_and(|name| lower(&name.to_string_lossy()).contains(lower_query))
+fn name_contains(path: &Path, lower_fragments: &[String]) -> bool {
+    path.file_name().is_some_and(|name| {
+        let name = lower(&name.to_string_lossy());
+        lower_fragments.iter().all(|part| name.contains(part))
+    })
+}
+
+/// The fragments of a query in lower case, by the rules at [`search`]. None is empty.
+fn fragments(query: &str) -> Vec<String> {
+    let mut fragments = Vec::new();
+    let mut rest = query;
+    while !rest.is_empty() {
+        let fragment;
+        (fragment, rest) = match rest.strip_prefix('"') {
+            Some(rest) => quoted(rest),
+            None => {
+                let (word, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+                (word.to_string(), rest)
+            }
+        };
+        if !fragment.is_empty() {
+            fragments.push(lower(&fragment));
+        }
+    }
+    fragments
+}
+
+/// Splits what follows an opening quote into the quoted text and what comes after it.
+fn quoted(mut rest: &str) -> (String, &str) {
+    let mut text = String::new();
+    while let Some((part, after)) = rest.split_once('"') {
+        text += part;
+        let Some(after_two) = after.strip_prefix('"') else {
+            return (text, after);
+        };
+        text.push('"');
+        rest = after_two;
+    }
+    (text + rest, "")
 }
 
 /// Letter by letter, because `str::to_lowercase` treats a final sigma differently
@@ -243,8 +315,13 @@ impl Answer {
             }
             text += &format!("{}\n", shown(&self.root.join(&row.path)));
         }
-        let count = self.results.len();
-        let matches = if count == 1 { "match" } else { "matches" };
+        let total = self.total;
+        let matches = if total == 1 { "match" } else { "matches" };
+        let cut = if self.truncated {
+            format!(", {} shown; --limit 0 shows all", self.results.len())
+        } else {
+            String::new()
+        };
         let status = status_text(
             &self.root,
             &self.reasons,
@@ -252,7 +329,7 @@ impl Answer {
             &self.failed,
             self.age_seconds,
         );
-        text + &format!("{count} {matches}\n{status}")
+        text + &format!("{total} {matches}{cut}\n{status}")
     }
 }
 

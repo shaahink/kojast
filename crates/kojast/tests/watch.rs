@@ -10,6 +10,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 #[cfg(any(target_os = "linux", windows))]
 mod on_a_real_tree {
     use super::*;
+    use kojast::DEFAULT_LIMIT;
     use std::fs;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
@@ -168,6 +169,88 @@ mod on_a_real_tree {
             .stdin(Stdio::null())
             .output()?;
         assert!(output.status.success(), "{output:?}");
+        Ok(())
+    }
+
+    /// `total`, `truncated`, `limit` and the number of rows, of an answer to `line`.
+    fn cut(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+        let rows = answer["results"].as_array().ok_or(format!("{answer}"))?;
+        let field = |name: &str| answer[name].clone();
+        let rows = rows.len();
+        Ok(serde_json::json!([
+            field("total"),
+            field("truncated"),
+            field("limit"),
+            rows
+        ]))
+    }
+
+    #[test]
+    fn a_plain_search_has_the_default_limit_and_a_request_in_json_its_own() -> TestResult {
+        let mut watch = Watch::start()?;
+        // Together with `file`, five more than the default limit.
+        let total = DEFAULT_LIMIT + 5;
+        for n in 1..total {
+            fs::write(watch.root().join(format!("file {n}")), "x")?;
+        }
+        let start = Instant::now();
+        while !watch
+            .ask("status")?
+            .contains(&format!(r#""entries":{total},"#))
+        {
+            assert!(start.elapsed() < Duration::from_secs(30));
+        }
+        // 0 as the default, should it be chosen, sends all.
+        let rows = if DEFAULT_LIMIT == 0 {
+            total
+        } else {
+            DEFAULT_LIMIT
+        };
+        let default = serde_json::json!([total, rows < total, DEFAULT_LIMIT, rows]);
+        for line in ["search", "search file", r#"{"search":"file"}"#] {
+            assert_eq!(cut(&mut watch, line)?, default, "{line}");
+        }
+        let all = serde_json::json!([total, false, 0, total]);
+        assert_eq!(cut(&mut watch, r#"{"search":"","limit":0}"#)?, all);
+        let two = serde_json::json!([total, true, 2, 2]);
+        assert_eq!(cut(&mut watch, r#"{"limit":2,"search":"file"}"#)?, two);
+        // The text means the same in both forms. Only the last name holds this one.
+        let last = total - 1;
+        let one = serde_json::json!([1, false, 9, 1]);
+        let line = format!(r#"{{"search":"\"FILE {last}\"","limit":9}}"#);
+        assert_eq!(cut(&mut watch, &line)?, one);
+        let one = serde_json::json!([1, false, DEFAULT_LIMIT, 1]);
+        assert_eq!(cut(&mut watch, &format!("search \"FILE {last}\""))?, one);
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_that_is_not_understood_is_an_error_and_not_a_guess() -> TestResult {
+        let mut watch = Watch::start()?;
+        for line in [
+            "{",
+            "{}",
+            r#"{"search":"file""#,
+            r#"{"search":"file"} more"#,
+            r#"{"search":5}"#,
+            r#"{"limit":0}"#,
+            r#"{"search":"file","limit":-1}"#,
+            r#"{"search":"file","limit":"0"}"#,
+            r#"{"search":"file","limit":null}"#,
+            r#"{"search":"file","limt":0}"#,
+            r#"{"search":"file","search":"other"}"#,
+        ] {
+            let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+            let error = answer["error"]
+                .as_str()
+                .ok_or(format!("{line}: {answer}"))?;
+            assert!(error.contains("request not understood"), "{line}: {error}");
+            assert_eq!(answer.as_object().map(serde_json::Map::len), Some(1));
+        }
+        // It goes on, and a text that begins like a request can still be searched for.
+        let answer = watch.ask("search {")?;
+        assert!(answer.contains(r#""results":[]"#), "{answer}");
         Ok(())
     }
 
