@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::view::Tidy;
 use crate::{Entry, Index, Problem, View, exact_path};
 
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
@@ -195,13 +196,17 @@ pub struct Answer<'a> {
     pub refused: Vec<Problem>,
     /// Entries whose details could not be read.
     pub failed: Vec<Problem>,
-    /// How many entries match, sent or not.
+    /// How many entries match and are not hidden by the view, sent or not.
     pub total: usize,
     /// Whether `results` holds fewer than `total`. This is not a reason for `Partial`:
     /// the index has the others, and a higher limit gives them.
     pub truncated: bool,
     /// The most rows that were to be sent; 0 for all.
     pub limit: usize,
+    /// The view that was applied.
+    pub view: View,
+    /// How many more entries match and are hidden by the view. [`View::All`] shows them.
+    pub hidden: usize,
     /// The matching entries, the first `limit` in the order asked for.
     pub results: Vec<Found<'a>>,
 }
@@ -210,7 +215,8 @@ pub struct Answer<'a> {
 ///
 /// Finds every entry whose name (not its folder) contains each fragment of the text, in
 /// any order, ignoring case. An empty text matches everything. The answer counts them
-/// all and holds the first `limit` in the order of `sort`, or all if `limit` is 0.
+/// all and holds the first `limit` in the order of `sort`, or all if `limit` is 0. Matches
+/// that the view hides are counted apart and are not among them.
 /// `now` is in seconds since 1970 UTC.
 ///
 /// The fragments:
@@ -240,14 +246,32 @@ pub(crate) fn search_trusting<'a>(
     now: i64,
 ) -> Answer<'a> {
     let Query {
-        text, sort, limit, ..
+        text,
+        sort,
+        limit,
+        view,
     } = *query;
     let fragments = fragments(text);
     let most = if limit == 0 { usize::MAX } else { limit };
+    let mut tidy = match view {
+        View::All => None,
+        View::Tidy => Some(Tidy::new(searched.entries)),
+    };
+    let mut hidden = 0;
     let entries = searched.entries.iter();
-    let mut matches = entries
-        .map(|(path, entry)| Found { path, entry })
-        .filter(|found| name_contains(found.path, &fragments));
+    let mut matches =
+        entries
+            .map(|(path, entry)| Found { path, entry })
+            .filter(|&Found { path, entry }| {
+                let tidy = tidy.as_mut();
+                let is_hidden = tidy.map(|tidy| tidy.next_is_in_hidden_folder(path, entry));
+                if !name_contains(path, &fragments) {
+                    return false;
+                }
+                let is_hidden = is_hidden.is_some_and(|is| is || Tidy::hides_file(path, entry));
+                hidden += usize::from(is_hidden);
+                !is_hidden
+            });
     // In path order only what is sent is held; the rest is counted.
     let (results, total) = match sort {
         Sort::Path => {
@@ -278,6 +302,8 @@ pub(crate) fn search_trusting<'a>(
         total,
         truncated: results.len() < total,
         limit,
+        view,
+        hidden,
         results,
     }
 }
@@ -402,6 +428,13 @@ impl Answer<'_> {
         } else {
             String::new()
         };
+        let hidden = if self.hidden > 0 {
+            let view = format!("{:?}", self.view).to_lowercase();
+            let hidden = self.hidden;
+            format!("{hidden} more hidden by the view {view}; --view all shows them\n")
+        } else {
+            String::new()
+        };
         let status = status_text(
             self.root,
             &self.reasons,
@@ -409,7 +442,7 @@ impl Answer<'_> {
             &self.failed,
             self.age_seconds,
         );
-        text + &format!("{total} {matches}{cut}\n{status}")
+        text + &format!("{total} {matches}{cut}\n{hidden}{status}")
     }
 }
 

@@ -25,7 +25,7 @@ use crate::answer::{
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
-use crate::{Answer, Error, Problem, Sort, State, exact_path, unix_seconds};
+use crate::{Answer, Error, Problem, Sort, State, View, exact_path, unix_seconds};
 
 /// The answer to `status`.
 #[derive(Serialize)]
@@ -52,10 +52,16 @@ struct Request {
     search: String,
     #[serde(default = "default_limit")]
     limit: usize,
+    #[serde(default = "default_view")]
+    view: View,
 }
 
 fn default_limit() -> usize {
     DEFAULT_LIMIT
+}
+
+fn default_view() -> View {
+    DEFAULT_VIEW
 }
 
 enum Message {
@@ -84,7 +90,8 @@ struct Root {
 /// `pending` and `unwatched`.
 ///
 /// `search` sends at most [`DEFAULT_LIMIT`] rows. `{"search":"QUERY","limit":N}` is the
-/// same search with a limit of its own, 0 for all rows. A line that is not understood is
+/// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`
+/// in it names a [`View`], else it is [`DEFAULT_VIEW`]. A line that is not understood is
 /// answered with `{"error": WHY}`.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
@@ -244,7 +251,7 @@ impl Watcher {
                         text: &request.search,
                         sort: Sort::Path,
                         limit: request.limit,
-                        view: DEFAULT_VIEW,
+                        view: request.view,
                     };
                     self.search(&query, out)
                 }

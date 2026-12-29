@@ -11,16 +11,17 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use kojast::{
-    DEFAULT_LIMIT, DEFAULT_VIEW, Index, OUTPUT_BUFFER, Query, Sort, search, unix_seconds, walk,
-    watch,
+    DEFAULT_LIMIT, DEFAULT_VIEW, Index, OUTPUT_BUFFER, Query, Sort, View, search, unix_seconds,
+    walk, watch,
 };
 
 fn usage() -> String {
+    let default_view = format!("{DEFAULT_VIEW:?}").to_lowercase();
     format!(
         "\
 usage: kojast index --root DIR [--index-file FILE]
        kojast search QUERY [--json] [--sort path|size] [--limit N]
-                     [--index-file FILE]
+                     [--view all|tidy] [--index-file FILE]
        kojast watch --root DIR [--record-feed FILE]
 
 index   walks DIR and saves what it finds, replacing the previous index
@@ -29,9 +30,11 @@ search  lists entries whose name contains every word of QUERY, in any case and o
         shell: '\"two words\"'; an empty QUERY lists all
         put -- before a QUERY that starts with a dash
         --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT}
+        --view tidy hides and counts what tools make: .git, node_modules, build output,
+        caches; --view all hides nothing; without it, {default_view}
 watch   indexes DIR in memory and keeps up with its changes until its input ends;
         answers each input line with one line of JSON; a line is status, search QUERY
-        or, to give a limit, {{\"search\":\"QUERY\",\"limit\":N}}
+        or, to give a limit or a view, {{\"search\":\"QUERY\",\"limit\":N,\"view\":\"tidy\"}}
         --record-feed also writes the raw bytes of the change feed to a new FILE
 "
     )
@@ -47,6 +50,7 @@ enum Command {
         json: bool,
         sort: Sort,
         limit: usize,
+        view: View,
         file: Option<PathBuf>,
     },
     Watch {
@@ -75,7 +79,7 @@ fn main() -> ExitCode {
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
     let (mut root, mut file, mut query) = (None, None, None);
-    let (mut json, mut sort, mut limit, mut record) = (false, None, None, None);
+    let (mut json, mut sort, mut limit, mut view, mut record) = (false, None, None, None, None);
     let mut options_ended = false;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
@@ -96,6 +100,13 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
                 let number = value()?.to_str().and_then(|text| text.parse().ok());
                 limit = Some(number.ok_or("--limit takes a whole number, 0 for all")?);
             }
+            Some("--view") if !options_ended => {
+                view = Some(match value()?.to_str() {
+                    Some("all") => View::All,
+                    Some("tidy") => View::Tidy,
+                    _ => return Err("--view takes all or tidy".into()),
+                });
+            }
             Some(option) if !options_ended && option.starts_with('-') => {
                 return Err(format!("unknown option {option}"));
             }
@@ -110,6 +121,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     if limit.is_some() && command != "search" {
         return Err("only search takes --limit".into());
     }
+    if view.is_some() && command != "search" {
+        return Err("only search takes --view".into());
+    }
     match (command.to_str(), root, query) {
         (Some("index"), Some(root), None) if !json && sort.is_none() => {
             Ok(Command::Index { root, file })
@@ -120,6 +134,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             json,
             sort: sort.unwrap_or(Sort::Path),
             limit: limit.unwrap_or(DEFAULT_LIMIT),
+            view: view.unwrap_or(DEFAULT_VIEW),
             file,
         }),
         (Some("search"), ..) => Err("search takes one QUERY and no --root".into()),
@@ -156,6 +171,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             json,
             sort,
             limit,
+            view,
             file,
         } => {
             let file = file.map_or_else(default_index_file, Ok)?;
@@ -165,7 +181,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 text: &query,
                 sort,
                 limit,
-                view: DEFAULT_VIEW,
+                view,
             };
             let answer = search(&index, &query, now);
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
