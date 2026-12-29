@@ -1,5 +1,6 @@
 //! Developer commands for Kojast, run as `cargo xtask`.
 
+mod check;
 mod churn;
 mod compare;
 mod decisions;
