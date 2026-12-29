@@ -104,7 +104,7 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - "First 100" asks for 100 rows and also gets the total count. "Full reply" asks for every row. No limit was hit, even at 774,627 rows.
 - **"Default" and "name" are the same request.** The library's default order is name, ascending, so the two rows show the noise between two sets of ten. Everything reports fast sort for name and for size.
 - How far to trust them: an earlier run of the same script the same night, with a light polling loop of ours probably still running, gave medians mostly within 15%, but up to 40% higher in single cases (`bench/results/raw/w9-everything-ipc-windows-2026-12-29-earlier-run.log`). Do not read a small difference as real.
-- An empty search, which matches everything, took about 6 ms for the first 100, so fixed costs (request, reply, thread start) are at most that.
+- An empty search, which matches everything, took about 7 ms for the first 100, and the fastest query, `ext:dll`, 5.9 ms, so fixed costs (request, reply, thread start) are at most about 6 ms.
 - The slowest first page is the path term, at about 101 ms, not the single letter (about 14 ms). Size order added 4 to 8 ms to most first pages and about 22 ms to the path term.
 - The size of the reply dominates the full times: about half a second for `e` by name, three quarters by size.
 - Repeating one query was no faster than alternating it with others, so these are not answers from a cache [measured, informal check, not in the raw file].
