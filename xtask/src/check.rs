@@ -2,6 +2,14 @@
 //! check as a program of its own, goes on after a red one, and says at the end which
 //! were red. It judges exit codes only; what a check looks at is that check's business.
 
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::Instant;
+
+use crate::Result;
+
 /// The exit code of one run, or nothing if it did not start or did not end by itself.
 type Exit = Option<i32>;
 
@@ -38,19 +46,160 @@ struct Step {
     runs: Vec<Run>,
 }
 
+const FORMAT: &[&str] = &["fmt", "-p", "kojast", "-p", "xtask", "--check"];
+#[rustfmt::skip]
+const LINTS: &[&str] = &[
+    "clippy", "--locked", "-p", "kojast", "-p", "xtask", "--all-targets", "--", "-D", "warnings",
+];
+#[rustfmt::skip]
+const TESTS: &[&str] = &["test", "--locked", "--no-fail-fast", "-p", "kojast", "-p", "xtask"];
+
 /// The gate, in order. The quick one is without the faulted steps and with one seed.
-fn steps(_quick: bool) -> Vec<Step> {
-    Vec::new()
+fn steps(quick: bool) -> Vec<Step> {
+    let churn = |with_fault| {
+        let seeds = 1..=if quick { 1 } else { 10 };
+        seeds.map(|seed| Run::Churn { seed, with_fault }).collect()
+    };
+    let step = |name, wanted, runs| Step { name, wanted, runs };
+    let fault_found = |at_least| Wanted::FaultFound { at_least };
+    let compare = |with_fault| vec![Run::Compare { with_fault }];
+
+    let mut steps = vec![
+        step("format", Wanted::Clean, vec![Run::Cargo(FORMAT)]),
+        step("lints", Wanted::Clean, vec![Run::Cargo(LINTS)]),
+        step("tests", Wanted::Clean, vec![Run::CargoApart(TESTS)]),
+        step("compare", Wanted::Clean, compare(false)),
+    ];
+    if !quick {
+        steps.push(step("compare, faulted", fault_found(1), compare(true)));
+    }
+    steps.push(step("churn", Wanted::Clean, churn(false)));
+    if !quick {
+        steps.push(step("churn, faulted", fault_found(7), churn(true)));
+    }
+    steps
 }
 
 /// Whether a step whose runs ended with `exits` passed.
-fn passed(_wanted: Wanted, _exits: &[Exit]) -> bool {
-    true
+fn passed(wanted: Wanted, exits: &[Exit]) -> bool {
+    let ended_with = |code| exits.iter().filter(|exit| **exit == Some(code)).count();
+    let (clean, fault) = (ended_with(0), ended_with(1));
+    !exits.is_empty()
+        && match wanted {
+            Wanted::Clean => clean == exits.len(),
+            Wanted::FaultFound { at_least } => fault >= at_least && clean + fault == exits.len(),
+        }
 }
 
 /// Whether the gate as a whole is green, given which steps passed.
-fn is_green(_steps_passed: &[bool]) -> bool {
-    true
+fn is_green(steps_passed: &[bool]) -> bool {
+    !steps_passed.is_empty() && steps_passed.iter().all(|passed| *passed)
+}
+
+/// Runs the gate and prints it. Returns whether it is green.
+pub fn run(quick: bool) -> bool {
+    let (mut summary, mut steps_passed) = (Vec::new(), Vec::new());
+    for step in steps(quick) {
+        let start = Instant::now();
+        let exits: Vec<Exit> = step
+            .runs
+            .iter()
+            .map(|run| run_one(step.name, *run))
+            .collect();
+        let passed = passed(step.wanted, &exits);
+        let codes: Vec<String> = exits.into_iter().map(said).collect();
+        summary.push(format!(
+            "  {:<17} {}  {:>6.1} s  exit {}{}",
+            step.name,
+            if passed { "passed" } else { "FAILED" },
+            start.elapsed().as_secs_f32(),
+            codes.join(" "),
+            match step.wanted {
+                Wanted::Clean => String::new(),
+                Wanted::FaultFound { at_least } => format!("  (wanted: {at_least} or more of 1)"),
+            }
+        ));
+        steps_passed.push(passed);
+    }
+    let green = is_green(&steps_passed);
+    println!(
+        "\n{} gate on {}:\n{}\nthe gate is {}",
+        if quick { "quick" } else { "full" },
+        std::env::consts::OS,
+        summary.join("\n"),
+        if green { "GREEN" } else { "RED" }
+    );
+    green
+}
+
+fn said(exit: Exit) -> String {
+    exit.map_or("none".into(), |code| code.to_string())
+}
+
+/// Runs one program, with its output going straight to the person watching.
+fn run_one(step: &str, run: Run) -> Exit {
+    println!("\n== {step}: {run}");
+    let start = Instant::now();
+    let exit = run.start().unwrap_or_else(|e| {
+        eprintln!("xtask: {step} COULD NOT RUN: {e}");
+        None
+    });
+    let took = start.elapsed().as_secs_f32();
+    println!("== {step}: exit code {}, {took:.1} s", said(exit));
+    exit
+}
+
+impl std::fmt::Display for Run {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let fault = |with_fault| if with_fault { FAULT } else { "" };
+        match *self {
+            Run::Cargo(args) | Run::CargoApart(args) => write!(f, "cargo {}", args.join(" ")),
+            Run::Compare { with_fault } => write!(f, "compare {}", fault(with_fault)),
+            Run::Churn { seed, with_fault } => {
+                write!(f, "churn --seed {seed} {}", fault(with_fault))
+            }
+        }
+    }
+}
+
+const FAULT: &str = "--with-deliberate-fault";
+
+impl Run {
+    fn start(self) -> Result<Exit> {
+        let this = std::env::current_exe()?;
+        let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
+        cargo.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        match self {
+            Run::Cargo(args) => exit_of(cargo.args(args)),
+            // `cargo test` builds the program `xtask` too and would put it in the place
+            // of this one, which Windows refuses while it runs.
+            Run::CargoApart(args) => {
+                let beside = this.parent().ok_or("this program is in no folder")?;
+                let apart = beside.join("gate-tests");
+                exit_of(cargo.args(args).arg("--target-dir").arg(apart))
+            }
+            Run::Compare { with_fault } => {
+                let name = format!("kojast-gate-{}", std::process::id());
+                let root = std::env::temp_dir().join(name);
+                fs::create_dir(&root)?;
+                let mut args = vec![OsString::from("compare"), root.clone().into()];
+                args.extend(with_fault.then(|| FAULT.into()));
+                let exit = exit_of(Command::new(this).args(args));
+                // Compare has emptied it, unless it was stopped halfway.
+                fs::remove_dir_all(&root).map_err(|e| format!("cannot remove {root:?}: {e}"))?;
+                exit
+            }
+            Run::Churn { seed, with_fault } => {
+                let mut args = vec!["churn".to_string(), "--seed".into(), seed.to_string()];
+                args.extend(with_fault.then(|| FAULT.into()));
+                exit_of(Command::new(this).args(args))
+            }
+        }
+    }
+}
+
+fn exit_of(command: &mut Command) -> Result<Exit> {
+    Ok(command.status()?.code())
 }
 
 #[cfg(test)]
