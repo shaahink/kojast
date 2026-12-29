@@ -168,14 +168,17 @@ mod on_a_real_tree {
             let mut watch = Watch::start()?;
             watch.wait_for_state("live")?;
             change(&watch.root())?;
-            // Windows does not report a move of the root. It is found out before the
-            // next answer; there must not be one.
-            if let Err(e) = writeln!(watch.commands, "search")
-                && e.kind() != std::io::ErrorKind::BrokenPipe
+            // Linux reports this, and the program ends by itself. Windows does not
+            // report a move. It is found out before the next answer, so there is none.
+            #[cfg(windows)]
             {
-                return Err(e.into());
+                if let Err(e) = writeln!(watch.commands, "search")
+                    && e.kind() != std::io::ErrorKind::BrokenPipe
+                {
+                    return Err(e.into());
+                }
+                assert_eq!(watch.answer()?, "");
             }
-            assert_eq!(watch.answer()?, "");
             let said = watch.error_when_it_ends()?;
             assert!(said.contains("cannot keep watching"), "{said}");
         }
