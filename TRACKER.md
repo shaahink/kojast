@@ -31,7 +31,7 @@ The working list for the current phase. A session starts here, takes the first t
 - **Windows:** natively, from the repository root.
 - **Linux:** in Docker, image `ifs-bench:tools`. The repository is mounted read-only and the tests run as an ordinary user (uid 1000), because root can read every folder and the unreadable-folder tests then fail on purpose:
   `docker run --rm -v "C:/Code/kojast:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c 'install -d -o 1000 -g 1000 /build/kojast-user /tmp/kojast && cd /src && exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/build/kojast-user CARGO_HOME=/build/kojast-user/cargo RUSTUP_HOME=/build/kojast-user/rustup CARGO_TARGET_DIR=/build/kojast-user/target TMPDIR=/tmp/kojast cargo test --locked -p kojast'`
-  From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. For the W3 compare, replace the last command with `cargo xtask compare /tmp/kojast/w3`, adding `--with-deliberate-fault` for the faulted one. For lints, replace the last command with `cargo clippy --locked -p kojast --all-targets -- -D warnings`. Toolchain, crates and build output are kept in the `ifs-build` volume under `kojast-user`; the first run downloads them. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
+  From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. For the W3 compare, replace the last command with `cargo xtask compare /tmp/kojast/w3`, adding `--with-deliberate-fault` for the faulted one; for the W4 churn, with `cargo xtask churn --seed 1 --ops 200`. For lints, replace the last command with `cargo clippy --locked -p kojast --all-targets -- -D warnings`. Toolchain, crates and build output are kept in the `ifs-build` volume under `kojast-user`; the first run downloads them. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
 - **Trap:** file-change events do not arrive reliably for folders mounted from Windows. Linux fixture trees must live inside the container, under `/tmp`.
 - **Toolchain:** `rust-toolchain.toml` pins 1.101.0 on both systems; rustup installs it on first use. The copy built into the image is the same version but is named `stable`, so rustup does not use it for the pin.
 
@@ -490,11 +490,83 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     ```
 
 ### W4. Live changes from real feeds
-- **Status:** todo. Needs W3.
+- **Status:** doing: Linux half done, Windows half next. Built on the unapproved W1 draft, as W3.
 - **Read:** `docs/architecture.md` section 6 and the first open fault in section 0; cold review finding 2.
 - **Do:** `kojast watch --root DIR` keeps the naive index current from inotify on Linux and `ReadDirectoryChangesW` on Windows. Start watching before scanning. Give each folder listing a point in the feed, so a listing loses to any later event for that folder. Add a sync marker so a test can know all earlier changes have arrived. `cargo xtask churn --seed N --ops 200` applies seeded creates, deletes, renames, moves and folder renames while watching, waits for the marker, then runs the three-way compare.
 - **Done when:** churn ends with zero differences for ten different seeds on both systems, in under a minute each, and goes red with a deliberate fault that ignores one event in fifty. Record the raw bytes of one feed session per system under `tests/golden/`.
-- **Evidence:**
+- **For the Windows session, where to plug in:**
+  - Write `crates/kojast/src/feed/windows.rs` with the same `Feed` and `Reader` as `feed/linux.rs`, and select it in `crates/kojast/src/feed.rs`, whose opening comment is the contract. `live.rs` (the ordering rule) and `watch.rs` (threads, commands) should need no change. Then remove the two `cfg_attr(... allow(dead_code))` in `live.rs`, replace the "not built" test in `crates/kojast/tests/watch.rs`, and open the `cfg(target_os = "linux")` tests in `xtask/src/churn.rs` to Windows; the overflow test there stops the program with `kill -STOP` and needs another way.
+  - `Feed::open(root)` must have issued the first read when it returns: the scan starts right after. `watch` and `forget` do nothing.
+  - `next_events` takes one record off a batch. Added and renamed-new-name are `Change::Appeared`; removed and renamed-old-name are `Change::Vanished`; modified is `Change::Edited`; overflow is `Event::Lost`. A move that arrives as remove plus add needs nothing special, and old and new names need not be paired.
+  - Do not report modified as `Unsure`. A folder is reported as modified whenever something in it changes, and `Unsure` would read it all again. But then a folder whose access was taken away or given back is not noticed (decision 7), unless security changes are asked for and can be told apart.
+  - The core ignores events below a folder it has not opened, or could not list, so names reported under a folder the user cannot list do no harm.
+  - An empty path is the root itself: give `Unsure` for it if the feed can tell that the root was moved or deleted.
+  - `sha256` and `record` in `xtask/src/churn.rs` call `date`, `uname` and `sha256sum`, which Windows does not have.
+  - The scripts never move or delete a folder with a file held open in it. The lister also holds folders open for moments, which may make a rename by the driver fail on Windows: that would be the driver's trouble, not an index fault.
+- **Evidence:** Linux half, 2026-12-29. Every run is in Docker as in "Running on both systems" (uid 1000, ext4 volume at `/tmp/kojast`); replace the last command there with:
+  - Tests, lints, format: `cargo test --locked -p kojast -p xtask`; `cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings`; `cargo fmt -p kojast -p xtask --check`. All pass on Linux (78 tests) and on Windows (51 tests).
+  - Churn: `cargo xtask churn --seed N --ops 200`, for N from 1 to 10. Exit codes as for compare; 1 also when the index is not quiet in 30 seconds, and then no compare is made. The tree is made in the temp folder and removed. On Windows it exits 3, because `kojast watch` says it is not built for that system yet.
+  - Faulted: the same with `--with-deliberate-fault` (cargo feature `deliberate-fault-ignores-every-fiftieth-event`). It lists every event on stderr, so that a green run can be explained.
+  - `cargo xtask compare` still exits 0, and 1 with its own fault, on both systems.
+
+    ```text
+    LINUX, GREEN: ten seeds, one run each. Differences 0 of every kind in all.
+    (first half of the changes: during the first scan; second half: on the live index)
+    seed  1  exit 0  0.9 s  100 changes during scan   256 events, 183 of them after the scan
+    seed  2  exit 0  0.8 s  100 changes during scan   581 events, 195 of them after the scan
+    seed  3  exit 0  0.8 s  100 changes during scan   637 events, 506 of them after the scan
+    seed  4  exit 0  0.8 s  100 changes during scan   285 events, 188 of them after the scan
+    seed  5  exit 0  0.8 s  100 changes during scan   927 events, 805 of them after the scan
+    seed  6  exit 0  0.8 s  100 changes during scan   281 events, 176 of them after the scan
+    seed  7  exit 0  0.8 s  100 changes during scan   598 events, 493 of them after the scan
+    seed  8  exit 0  0.7 s  100 changes during scan   995 events, 791 of them after the scan
+    seed  9  exit 0  0.8 s  100 changes during scan  1791 events, 775 of them after the scan
+    seed 10  exit 0  0.8 s  100 changes during scan   254 events, 167 of them after the scan
+    Also green, once each: seeds 1 to 300 with 200 changes, seeds 1 to 30 with 3000.
+
+    LINUX, FAULTED: the same seeds, one run each: 9 red, 1 green
+    seed  1  exit 1  missing 3, extra 2
+    seed  2  exit 1  missing 2, extra 1
+    seed  3  exit 1  missing 3
+    seed  4  exit 1  missing 2, extra 2
+    seed  5  exit 1  wrong size 1, wrong time 1
+    seed  6  exit 1  extra 1
+    seed  7  exit 1  missing 2
+    seed  8  exit 0  see below
+    seed  9  exit 1  NEVER QUIET: event 1700, the marker's creation, was the ignored one
+    seed 10  exit 1  missing 1
+    An earlier round had 10 of 10 red; five more rounds had 46 of 50 red.
+
+    LINUX, RED: against a watch that follows only the markers (commit "churn, driver operations and live tests, red")
+    test churn::tests::a_folder_that_loses_and_regains_access_is_followed ... FAILED      extra 2, wrong unlisted folder 1
+    test churn::tests::a_folder_that_left_the_root_is_no_longer_watched ... FAILED        extra 3
+    test churn::tests::a_renamed_folder_is_followed_to_its_new_path ... FAILED            missing 4, extra 3
+    test churn::tests::a_folder_replaced_by_a_link_to_another_does_not_stop_that_one ... FAILED   extra 1, wrong kind 1
+    test churn::tests::files_made_in_a_new_folder_before_it_is_watched_are_found ... FAILED       missing 900
+    test churn::tests::after_an_overflow_the_index_is_read_again_and_right ... FAILED     missing 3, extra 2
+    churn seed 1: missing 58, extra 28, wrong size 6, wrong time 6
+    RED: the ordering rule against a stand-in that applies whatever arrives (commit "ordering rule ..., tests red"): 11 of 11 tests in live.rs
+    test live::tests::a_listing_loses_to_a_later_delete ... FAILED    left: ["a", "b"]  right: ["b"]
+    ```
+
+  - Why faulted seed 8 stayed green, for each of its 12 ignored events, from the list of events and the script: seven said that something inside a folder was deleted, and that folder's own deletion was applied after it (`bulk3/d10/f3`; `w0`, `w153`, `w220`, `w63`, `w202` and `w2` in `busy/d2/d2/d1/d4/d1`). `busy/d2/d2/d1/d3` was deleted together with `busy/d2/d2/d1`, whose deletion was applied three events later. `busy/d2/d2/d1/d4/d1/d0` appeared and was gone again 25 events later. `bulk3/d20` and `bulk3/d26` reported a change to a folder just before its deletion, which was applied. `busy/d2/d2/w154` was the second of two edits: the first was applied after both had happened, and what counts is what is on the disk then (rule 1).
+  - Which event is the fiftieth depends on how the scan and the changes interleave, so another run of a seed ignores other events, and the green seed is not always the same one.
+  - **What churn can see, tried by breaking the product by hand** (not kept in the code), 30 seeds each: listings that win over later events, 12 red; watching a folder only after listing it, 8 red; a folder that appears again not being read again, 1 red; accepting a listing that is void, 0 red (5 of 60 with an earlier script). The first was 0 of 60 until the script got wide folders, which take long enough to list for something to change meanwhile. The last two are caught by the unit tests in `crates/kojast/src/live.rs` every time, not reliably by churn.
+  - Golden recording: `tests/golden/linux/`: `feed.bin` (10,320 bytes), `script.txt`, `listing.txt`, `manifest.txt` (date, kernel, image, exact command, sha256). `feed::system::tests::a_recorded_session_is_read_to_its_last_byte` checks the hash and parses all of it; with one byte changed it is red. The bytes hold watch numbers but not which folder each number stood for, so the paths cannot be worked out from them.
+  - Fact tests, all in `crates/kojast/tests/inotify_facts.rs`, on the real kernel through `rustix` alone:
+    - `events_arrive_in_order_across_folders` (F1, Linux half)
+    - `an_overflow_is_one_event_after_the_last_one_kept_and_the_feed_recovers` (F5, Linux half)
+    - `every_kind_of_edit_is_reported_under_the_name_used` (F2 and F3, Linux halves)
+    - `a_watch_covers_one_folder_and_not_what_is_below_it`
+    - `a_watch_follows_its_folder_and_a_second_watch_has_the_same_number`
+    - `a_removed_watch_says_so_last_and_its_number_is_not_used_again`
+    - `a_deleted_folder_loses_its_watch`
+    - `a_moved_folder_says_so_itself`
+    - `a_change_of_access_is_reported_by_the_parent_and_by_the_folder`
+    - `a_folder_that_cannot_be_read_or_is_a_link_cannot_be_watched`
+    - `a_read_gives_whole_events_or_none`
+    - Not relied on, but asked for: `a_rename_is_a_pair_with_one_cookie`, `a_rename_onto_a_file_reports_no_delete`.
+  - Relied on without a fact test: watch numbers are not used again even after two thousand million of them (only the next number is tested); a full watch limit is reported as an error by the call that adds the watch (testing it would mean changing a system setting); a folder listing taken while names change still gives every name that did not change; F1 is tested with one program making the changes, not several at once.
 
 ### W5. Fact tests
 - **Status:** todo. Grows alongside W4.
@@ -545,6 +617,9 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W4, Linux half done: `kojast watch --root DIR` (commands on its input, JSON on its output, index in memory only), the inotify feed, `cargo xtask churn`. Windows half not started; where to plug in is under W4. The rule for the owner to review is the opening comment of `crates/kojast/src/live.rs`. No seed ever went red for a real reason, and no fault was found in W2 or in the compare of W3. One in W3's driver: a second append through another name of a hard-linked file computed the wrong expected size; fixed.
+  Choices to know about: an event only makes Kojast look at the disk, so the two halves of a rename are not paired, and renaming or moving a folder lists everything below it again (correct but slow for a big folder). When events are lost the whole root is listed again; old entries stay until the listings correct them, and the state is `behind`, not `live`. A folder that cannot be watched (as when the system's watch limit is reached) makes the state `degraded`, and it never says `live`. If the root goes away, `watch` ends with an error. If the user loses the right to list the root and gets it back, the state stays `degraded` until a restart, since nothing reports it. A size or time changed through one hard link stays old under the other names (decision 5).
+  Conflicts with `docs/matches.md`: none found. It does not say what state a root is in when it, or a folder in it, cannot be watched; `degraded` is my reading. Surprise: setting only the modified time of a file is reported by inotify as a write (`MODIFY`), not as an attribute change. For W5: the list of fact tests, and what is relied on without one, is under W4. Proposed design change: put the ordering rule into rule 3 of the source contract in `docs/architecture.md`, and drop `Move` from its events, which this feed did not need.
 - 2026-12-29: W3 done on the unapproved W1 draft: `cargo xtask compare ROOT`. Nothing half-done. No product fault found in W2. Each decision has its own item in `xtask/src/decisions.rs`; decision 8 has none, since here the driver stops before the index is taken, and decision 9 is only a test. For W4: `fixture::Driver` makes changes and remembers them, `os_listing::list` lists, `compare::compare` takes the three as data; renames, deletes and closing a held-open file still have to be added to `Driver`. Windows needs PowerShell 7 (`pwsh`); without it the compare fails with exit 3.
   Conflicts with `docs/matches.md`, for the owner: (a) `dir /s /b /a ROOT` as written silently omits everything inside a folder whose name ends in a dot (`trail.\inside`); given the root as `\\?\C:\...` it lists it, so the compare does that. (b) `find -printf %T@` is not a plain decimal before 1970: 1.5 s before 1970 is printed `-2.5000000000`, meaning second -2 plus a half (`stat` and Python say -1.5). The W1 evidence shows this value without remarking on it. The first Linux compare went red on it as a surprise; the fault was in the reader of `find`'s output, now fixed and tested.
   For W5: the tests in `xtask/src/fixture.rs` already assert, on the real tools, F6 and F7 and the first half of F8; not covered is paths over 260 units. `find` names a refused folder exactly only under `LC_ALL=C`. `dir` gives exit 1 and "File Not Found" both for an empty folder and for one it may not list, so its result is always checked against .NET. Proposed design change: none beyond wording (a) and (b).

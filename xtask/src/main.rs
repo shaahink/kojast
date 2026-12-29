@@ -192,7 +192,6 @@ fn as_typed(root: &Path) -> Result<PathBuf> {
 }
 
 #[cfg(not(windows))]
-#[allow(clippy::unnecessary_wraps, reason = "it can fail on Windows")]
 fn as_typed(root: &Path) -> Result<PathBuf> {
     Ok(root.to_path_buf())
 }

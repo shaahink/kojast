@@ -332,6 +332,18 @@ All [measured] on 2026-12-29, Windows 11 NTFS with `cmd` and PowerShell 7.6.4, a
 - **`find` quotes a refused folder without loss only under `LC_ALL=C`**: `find: '/r/\330\263 it\'s\n\377': Permission denied`, exit 1. Under a UTF-8 locale the quote marks change and an apostrophe is not escaped [one manual run].
 - **`cmd /u /c dir /s /b /al` on a tree without links** prints "File Not Found" on stderr and exits 1, the same as for a folder it may not list.
 
+## 5f. What inotify really does
+
+All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6.87.2 (WSL2), by `cargo test --locked -p kojast --test inotify_facts`, which asserts each of them.
+
+- **Events of all folders come in the order of the changes.** 8,000 events over 20 folders, made by one program, arrived in exactly that order.
+- **An overflow is one event with watch number -1, placed after the last event that was kept.** What came before it is complete, everything after it until the queue is read is lost, and new events then arrive normally. The queue held 16,384 here (`/proc/sys/fs/inotify/max_queued_events`).
+- **Setting only the modified time is reported as `MODIFY`; setting the access time with it is `ATTRIB`.** Changing a file's length is a `MODIFY` at once, while the file is still open.
+- **A watch belongs to the folder, not to its path.** It follows a rename, and watching the folder again under its new path gives the same number. After a watch is removed the next one gets a higher number.
+- **A rename onto an existing file reports no delete** for the file that was replaced.
+- **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
+- **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
+
 ## 6. Reusable MIT-licensed code
 
 | Source | Part | Use |
