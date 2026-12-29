@@ -283,6 +283,58 @@ mod on_a_real_tree {
         }
     }
 
+    /// An output that makes a sync marker while it takes the first line.
+    struct MarksFirst<W> {
+        marker: Option<PathBuf>,
+        out: W,
+    }
+
+    impl<W: Write> Write for MarksFirst<W> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if let Some(marker) = self.marker.take() {
+                fs::write(marker, "")?;
+            }
+            self.out.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.out.flush()
+        }
+    }
+
+    /// The first line says that no change can be missed any more. So a marker made at
+    /// that moment, before the first folder is listed, must come through the feed.
+    #[test]
+    fn a_marker_made_as_soon_as_the_root_is_watched_is_not_missed() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let root = folder.0.join("root");
+        let (later, mut commands) = std::io::pipe()?;
+        let (answers, out) = std::io::pipe()?;
+        let watch = std::thread::spawn(move || {
+            let mut out = MarksFirst {
+                marker: Some(root.join(".kojast-sync-1")),
+                out,
+            };
+            let ended = kojast::watch(&root, None, BufReader::new(later), &mut out);
+            ended.map_err(|e| e.to_string())
+        });
+        let mut answers = BufReader::new(answers).lines();
+        answers.next().ok_or("no first line")??;
+        let start = Instant::now();
+        loop {
+            writeln!(commands, "status")?;
+            let status: serde_json::Value =
+                serde_json::from_str(&answers.next().ok_or("it ended")??)?;
+            if status["marker"] == ".kojast-sync-1" && status["state"] == "live" {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+        }
+        drop(commands);
+        watch.join().map_err(|_| "it panicked")??;
+        Ok(())
+    }
+
     /// `kind`, `size` and `modified` of the only entry that `line` finds.
     fn only(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
         let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
