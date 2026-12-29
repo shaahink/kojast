@@ -19,7 +19,9 @@ pub fn whole_second(units: i128, per_second: i128) -> i128 {
     units.div_euclid(per_second)
 }
 
-/// Decision 2: folder times are not compared. Decision 3: nor are those of links
+/// Decision 2: folder times are not compared
+/// (`a_folder_has_a_new_time_when_a_child_comes_or_goes_but_not_when_one_is_edited`).
+/// Decision 3: nor are those of links
 /// and other kinds.
 pub fn time_counts(kind: Kind) -> bool {
     match kind {
@@ -37,8 +39,9 @@ pub fn size_counts(kind: Kind) -> bool {
     }
 }
 
-/// Decision 4: nothing below a link is an entry. `dir /s` walks into links, so its
-/// lines below one are dropped.
+/// Decision 4: nothing below a link is an entry. `dir /s` walks into links
+/// (`dir_enters_links_and_dir_al_lists_them_all`), so its lines below one are dropped.
+/// `find` does not (`find_lists_a_link_and_does_not_enter_it`).
 #[cfg_attr(not(windows), allow(dead_code, reason = "find does not enter links"))]
 pub fn is_below_a_link(path: &OsStr, links: &BTreeSet<&OsStr>) -> bool {
     is_below_any(path, links)
@@ -48,9 +51,12 @@ pub fn is_below_a_link(path: &OsStr, links: &BTreeSet<&OsStr>) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exemption {
     /// Decision 5: another name of a hard-linked file that was last written
-    /// through a different name.
+    /// through a different name, the only one it is reported under
+    /// (`a_write_through_one_hard_link_is_reported_under_that_name_only`,
+    /// `every_kind_of_edit_is_reported_under_the_name_used`).
     HardLinkSibling,
-    /// Decision 6: the driver holds it open for writing.
+    /// Decision 6: the driver holds it open for writing. It counts again once it is
+    /// closed (`a_closed_file_is_reported_after_its_last_write`).
     OpenForWriting,
 }
 
@@ -69,7 +75,8 @@ pub fn is_below_an_unlisted_folder(path: &OsStr, unlisted: &BTreeSet<&OsStr>) ->
 }
 
 /// Decision 10: Linux fixtures live on ext4, not on the image's overlayfs. Takes
-/// the name printed by `stat -f -c %T`, which is one name for ext2, ext3 and ext4.
+/// the name printed by `stat -f -c %T`, which is one name for ext2, ext3 and ext4
+/// (`stat_calls_ext4_by_the_name_of_ext2_and_ext3`).
 #[cfg(not(windows))]
 pub fn check_file_system(name: &str, root: &Path) -> Result<(), String> {
     if name == "ext2/ext3" {

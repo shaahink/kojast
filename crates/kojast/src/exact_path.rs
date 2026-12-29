@@ -4,6 +4,7 @@
 //! - A path that is valid Unicode is a plain string: `"docs/a.txt"`.
 //! - Any other path is an object holding the raw numbers the system uses:
 //!   `{"bytes": [98, 255]}` on Unix, `{"units": [98, 55296]}` (16-bit) on Windows.
+//!   There can be such paths (`a_name_need_not_be_unicode_and_is_listed_unchanged`).
 //!
 //! A string is therefore always exact, never an approximation, and a reader that
 //! expects only strings fails loudly on the rare odd name. Separators are the

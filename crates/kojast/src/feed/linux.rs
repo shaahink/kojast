@@ -1,8 +1,9 @@
 //! The Linux feed: inotify. One watch per folder, because a watch does not cover
 //! what is below it (`a_watch_covers_one_folder_and_not_what_is_below_it`).
 //!
-//! Test names in comments are in `tests/inotify_facts.rs`. Every one of them asserts,
-//! on the real system, the behaviour relied on where it is named.
+//! Test names in comments are in `tests/inotify_facts.rs` and `tests/disk_facts.rs`.
+//! Every one of them asserts, on the real system, the behaviour relied on where it is
+//! named.
 
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
@@ -145,7 +146,8 @@ impl Feed {
             let event = root.then(|| Event::Name(PathBuf::new(), Change::Unsure));
             return Ok(event.into_iter().collect());
         }
-        // A rename is two events, and its cookie is not used: each name is looked at.
+        // A rename is two events (`events_arrive_in_order_across_folders`), and its cookie
+        // is not used: each name is looked at.
         let change = if has(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
             Change::Appeared
         } else if has(ReadFlags::DELETE | ReadFlags::MOVED_FROM) {
@@ -193,7 +195,8 @@ impl Reader {
 }
 
 /// One `struct inotify_event`: watch, mask, cookie and name length, four bytes each,
-/// then the name, filled up with zeros.
+/// then the name, filled up with zeros. The bytes of the name are those on the disk
+/// (`odd_names_are_reported_unchanged`).
 struct Record<'a> {
     watch: i32,
     mask: ReadFlags,

@@ -143,7 +143,8 @@ enum Node {
     File,
     /// A file that has, or had, another name.
     Linked,
-    /// A file held open. Windows does not let a folder move while one is in it.
+    /// A file held open. Windows does not let a folder move while one is in it
+    /// (`a_folder_cannot_be_renamed_while_something_below_it_is_open`).
     Held,
 }
 

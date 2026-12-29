@@ -67,7 +67,8 @@ pub fn walk(root: &Path) -> Result<Index, Error> {
 /// The full path of `root`, which must be a folder, in the form to read it by.
 pub fn folder_on_disk(root: &Path) -> Result<PathBuf, Error> {
     // On Windows this is the `\\?\` form, which takes names literally. Without it
-    // a folder named "x." would be listed as "x".
+    // a folder named "x." would be listed as "x"
+    // (`a_dot_at_the_end_of_a_name_counts_only_in_the_long_form`).
     let disk_root = fs::canonicalize(root).map_err(|e| Error::io("open", root, e))?;
     let meta = fs::metadata(&disk_root).map_err(|e| Error::io("open", root, e))?;
     if !meta.is_dir() {
@@ -122,7 +123,10 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
     })
 }
 
-/// The entries directly inside `folder`. All or nothing: if the listing breaks off
+/// The entries directly inside `folder`, hidden ones too
+/// (`hidden_and_system_files_are_listed_like_any_other`). A folder that may not be listed
+/// is an error and not an empty one (`a_folder_that_may_not_be_listed_says_permission_denied`).
+/// All or nothing: if the listing breaks off
 /// halfway the folder counts as refused, and nothing below a refused folder is
 /// an entry (`docs/matches.md`, decision 7).
 fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
@@ -130,7 +134,12 @@ fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
     for item in fs::read_dir(root.join(folder))? {
         let item = item?;
         let path = folder.join(item.file_name());
-        // Describes a link itself, not its target.
+        // Describes a link itself, not its target
+        // (`a_link_to_a_folder_is_described_itself_and_not_followed`). On Windows it comes
+        // from the listing, which is right for closed files
+        // (`a_listing_has_the_final_size_and_time_of_a_closed_file`) and can be old for
+        // others (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`,
+        // `a_write_through_one_hard_link_is_reported_under_that_name_only`).
         match item.metadata().and_then(|meta| entry_of(&meta)) {
             Ok(entry) => found.entries.push((path, entry)),
             Err(e) => found.failed.push(problem(&path, &e)),
@@ -140,6 +149,8 @@ fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
 }
 
 /// The entry for something with this `meta`, which must not be that of a link's target.
+/// A pipe or socket is none of the first three
+/// (`a_socket_or_pipe_is_no_file_no_folder_and_no_link`).
 pub fn entry_of(meta: &fs::Metadata) -> io::Result<Entry> {
     let kind = if meta.is_symlink() {
         Kind::Link

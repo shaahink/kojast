@@ -1,7 +1,8 @@
 //! A folder tree as the system's own tools list it. No Kojast code is involved.
 //!
 //! A tool that fails, or prints something not understood, is an error and never a
-//! shorter listing. The tests in `fixture.rs` check the behaviour relied on here.
+//! shorter listing. The tests named in comments are in `tests/listing_facts.rs` and
+//! assert what the tools print; those in `fixture.rs` check all of this together.
 
 #[cfg(not(windows))]
 pub use find::list;
@@ -20,13 +21,16 @@ mod find {
     use crate::compare::{Kind, Listing, OsListing, Row};
     use crate::decisions::{check_file_system, whole_second};
 
-    /// Lists everything below `root`, a full path as `canonicalize` gives it.
+    /// Lists everything below `root`, a full path as `canonicalize` gives it. `find`
+    /// does not enter links (`find_lists_a_link_and_does_not_enter_it`) and prints names
+    /// as they are (`find_prints_every_byte_of_a_name_with_printf_p`).
     pub fn list(root: &Path) -> Result<OsListing> {
         check_file_system(&file_system(root)?, root)?;
         let output = Command::new("find")
             .arg(root)
             .args(["-mindepth", "1", "-printf", r"%y %s %T@ %P\0"])
-            // In any other locale the messages use other words and quotes.
+            // In any other locale the messages use other words and quotes
+            // (`find_escapes_odd_names_in_its_messages`).
             .env("LC_ALL", "C")
             .output()?;
         let unlisted = unlisted(root, &output)?;
@@ -47,6 +51,7 @@ mod find {
         })
     }
 
+    /// As `stat_calls_ext4_by_the_name_of_ext2_and_ext3`.
     fn file_system(root: &Path) -> Result<String> {
         let output = Command::new("stat")
             .args(["-f", "-c", "%T", "--"])
@@ -58,7 +63,8 @@ mod find {
         Ok(String::from_utf8(output.stdout)?.trim_end().to_string())
     }
 
-    /// One record: kind, size, time and path, with a space between.
+    /// One record: kind, size, time and path, with a space between. The letters for
+    /// other kinds: `find_calls_a_pipe_p_and_a_socket_s`; b and c are from its manual.
     fn record(text: &[u8]) -> Option<Row> {
         let mut fields = text.splitn(4, |b| *b == b' ');
         let kind = match fields.next()? {
@@ -80,7 +86,8 @@ mod find {
 
     /// Not a decimal number, though it looks like one: `find` prints the second,
     /// already rounded down, and then the part of a second after it. One and a half
-    /// seconds before 1970 is second -2 plus a half, printed `-2.5000000000`.
+    /// seconds before 1970 is second -2 plus a half, printed `-2.5000000000`
+    /// (`find_prints_the_second_rounded_down_and_then_the_part_after_it`).
     fn seconds(text: &str) -> Option<i128> {
         let (second, part) = text.split_once('.')?;
         let per_second = 10_i128.checked_pow(u32::try_from(part.len()).ok()?)?;
@@ -105,7 +112,7 @@ mod find {
             let folder = folder.ok_or_else(|| format!("find failed: {shown}"))?;
             folders.push(OsString::from_vec(folder));
         }
-        // It exits with 1 if it could not list something, and only then.
+        // `find_names_a_folder_it_cannot_list_and_only_then_exits_with_1`
         if output.status.code() != Some(i32::from(!folders.is_empty())) {
             let status = output.status;
             return Err(format!("find: {status}, with {} refused folders", folders.len()).into());
@@ -177,7 +184,9 @@ mod find {
     }
 }
 
-/// Windows: `dir` for the paths, `dir /al` for the links, and .NET for the rest.
+/// Windows: `dir` for the paths, `dir /al` for the links, and .NET for the rest. Hidden
+/// files are in all of them (`dir_and_dot_net_list_hidden_and_system_files`), and so are
+/// long paths (`dir_and_dot_net_list_paths_longer_than_260_units`).
 #[cfg(windows)]
 mod windows {
     use std::collections::{BTreeMap, BTreeSet};
@@ -196,14 +205,18 @@ mod windows {
     /// Lists everything below `root`, a full path as `canonicalize` gives it.
     pub fn list(root: &Path) -> Result<OsListing> {
         // First .NET, because it fails if there is no such folder; `dir` only says
-        // that it found nothing.
+        // that it found nothing (`dir_that_finds_nothing_exits_with_1_and_prints_nothing`),
+        // and nothing at all about a folder below it that it cannot list
+        // (`dir_is_silent_about_a_folder_it_cannot_list`).
         let details = dot_net(root)?;
         let paths = dir(root, "/a")?;
         let links = dir(root, "/al")?;
         Ok(combine(details, &paths, &links))
     }
 
-    /// One listing from the three. They must agree on every path and every link.
+    /// One listing from the three. They must agree on every path and every link, once
+    /// what `dir` finds behind links is left out (`dir_enters_links_and_dir_al_lists_them_all`,
+    /// `dir_walks_a_loop_until_the_path_is_too_long`).
     fn combine(details: Listing, paths: &[OsString], links: &[OsString]) -> OsListing {
         let links: BTreeSet<&OsStr> = links.iter().map(OsString::as_os_str).collect();
         let in_tree = |path: &&OsStr| !is_below_a_link(path, &links);
@@ -243,10 +256,12 @@ mod windows {
     }
 
     /// Runs `dir /s /b` with one more option. The root goes in as `\\?\C:\...`:
-    /// without that, `dir` says nothing about what is in a folder named "trail.".
+    /// without that, `dir` says nothing about what is in a folder named "trail."
+    /// (`dir_sees_into_a_folder_named_with_a_dot_only_in_the_long_form`).
     fn dir(root: &Path, option: &str) -> Result<Vec<OsString>> {
         let output = Command::new("cmd")
-            // /u keeps every 16-bit unit of a name; /d ignores the user's AutoRun.
+            // /u keeps every 16-bit unit of a name
+            // (`dir_prints_every_unit_of_a_name_only_with_u`); /d ignores the user's AutoRun.
             .raw_arg(format!(
                 r#"/u /d /s /c "dir /s /b {option} "%KOJAST_ROOT%"""#
             ))
@@ -254,9 +269,10 @@ mod windows {
             .env("KOJAST_ROOT", root)
             .env_remove("DIRCMD")
             .output()?;
-        // Exit code 1 with no output is "File Not Found", the answer for an empty
-        // folder and for a tree without links. If it hides a failure, `combine`
-        // finds the lines missing.
+        // Exit code 1 with no output is "File Not Found", the answer for a tree without
+        // links, but also for a folder that is refused or missing
+        // (`dir_that_finds_nothing_exits_with_1_and_prints_nothing`). If it hides a
+        // failure, `combine` finds the lines missing.
         let nothing_found = output.status.code() == Some(1) && output.stdout.is_empty();
         if !nothing_found && !(output.status.success() && output.stderr.is_empty()) {
             let (status, said) = (output.status, units(&output.stderr)?);

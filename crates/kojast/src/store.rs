@@ -30,9 +30,10 @@ struct Saved {
 }
 
 impl Index {
-    /// Writes the index to `file`, replacing it in one step: a crash or a full
-    /// disk leaves the previous index as it was. Only this user can read it on
-    /// Unix, because it holds names from private folders.
+    /// Writes the index to `file`, replacing it in one step
+    /// (`a_file_is_replaced_by_a_rename_in_one_step`): a crash or a full disk leaves the
+    /// previous index as it was. Only this user can read it on Unix, because it holds
+    /// names from private folders (`a_file_can_be_made_that_only_its_owner_can_read`).
     pub fn save(&self, file: &Path) -> Result<(), Error> {
         let mut unfinished = OsString::from(file);
         unfinished.push(format!(".tmp-{}", std::process::id()));

@@ -39,7 +39,8 @@ impl Workspace {
             return Err(format!("{root:?} is not empty; compare builds its own tree there").into());
         }
         Ok(Workspace {
-            // On Windows the `\\?\` form, which takes names literally ("trail.").
+            // On Windows the `\\?\` form, which takes names literally ("trail."):
+            // `a_dot_at_the_end_of_a_name_counts_only_in_the_long_form`.
             root: fs::canonicalize(root)?,
             made_root,
             made: Vec::new(),
@@ -173,7 +174,7 @@ impl Driver {
     pub fn delete_file(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
         let path = path.as_ref();
         let kind = self.known(path)?.kind;
-        // A junction is deleted as the folder that it is to Windows.
+        // `a_junction_is_deleted_as_a_folder_and_its_target_stays`
         let removed = patiently(|| match cfg!(windows) && kind == Kind::Link {
             true => fs::remove_dir(self.root.join(path)),
             false => fs::remove_file(self.root.join(path)),
@@ -201,7 +202,8 @@ impl Driver {
         self.can_move(from)?;
         let file = |path| self.hard_links.get(path);
         if file(from).is_some() && file(from) == file(to) {
-            // Linux does nothing at all and calls it a success.
+            // Linux does nothing at all and calls it a success
+            // (`a_rename_between_two_names_of_one_file_does_nothing`).
             return Err(format!("{from:?} and {to:?} are the same file").into());
         }
         at(
@@ -465,7 +467,7 @@ fn only_here(d: &mut Driver) -> Result<()> {
 }
 
 /// A folder link that leads back to the root. Small, because `dir /s` walks the
-/// loop until the path is too long.
+/// loop until the path is too long (`dir_walks_a_loop_until_the_path_is_too_long`).
 pub fn link_loop(root: PathBuf) -> Result<Driver> {
     let mut d = Driver::new(root);
     d.file("file", 1, Some(0))?;
@@ -526,11 +528,13 @@ fn fill(file: &mut File, size: u64, modified: Option<i128>) -> io::Result<()> {
 
 /// Makes one change, on Windows again if access is denied, for up to ten seconds.
 ///
-/// There a folder cannot be renamed while anything below it is open, and a name cannot
-/// be used again while what was deleted under it is still open. Kojast opens files for
+/// There a folder cannot be renamed while anything below it is open
+/// (`a_folder_cannot_be_renamed_while_something_below_it_is_open`). Kojast opens files for
 /// moments to look at them, so this happens to any program that changes a tree while
 /// it is indexed. It is no fault of the index, and nothing was changed when it happens;
-/// a folder that was only half deleted is deleted further.
+/// a folder that was only half deleted is deleted further. A deleted name, on the other
+/// hand, can be used again at once
+/// (`a_deleted_name_is_free_at_once_though_the_file_is_still_open`).
 fn patiently<T>(change: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let start = Instant::now();
     loop {
@@ -727,8 +731,8 @@ mod tests {
         })
     }
 
-    /// Windows does not rename a folder while something below it is open, and an index
-    /// that follows the tree looks at files all the time.
+    /// See `a_folder_cannot_be_renamed_while_something_below_it_is_open`; an index that
+    /// follows the tree looks at files all the time.
     #[cfg(windows)]
     #[test]
     fn a_change_that_someone_is_in_the_way_of_is_made_when_they_are_gone() -> Result<()> {

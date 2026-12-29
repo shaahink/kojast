@@ -397,7 +397,8 @@ fn look(path: &Path) -> Look {
     }
 }
 
-/// The path is not there, or something on the way to it is no longer a folder.
+/// The path is not there, or something on the way to it is no longer a folder
+/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
 fn is_gone(error: &io::Error) -> bool {
     matches!(
         error.kind(),

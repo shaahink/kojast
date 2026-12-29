@@ -6,17 +6,27 @@
 //!
 //! 1. **An event is a hint, not a fact.** It says that a name may mean something
 //!    else now. What goes into the index is what is on the disk when the event is
-//!    applied, never what the event claims. Nothing there means: no entry.
+//!    applied, never what the event claims. Nothing there means: no entry. By the
+//!    time an event arrives the disk is as it says, or newer
+//!    (`what_an_event_says_is_already_so_on_the_disk`).
 //! 2. **Events are applied one at a time, in the order of the feed.** If the disk
 //!    changes again after we looked, that change has an event of its own, later in
-//!    the feed, and we look again.
+//!    the feed, and we look again. Whoever makes the changes, they come in their order
+//!    (`changes_by_several_threads_at_once_come_in_order_before_a_later_one`). Events
+//!    may be joined, but not with one that was read already
+//!    (`equal_events_in_a_row_are_joined_until_they_are_read`,
+//!    `a_look_at_the_last_event_of_a_file_sees_its_final_size_and_time`). And looking
+//!    makes no events without end (`looking_at_files_and_folders_is_not_reported`,
+//!    `looking_again_at_what_has_not_changed_is_not_reported`).
 //! 3. **A folder is watched first and listed second**, so a change is either in the
 //!    listing or in the feed after it, or both.
 //! 4. **A listing has a point in the feed: the moment it was asked for. It loses to
 //!    any later event for that folder, name by name.** A listing read before a
 //!    delete but applied after it therefore cannot bring the file back: the listing
 //!    says nothing about names an event has touched since that point. Names no event
-//!    touched are taken from the listing, and names it does not have are removed.
+//!    touched are taken from the listing, and names it does not have are removed: a
+//!    name that nothing happened to is in every listing
+//!    (`a_listing_during_changes_has_every_name_that_did_not_change`).
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
 //!    up and made anew, because a moved folder changes the path of every watch below.
