@@ -757,7 +757,18 @@ Open from week one; details in `tracker/week-1.md` under the task named.
 9. **W6(b):** needs a true standard Windows account. **W8:** five days of your own use.
 10. **`README.md` on `main` still says "design stage"** until `week-2` is merged. The description on GitHub now says "early stage".
 
-Phase two adds to this list as it goes: see "Gates" above and W20.
+From phase two (branch `week-2`; only the owner merges it). Details under the task named.
+
+11. **The six gates** in the table "Gates" above. Each default is built and marked unapproved; the last column says where to turn it. G2 needs your line in `docs/matches.md`, G5 your go or stop.
+12. **The design note for W16** (`reports/Design note, asking the running engine.md`, "To decide", five points): exit code 3 and plain `search` no longer reading the saved file; no runtime folder on Linux means refuse, not `/tmp`; answer at once and say `behind`, not wait; `--serve` refuses when elevated; the numbers (8 clients, 5 s, 10 s, 30 s, 32 MB, 10 paths), each one constant.
+13. **What changed for a user** (W16, W20): `kojast search QUERY` asks the running engine and ends with exit code 3 if there is none; `--saved` or `--index-file` reads the saved file. An option given twice is an error. `watch --record-feed` refuses a file inside the root.
+14. **Review the new `unsafe`** (W16): 22 blocks and one `unsafe fn`, all in `crates/kojast/src/serve/windows_calls.rs`, beside the three of week one. A cold reader found none unsound; that is one reading.
+15. **Relied on, not tested** (W16): a real second user is refused; remote clients are refused; your folder under `%LOCALAPPDATA%` is closed to others; `--serve` refuses when elevated beside ordinary programs. The first needs a second account (as point 9). macOS compiles and was never run.
+16. **W16 came to about 1,660 lines of product code,** where 700 to 900 were estimated. Two independent reviews (the note, then the code) found 7 and 7 faults, all fixed with a test first.
+17. **W17 says go, with a layout the architecture does not have:** blocks changed in place, not base, delta and merge. If you say go, `docs/architecture.md` section 7 is yours to change. Its figures are for the index alone; what the engine holds per folder comes on top (W17, "Still to come").
+18. **The raw files under `bench/results/raw/` are public and name the busiest programs on the machine at each run,** and its start time. No path under a home folder, no user name. Keep, or take the names out of the scripts and the files; out of the history too means rewriting it.
+19. **Confirmed and left as they are** (W20, cold review): the one-shot walk calls a folder that vanished "refused"; churn ends with an error when the first scan is over before its first question; the citation check accepts a test of the other system.
+20. **For the next phase, from the outside reading of 2026-12-29** (first entry under "Notes and handoff"): an interface in front of the index before any change of layout; what recovery after lost events costs (W20 measures it); repeated events for one path on Windows; folders on another file system or a network inside the root; a search limited to a folder, with completeness judged for that folder. And its warning about the process: six gates and `docs/matches.md` are unapproved, and each task builds on them.
 
 ## Notes and handoff
 
