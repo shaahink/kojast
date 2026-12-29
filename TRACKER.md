@@ -788,7 +788,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - Everything's count: skipped. The installed copy has an exclusion list and `es.exe` 1.1.0.9 has no count switch, so there is no simple like-for-like count.
 
 ### W7. Continuous integration
-- **Status:** done on `task/w7`: green on all three systems, red proven. Still to be confirmed: a push to `week-1` after merging. Two tests depend on timing, and one of them turned Linux red once (below).
+- **Status:** done on `task/w7`: green on all three systems, red proven. Still to be confirmed: a push to `week-1` after merging. Two older Linux tests that depended on timing are corrected (below).
 - **Do:** on each push: format, lints, tests and one churn seed on Linux and Windows; compile and walk only on macOS.
 - **Done when:** a push to `week-1` shows all three green, and a deliberately broken commit shows red.
 - **Evidence:** 2026-12-29, public repository https://github.com/shaahink/kojast.
@@ -805,9 +805,20 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     ```
 
   - The product does not depend on that record being absent: `feed/windows.rs` looks at each record by itself (its comment there now mentions the record). No test covered this, so `an_edit_after_a_folder_rename_changes_nothing` was added in `live.rs`. It was seen red with an edit made to read a known folder again: `left: (1, Some(Forget("moved")))  right: (0, None)`.
-  - **Two Linux tests depend on timing. Both are older than W7 and were not changed:**
-    1. `after_an_overflow_the_index_is_read_again_and_right`: red once on the runner and once in Docker, "nothing was lost", 16,392 events. It makes 16,384 events while the program is stopped, which is exactly the limit of the queue; if the program reads a few before the stop takes hold, nothing overflows. The index was right. Proposed, not tried: make twice as many (`0..limit` for `0..limit / 2`).
-    2. `a_folder_that_left_the_root_is_no_longer_watched`: in Docker red in 3 of 25 rounds of all `xtask` tests, and in 1 of 40 on `week-1` without W7. It expects every marker file to cause the same number of events (5 seen for 6). Not seen on the runner.
+  - **Two Linux tests depended on timing. In both the test was wrong and the product right; both are corrected, on the orchestrator's decision.** Neither asserts less than before.
+    1. `after_an_overflow_the_index_is_read_again_and_right`: red once on the runner, and in 2 of 38 rounds of all `xtask` unit tests in Docker, "nothing was lost", 16,392 events. It made 16,384 events, exactly the limit of the queue, so nothing overflowed if the program read a few before the stop took hold. Now it waits until every thread of the program has stopped, makes twice the limit read from the system, and asserts the loss before it looks at the index.
+    2. `a_folder_that_left_the_root_is_no_longer_watched`: red in 3 of the same 38 rounds. A log of every event applied and every status answered, in a copy of the code, shows for each red round 9 events, all of them about the four markers and the move, and both watches given up at the move:
+
+       ```text
+       event 3 Name("a", Vanished) | forget "a" | forget "a/b"
+       event 4 Name(".kojast-sync-2", Appeared)
+       status {"state":"live","pending":0,"marker":".kojast-sync-2","events":4, ...}     <- the test took this count
+       event 5 Name(".kojast-sync-2", Edited)                                           <- and this one came after it
+       before 4 marker 3 after 9: left 5, right 6
+       ```
+
+       The system does not promise that the creation and the closing of a file arrive together. The test now renames each marker and waits for the new name, which only the last event brings, and compares the same counts as before. With a product that keeps the watches of the moved folder it is still red: `left: 167  right: 8`. Nothing in the product relies on the two arriving together (by reading the code: it looks at each event alone), so no fact test was added.
+    - Proof on the final code: 100 rounds of all 39 `xtask` unit tests in Docker, none failed; churn seeds 1 to 10 in Docker, exit 0; the second test 33 times on Windows, none failed.
   - Compare and churn also run when the tests failed, and the job stays red. `cargo test` has `--no-fail-fast`, so one run shows every failure.
   - macOS compiles unchanged, with two warnings about parts of `Event` and `Change` that only a real feed makes.
   - No `allow`, no dependency and no time limit changed. Hosted runners against the local machines: `docs/knowledge.md` section 5i.
@@ -880,7 +891,7 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
 - 2026-12-29: W7 done on `task/w7`: CI green on Linux, Windows and macOS, and red on the broken commit in `ci-red-proof`. **For the owner to confirm: fact test corrected after CI: Server 2025 adds a Modified record after a folder rename; approved overnight by the orchestrator; owner to confirm.** Before and after are under W7.
-  Half-done: two Linux tests that depend on timing will turn CI red now and then until they are corrected; causes and a proposal are under W7. No cache is proposed, since the longest job took 105 s.
+  Two older Linux tests that failed now and then are corrected; both were faults of the tests, with the evidence under W7. Nothing half-done. To know when counting events: a sync marker proves that everything before it has arrived, not that its own closing has. No cache is proposed, since the longest job took 105 s.
 - 2026-12-29: W9 done: Everything's query round trips over IPC, without any download. First 100 rows by name: `kernel32` 17.6 ms, `e` 13.9 ms, no match 15.8 ms; the slowest is a path term, 101.8 ms. For the owner, not edited: `docs/verification.md` 3.3 says of "Engine time, worst query, 1.1M" that the other tools' figure is "not separable from client time"; there is now an upper bound for Everything, the round trips above. The standard set in its 3.2 also asks for date order, which W9 did not measure.
 - 2026-12-29: W6(a) done: five plain walks of the system drive, median 21.5 s, 105 refused folders each time. (b) waits for the owner. No sign of a walker fault.
   Surprises: run 1 took twice as long as the others (44.3 s against 19.4 to 23.0 s), probably because less was in the file cache; not proven, and a walk after a restart was not measured. All five are far below the earlier single run of 149 s with another walker; the reason was not looked into. The refused folders are as many as then, with the same count per top-level folder.

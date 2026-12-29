@@ -395,6 +395,7 @@ All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6
 - **A rename onto an existing file reports no delete** for the file that was replaced.
 - **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
 - **A folder says nothing when a folder above it is moved.** Its watch goes on, so a program has to ask whether the path still leads to it, for example by device and inode number.
+- **The creation and the closing of one file can come in two reads.** Whoever sees a marker file created has all earlier changes, but its own `CLOSE_WRITE` may still be on its way [seen in a log of `kojast watch`, 3 of 38 rounds; not asserted].
 - **Equal events in a row are joined only while unread**: two writes are one `MODIFY`, but a write after a read is a new one.
 - **An event arrives when the change is already on the disk**, and changes by eight threads at once come in the order of each thread and before a later one.
 - **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
