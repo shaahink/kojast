@@ -357,7 +357,8 @@ All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not ad
 - **A change of access to a folder is only "modified"**, like any other change to it.
 - **Names below a folder that the user cannot list are reported.**
 - **A new junction is "added" and then "modified"**; in between it is an empty folder.
-- **A folder cannot be renamed while anything below it is open**, even if opened with no access rights and all sharing. So an indexer that looks at files makes other programs' renames fail with "Access is denied" now and then: in PLACEHOLDER [`cargo xtask churn`].
+- **A folder cannot be renamed while anything below it is open**, even if opened with no access rights and all sharing. So an indexer that looks at files makes other programs' renames fail with "Access is denied" now and then: in 13 of 50 churn runs of 200 changes each, 32 refusals in all, each gone when tried again [`cargo xtask churn --seed N --ops 200`, N from 11 to 60; not asserted].
+- **Most of what arrives says only that something was modified.** In the recorded session that is 1,503 of 1,756 records, 1,229 of them for names two levels below the root, mostly folders made shortly before the watching began [`tests/golden/windows/feed.bin`; not asserted, cause not looked into].
 
 ## 6. Reusable MIT-licensed code
 
