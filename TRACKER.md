@@ -581,12 +581,44 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The second Linux run** needs the container's system-call filter and its cover over `/proc/sys` switched off for that one container, to set a low watch limit without root. Nothing outside the container changes.
 
 ### W16. One command asks the running engine
-- **Status:** doing. The design note is written and committed on `task/w16`; an independent review of it comes next, then the same worker writes the code.
+- **Status:** done, on G4 unapproved, figures to be taken by the orchestrator
 - **Read:** `docs/architecture.md` sections 3 (the last paragraph, on pipes), 8 and 9; `2 Review.md` section 4, rows "One thread…" and "Standard input…".
 - **Do:** first a design note, `reports/Design note, asking the running engine.md`, one page: who starts the engine; a named pipe on Windows and a Unix socket on Linux that only the engine's user can open, and how that is made so and tested; what a slow or silent client can and cannot hold up; what `kojast search` says when no engine runs or it serves another root; a version line. A second, independent reviewer reads the note before code is written. Then the code.
 - **Gate G4** below. Built as: the user starts the engine (`kojast watch --root DIR --serve`); `kojast search` never starts one, and without one it says so and uses the saved file only when asked to.
 - **Done when:** tests were red and are green on both systems: a second process gets the same answer as the engine's own input gives; a client that connects and never reads does not delay the index or another client; two engines for one user and root cannot both serve. What cannot be tested without a second account is listed as relied on, not tested. The gate is green. On mains, one-shot search of `C:\Code` is under 0.5 s.
-- **Evidence:**
+- **Evidence:** 2026-12-29, on `task/w16`. Built as `reports/Design note, asking the running engine.md` has it after the review.
+  - **What it looks like** (a folder with one file; paths shortened to `DIR`):
+
+    ```
+    $ kojast watch --root DIR --serve
+    {"watching":"DIR","resolved":"\\\\?\\DIR","protocol":1}
+    $ kojast search readme --json
+    {"status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{"count":0,"first":[]},"root":"DIR",
+     "taken_at":1798571791,"age_seconds":0,"refused_folders":{"count":0,"first":[]},"failed_entries":{"count":0,"first":[]},
+     "total":1,"truncated":false,"limit":100,"view":"all","hidden":0,"results":[{"path":"readme.txt","kind":"file",...}]}
+    $ kojast search readme --root OTHER        (exit code 3)
+    kojast: no engine is running for "OTHER"; start one with: kojast watch --root DIR --serve, or search the saved
+    index with --saved
+    engines are running for:
+      "DIR"
+    $ kojast watch --root DIR/../DIR --serve   (exit code 1)
+    kojast: an engine already serves "DIR"
+    ```
+
+    Requests, one line each: `status`; `search TEXT`; `{"search":"s","sort":"size","limit":5,"view":"tidy","problems":0}`; `{"status":true,"problems":0}`. Only `search` is required in the third; an unknown field is an error.
+  - **Red:** the acceptance tests were committed before the code. Windows: library 30 passed, 22 failed; `acceptance` 22 and 3; `serve` 0 and 10; `watch` 11 and 4. Linux: 27 and 22; 23 and 3; 1 and 9; 11 and 5. The reasons were "not built", `unknown option --serve`, and missing new fields. Two passed too early on Linux: `the_saved_file_and_an_engine_are_not_asked_for_together` (the usage text had the words) and the refusal of a client of another user (the system layer came with the fact tests).
+  - **Green:** the new tests and `watch` 20 times in a row on each system: 20 of 20 on Windows (88 tests), 20 of 20 on Linux (80). An earlier set on Windows had one red run of 20, four tests at once: folders of stopped runs were in the way of a process with the same number. That was shown by making such folders; the tests now pass them by. `pwsh tools/gate.ps1`, the full gate: `gate on windows: exit code 0`, `gate on linux: exit code 0`, ten churn seeds clean on each. With the deliberate fault, `compare` was red on both and churn on 8 of 10 seeds on Windows and 9 of 10 on Linux, which the gate accepts.
+  - **Faults put in on purpose,** 20, one at a time, each noticed by at least one test: one place only; no deadline for asking, for reading; no bound on a line, on an answer; a foreign engine asked; the version not looked at; a cut answer accepted; `watching` compared instead of `resolved`; a second engine that does not ask the first; questions only after messages, and the reverse; a wake-up lost; an age that never moves; an engine that ends with its input; a file held but not exclusively; error 232 ending a place; lists not cut; bad UTF-8 ending the input; disconnecting without waiting for the client.
+  - **A fault that the first green run hid, and repetition found.** `Inbox::take` looks for a question, then for a message. A question that came between the two had its wake-up thrown away, and then waited for the next event of the disk, for ever in a quiet folder. The first runs of the whole suite were green on Windows; a later one hung. Now a thrown-away wake-up makes the next wait end at once. `a_question_between_two_looks_is_not_slept_over` forces that order and was red first. Then 77,371 questions in 40 s while files changed: none lost.
+  - **How a state in a test is made certain, not waited for:** a client that does not read is stuck because its answer (over 1 MB) is larger than what the system keeps, and one byte of it has arrived; a stuck client's deadline is an hour, with an outer limit that fails the test; a question between two looks is made by calling the two looks; whose turn it is, and the age, are tested without threads or a clock. Three tests were not certain at first and failed in the repeats: they asked before the first scan was over, disconnected before the client had read, or left a line unread, which is an error at the other end on Linux.
+  - **Choices.** Two queues, with a wake-up through the one the owner waits on: a lock and condition variable would have changed every sender. `pending` is counted before a batch is sent, so no answer overlooks one that was read. `taken_at`: now if live, else the last live moment, else the start of the engine. Two threads for the engine's own input and output, so that a parent that does not read holds up only itself; a line is asked once the answer before it is written.
+  - **Different from the note:** the engine's file also has `watching`, so that messages show the root as typed. Nothing else is known to differ.
+  - **Existing tests changed:** `refused`, `failed` and `unwatched` to the new names; `watch` takes its output by value, so three tests hand it over or share it; one test of `xtask` for a dump that contradicts itself has the new form and one more case, fewer folders named than counted.
+  - **Scripts:** in `kojast_vs_everything.py` the timed one-shot search asks the engine all the other questions went to, and the saved file has lines of its own (`kojast, engine, ...` and `kojast, saved file, ...`). It, `kojast_whole_drive.py` and `kojast_engine.py` were run on tiny folders. With 12 watches allowed and 30 folders unwatched, a search with no match answers 1.0 kB, and the answer for all reasons names all 30. `spikes/ui` reads the new shape and compiles; it was not started.
+  - **`unsafe` for the owner to look at:** 22 blocks and one `unsafe fn`, all in `crates/kojast/src/serve/windows_calls.rs`: this process's token, its user and kind of login; a SID as text; random bytes; making a pipe with its access list; a pipe's owner; and connect, read, write, cancel and disconnect. The one to read closely is `run`, which starts an operation, waits, cancels at the deadline and then waits until it has ended before the buffer is given back.
+  - **Relied on, not tested:** a real second user is refused, and one's pipe is recognised (only the comparison is tested); remote clients are refused; the user's folder on Windows is closed to others; `--serve` is refused when elevated beside ordinary programs (that an ordinary program is told apart is tested), and a hosted Windows runner is not such a case; the message for two roots with one hash. macOS compiles and was not run.
+  - **Stated exceptions:** root or an administrator can get in. Eight stuck clients delay a ninth by 5 to 10 s. Two engines for one root can both serve if they do not see the same folder (`XDG_RUNTIME_DIR` or `LOCALAPPDATA` set differently), or if one outlives `/run/user/<uid>`.
+  - **Not measured:** no official figure was taken, since the machine was busy.
 
 ### W17. Compact live index, an experiment under `spikes/`
 - **Status:** doing, on `task/w17` in a worktree of its own (`git worktree list` shows where), beside W16. The worker edits nothing but `spikes/live-index`, its report and its raw file; the tracker and `docs/knowledge.md` are written by the orchestrator from the report.
@@ -669,6 +701,12 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W16 done, on G4 unapproved: `kojast watch --serve`, and `kojast search` asks it. Half-done: the official figures, which are the orchestrator's.
+  - *Changed for users:* plain `kojast search QUERY` no longer reads the saved file; `--saved` or `--index-file` does. Exit code 3 says that no engine runs for the root.
+  - *For W20:* `status` has counts and a few paths now; `{"status":true,"problems":0}` names all. `Kojast(..., serve=True)` in `bench/common.py` starts an engine that others can ask; it is stopped, not closed, at the end. Such an engine takes the place of any other for that root, so an owner's own engine on `C:\Code` has to be stopped before the script runs.
+  - *For the agent trial:* `kojast search QUERY --root DIR --json`, and "start one" on exit code 3. An answer can say `behind` right after a burst; asking again is the way to wait. There is no field `wait`.
+  - *For whoever changes `watch.rs`:* an answer is made into bytes by the owner of the index and written by others. A new kind of wake-up must keep the rule in `inbox.rs`: what is met and thrown away has to end the next wait.
+  - *Surprise:* the tests in `tests/watch.rs` read an answer without a limit, so a lost answer hangs the run and names no test. A limit there would have named the fault above at once.
 - 2026-12-29, evening: a new orchestrator session took over from this file after W15 was merged and pushed (CI green on Linux and Windows). In flight: W16, whose design note is under independent review before any code, and W17 in its worktree. The rule "One answer shape" now names W16, since W15 handed it the bounding of the lists.
 
 - 2026-12-29: W15 done: bursts, questions during the scan, paths compared for every search, Linux, the whole drive. No engine code changed. No wrong count, no `complete` during a scan, no lost events. Half-done: the official figures, which are the orchestrator's.
