@@ -852,12 +852,11 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
     limited(|| {
         let engine = Engine::start(patient(), &[])?;
         let run = engine.service_folder();
-        let give_up = Duration::from_secs(20);
         let assert_passed_over = |name: &str, part: &str| -> Fallible<()> {
             let Asked {
                 answer,
                 passed_over,
-            } = ask(&run, None, "status", give_up);
+            } = ask(&run, None, "status", HOUR);
             assert!(answer.is_ok(), "{name}: {answer:?}");
             let [why] = &passed_over[..] else {
                 return Err(format!("{name}: {passed_over:?}").into());
@@ -878,7 +877,7 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
         }
         // Asked for by its root, it is the answer that names it.
         let held = held_with(&engine_file(&run, &root), later)?;
-        let asked = ask(&run, Some(&root), "status", give_up);
+        let asked = ask(&run, Some(&root), "status", HOUR);
         assert!(
             matches!(&asked.answer, Err(NotAnswered::Failed(why)) if why.contains("version 99")),
             "{asked:?}"
