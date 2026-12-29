@@ -175,6 +175,12 @@ impl Watcher {
                 if self.fault.ignores(&event) {
                     continue;
                 }
+                // STAND-IN: only the sync markers are followed.
+                if !matches!(&event, crate::live::Event::Name(path, _)
+                    if path.as_os_str().as_encoded_bytes().starts_with(b".kojast-sync-"))
+                {
+                    continue;
+                }
                 let disk = &self.root.disk;
                 self.live.apply(event, |path| look(&disk.join(path)));
                 self.do_work()?;

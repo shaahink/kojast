@@ -1,0 +1,374 @@
+//! `cargo xtask churn`: changes a tree while `kojast watch` indexes it, waits for the
+//! sync marker, and compares the index with the disk. The changes come from
+//! `script.rs`, the judgement from `compare.rs`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use crate::compare::{OsListing, Verdict};
+use crate::fixture::{Driver, Workspace};
+use crate::script::{self, Op, Script};
+use crate::watcher::{NeverQuiet, Watcher};
+use crate::{Result, as_typed, index_dump, judge_dump};
+
+pub struct Options {
+    pub seed: u64,
+    pub ops: usize,
+    pub with_fault: bool,
+    /// A folder for the recording, and a line on where and how it was made.
+    pub record: Option<(PathBuf, String)>,
+}
+
+/// Runs one seed once, in a new folder in the temp folder. A red result is never
+/// retried.
+pub fn run(options: &Options) -> Result<Verdict> {
+    let kojast = index_dump::build(options.with_fault.then_some(index_dump::IGNORES_EVENTS))?;
+    let name = format!("kojast-churn-{}-{}", options.seed, std::process::id());
+    let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
+    let ran = run_in(&mut workspace, &kojast, options);
+    workspace.remove()?;
+    ran
+}
+
+pub fn run_in(workspace: &mut Workspace, kojast: &Path, options: &Options) -> Result<Verdict> {
+    let start = Instant::now();
+    let script = script::write(options.seed, options.ops);
+    let ran = change_and_compare(workspace, kojast, options, &script);
+    if !matches!(ran, Ok(Verdict::Match)) {
+        println!(
+            "the changes of seed {}:\n{}",
+            options.seed,
+            numbered(&script.ops)
+        );
+    }
+    println!("  took {:.1} s", start.elapsed().as_secs_f32());
+    ran
+}
+
+fn change_and_compare(
+    workspace: &mut Workspace,
+    kojast: &Path,
+    options: &Options,
+    script: &Script,
+) -> Result<Verdict> {
+    let mut tree = Driver::new(workspace.folder("tree")?);
+    let mut outside = Driver::new(workspace.folder("outside")?);
+    for op in &script.before {
+        op.run(&mut tree, &mut outside)?;
+    }
+    let feed_file = options
+        .record
+        .as_ref()
+        .map(|(folder, _)| folder.join("feed.bin"));
+    let root = as_typed(tree.root())?;
+    let mut watcher = Watcher::start(kojast, &root, feed_file.as_deref())?;
+
+    // The first half as fast as possible, while the first scan runs. The status is
+    // asked for after each change, but the answers are read later, so that the index
+    // gets no time to catch up.
+    let (during, after) = script.ops.split_at(script.ops.len() / 2);
+    for op in during {
+        op.run(&mut tree, &mut outside)?;
+        watcher.send("status")?;
+    }
+    let mut in_scan = 0;
+    for _ in during {
+        in_scan += usize::from(watcher.status_answer()?.state == "scanning");
+    }
+    println!("churn seed {}, {} changes", options.seed, script.ops.len());
+    println!("  {in_scan} changes were made before the first scan was finished");
+    if in_scan == 0 {
+        return Err("no change was made during the first scan, so that case was not tested".into());
+    }
+    // The second half on an index that is live.
+    let live = match watcher.wait_until_live()? {
+        Ok(status) => status,
+        Err(NeverQuiet(status)) => return Ok(never_quiet(&status.text)),
+    };
+    for op in after {
+        op.run(&mut tree, &mut outside)?;
+    }
+
+    let status = match watcher.settle(&mut tree)? {
+        Ok(status) => status,
+        Err(NeverQuiet(status)) => return Ok(never_quiet(&status.text)),
+    };
+    println!("  quiet: {}", status.text);
+    println!(
+        "  {} events were applied, {} of them after the first scan",
+        status.events,
+        status.events - live.events
+    );
+    // Before the OS tool runs (`docs/matches.md`, "Who is compared with whom").
+    let dump = watcher.dump()?;
+    let (verdict, listing) = judge_dump(&tree, &dump)?;
+    watcher.stop()?;
+    if let Some((folder, note)) = &options.record {
+        record(folder, note, options, script, &listing)?;
+    }
+    Ok(verdict)
+}
+
+fn never_quiet(status: &str) -> Verdict {
+    println!("  NEVER QUIET: no compare is made. Last status: {status}");
+    Verdict::ProductFault
+}
+
+fn numbered(ops: &[Op]) -> String {
+    let lines = ops.iter().enumerate();
+    lines
+        .map(|(n, op)| format!("{:>5} {op}\n", n + 1))
+        .collect()
+}
+
+/// Writes what is needed to make sense of `feed.bin`, which `kojast watch` has already
+/// written, beside it.
+fn record(
+    folder: &Path,
+    note: &str,
+    options: &Options,
+    script: &Script,
+    os: &OsListing,
+) -> Result<()> {
+    let before: String = script.before.iter().map(|op| format!("{op}\n")).collect();
+    let ops = numbered(&script.ops);
+    let script = format!("BEFORE WATCHING\n{before}WHILE WATCHING\n{ops}then the marker\n");
+    fs::write(folder.join("script.txt"), script)?;
+    let mut rows: Vec<String> = Vec::new();
+    for row in &os.listing.rows {
+        let (size, time) = (row.size.unwrap_or(0), row.modified.unwrap_or(0));
+        rows.push(format!(
+            "{:?} {size} {time} {}\n",
+            row.kind,
+            row.path.to_string_lossy()
+        ));
+    }
+    rows.sort();
+    fs::write(folder.join("listing.txt"), rows.concat())?;
+
+    let bytes = fs::metadata(folder.join("feed.bin"))?.len();
+    let manifest = format!(
+        "date: {}\nsystem: {}\nrecorded with: cargo xtask churn --seed {} --ops {} --record\n\
+         how: {note}\nfeed.bin: {bytes} bytes, as read from the feed, sha256 {}\n\
+         script.txt: the changes that produced it\n\
+         listing.txt: kind, size, modified second and path at the end, by the OS tool\n",
+        said_by("date", &["-u", "+%Y-%m-%d"])?,
+        said_by("uname", &["-srvm"])?,
+        options.seed,
+        options.ops,
+        sha256(&folder.join("feed.bin"))?,
+    );
+    Ok(fs::write(folder.join("manifest.txt"), manifest)?)
+}
+
+pub fn sha256(file: &Path) -> Result<String> {
+    let line = said_by("sha256sum", &[file.to_str().ok_or("an odd path")?])?;
+    let hash = line.split(' ').next();
+    Ok(hash.ok_or("sha256sum said nothing")?.to_string())
+}
+
+/// What a system program prints.
+fn said_by(program: &str, args: &[&str]) -> Result<String> {
+    let output = Command::new(program).args(args).output()?;
+    if !output.status.success() {
+        return Err(format!("{program} failed: {output:?}").into());
+    }
+    Ok(String::from_utf8(output.stdout)?.trim_end().to_string())
+}
+
+/// Real changes, seen by the real program. Built for Linux only, because `kojast
+/// watch` is; when it can watch on Windows, these tests belong there too.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::fixture::system_path;
+    use crate::watcher::Status;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Seeds that once went red for a real reason. None is ever removed.
+    const WENT_RED: [u64; 0] = [];
+
+    struct Live {
+        tree: Driver,
+        outside: Driver,
+        watcher: Watcher,
+    }
+
+    impl Live {
+        /// Waits until the index is quiet and compares it with the disk.
+        fn check(&mut self) -> Result<Status> {
+            let settled = self.watcher.settle(&mut self.tree)?;
+            let status = settled.map_err(|NeverQuiet(s)| format!("never quiet: {}", s.text))?;
+            let dump = self.watcher.dump()?;
+            assert_eq!(judge_dump(&self.tree, &dump)?.0, Verdict::Match);
+            Ok(status)
+        }
+    }
+
+    fn kojast() -> Result<&'static Path> {
+        static BUILT: OnceLock<std::result::Result<PathBuf, String>> = OnceLock::new();
+        let built = BUILT.get_or_init(|| index_dump::build(None).map_err(|e| e.to_string()));
+        Ok(built.as_ref().map_err(String::clone)?)
+    }
+
+    fn in_workspace(check: impl FnOnce(&mut Workspace) -> Result<()>) -> Result<()> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("kojast-live-{}-{n}", std::process::id());
+        let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
+        let checked = check(&mut workspace);
+        workspace.remove()?;
+        checked
+    }
+
+    /// Makes the folders and files of `before` (a folder ends in `/`), watches them
+    /// until they are indexed, and lets `change` go on from there.
+    fn live(before: &[&str], change: impl FnOnce(&mut Live) -> Result<()>) -> Result<()> {
+        in_workspace(|workspace| {
+            let mut tree = Driver::new(workspace.folder("tree")?);
+            let outside = Driver::new(workspace.folder("outside")?);
+            for path in before {
+                match path.strip_suffix('/') {
+                    Some(folder) => tree.folder(system_path(folder))?,
+                    None => tree.file(system_path(path), 1, Some(0))?,
+                }
+            }
+            let watcher = Watcher::start(kojast()?, tree.root(), None)?;
+            let mut live = Live {
+                tree,
+                outside,
+                watcher,
+            };
+            live.check()?;
+            change(&mut live)?;
+            live.check()?;
+            live.watcher.stop()
+        })
+    }
+
+    #[test]
+    fn files_made_in_a_new_folder_before_it_is_watched_are_found() -> Result<()> {
+        live(&[], |live| {
+            for n in 0..300 {
+                live.tree.folder(format!("a{n}"))?;
+                live.tree.folder(format!("a{n}/b"))?;
+                live.tree.file(format!("a{n}/b/c"), n, Some(0))?;
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_renamed_folder_is_followed_to_its_new_path() -> Result<()> {
+        live(&["a/", "a/b/", "a/b/c/", "a/b/c/file", "x/"], |live| {
+            live.tree.rename("a/b", "x/new")?;
+            live.tree.file("x/new/c/early", 1, Some(0))?;
+            live.check()?;
+            live.tree.file("x/new/c/late", 1, Some(0))?;
+            // The old name is another folder now.
+            live.tree.folder("a/b")?;
+            live.tree.folder("a/b/c")?;
+            live.tree.file("a/b/c/other", 1, Some(0))?;
+            live.tree.rename("x/new/c", "x/new/d")?;
+            live.tree.append("x/new/d/file", 5, 1_000_000_000)
+        })
+    }
+
+    #[test]
+    fn a_folder_that_left_the_root_is_no_longer_watched() -> Result<()> {
+        live(&["a/", "a/b/", "a/b/file"], |live| {
+            live.tree.move_to("a", &mut live.outside, "gone")?;
+            let before = live.check()?.events;
+            let marker = live.check()?.events - before;
+            for n in 0..50 {
+                live.outside.file(format!("gone/b/{n}"), 1, Some(0))?;
+            }
+            let after = live.check()?.events;
+            assert_eq!(after - before, 2 * marker, "events from outside the root");
+            live.outside.move_to("gone", &mut live.tree, "back")?;
+            live.check()?;
+            live.tree.delete_file("back/b/7")
+        })
+    }
+
+    /// The program is stopped while the queue of the system overflows, so events are
+    /// certain to be lost, the marker among them.
+    #[test]
+    fn after_an_overflow_the_index_is_read_again_and_right() -> Result<()> {
+        let limit = fs::read_to_string("/proc/sys/fs/inotify/max_queued_events")?;
+        let limit: u64 = limit.trim().parse()?;
+        live(&["a/", "a/b/", "a/b/file", "many/", "x"], |live| {
+            let program = live.watcher.process_id().to_string();
+            let signal = |name: &str| said_by("kill", &[name, &program]);
+            signal("-STOP")?;
+            for n in 0..limit / 2 {
+                // Two different events each, so that none are joined.
+                live.tree.folder(format!("many/{n}"))?;
+                live.tree.delete_folder(format!("many/{n}"))?;
+            }
+            // None of this is reported.
+            live.tree.rename("a/b", "many/b")?;
+            live.tree.folder("a/b")?;
+            live.tree.file("a/b/unseen", 7, Some(0))?;
+            live.tree.delete_file("x")?;
+            signal("-CONT")?;
+            let status = live.check()?;
+            assert!(status.lost > 0, "nothing was lost: {}", status.text);
+            // The new watches work.
+            live.tree.file("many/b/later", 1, Some(0))?;
+            live.tree.delete_file("a/b/unseen")
+        })
+    }
+
+    #[test]
+    fn a_folder_replaced_by_a_link_to_another_does_not_stop_that_one() -> Result<()> {
+        live(&["a/", "a/b/", "other/", "other/b/", "other/b/x"], |live| {
+            let other = live.tree.root().join("other");
+            for _ in 0..100 {
+                live.tree.delete_folder("a")?;
+                live.tree.link_to_folder("a", &other)?;
+                live.tree.delete_file("a")?;
+                live.tree.folder("a")?;
+                live.tree.folder("a/b")?;
+            }
+            live.tree.delete_folder("a")?;
+            live.tree.link_to_folder("a", &other)?;
+            live.check()?;
+            live.tree.file("other/b/y", 1, Some(0))
+        })
+    }
+
+    #[test]
+    fn a_folder_that_loses_and_regains_access_is_followed() -> Result<()> {
+        live(&["a/", "a/b/", "a/b/file"], |live| {
+            live.tree.deny_listing("a")?;
+            live.check()?;
+            live.tree.allow_listing("a")?;
+            live.check()?;
+            live.tree.file("a/b/later", 1, Some(0))?;
+            live.tree.folder("c")?;
+            live.tree.deny_listing("c")
+        })
+    }
+
+    #[test]
+    fn seeds_that_once_went_red_stay_green() -> Result<()> {
+        for seed in WENT_RED {
+            in_workspace(|workspace| {
+                let options = Options {
+                    seed,
+                    ops: 200,
+                    with_fault: false,
+                    record: None,
+                };
+                let verdict = run_in(workspace, kojast()?, &options)?;
+                assert_eq!(verdict, Verdict::Match, "seed {seed}");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+}

@@ -5,7 +5,7 @@
 //! that changes a tree. [`awkward`] and [`link_loop`] are the two fixed trees that
 //! `cargo xtask compare` checks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -86,8 +86,10 @@ pub struct Driver {
     pub tree: Tree,
     /// Names that are the same file, by a number for the file.
     hard_links: BTreeMap<OsString, usize>,
-    held_open: Vec<File>,
-    denied: Vec<PathBuf>,
+    next_hard_link: usize,
+    held_open: BTreeMap<OsString, File>,
+    /// By path relative to the root.
+    denied: BTreeSet<OsString>,
 }
 
 impl Driver {
@@ -97,8 +99,9 @@ impl Driver {
             root,
             tree: Tree::default(),
             hard_links: BTreeMap::new(),
-            held_open: Vec::new(),
-            denied: Vec::new(),
+            next_hard_link: 0,
+            held_open: BTreeMap::new(),
+            denied: BTreeSet::new(),
         }
     }
 
@@ -128,15 +131,110 @@ impl Driver {
         Ok(())
     }
 
-    /// Makes a file and keeps it open for writing for as long as the driver lives.
+    /// Makes a file and keeps it open for writing until [`Driver::close`], or for as
+    /// long as the driver lives.
     pub fn file_held_open(&mut self, path: impl AsRef<OsStr>, size: u64) -> Result<()> {
         let path = path.as_ref();
         let mut file = at(path, File::create_new(self.root.join(path)))?;
         at(path, fill(&mut file, size, None))?;
-        self.held_open.push(file);
+        self.held_open.insert(path.into(), file);
         self.remember(path, Kind::File, Some(size), None);
         if let Some(entry) = self.tree.entries.get_mut(path) {
             entry.exempt = Some(Exemption::OpenForWriting);
+        }
+        Ok(())
+    }
+
+    /// Writes `more` bytes to a file that is held open.
+    pub fn write_held(&mut self, path: impl AsRef<OsStr>, more: u64) -> Result<()> {
+        let path = path.as_ref();
+        let file = self.held_open.get_mut(path);
+        let file = file.ok_or_else(|| format!("{path:?} is not held open"))?;
+        at(path, fill(file, more, None))?;
+        if let Some(entry) = self.tree.entries.get_mut(path) {
+            entry.size = entry.size.map(|size| size + more);
+        }
+        Ok(())
+    }
+
+    /// Closes a file that was held open. From now on it must match in full.
+    pub fn close(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
+        let path = path.as_ref();
+        let file = self.held_open.remove(path);
+        drop(file.ok_or_else(|| format!("{path:?} is not held open"))?);
+        if let Some(entry) = self.tree.entries.get_mut(path) {
+            entry.exempt = None;
+        }
+        Ok(())
+    }
+
+    /// Deletes one name that is not a folder.
+    pub fn delete_file(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
+        let path = path.as_ref();
+        self.known(path)?;
+        at(path, fs::remove_file(self.root.join(path)))?;
+        self.forget(path);
+        Ok(())
+    }
+
+    /// Deletes a folder and everything below it.
+    pub fn delete_folder(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
+        let path = path.as_ref();
+        self.known(path)?;
+        at(path, fs::remove_dir_all(self.root.join(path)))?;
+        for path in self.at_or_below(path) {
+            self.forget(&path);
+        }
+        Ok(())
+    }
+
+    /// Renames or moves a file, or a folder with everything below it. A file may
+    /// take the place of another file.
+    pub fn rename(&mut self, from: impl AsRef<OsStr>, to: impl AsRef<OsStr>) -> Result<()> {
+        let (from, to) = (from.as_ref(), to.as_ref());
+        self.can_move(from)?;
+        let file = |path| self.hard_links.get(path);
+        if file(from).is_some() && file(from) == file(to) {
+            // Linux does nothing at all and calls it a success.
+            return Err(format!("{from:?} and {to:?} are the same file").into());
+        }
+        at(from, fs::rename(self.root.join(from), self.root.join(to)))?;
+        self.forget(to);
+        for old in self.at_or_below(from) {
+            let new = moved(&old, from, to)?;
+            if let Some(entry) = self.tree.entries.remove(&old) {
+                self.tree.entries.insert(new.clone(), entry);
+            }
+            if let Some(file) = self.hard_links.remove(&old) {
+                self.hard_links.insert(new.clone(), file);
+            }
+            if let Some(file) = self.held_open.remove(&old) {
+                self.held_open.insert(new, file);
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves a file or folder into the tree of another driver, which must be on the
+    /// same volume.
+    pub fn move_to(
+        &mut self,
+        from: impl AsRef<OsStr>,
+        other: &mut Driver,
+        to: impl AsRef<OsStr>,
+    ) -> Result<()> {
+        let (from, to) = (from.as_ref(), to.as_ref());
+        self.can_move(from)?;
+        let paths = self.at_or_below(from);
+        let tied = |path| self.hard_links.contains_key(path) || self.held_open.contains_key(path);
+        if let Some(path) = paths.iter().find(|path| tied(*path)) {
+            return Err(format!("{path:?} is held open or has other names here").into());
+        }
+        at(from, fs::rename(self.root.join(from), other.root.join(to)))?;
+        for old in paths {
+            if let Some(entry) = self.tree.entries.remove(&old) {
+                other.tree.entries.insert(moved(&old, from, to)?, entry);
+            }
         }
         Ok(())
     }
@@ -147,7 +245,8 @@ impl Driver {
         let entry = self.known(existing)?.clone();
         let made = fs::hard_link(self.root.join(existing), self.root.join(new));
         at(new, made)?;
-        let next = self.hard_links.len();
+        self.next_hard_link += 1;
+        let next = self.next_hard_link;
         let file = *self.hard_links.entry(existing.into()).or_insert(next);
         self.hard_links.insert(new.into(), file);
         self.tree.entries.insert(new.into(), entry);
@@ -166,6 +265,8 @@ impl Driver {
             let names = self.hard_links.iter().filter(|(_, f)| *f == file);
             for (name, _) in names.filter(|(name, _)| *name != path) {
                 if let Some(entry) = self.tree.entries.get_mut(name) {
+                    // Not compared, but the next write through this name adds to it.
+                    entry.size = Some(size);
                     entry.exempt = Some(Exemption::HardLinkSibling);
                 }
             }
@@ -182,14 +283,24 @@ impl Driver {
         Ok(())
     }
 
-    /// Takes away the right to list a folder until the driver is dropped.
+    /// Takes away the right to list a folder, until [`Driver::allow_listing`] or
+    /// until the driver is dropped.
     pub fn deny_listing(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
         let path = path.as_ref();
-        let folder = self.root.join(path);
         // Noted first, so that a change that half worked is undone as well.
-        self.denied.push(folder.clone());
-        set_listable(&folder, false)?;
+        self.denied.insert(path.into());
+        set_listable(&self.root.join(path), false)?;
         self.tree.unlisted.insert(path.into());
+        Ok(())
+    }
+
+    /// Gives back what [`Driver::deny_listing`] took.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn allow_listing(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
+        let path = path.as_ref();
+        set_listable(&self.root.join(path), true)?;
+        self.denied.remove(path);
+        self.tree.unlisted.remove(path);
         Ok(())
     }
 
@@ -199,6 +310,28 @@ impl Driver {
         run(Command::new("mkfifo").arg("--").arg(self.root.join(path)))?;
         self.remember(path, Kind::Other, None, None);
         Ok(())
+    }
+
+    /// Known paths that are `path` or lie below it.
+    fn at_or_below(&self, path: &OsStr) -> Vec<OsString> {
+        let below = |other: &&OsString| rest_below(other, path).is_some();
+        self.tree.entries.keys().filter(below).cloned().collect()
+    }
+
+    fn can_move(&self, path: &OsStr) -> Result<()> {
+        self.known(path)?;
+        match self.denied.iter().find(|d| rest_below(d, path).is_some()) {
+            Some(denied) => Err(format!("cannot move {denied:?}: access was taken away").into()),
+            None => Ok(()),
+        }
+    }
+
+    fn forget(&mut self, path: &OsStr) {
+        self.tree.entries.remove(path);
+        self.hard_links.remove(path);
+        self.held_open.remove(path);
+        self.denied.remove(path);
+        self.tree.unlisted.remove(path);
     }
 
     fn known(&self, path: &OsStr) -> Result<&Expected> {
@@ -222,7 +355,7 @@ impl Drop for Driver {
     /// which then cannot remove the folder and returns an error.
     fn drop(&mut self) {
         for folder in &self.denied {
-            if let Err(e) = set_listable(folder, true) {
+            if let Err(e) = set_listable(&self.root.join(folder), true) {
                 eprintln!("could not give back access to {folder:?}: {e}");
             }
         }
@@ -320,6 +453,21 @@ pub fn link_loop(root: PathBuf) -> Result<Driver> {
     let target = d.root().to_path_buf();
     d.link_to_folder(system_path("folder/loop"), &target)?;
     Ok(d)
+}
+
+/// What follows `folder` in `path`, which may be nothing. `None` if
+/// `path` is neither `folder` nor below it.
+fn rest_below<'a>(path: &'a OsStr, folder: &OsStr) -> Option<&'a Path> {
+    // Both were made by the driver, so they are spelled the same way.
+    Path::new(path).strip_prefix(folder).ok()
+}
+
+/// The path that `old`, at or below `from`, has after `from` became `to`.
+fn moved(old: &OsStr, from: &OsStr, to: &OsStr) -> Result<OsString> {
+    let rest = rest_below(old, from).ok_or("a path is not where it was")?;
+    let mut new = PathBuf::from(to);
+    new.extend(rest); // Not `join`, which would end in a separator for an empty rest.
+    Ok(new.into())
 }
 
 /// `path` with this system's separator instead of `/`.
@@ -440,6 +588,57 @@ mod tests {
             let report = driver_against_os_tool(&driver)?;
             assert_eq!(report.verdict(), Verdict::Match, "\n{report}");
             assert_eq!(report.exempt, 2);
+            Ok(())
+        })
+    }
+
+    /// Every operation that changes a tree which is already there.
+    #[test]
+    fn os_tools_agree_with_the_driver_after_changes() -> Result<()> {
+        with_workspace(|workspace| {
+            let mut d = Driver::new(workspace.folder("tree")?);
+            let mut outside = Driver::new(workspace.folder("outside")?);
+            for folder in ["a", "a/b", "a/b/c", "keep"] {
+                d.folder(system_path(folder))?;
+            }
+            for file in ["a/one", "a/b/two", "a/b/c/three", "a-not-below", "keep/x"] {
+                d.file(system_path(file), 3, Some(0))?;
+            }
+            d.file_held_open("held", 5)?;
+            d.write_held("held", 6)?;
+            d.rename("held", "held 2")?;
+            d.hard_link("a-not-below", "sibling")?;
+            d.append("a-not-below", 2, NANOSECONDS)?;
+            d.append("sibling", 2, 2 * NANOSECONDS)?;
+            assert!(d.rename("sibling", "a-not-below").is_err());
+
+            d.rename("a", system_path("keep/moved"))?;
+            d.rename(system_path("keep/moved/b/two"), system_path("keep/x"))?;
+            d.move_to(system_path("keep/moved/b"), &mut outside, "b")?;
+            outside.move_to(system_path("b/c"), &mut d, "back")?;
+            d.delete_file(system_path("back/three"))?;
+            outside.delete_folder("b")?;
+            assert!(outside.tree.entries.is_empty());
+
+            let report = driver_against_os_tool(&d)?;
+            assert_eq!(report.verdict(), Verdict::Match, "\n{report}");
+            assert_eq!(report.exempt, 2, "one held open, one sibling");
+            d.close("held 2")?;
+            let report = driver_against_os_tool(&d)?;
+            assert_eq!(report.verdict(), Verdict::Match, "\n{report}");
+            assert_eq!(report.exempt, 1);
+            let names: Vec<_> = d.tree.entries.keys().cloned().collect();
+            let expected = [
+                "a-not-below",
+                "back",
+                "held 2",
+                "keep",
+                "keep/moved",
+                "keep/moved/one",
+                "keep/x",
+                "sibling",
+            ];
+            assert_eq!(names, expected.map(system_path));
             Ok(())
         })
     }
