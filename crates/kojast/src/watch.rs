@@ -104,7 +104,7 @@ pub fn watch(
     root: &Path,
     record: Option<File>,
     commands: impl BufRead + Send + 'static,
-    out: &mut impl Write,
+    mut out: impl Write + Send + 'static,
 ) -> Result<(), Error> {
     let root = Root {
         shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
@@ -133,7 +133,10 @@ pub fn watch(
         #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
         fault: fault::Fault::new(),
     };
-    watcher.serve(&messages, &mut BufWriter::with_capacity(OUTPUT_BUFFER, out))
+    watcher.serve(
+        &messages,
+        &mut BufWriter::with_capacity(OUTPUT_BUFFER, &mut out),
+    )
 }
 
 struct Watcher {
@@ -256,6 +259,7 @@ impl Watcher {
                         sort: Sort::Path,
                         limit: request.limit,
                         view: request.view,
+                        problems: crate::DEFAULT_PROBLEMS,
                     };
                     self.search(&query, out)
                 }
@@ -277,6 +281,7 @@ impl Watcher {
                     sort: Sort::Path,
                     limit: DEFAULT_LIMIT,
                     view: DEFAULT_VIEW,
+                    problems: crate::DEFAULT_PROBLEMS,
                 };
                 self.search(&query, out)
             }
@@ -297,6 +302,15 @@ impl Watcher {
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
         Error::io(doing, &self.root.shown, error)
+    }
+}
+
+/// STUB.
+struct Age(i64);
+
+impl Age {
+    fn taken_at(&mut self, state: State, now: i64) -> i64 {
+        if state == State::Live { now } else { self.0 }
     }
 }
 
@@ -462,7 +476,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Query, Sort, find, report};
+    use super::{Age, Query, Sort, State, find, report};
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::{Entry, Kind};
@@ -512,6 +526,7 @@ mod tests {
             sort: Sort::Path,
             limit: 0,
             view: View::All,
+            problems: 10,
         };
         let answer = serde_json::to_value(find(live, unapplied, Path::new("r"), 1, &query, 9))?;
         let is_complete = reasons.is_empty();
@@ -521,7 +536,15 @@ mod tests {
         assert_eq!(answer["reasons"], json!(reasons), "{answer}");
         assert_eq!(answer["results"].as_array().map(Vec::len), Some(found));
         let status = serde_json::to_value(report(live, unapplied))?;
-        for field in ["status", "state", "reasons", "pending", "unwatched"] {
+        for field in [
+            "status",
+            "state",
+            "reasons",
+            "pending",
+            "unwatched_folders",
+            "refused_folders",
+            "failed_entries",
+        ] {
             assert!(answer.get(field).is_some(), "no {field}");
             assert_eq!(answer.get(field), status.get(field), "{field}");
         }
@@ -537,7 +560,10 @@ mod tests {
         for (query, found) in [("a", 1), ("in d", 0)] {
             let answer = assert_says((&live, 0, query), "scanning", &["scanning"], found)?;
             assert_eq!(answer["pending"], 1);
-            assert_eq!(answer["unwatched"], json!([]));
+            assert_eq!(
+                answer["unwatched_folders"],
+                json!({"count": 0, "first": []})
+            );
             assert_eq!(answer["taken_at"], 1, "as old as the scan");
         }
         Ok(())
@@ -572,8 +598,9 @@ mod tests {
         list(&mut live, "d", Listing::Names(Vec::new()))?;
         for (query, found) in [("a", 1), ("in d", 0)] {
             let answer = assert_says((&live, 0, query), "degraded", &["degraded"], found)?;
-            let unwatched = json!([{"path": "d", "error": "no more watches"}]);
-            assert_eq!(answer["unwatched"], unwatched);
+            let first = json!([{"path": "d", "error": "no more watches"}]);
+            let unwatched = json!({"count": 1, "first": first});
+            assert_eq!(answer["unwatched_folders"], unwatched);
         }
         Ok(())
     }
@@ -610,5 +637,42 @@ mod tests {
         let reasons = ["degraded", "denied", "failed"];
         assert_says((&live, 0, "a"), "degraded", &reasons, 1)?;
         Ok(())
+    }
+
+    /// All are counted and the first ten are named, in each of the three lists.
+    #[test]
+    fn a_long_list_of_problems_is_counted_and_cut() -> TestResult {
+        let mut live = root_listed(&[])?;
+        let names: Vec<String> = (10..21).map(|n| n.to_string()).collect();
+        for name in &names {
+            live.unwatched.insert(name.into(), "no".into());
+            live.refused.insert(name.into(), "no".into());
+            live.failed.insert(name.into(), "no".into());
+        }
+        let reasons = ["degraded", "denied", "failed"];
+        let answer = assert_says((&live, 0, "a"), "degraded", &reasons, 1)?;
+        for list in ["unwatched_folders", "refused_folders", "failed_entries"] {
+            let first = answer[list]["first"].as_array().ok_or("no list")?;
+            let first: Vec<_> = first.iter().filter_map(|p| p["path"].as_str()).collect();
+            assert_eq!(answer[list]["count"], 11, "{list}");
+            assert_eq!(first, names[..10], "{list}");
+        }
+        Ok(())
+    }
+
+    /// An index was as the disk is at the last moment at which it was live, and it has
+    /// not become older than that.
+    #[test]
+    fn an_answer_is_as_old_as_the_last_moment_the_index_was_live() {
+        let mut age = Age(100);
+        assert_eq!(age.taken_at(State::Scanning, 105), 100);
+        assert_eq!(age.taken_at(State::Live, 110), 110);
+        assert_eq!(age.taken_at(State::Live, 5000), 5000);
+        assert_eq!(age.taken_at(State::Behind, 5003), 5000);
+        assert_eq!(age.taken_at(State::Degraded, 5004), 5000);
+        assert_eq!(age.taken_at(State::Live, 5005), 5005);
+        // Folders never watched: nobody knows what happened there since the start.
+        let mut age = Age(100);
+        assert_eq!(age.taken_at(State::Degraded, 105), 100);
     }
 }

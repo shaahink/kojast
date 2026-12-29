@@ -22,6 +22,11 @@ pub const DEFAULT_VIEW: View = View::All;
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
 pub const OUTPUT_BUFFER: usize = 256 * 1024;
 
+/// The most paths in each list of problems of an answer to a request that names no
+/// number; 0 sends all. The count is always there. With too few watches on Linux whole
+/// lists made every answer 21.5 MB.
+pub const DEFAULT_PROBLEMS: usize = 10;
+
 /// The order of results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -42,6 +47,8 @@ pub struct Query<'a> {
     pub limit: usize,
     /// Which matches to show.
     pub view: View,
+    /// The most paths to name in each list of problems, 0 for all.
+    pub problems: usize,
 }
 
 /// Whether the index has everything under its root.
@@ -250,6 +257,7 @@ pub(crate) fn search_trusting<'a>(
         sort,
         limit,
         view,
+        problems: _,
     } = *query;
     let fragments = fragments(text);
     let most = if limit == 0 { usize::MAX } else { limit };

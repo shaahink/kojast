@@ -182,6 +182,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 sort,
                 limit,
                 view,
+                problems: kojast::DEFAULT_PROBLEMS,
             };
             let answer = search(&index, &query, now);
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
@@ -195,7 +196,9 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
         Command::Watch { root, record } => {
             let record = record.map(fs::File::create_new).transpose()?;
-            watch(&root, record, io::BufReader::new(io::stdin()), &mut out)?;
+            drop(out); // Another thread writes the answers.
+            let input = io::BufReader::new(io::stdin());
+            return Ok(watch(&root, record, input, io::stdout())?);
         }
     }
     out.flush()?;
