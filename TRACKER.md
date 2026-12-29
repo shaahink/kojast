@@ -635,7 +635,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 
     Two tests the reader missed were added and passed at once, so the check of each was taken out by hand, and each was then red: `two_roots_with_one_file_are_not_taken_for_each_other` (`claim` and `ask`) and `an_engine_that_says_it_serves_another_root_is_sent_nothing`. The first needs no stand-in for the hash: it puts what an engine writes for one root under the name of the other, which is the same state.
   - **Questions without pause, on `C:\Code`** (one informal run each, a search with no match asked as soon as the last was answered): before, 165,595 entries after 60 s and still scanning; after, all 648,914 in 21.6 s, with 560 questions answered on the way, the slowest in 295 ms.
-  - **Green after the review:** @GREEN@
+  - **Green after the review:** the new and changed tests with the rest of the library, `serve`, `serve_facts` and `watch`: 20 of 20 on Windows (101 tests) and on Linux (93). `pwsh tools/gate.ps1`: `gate on windows: exit code 0`, `gate on linux: exit code 0`; with the deliberate fault, churn was red on 8 of 10 seeds on Windows and 8 on Linux.
   - **Not measured:** no official figure was taken, since the machine was busy.
 
 ### W17. Compact live index, an experiment under `spikes/`
