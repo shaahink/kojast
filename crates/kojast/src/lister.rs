@@ -9,7 +9,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -48,7 +48,7 @@ impl Listers {
     ) -> Result<Self, Error> {
         let (ask, asked) = channel::<(PathBuf, u64)>();
         let asked = Arc::new(Mutex::new(asked));
-        let (fill, room) = sync_channel(ROOM);
+        let (fill, room) = room();
         for _ in 0..count {
             let (asked, fill) = (Arc::clone(&asked), fill.clone());
             let (root, hand_over) = (root.to_path_buf(), hand_over.clone());
@@ -78,6 +78,11 @@ impl Listers {
         let taken = self.room.recv();
         taken.map_err(|_| Error::Worker("the listers ended".into()))
     }
+}
+
+/// Who fills it waits while there are [`ROOM`] things in it.
+fn room() -> (SyncSender<()>, Receiver<()>) {
+    sync_channel(ROOM)
 }
 
 /// The names in one folder. All or nothing, as in `walk.rs`.
@@ -136,7 +141,7 @@ pub fn is_gone(error: &io::Error) -> bool {
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
-    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
     use crate::live::{Change, Event, Live, Work};
@@ -398,39 +403,41 @@ mod tests {
         Ok(())
     }
 
-    /// Nothing is taken until as many are finished as there is room for. That no more
-    /// come than that is only seen if they come before a check, so a fault here could
-    /// go unseen now and then. To make that rare, the test first lists the folder itself,
-    /// often enough that listers without a bound would be far ahead.
+    /// How many have been finished and not taken cannot be read off by waiting: a lister
+    /// that waits for room looks like one that is slow. So the test ends them instead. When
+    /// as many are handed over as there is room for and nothing more is taken, all of them
+    /// have to be waiting for room or on their way there, and end without handing over.
+    /// Listers that do not wait for room go on until everything asked for is handed over,
+    /// since what was asked for stays in their queue. The end of the channel says that all
+    /// have ended. Holding them in `hand_over` would not do: each then holds one listing,
+    /// and they never come to the bound.
     #[test]
     fn finished_listings_do_not_pile_up() -> TestResult {
-        const FOLDERS: usize = 20 * ROOM;
         let temp = Temp::new()?;
-        let finished = Arc::new(AtomicUsize::new(0));
-        let (send, handed) = channel();
-        let counter = Arc::clone(&finished);
-        let listers = Listers::start(4, &temp.0, move |_, point, _| {
-            counter.fetch_add(1, Ordering::SeqCst);
-            send.send(point).is_ok()
-        })?;
-        for point in 0..FOLDERS as u64 {
-            listers.ask(PathBuf::new(), point)?;
+        for taken in [0, 1, ROOM + 1] {
+            let (listers, handed) = listers(4, &temp.0)?;
+            for point in 0..4 * ROOM as u64 {
+                listers.ask(PathBuf::new(), point)?;
+            }
+            for _ in 0..ROOM {
+                handed.recv_timeout(LIMIT)?;
+            }
+            for _ in 0..taken {
+                listers.taken()?;
+                handed.recv_timeout(LIMIT)?;
+            }
+            drop(listers);
+            let more = handed.iter().count();
+            assert_eq!(more, 0, "more than {ROOM} finished, {taken} taken");
         }
-        let mut waiting = Vec::new();
-        for _ in 0..ROOM {
-            waiting.push(handed.recv_timeout(LIMIT)?);
-        }
-        for _ in 0..2 * ROOM {
-            list(&temp.0);
-        }
-        for taken in 0..FOLDERS - ROOM {
-            let most = ROOM + taken;
-            assert!(finished.load(Ordering::SeqCst) <= most, "more than {most}");
-            listers.taken()?;
-            waiting.push(handed.recv_timeout(LIMIT)?);
-        }
-        waiting.sort_unstable();
-        assert!(waiting.into_iter().eq(0..FOLDERS as u64));
         Ok(())
+    }
+
+    /// The other half of the bound: how much room there is.
+    #[test]
+    fn there_is_room_for_so_many_listings_and_no_more() {
+        let (fill, _room) = room();
+        let filled = (0..10 * ROOM).take_while(|_| fill.try_send(()).is_ok());
+        assert_eq!(filled.count(), ROOM);
     }
 }

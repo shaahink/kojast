@@ -427,6 +427,10 @@ fn an_answer_too_large_is_an_error_and_not_cut() -> Result<(), String> {
         let answer = engine.ask(r#"{"search":"many"}"#)?;
         let error = answer["error"].as_str().ok_or(format!("{answer}"))?;
         assert!(error.contains("larger than 2000 bytes"), "{error}");
+        // Asking for less is not the way to get all of it.
+        for part in ["limit", "kojast index", "kojast search QUERY --saved"] {
+            assert!(error.contains(part), "{part:?} is not in: {error}");
+        }
         let few = engine.ask(r#"{"search":"many","limit":3}"#)?;
         assert_eq!(
             (&few["total"], &few["truncated"]),

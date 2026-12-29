@@ -3,6 +3,7 @@
 //! failed, 2 that the arguments were wrong or left it open which engine to ask, 3 that no
 //! engine is running for the root.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
@@ -12,8 +13,9 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use kojast::{
-    DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Index, NotAnswered, OUTPUT_BUFFER, Query, Reply,
-    Service, Sort, View, ask, search, service_folder, unix_seconds, walk, watch, watch_and_serve,
+    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Index, NotAnswered, OUTPUT_BUFFER,
+    Query, Reply, Service, Sort, View, ask, search, service_folder, unix_seconds, walk, watch,
+    watch_and_serve,
 };
 
 /// How long a search waits for the engine.
@@ -21,6 +23,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 fn usage() -> String {
     let default_view = format!("{DEFAULT_VIEW:?}").to_lowercase();
+    let most = Bounds::default().answer >> 20;
     format!(
         "\
 usage: kojast index --root DIR [--index-file FILE]
@@ -36,7 +39,8 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
         words in double quotes are one, and the quotes must reach kojast through the
         shell: '\"two words\"'; an empty QUERY lists all
         put -- before a QUERY that starts with a dash
-        --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT}
+        --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT};
+        an engine sends at most {most} MiB; for more: kojast index, then --saved
         --view tidy hides and counts what tools make: .git, node_modules, build output,
         caches; --view all hides nothing; without it, {default_view}
         --problems N names at most N folders of each kind that could not be read or are
@@ -46,7 +50,8 @@ watch   indexes DIR in memory and keeps up with its changes until its input ends
         or, to give a limit or a view, {{\"search\":\"QUERY\",\"limit\":N,\"view\":\"tidy\"}}
         with --serve, kojast search can ask it, and only you; it then goes on when its
         input ends, until it is stopped
-        --record-feed also writes the raw bytes of the change feed to a new FILE
+        --record-feed also writes the raw bytes of the change feed to a new FILE,
+        which must not be inside DIR
 "
     )
 }
@@ -107,7 +112,13 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let (mut json, mut sort, mut limit, mut view, mut record) = (false, None, None, None, None);
     let (mut problems, mut options_ended) = (None, false);
     let (mut saved, mut serve) = (false, false);
+    let mut given = HashSet::new();
     while let Some(arg) = args.next() {
+        // Else all but the last would be passed over, such as one of two roots.
+        let is_option = !options_ended && arg.as_encoded_bytes().starts_with(b"-");
+        if is_option && !given.insert(arg.clone()) {
+            return Err(format!("{} is given twice", arg.to_string_lossy()));
+        }
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
         match arg.to_str() {
             Some("--") if !options_ended => options_ended = true,
@@ -260,6 +271,9 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             serve,
         } => {
             drop(out); // Another thread writes the answers.
+            if let Some(record) = &record {
+                refuse_inside(&root, record)?;
+            }
             let record = record.map(fs::File::create_new).transpose()?;
             let input = io::BufReader::new(io::stdin());
             if !serve {
@@ -282,6 +296,26 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
     }
     out.flush()?;
+    Ok(())
+}
+
+/// An error if the new file `record` would be inside `root`, by whatever path: there each
+/// batch written to it is a change, which makes the next batch, without end.
+fn refuse_inside(root: &Path, record: &Path) -> Result<(), String> {
+    let resolve = |path: &Path| {
+        let resolved = fs::canonicalize(path);
+        resolved.map_err(|e| format!("cannot open {path:?}: {e}"))
+    };
+    let folder = match record.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    if resolve(folder)?.starts_with(resolve(root)?) {
+        return Err(format!(
+            "the file for --record-feed, {record:?}, is inside the root {root:?}: writing to it \
+             would be a change to record, without end"
+        ));
+    }
     Ok(())
 }
 
