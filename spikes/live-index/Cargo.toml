@@ -1,0 +1,25 @@
+[package]
+name = "live-index-spike"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Throwaway experiment (W17): can a compact index take live changes? Not product code."
+
+# A workspace of its own: the product must not depend on this, nor its gate build it.
+[workspace]
+
+[dependencies]
+# The model: the product's own map, walk and search.
+kojast = { path = "../../crates/kojast" }
+# Fast search for a byte string; already used by `spikes/layout`.
+memchr = "2"
+# A pool of threads that is there when a query comes; starting threads per query
+# would cost a good part of a millisecond.
+rayon = "1"
+# Only to try another allocator (`--features mimalloc`); not used otherwise.
+mimalloc = { version = "0.1", optional = true, default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
