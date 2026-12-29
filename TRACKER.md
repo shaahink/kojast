@@ -349,7 +349,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The figures**, `bench/results/raw/engine-w13-windows-2026-12-29.log`, mains, after the Linux machine had dropped its cache, two plain walks and two minutes of rest. No match: 62.0 ms (target under 150; 301.3 before). All twelve searches: 46.6 to 72.5 ms. Private memory: 157 MB after the scan, 158 MB after the questions (target under 200; 303 before), peak working set 183 MB (404 before). Counts as in W12: equal for all but the empty search, which keeps its 20 second names of hard-linked files. A new file is returned by a search 52 ms after it is made (220 ms before), against a median of about 200 to 330 ms for Everything. First scan 42.9 s and one-shot search 4.9 s, which this task did not touch. **Both targets met; the map is not tuned further in this phase.**
 
 ### W19. Ignore view, first slice
-- **Status:** done, figures to be taken by the orchestrator. Built on G6 unapproved. Added by the orchestrator when hardening the plan; the owner may cut it.
+- **Status:** done, 2026-12-29, on G6 unapproved. Built on G6 unapproved. Added by the orchestrator when hardening the plan; the owner may cut it.
 - **Why:** with a limit of 100 in path order, useful rows drown: `readme` has 9,544 matches under `C:\Code` and 421 outside build and package folders. The owner's requirement (below) is a view at query time that counts what it hides.
 - **Read:** "Owner's requirements to carry forward" below; `docs/architecture.md` section 13, decision 10.
 - **Do:** a request may name a view. `all` hides nothing. `tidy` hides, with everything below them: folders named `.git`, `node_modules`, `target`, `__pycache__`, `.venv`, `bin` and `obj` beside a project file, folders holding a `CACHEDIR.TAG`; and the files `Thumbs.db` and `.DS_Store`. Nothing is left out of the index. The answer gives `hidden`, the number of matches the view hid, and `total` counts only what is shown. The list is one table in one file. `.gitignore` and `.ignore` files are not read in this slice: that needs a crate (gate G6).
@@ -437,6 +437,9 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     - The bench script names `all` in its request for all rows, so it does not depend on G6. Its timed request stays the default one.
   - **Existing tests changed.** `search` in `acceptance.rs` is now a helper around `kojast::search` with the view `all`; the tests in `watch.rs` pass a `Query`. No existing check was altered.
   - **The bench script** compiles. Its new method and table were run for all twelve searches against a real `watch` on a folder made for this; it was not run whole.
+  - **Checked by the orchestrator:** at the red commit `3643d49` the tests of the view failed, eleven in all, and no others. `view.rs` was read: the run of a hidden folder ends at the first path that is not below it, found by one lookup in the map, and a neighbour is looked for only among the names in the folder's own parent. The full gate at the last code commit, both systems, exit 0 (faulted churn red for 9 of 10 seeds on Windows, 10 of 10 on Linux).
+  - **The figures**, `bench/results/raw/engine-w19-windows-2026-12-29.log`, mains, after the usual rest. With the default view a search costs what it did: no match 63.0 ms (62.0 after W13), memory 157 and 158 MB. The owner was using the machine during this run (a browser and sound were among the busiest programs), and the rows in the middle of the table are up to a third slower than W13's for both programs alike. The time under `tidy` is not in the script; the worker's informal figure is 89 ms without a match.
+  - **`tidy` beside the owner's exclusion list in the other tool**, counts only: `readme` 429 shown and 9,115 hidden, against 421 after that list; `package json` 157 against 153; `test` 4,563 against 4,513; the empty search 103,711 against 102,645, of 641,798. So a fixed table of ten rules lands within about 1% to 15% of a list of 47 patterns kept by hand, on this folder. Where it shows more, the folders are on the owner's list and have no rule here; where it shows fewer (`.json` 9,711 against 9,731, `co` 10,509 against 10,558), it hides something that list keeps.
 
 ### W14. Faster first scan in `watch`
 - **Status:** todo
@@ -486,6 +489,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | W11 honest answers | mains | 308.5 | 986.6 | 46.4 | 5.4 | 156 / 324 | `engine-w11-windows-2026-12-29.log` |
 | W12 limit, total, "and" | mains | 301.3 | 299.9 (the first 100 rows, from here on) | 38.6 | 5.2 | 156 / 303 | `engine-w12-windows-2026-12-29.log` |
 | W13 cheaper search | mains | 62.0 | 64.0 | 42.9 | 4.9 | 157 / 158 | `engine-w13-windows-2026-12-29.log` |
+| W19 ignore view (default view timed) | mains, machine in use | 63.0 | 63.8 | 38.4 | 5.0 | 157 / 158 | `engine-w19-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
@@ -505,6 +509,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 - **Saved index and start after downtime:** after W17 settles the layout.
 - **The agent trial** (experiment 5 of `docs/architecture.md` section 14; the review's action 6): after W16, which gives an agent a command worth trying. It needs the owner's list of tasks.
 - **Folder totals and largest folders:** with the compact index.
+- **Steadier measurements**, and the owner's other ideas for later: `IDEAS.md`.
 
 ## Owner's requirements to carry forward
 
