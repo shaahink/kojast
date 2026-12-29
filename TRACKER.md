@@ -59,6 +59,17 @@ New in phase two:
 - **Owner gates do not stop the run.** Each gate below has a default that is built, marked as built on an unapproved choice, and can be turned by changing one named place.
 - **When a task stops** (red three times, twice the effort, a contradiction): it is marked `blocked` with the reason, its branch is kept, and the run goes on with the next task that does not depend on it.
 
+### For an orchestrator who takes over
+
+Everything needed is in this file: the Status line of each task says where the run is, "Figures by task" has every official figure, and the top of "Notes and handoff" has what the last worker left. What is not obvious from those:
+
+- **A worker's brief** names the branch to cut, what to read and in which order, what is known and measured, what is expected where the task leaves room, the tests wanted (red first, none that depends on timing), how to prove it, what to write under Evidence, when to stop, and what the report must hold. It says that the orchestrator checks everything and takes the official figure, that nothing is pushed, and that nothing from the owner's disk goes into a tracked file. Workers run on Opus.
+- **Checking a task:** confirm the red commit fails for the stated reason; read the core of the change; run `pwsh tools/gate.ps1`; then measure by the rule under "Rules for every task"; add "Checked by the orchestrator" and the figures to the Evidence and a row to "Figures by task"; tag `history/week-2/wN`; squash-merge; search the outgoing diff for private paths; check that the last CI run was green on Linux and Windows; push the branch and the tag.
+- **A second reader for anything that touches `live.rs`, the feeds or the lister.** In W14 the tests, sixty churn seeds on two systems and the worker's own argument were all green with two faults present. A reviewer who had not seen that argument, asked only to construct a sequence of changes, events and listings that leaves the index wrong, found both by reading. Give the reviewer the diff and the rules, not the conclusion, and tell it to run nothing while the machine is measuring.
+- **Do not edit the main checkout while a worker runs.** For a small change to `week-2` meanwhile, use a temporary `git worktree`, and keep out of files the worker will change.
+- **W16 and W17 may run side by side,** W17 in a worktree of its own, since it touches only `spikes/`. Its timings are then taken again by the orchestrator on a quiet machine.
+- **The owner** follows from another device, wants the run to finish on its own and will repeat the tests himself. His ideas for later go into `IDEAS.md` in his own words.
+
 Order and what depends on what:
 
 | Order | Task | Needs |
@@ -492,7 +503,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The figures**, `bench/results/raw/engine-w14-windows-2026-12-29.log`, mains, an idle machine, after the usual rest: **first scan 8.2 s** for 642,003 entries (38.4 to 45.9 s before; target under 12 s; the plain walk of `kojast index` takes about 4 s). Memory 161 MB after the scan and 163 after the questions (157 and 158 before), peak working set 188 MB. Searches as before: no match 61.6 ms. Counts as before.
 
 ### W15. Harder measurements
-- **Status:** done, figures to be repeated by the orchestrator
+- **Status:** done, 2026-12-29
 - **Read:** `2 Review.md` section 1, "Missing", and section 5, action 4.
 - **Do:** add to `bench/windows/kojast_vs_everything.py`: a burst of 20,000 files made and removed under `eval/results/local/`, with the time until the index is quiet and right; a search during the first scan (it must not say `complete`); the feed's event and loss counts; counts compared for every query path by path, not only for the empty one; memory per entry after the questions as well as after the scan. Add `bench/linux/kojast_engine.sh`: the Kojast half of the script in the container on the volume `ifs-corpus` (1.15 million entries, ext4), with the watch limit and how many folders went unwatched. One run of `watch` on the whole system drive, mains only: scan time, entries, memory, one no-match query.
 - **Done when:** a raw file with each of these exists and the figures are in `docs/knowledge.md`. No threshold: this task makes numbers, it does not judge them.
@@ -545,6 +556,29 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The checks fail when they should** (a trial outside the repository; there is no place for tests of the Python scripts). A stand-in for `kojast` that says `complete` while it scans: `FAILED: an answer during the scan did not say `partial`; ... said `complete` with less than 99 % of the entries`. An index that never sees one of 50 files: `FAILED: not right 300 s after the burst: 50 matches, not 51`, and the folder was gone afterwards. Exit code 1. A folder with one file, one folder, two names of one file and one path that is gone: 5 paths, 4 there, 1 folder, 2 linked.
   - **How it was measured:** Linux first, then the caches of Docker's machine dropped, `kojast index` twice, two minutes of rest, the Windows script, a minute, the whole drive. The worker's tool moves a command to the background after 180 s, so the Linux and the Windows run ended there, not in the foreground; neither was stopped. A browser was in use at the start of the whole-drive run.
   - **Not measured:** a cold cache (the warm-up hides it, and the whole drive was as it happened to be); a search while a burst is being made (only one question was needed after each half, so the counter of answers that were too sure was hardly tested by Kojast); a loss of events, since none came; Everything on the whole drive; the corpus itself changing, since it is mounted read-only: the burst went to an empty volume beside it, under the same watched root.
+  - **Checked by the orchestrator:** nothing under `crates/` or `xtask/` changed, so the gate was not run again. The three raw files were searched for paths and names: only the roots given on the command line. All three runs were repeated on mains at the merged engine, and the raw files in the repository are those repeats. Every section passed in each.
+  - **The repeats, beside the worker's run:**
+
+    | | `C:\Code` | Linux corpus | Whole `C:\`, not elevated |
+    |---|---|---|---|
+    | Entries | 642,048 | 1,146,500 | 2,708,025 |
+    | First scan | 5.7 s (worker 5.7) | 10.7 s (10.4) | 29.8 s (49.2, with a browser busy) |
+    | Folders refused / unwatched | 0 / 0 | 0 / 0 | 105 / 0 |
+    | No match | 61.7 ms | 113.6 ms | 325 ms |
+    | Memory after scan / after the burst | 162 / 171 MB | 363 / 367 MB | 725 MB, no burst |
+    | Bytes per entry after the scan | 264 | 332 | 281 |
+    | 20,000 files made: right after the last one | 3.30 s (the other tool 1.20 s) | 0.13 s | |
+    | 20,000 files removed: right after the last one | 0.06 s (the other tool 0.90 s) | 0.11 s | |
+    | Events applied in the burst, lost | 80,018, 0 | 80,012, 0 | |
+    | Answers saying `complete` during the scan | 0 of 12 | 0 of 20 | |
+
+  - **What these say, for the tasks that follow:**
+    1. **A question waits behind the events on Windows.** After a fast writer the first answer came about 3 s late, and it then said `behind` with the right count. Questions and events share one queue. W16 decides what a client waits for.
+    2. **An answer names every refused and every unwatched folder.** On the whole drive that is 9.8 kB in every answer; with too few watches on Linux (10,000 allowed, 134,743 folders unwatched) a search without a match answered 21.5 MB. W16 bounds these lists.
+    3. **The reason given for a folder that could not be watched on Linux is "No space left on device",** which is the system's wording for "no watch left". Left as it is; noted for the owner.
+    4. **Memory grew by 9 MB on Windows and 4 MB on Linux after one burst and stayed,** with the same number of entries. One burst only; whether it grows again is not known. W20 repeats the burst three times.
+    5. **The first scan varies:** 5.7 s here and 8.2 s after W14, on the same engine. Both are under the target.
+  - **The second Linux run** needs the container's system-call filter and its cover over `/proc/sys` switched off for that one container, to set a low watch limit without root. Nothing outside the container changes.
 
 ### W16. One command asks the running engine
 - **Status:** todo
@@ -581,6 +615,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | W13 cheaper search | mains | 62.0 | 64.0 | 42.9 | 4.9 | 157 / 158 | `engine-w13-windows-2026-12-29.log` |
 | W19 ignore view (default view timed) | mains, machine in use | 63.0 | 63.8 | 38.4 | 5.0 | 157 / 158 | `engine-w19-windows-2026-12-29.log` |
 | W14 several listers | mains | 61.6 | 65.7 | 8.2 | 5.2 | 161 / 163 | `engine-w14-windows-2026-12-29.log` |
+| W15 harder measurements (same engine as W14) | mains | 61.7 | 65.9 | 5.7 | 5.4 | 162 / 162, 171 after a burst | `engine-w15-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 

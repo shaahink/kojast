@@ -2,48 +2,46 @@ Kojast on a whole drive
 
 Counts and timings only. No name or path is in this file.
 command         python bench/windows/kojast_whole_drive.py --root C:\ --report bench/results/raw/engine-w15-whole-drive-2026-12-29.log
-kojast          target\release\kojast.exe, commit 7b6d0a0
-started         2026-12-29 17:58:58 +0000
+kojast          target\release\kojast.exe, commit f464786
+started         2026-12-29 18:09:47 +0000
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 6.0 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      128.8 MB private memory, 2 processes
+busiest         in a 10 s sample, processor time: claude 0.6 s, WindowsTerminal 0.4 s, com.docker.backend 0.3 s, LightBulb 0.1 s, brave 0.0 s
+
+THE FIRST SCAN
+Clock: from starting the program. The system's file cache is as it happens to be.
+  first line (root watched)  8 ms
+     0.0 s  status partial, state scanning, reasons scanning, pending 41, unwatched 0, 52 entries
+    15.2 s  status partial, state scanning, reasons scanning+denied, pending 40399, unwatched 0, 1419874 entries
+    29.8 s  status partial, state live, reasons denied, pending 0, unwatched 0, 2708025 entries
+  first scan finished        29.8 s, 2708025 entries, 105 folders refused, 0 entries failed, 0 unwatched
+  after the scan         events applied 164, times the feed lost events 0
+  kojast watch                       private   724.9 MB  working set   715.5 MB  peak working set   715.5 MB  processor    84.7 s  (1 of 1 processes readable)
+  per entry held             281 bytes, private memory
+
+A SEARCH WITH NO MATCH, whole answer in milliseconds, 10 runs after one warm-up
+  kojast, zzqqxxyyzz         median    325.1  min    304.0  max    347.4   runs 347.4 333.8 325.0 320.4 314.7 344.2 314.8 304.0 325.2 334.4
+  the answer has 9.8 kB, because it names every refused folder, and says status partial, state live, reasons denied, pending 0, unwatched 0
+  after the searches     events applied 218, times the feed lost events 0; since the line before 54 and 0
+  kojast watch                       private   724.8 MB  working set   715.6 MB  peak working set   715.6 MB  processor    88.3 s  (1 of 1 processes readable)
+
+MACHINE AFTERWARDS
 windows         build 26300.10253 (26H2)
 cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
 ram             15.7 GiB, 5.8 GiB free
 power           mains Online, plan "My Custom Plan 1"
 elevated        False
 up since        2026-12-25 14:52
-everything      127.1 MB private memory, 2 processes
-busiest         in a 10 s sample, processor time: brave 1.1 s, brave 0.8 s, brave 0.7 s, brave 0.6 s, audiodg 0.2 s
-
-THE FIRST SCAN
-Clock: from starting the program. The system's file cache is as it happens to be.
-  first line (root watched)  8 ms
-     0.0 s  status partial, state scanning, reasons scanning, pending 1, unwatched 0, 0 entries
-    15.1 s  status partial, state scanning, reasons scanning+denied, pending 38831, unwatched 0, 777068 entries
-    30.4 s  status partial, state scanning, reasons scanning+denied, pending 41617, unwatched 0, 1682379 entries
-    45.7 s  status partial, state scanning, reasons scanning+denied, pending 10965, unwatched 0, 2582634 entries
-    49.2 s  status partial, state live, reasons denied, pending 0, unwatched 0, 2707988 entries
-  first scan finished        49.2 s, 2707988 entries, 105 folders refused, 0 entries failed, 0 unwatched
-  after the scan         events applied 4181, times the feed lost events 0
-  kojast watch                       private   724.9 MB  working set   715.9 MB  peak working set   715.9 MB  processor   131.0 s  (1 of 1 processes readable)
-  per entry held             281 bytes, private memory
-
-A SEARCH WITH NO MATCH, whole answer in milliseconds, 10 runs after one warm-up
-  kojast, zzqqxxyyzz         median    329.2  min    308.9  max    356.1   runs 331.9 319.7 324.8 337.6 317.2 351.2 356.1 343.1 326.5 308.9
-  the answer has 9.8 kB, because it names every refused folder, and says status partial, state live, reasons denied, pending 0, unwatched 0
-  after the searches     events applied 4232, times the feed lost events 0; since the line before 51 and 0
-  kojast watch                       private   724.9 MB  working set   715.9 MB  peak working set   715.9 MB  processor   134.7 s  (1 of 1 processes readable)
-
-MACHINE AFTERWARDS
-windows         build 26300.10253 (26H2)
-cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
-ram             15.7 GiB, 5.7 GiB free
-power           mains Online, plan "My Custom Plan 1"
-elevated        False
-up since        2026-12-25 14:52
-everything      127.1 MB private memory, 2 processes
-busiest         in a 10 s sample, processor time: brave 0.6 s, claude 0.1 s, OneDrive.Sync.Service 0.0 s, com.docker.backend 0.0 s, NahimicSvc32 0.0 s
+everything      128.8 MB private memory, 2 processes
+busiest         in a 10 s sample, processor time: claude 0.5 s, WindowsTerminal 0.2 s, LightBulb 0.1 s, com.docker.backend 0.1 s, brave 0.0 s
 
 POWER AT THE END
   mains
-ended           2026-12-29 18:00:16 +0000
+ended           2026-12-29 18:10:45 +0000
 
 SECTIONS THAT FAILED: 0

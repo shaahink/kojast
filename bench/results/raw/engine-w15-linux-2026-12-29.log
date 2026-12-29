@@ -1,8 +1,8 @@
 Kojast's engine on Linux
 Counts and timings only. No name or path from the corpus is in this file.
-started         2026-12-29 17:46:08 +0000
+started         2026-12-29 18:10:51 +0000
 system          kernel 6.6.87.2-microsoft-standard-WSL2, 8 processors, user 1000
-kojast          release build, 1219808 bytes, commit 7b6d0a0
+kojast          release build, 1219808 bytes, commit f464786
 inotify         watches 1048576, waiting events 16384; of this user namespace, watches 1048576
 
 THE WHOLE RUN
@@ -10,114 +10,114 @@ THE WHOLE RUN
 WARM-UP
 Two runs of `kojast index` on the same root bring the tree into the file cache, then a rest. The first
 shows a colder cache, how cold is not known. Seconds.
-  kojast index: 3.9 3.7; then 120 s of rest
+  kojast index: 10.1 3.8; then 120 s of rest
 
 THE TREE, walked by this script
   1146500 entries, 144743 folders with the root
 
 THE FIRST SCAN in `kojast watch`. Clock: from starting the program.
-  first line (root watched)  2 ms
-  first scan finished        10.4 s, state live, 1146500 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  first line (root watched)  8 ms
+  first scan finished        10.7 s, state live, 1146500 entries, 0 folders refused, 0 entries failed, 0 unwatched
   watches held 144743, for 144743 folders; status complete, state live, reasons none, pending 0, unwatched 0
   after the scan         events applied 0, times the feed lost events 0
-  after the scan         anonymous   364.3 MB  resident   366.8 MB  peak resident   366.8 MB; 333 bytes per entry, anonymous (1146500 entries)
+  after the scan         anonymous   363.2 MB  resident   365.6 MB  peak resident   365.6 MB; 332 bytes per entry, anonymous (1146500 entries)
 
 SEARCHES
 Milliseconds, 10 runs after one warm-up. * marks a run over 1.5 times the median; it is kept. From writing
 `search TEXT` to its pipe until the reply's last byte: the default request, every match counted, 100 rows sent.
 `by hand`: how many names match in a walk of the tree by this script. The corpus is read-only: they must be equal.
-  cargo.toml                 median    121.8  min    116.6  max    130.6   runs 125.6 117.7 126.4 117.5 118.6 125.1 116.6 124.9 118.3 130.6
+  cargo.toml                 median    129.3  min    118.1  max    154.6   runs 154.6 123.3 133.9 125.6 139.5 129.8 128.0 128.9 137.2 118.1
                              matches 86, by hand 86
-  readme                     median    130.0  min    122.0  max    135.5   runs 135.5 122.2 132.9 122.0 122.5 132.7 130.9 129.2 134.0 123.6
+  readme                     median    132.4  min    124.0  max    142.4   runs 140.2 124.0 125.6 134.7 124.7 135.3 142.4 124.7 130.0 141.4
                              matches 2353, by hand 2353
-  README                     median    124.1  min    122.7  max    133.4   runs 123.0 125.2 127.3 124.0 123.8 124.1 133.4 122.7 132.4 124.0
+  README                     median    128.6  min    123.9  max    141.9   runs 124.7 136.9 129.2 137.6 123.9 126.1 127.8 135.3 141.9 128.1
                              matches 2353, by hand 2353
-  test                       median    130.7  min    126.0  max    144.3   runs 144.3 126.0 136.4 127.3 129.3 127.2 135.3 132.1 132.4 126.4
+  test                       median    131.4  min    125.4  max    141.4   runs 131.2 127.5 131.6 134.5 140.3 128.8 141.4 128.5 140.3 125.4
                              matches 31077, by hand 31077
-  index                      median    127.2  min    122.7  max    134.8   runs 127.2 131.5 122.7 127.3 130.0 124.4 134.8 125.2 134.5 124.0
+  index                      median    131.2  min    125.4  max    143.4   runs 142.9 129.0 127.9 139.1 125.4 137.0 126.5 133.5 143.4 126.6
                              matches 7248, by hand 7248
-  .rs                        median    126.3  min    122.6  max    137.5   runs 126.4 125.1 126.2 137.5 125.1 134.7 122.6 133.5 122.7 127.9
+  .rs                        median    129.6  min    123.7  max    140.0   runs 134.5 125.7 130.2 140.0 125.3 133.7 123.7 129.1 138.1 125.4
                              matches 14419, by hand 14419
-  .json                      median    123.5  min    118.7  max    131.4   runs 124.0 120.6 131.4 118.7 129.1 120.7 128.5 122.9 129.5 120.1
+  .json                      median    127.5  min    119.6  max    139.6   runs 125.1 133.2 121.9 121.8 129.6 136.3 119.6 125.4 136.2 139.6
                              matches 46535, by hand 46535
-  co                         median    127.3  min    122.1  max    155.1   runs 122.5 147.5 155.1 122.1 123.0 125.3 129.3 122.9 132.6 130.6
+  co                         median    134.2  min    123.9  max    142.8   runs 136.5 125.0 137.5 123.9 125.3 136.7 142.8 124.8 133.3 135.1
                              matches 146737, by hand 146737
-  e                          median    119.4  min    114.2  max    124.7   runs 117.0 121.8 115.5 123.7 115.0 123.3 115.6 124.7 114.2 123.4
+  e                          median    125.9  min    115.1  max    130.3   runs 130.2 115.9 118.8 124.9 127.0 130.3 116.0 127.6 115.1 127.5
                              matches 761260, by hand 761260
-  package json               median    121.6  min    119.7  max    130.4   runs 122.3 126.5 119.7 130.4 120.6 122.0 121.3 129.7 120.1 120.1
+  package json               median    125.8  min    120.2  max    135.0   runs 128.8 135.0 120.6 131.6 120.4 131.4 129.1 120.4 122.8 120.2
                              matches 2919, by hand 2919
-  zzqqxxyyzz                 median    111.0  min    110.2  max    122.7   runs 110.3 116.4 110.2 111.3 122.7 110.2 120.2 110.3 119.0 110.6
+  zzqqxxyyzz                 median    113.6  min    111.5  max    129.3   runs 124.4 129.3 112.0 112.5 120.7 112.9 122.2 111.5 113.0 114.1
                              matches 0, by hand 0
-  (empty)                    median     98.7  min     92.6  max    104.9   runs 98.6 92.7 98.8 92.6 98.1 100.3 93.0 98.9 104.9 101.8
+  (empty)                    median     97.2  min     93.0  max    106.1   runs 93.5 101.9 93.0 101.8 94.9 98.4 104.9 96.0 106.1 93.7
                              matches 1146500, by hand 1146500
   after the questions    events applied 0, times the feed lost events 0; since the line before 0 and 0
-  after the questions    anonymous   364.4 MB  resident   366.9 MB  peak resident   366.9 MB; 333 bytes per entry, anonymous (1146500 entries)
+  after the questions    anonymous   363.3 MB  resident   365.7 MB  peak resident   365.7 MB; 332 bytes per entry, anonymous (1146500 entries)
 
 A BURST OF CHANGES
 20000 files are made one after another in a new folder in the writable volume beside the corpus,
 then removed. The clock stops when one search answers with the exact count and does not say `behind`. A
 marker file is made last in each half and has to be in that count.
-  made       1.04 s to change the disk; right   0.12 s after the last change,   1.16 s after the first (1 searches)
+  made       1.15 s to change the disk; right   0.13 s after the last change,   1.27 s after the first (1 searches)
            the first answer after the last change: 20001 of 20001, status complete, state live, reasons none, pending 0, unwatched 0
            answers that said nothing was missing while the count was wrong: 0
-  removed    0.45 s to change the disk; right   0.13 s after the last change,   0.58 s after the first (1 searches)
+  removed    0.45 s to change the disk; right   0.11 s after the last change,   0.57 s after the first (1 searches)
            the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
            answers that said nothing was missing while the count was wrong: 0
            attempts to remove a file that the system refused, and were repeated: 0
-  after the burst        events applied 80014, times the feed lost events 0; since the line before 80014 and 0
-  after the burst        anonymous   369.3 MB  resident   371.8 MB  peak resident   371.8 MB; 338 bytes per entry, anonymous (1146500 entries)
+  after the burst        events applied 80012, times the feed lost events 0; since the line before 80012 and 0
+  after the burst        anonymous   367.4 MB  resident   369.8 MB  peak resident   369.8 MB; 336 bytes per entry, anonymous (1146500 entries)
 
 A SEARCH DURING THE FIRST SCAN
 A `watch` of its own is started and asked at once and then every second, for everything and for a name that
 does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
 the answers were there; `total` is of the empty search, so it is what the index held.
-    0.00 s  everything: total 2, status partial, state scanning, reasons scanning, pending 2, unwatched 0
+    0.00 s  everything: total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
             no match:   total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
-    1.09 s  everything: total 150975, status partial, state scanning, reasons scanning, pending 13311, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 13282, unwatched 0
-    2.15 s  everything: total 260851, status partial, state scanning, reasons scanning, pending 16269, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 16196, unwatched 0
-    3.25 s  everything: total 362069, status partial, state scanning, reasons scanning, pending 21313, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 21397, unwatched 0
-    4.37 s  everything: total 478077, status partial, state scanning, reasons scanning, pending 23320, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 23309, unwatched 0
-    5.48 s  everything: total 585309, status partial, state scanning, reasons scanning, pending 18772, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 18765, unwatched 0
-    6.62 s  everything: total 686263, status partial, state scanning, reasons scanning, pending 18827, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 18968, unwatched 0
-    7.78 s  everything: total 800842, status partial, state scanning, reasons scanning, pending 16906, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 16893, unwatched 0
-    8.96 s  everything: total 904045, status partial, state scanning, reasons scanning, pending 8914, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 8881, unwatched 0
-   10.18 s  everything: total 1042317, status partial, state scanning, reasons scanning, pending 6122, unwatched 0
-            no match:   total 0, status partial, state scanning, reasons scanning, pending 6209, unwatched 0
-   11.39 s  everything: total 1146500, status complete, state live, reasons none, pending 0, unwatched 0
+    1.11 s  everything: total 140710, status partial, state scanning, reasons scanning, pending 13263, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 13295, unwatched 0
+    2.17 s  everything: total 261269, status partial, state scanning, reasons scanning, pending 15752, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 15682, unwatched 0
+    3.26 s  everything: total 374095, status partial, state scanning, reasons scanning, pending 21320, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 21306, unwatched 0
+    4.37 s  everything: total 480874, status partial, state scanning, reasons scanning, pending 23926, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 23912, unwatched 0
+    5.49 s  everything: total 584120, status partial, state scanning, reasons scanning, pending 18861, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 18827, unwatched 0
+    6.63 s  everything: total 684525, status partial, state scanning, reasons scanning, pending 19439, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 19372, unwatched 0
+    7.81 s  everything: total 780485, status partial, state scanning, reasons scanning, pending 14724, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 14710, unwatched 0
+    9.00 s  everything: total 891721, status partial, state scanning, reasons scanning, pending 8627, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 8601, unwatched 0
+   10.34 s  everything: total 1041313, status partial, state scanning, reasons scanning, pending 6172, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 6118, unwatched 0
+   11.56 s  everything: total 1146500, status complete, state live, reasons none, pending 0, unwatched 0
             no match:   total 0, status complete, state live, reasons none, pending 0, unwatched 0
   20 answers during the scan; in the end 1146500 entries, status complete, state live, reasons none, pending 0, unwatched 0
   Every answer during the scan said `partial` with the reason `scanning`.
-ended           2026-12-29 17:49:09 +0000
+ended           2026-12-29 18:14:31 +0000
 
 SECTIONS THAT FAILED: 0
 
 Kojast's engine on Linux, WITH TOO FEW WATCHES ALLOWED
 Counts and timings only. No name or path from the corpus is in this file.
-started         2026-12-29 17:49:10 +0000
+started         2026-12-29 18:14:32 +0000
 system          kernel 6.6.87.2-microsoft-standard-WSL2, 8 processors, user 0 of a namespace of its own, an ordinary user outside it
-kojast          release build, 1219808 bytes, commit 7b6d0a0
+kojast          release build, 1219808 bytes, commit f464786
 inotify         watches 1048576, waiting events 16384; of this user namespace, watches 2147483647
 
 TOO FEW WATCHES
 The limit of this user namespace is set to 10000; it counts beside the system's own.
   144743 folders with the root
   first line (root watched)  2 ms
-  first scan finished        10.8 s, state degraded, 1146500 entries, 0 folders refused, 0 entries failed, 134743 unwatched
+  first scan finished        13.0 s, state degraded, 1146500 entries, 0 folders refused, 0 entries failed, 134743 unwatched
   watches held 10000, folders unwatched 134743, together 144743
   after the scan         events applied 0, times the feed lost events 0
   a search with no match says status partial, state degraded, reasons degraded, pending 0, unwatched 134743
   that answer has 21.5 MB, because it names every unwatched folder
-  no match, whole answer     median    198.0  min    183.1  max    205.0   runs 199.8 196.6 196.9 204.8 199.1 183.1 190.0 205.0 205.0 192.9
+  no match, whole answer     median    184.7  min    181.2  max    201.3   runs 201.3 182.3 182.7 183.1 190.7 192.3 186.3 181.6 181.2 188.8
   reasons given for the unwatched folders: No space left on device (os error 28)
-  after the scan         anonymous   340.0 MB  resident   342.5 MB  peak resident   348.7 MB; 311 bytes per entry, anonymous (1146500 entries)
-ended           2026-12-29 17:49:31 +0000
+  after the scan         anonymous   340.0 MB  resident   342.7 MB  peak resident   348.9 MB; 311 bytes per entry, anonymous (1146500 entries)
+ended           2026-12-29 18:14:55 +0000
 
 SECTIONS THAT FAILED: 0
