@@ -422,6 +422,24 @@ fn a_name_need_not_be_unicode_and_is_listed_unchanged() -> TestResult {
     Ok(())
 }
 
+/// Another folder in its place has others, as long as the first one is there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_keeps_its_numbers_when_it_is_moved() -> TestResult {
+    use std::os::unix::fs::MetadataExt;
+    let temp = Temp::new()?;
+    let numbers = |path: &str| fs::metadata(temp.at(path)).map(|meta| (meta.dev(), meta.ino()));
+    fs::create_dir_all(temp.at("a/b"))?;
+    fs::create_dir(temp.at("c"))?;
+    let before = numbers("a/b")?;
+    fs::rename(temp.at("a"), temp.at("moved"))?;
+    fs::rename(temp.at("moved/b"), temp.at("c/d"))?;
+    fs::create_dir_all(temp.at("a/b"))?;
+    assert_eq!(numbers("c/d")?, before);
+    assert_ne!(numbers("a/b")?, before);
+    Ok(())
+}
+
 /// Not so in a folder that was set to ignore case, which needs a file system made for it.
 #[cfg(target_os = "linux")]
 #[test]

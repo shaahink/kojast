@@ -9,6 +9,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,6 +38,8 @@ const HEAD: usize = 16;
 
 pub struct Feed {
     root: PathBuf,
+    /// Which folder the root was when the feed was opened, see `check_root`.
+    place: (u64, u64),
     queue: Arc<OwnedFd>,
     /// The paths each watch stands for. There can be two for a moment: a folder is
     /// found under its new path before the event that says it left the old one, and
@@ -53,13 +56,15 @@ pub struct Reader {
 
 impl Feed {
     pub fn open(root: &Path) -> Result<(Self, Reader), Error> {
+        let failed = |e| Error::io("watch", root, e);
         let queue = inotify::init(CreateFlags::CLOEXEC);
-        let queue = Arc::new(queue.map_err(|e| Error::io("watch", root, e.into()))?);
+        let queue = Arc::new(queue.map_err(|e| failed(e.into()))?);
         let reader = Reader {
             queue: Arc::clone(&queue),
         };
         let feed = Feed {
             root: root.to_path_buf(),
+            place: place_of(root).map_err(failed)?,
             queue,
             paths: HashMap::new(),
             watches: HashMap::new(),
@@ -100,9 +105,14 @@ impl Feed {
         }
     }
 
-    /// Nothing to say: the root is watched like any folder and reports itself, see
-    /// `next_events`.
+    /// The root is watched like any folder and reports what happens to itself, see
+    /// `next_events`. But nothing is reported when a folder above it is moved
+    /// (`a_folder_whose_parent_was_moved_says_nothing`), so whether its path still leads
+    /// to it is asked (`a_folder_keeps_its_numbers_when_it_is_moved`).
     pub fn check_root(&mut self) -> io::Result<Option<Event>> {
+        if place_of(&self.root)? != self.place {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         Ok(None)
     }
 
@@ -150,8 +160,15 @@ impl Feed {
     }
 }
 
-/// A name on Linux is found by its exact bytes and by nothing else, except in folders
-/// that were set to ignore case, which are not provided for.
+/// The numbers of the file system and of the folder at `path`.
+fn place_of(path: &Path) -> io::Result<(u64, u64)> {
+    let meta = std::fs::metadata(path)?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+/// A name on Linux is found by its exact bytes and by nothing else
+/// (`a_name_is_found_by_its_exact_bytes_and_nothing_else`), except in folders that were
+/// set to ignore case, which are not provided for.
 pub fn is_spelled_so(_path: &Path) -> io::Result<bool> {
     Ok(true)
 }

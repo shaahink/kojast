@@ -77,6 +77,13 @@ mod on_a_real_tree {
         }
 
         fn error_when_it_ends(&mut self) -> Result<String, Box<dyn Error>> {
+            let start = Instant::now();
+            while self.child.try_wait()?.is_none() {
+                if start.elapsed() > Duration::from_secs(30) {
+                    return Err("it does not end".into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let mut said = String::new();
             let errors = self.child.stderr.as_mut().ok_or("no errors")?;
             errors.read_to_string(&mut said)?;
@@ -182,6 +189,23 @@ mod on_a_real_tree {
             let said = watch.error_when_it_ends()?;
             assert!(said.contains("cannot keep watching"), "{said}");
         }
+        Ok(())
+    }
+
+    /// Linux says nothing when a folder above the root is moved. Windows refuses such a
+    /// move while the root is watched.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_root_that_moves_with_the_folder_above_it_ends_it_with_an_error() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.wait_for_state("live")?;
+        let elsewhere = watch.folder.with_extension("moved");
+        fs::rename(&watch.folder, &elsewhere)?;
+        let answer = watch.ask("status");
+        fs::rename(&elsewhere, &watch.folder)?;
+        assert_eq!(answer?, "");
+        let said = watch.error_when_it_ends()?;
+        assert!(said.contains("cannot keep watching"), "{said}");
         Ok(())
     }
 
