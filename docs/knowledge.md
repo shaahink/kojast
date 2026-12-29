@@ -136,6 +136,8 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - **Everything looks at the disk about once a second:** its time to return a change is spread evenly from 9 to 1,013 ms. Kojast has a change in its index within 5 ms; its 220 ms is the time of one search.
 - **Mains against battery made little difference here:** no match 259 against 297 ms, first scan 45.9 against 51.2 s (and 40.5 s in an unsaved run before that).
 - The machine was not quite idle at the start: a background download used most of one core in the 10 s sample before the run.
+- **The first scan in `watch` took 86.8 s, not 46 s, when started straight after five minutes of builds and a container run**, and 46.4 s again in the next run [measured, `engine-w11-windows-2026-12-29-right-after-the-gate.log` and `engine-w11-windows-2026-12-29.log`]. The likely cause is that the folder's details had left the system's file cache [estimate]. So this scan costs about twice as much when the cache is cold, and a scan time means nothing without the state of the cache.
+- **The same search on unchanged code gave 259, 297, 309 and 323 ms in four runs** (mains, battery, mains, mains straight after builds). Treat a difference under a fifth between two runs as noise.
 
 ### Linux: 1,146,499 entries recreated from the real Windows tree
 

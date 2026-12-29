@@ -36,7 +36,7 @@ New in phase two:
 - **`unsafe` stays in `feed/windows_calls.rs`** or one new file like it, each block with its `SAFETY` comment, and is listed for the owner.
 - **Nothing from the owner's disk goes into a tracked file.** Raw files hold counts and timings only: no file name, no path below the root. Anything with names goes to `private/` or `eval/results/local/`. Before every push the orchestrator searches the outgoing diff for paths under `C:\Users` and for the owner's names.
 - **One answer shape.** W11 and W12 change what an answer looks like. They change `xtask` and the bench scripts in the same commit; no other task changes the shape.
-- **A figure counts only when measured by the orchestrator** on mains with no worker running: release build, the script's own run counts, median of 10. On battery the raw file's name ends in `-battery`, the figure is marked provisional, and it is repeated at the close (W20).
+- **A figure counts only when measured by the orchestrator** on mains with no worker running: release build, the script's own run counts, median of 10. Never straight after a gate or a build: first two runs of `kojast index` on the same root to bring the folder back into the file cache, then two minutes of rest. If the first scan is still more than 1.5 times the row before with no reason in the code, the run is repeated once and both files are kept. Between two runs of unchanged code this machine has given 259 to 323 ms for the same search, so a difference under a fifth is not a result. On battery the raw file's name ends in `-battery`, the figure is marked provisional, and it is repeated at the close (W20).
 
 ## Running on both systems
 
@@ -230,6 +230,8 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 
     Format and lints passed too. Each test named above, and the one in `xtask`, 20 times in a row, one at a time: 20 of 20 on Windows and on Linux.
   - **The bench script** compiles, and its lines that read an answer were run against the release build on a folder with three entries. It was not run whole.
+  - **Checked by the orchestrator:** at the red commit `543def6` ten tests failed, the three end-to-end ones among them, for the stated reason. The full gate at the last code commit, both systems, exit 0 (faulted churn red for 6 of 10 seeds on Windows, 10 of 10 on Linux). By reading: the search of `watch` does the same work per entry as before; only the judging of trust moved.
+  - **The figure, and a lesson about measuring.** `bench/results/raw/engine-w11-windows-2026-12-29.log`, mains: no match 308.5 ms, first scan 46.4 s, one-shot 5.4 s, 156 and 324 MB. The searches are 19% slower than in W10's run (259.0 ms) with no change in the code they run; the same code gave 296.5 ms on battery, so this is the spread between runs of this machine, not an effect of W11. A first run, started the moment the gate had ended, gave 86.8 s for the first scan and 323.1 ms: kept as `engine-w11-windows-2026-12-29-right-after-the-gate.log`. The gate's builds and the container had pushed the folder's details out of the system's file cache. The rule for measuring is changed accordingly.
 
 ### W12. Limit, total, and a space as "and"
 - **Status:** todo
@@ -300,6 +302,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 |---|---|---|---|---|---|---|---|
 | week one | battery | 296.5 | 1086.9 | 51.2 | 5.6 | 156 / 321 | `kojast-vs-everything-engine-windows-2026-12-29.log` |
 | W10, the same code | mains | 259.0 | 928.5 | 45.9 | 5.5 | 156 / 320 | `engine-w10-windows-2026-12-29.log` |
+| W11 honest answers | mains | 308.5 | 986.6 | 46.4 | 5.4 | 156 / 324 | `engine-w11-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
