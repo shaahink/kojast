@@ -171,8 +171,8 @@ impl Run {
         cargo.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
         match self {
             Run::Cargo(args) => exit_of(cargo.args(args)),
-            // `cargo test` builds the program `xtask` too and would put it in the place
-            // of this one, which Windows refuses while it runs.
+            // `cargo test` builds the program `xtask` too. If it had to replace this one,
+            // Windows would refuse, because this one is running, and the step be red.
             Run::CargoApart(args) => {
                 let beside = this.parent().ok_or("this program is in no folder")?;
                 let apart = beside.join("gate-tests");
