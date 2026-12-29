@@ -581,7 +581,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The second Linux run** needs the container's system-call filter and its cover over `/proc/sys` switched off for that one container, to set a low watch limit without root. Nothing outside the container changes.
 
 ### W16. One command asks the running engine
-- **Status:** done, on G4 unapproved, figures to be taken by the orchestrator
+- **Status:** done, 2026-12-29, on G4 unapproved. The official figure is still to be taken, on a quiet machine.
 - **Read:** `docs/architecture.md` sections 3 (the last paragraph, on pipes), 8 and 9; `2 Review.md` section 4, rows "One thread…" and "Standard input…".
 - **Do:** first a design note, `reports/Design note, asking the running engine.md`, one page: who starts the engine; a named pipe on Windows and a Unix socket on Linux that only the engine's user can open, and how that is made so and tested; what a slow or silent client can and cannot hold up; what `kojast search` says when no engine runs or it serves another root; a version line. A second, independent reviewer reads the note before code is written. Then the code.
 - **Gate G4** below. Built as: the user starts the engine (`kojast watch --root DIR --serve`); `kojast search` never starts one, and without one it says so and uses the saved file only when asked to.
@@ -637,6 +637,8 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **Questions without pause, on `C:\Code`** (one informal run each, a search with no match asked as soon as the last was answered): before, 165,595 entries after 60 s and still scanning; after, all 648,914 in 21.6 s, with 560 questions answered on the way, the slowest in 295 ms.
   - **Green after the review:** the new and changed tests with the rest of the library, `serve`, `serve_facts` and `watch`: 20 of 20 on Windows (101 tests) and on Linux (93). `pwsh tools/gate.ps1`: `gate on windows: exit code 0`, `gate on linux: exit code 0`; with the deliberate fault, churn was red on 8 of 10 seeds on Windows and 8 on Linux.
   - **Not measured:** no official figure was taken, since the machine was busy.
+  - **Checked by the orchestrator:** at the first red commit `86236db` 39 tests failed, for "not built" or for the old shape, and the fact tests passed; at the second, `dad4796`, the nine library tests of the review failed and no others. `inbox.rs`, the loop of `Watcher::serve` and the fixes after the review were read. The full gate before the review (`6fd0d57`) and at the last code commit, both systems, exit 0: faulted churn red for 9 of 10 seeds on each, then for 9 on Windows and 7 on Linux.
+  - **Tried on `C:\Code`,** release build, the machine in use: without an engine `kojast search` says so and exits with 3; an engine was live 13 s after its start; a second one for `c:\code` was refused at once; after the first was stopped, 3 again. Informal: `kojast search` with no match, 15 times, 105 to 157 ms, median 124 ms, where the saved file takes 5.4 s. **The official figure is still to be taken** on a quiet machine; its row in "Figures by task" follows then.
 
 ### W17. Compact live index, an experiment under `spikes/`
 - **Status:** doing, on `task/w17` in a worktree of its own (`git worktree list` shows where), beside W16. The worker edits nothing but `spikes/live-index`, its report and its raw file; the tracker and `docs/knowledge.md` are written by the orchestrator from the report.
