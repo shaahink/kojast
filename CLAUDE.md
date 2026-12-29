@@ -2,6 +2,7 @@
 
 An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Design stage: no product code yet, only research, benchmarks, a throwaway layout prototype in `spikes/`, and the design documents.
 
+- **Start from `TRACKER.md`.** It lists the current tasks, the rules for doing them, and what to read for each.
 - Version one scope and the open design faults are in `docs/architecture.md` section 0; read that first. An independent critique is in `reports/Cold review 2026-12-28.md`.
 - `private/` holds owner-only notes and is never committed. Do not copy its contents into tracked files.
 - Read `docs/knowledge.md` before any design or code work. It holds every measured result and lesson so far.

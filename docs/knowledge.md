@@ -2,7 +2,7 @@
 
 Everything learned so far, kept in one place so each later step can reuse it. Add to this file after every research or build step; correct entries that turn out wrong instead of appending contradictions.
 
-Last updated 2026-12-28. Each fact is marked by how it was obtained:
+Last updated 2026-12-29. Each fact is marked by how it was obtained:
 
 - **[measured]** run on this machine on 2026-12-28, single run unless stated, so treat differences under about 20% as noise
 - **[code]** read from a tool's source, not run
@@ -63,7 +63,53 @@ Raw `$MFT` reading: the table is 3.28 GB (1 KB records, about 3.44M records, 78%
 | regex `^test.*\.py$` | 229 ms | 74 ms | 181 ms |
 | no match | 105 ms | 40 ms | 123 ms |
 
-All [measured], but **these columns are not comparable with each other.** Everything's figure is a whole `es.exe` process run, where about 80 to 100 ms is process start and IPC whatever the query. goz's in-process engine answered `kernel32` in 3.9 ms; the same query through its CLI took 59 ms to the first page and 176 ms wall. The machine was also visibly loaded during the goz daemon run. The only safe conclusions: all three engines answer well inside a keystroke interval at 2.7M entries, and client overhead dominates what a user of the CLI sees.
+All [measured], but **these columns are not comparable with each other.** Everything's figure is a whole `es.exe` process run, most of it process start: from a client that stays open, the installed 1.4 answers most of these queries in 6 to 35 ms, IPC included, on a smaller index (next heading). goz's in-process engine answered `kernel32` in 3.9 ms; the same query through its CLI took 59 ms to the first page and 176 ms wall. The machine was also visibly loaded during the goz daemon run. The only safe conclusions: all three engines answer well inside a keystroke interval at 2.7M entries, and client overhead dominates what a user of the CLI sees.
+
+### Everything's query round trip: the numbers to match
+
+[measured] on 2026-12-29 with `bench/windows/everything_ipc.py`; median of 10 runs after one warm-up, milliseconds of wall time. Installed Everything 1.4.1.1032 with its exclusion list, 1,169,850 entries, all on C:. Raw output with every timing: `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log`.
+
+**These are query round trips over IPC from a long-lived client, not engine times.** Each covers the request, the search and sort, and copying the reply, with names and paths, into the client. No process start is in them. Compare Kojast with them the same way: a client that stays open, the same tree.
+
+| Query | Results | Order | First 100, median | Full reply, median |
+|---|---|---|---|---|
+| `kernel32` | 55 | default | 19.4 ms | 20.1 ms |
+| `kernel32` | 55 | name | 17.6 ms | 16.6 ms |
+| `kernel32` | 55 | size, descending | 22.9 ms | 23.0 ms |
+| `e` | 774,627 | default | 13.5 ms | 510.5 ms |
+| `e` | 774,627 | name | 13.9 ms | 511.7 ms |
+| `e` | 774,627 | size, descending | 21.3 ms | 747.5 ms |
+| `test` | 32,011 | default | 24.8 ms | 43.7 ms |
+| `test` | 32,011 | name | 20.8 ms | 41.7 ms |
+| `test` | 32,011 | size, descending | 27.4 ms | 52.4 ms |
+| `ext:dll` | 91,900 | default | 5.9 ms | 62.1 ms |
+| `ext:dll` | 91,900 | name | 5.9 ms | 58.8 ms |
+| `ext:dll` | 91,900 | size, descending | 11.5 ms | 83.5 ms |
+| `startwith:readme` | 2,508 | default | 7.1 ms | 7.3 ms |
+| `startwith:readme` | 2,508 | name | 6.0 ms | 7.2 ms |
+| `startwith:readme` | 2,508 | size, descending | 10.2 ms | 11.5 ms |
+| `*.dll` | 91,900 | default | 6.9 ms | 61.3 ms |
+| `*.dll` | 91,900 | name | 6.7 ms | 65.7 ms |
+| `*.dll` | 91,900 | size, descending | 12.1 ms | 83.0 ms |
+| `regex:^test.*\.py$` | 7,077 | default | 31.4 ms | 34.4 ms |
+| `regex:^test.*\.py$` | 7,077 | name | 35.1 ms | 35.9 ms |
+| `regex:^test.*\.py$` | 7,077 | size, descending | 41.5 ms | 54.8 ms |
+| `windows\system32` | 30,369 | default | 100.7 ms | 117.8 ms |
+| `windows\system32` | 30,369 | name | 101.8 ms | 117.1 ms |
+| `windows\system32` | 30,369 | size, descending | 123.8 ms | 144.7 ms |
+| `zzqqxxyyzz` | 0 | default | 15.8 ms | 15.8 ms |
+| `zzqqxxyyzz` | 0 | name | 15.8 ms | 16.2 ms |
+| `zzqqxxyyzz` | 0 | size, descending | 21.9 ms | 21.6 ms |
+
+- "First 100" asks for 100 rows and also gets the total count. "Full reply" asks for every row. No limit was hit, even at 774,627 rows.
+- **"Default" and "name" are the same request.** The library's default order is name, ascending, so the two rows show the noise between two sets of ten. Everything reports fast sort for name and for size.
+- How far to trust them: an earlier run of the same script the same night, with a light polling loop of ours probably still running, gave medians mostly within 15%, but up to 40% higher in single cases (`bench/results/raw/w9-everything-ipc-windows-2026-12-29-earlier-run.log`). Do not read a small difference as real.
+- An empty search, which matches everything, took about 7 ms for the first 100, and the fastest query, `ext:dll`, 5.9 ms, so fixed costs (request, reply, thread start) are at most about 6 ms.
+- The slowest first page is the path term, at about 101 ms, not the single letter (about 14 ms). Size order added 4 to 8 ms to most first pages and about 22 ms to the path term.
+- The size of the reply dominates the full times: about half a second for `e` by name, three quarters by size.
+- Repeating one query was no faster than alternating it with others, so these are not answers from a cache [measured, informal check, not in the raw file].
+- For every query and order the total equalled the number of rows `es.exe` printed, and the first 100 paths were the same in the same order.
+- Not measured: date order, the 2.7M-entry index without exclusions, Everything 1.5, and the first query after idle.
 
 ### Linux: 1,146,499 entries recreated from the real Windows tree
 
@@ -193,6 +239,7 @@ The prototype has since measured 35.4 bytes per entry for a static index (sectio
 - Compare the saved position with `FirstUsn`; `LowestValidUsn` is 0 on a live journal and hides wraps [code: Lertaro].
 - Journal records carry no size or date. Batch the follow-up lookups; goz does them one at a time [code].
 - Never resize or create the journal without asking.
+- A folder whose name ends in a dot is not listed correctly through an ordinary path: the file inside `trail.` was missed. Opening the root in its `\\?\` form (`fs::canonicalize` in Rust) fixes it [measured 2026-12-29: `cargo test -p kojast fixture_tree`, red when `walk` uses `std::path::absolute` instead].
 
 ### Linux back end
 
@@ -251,10 +298,10 @@ The prototype has since measured 35.4 bytes per entry for a static index (sectio
 ### Benchmarking method
 
 - Compare bytes per entry using private bytes, on the same volume, with entry counts stated.
-- Time the engine separately from the client. A CLI round trip costs 80 to 100 ms on this machine before any searching.
+- Time the engine separately from the client. A whole `es.exe` run takes 80 ms or more on this machine, most of it process start; the same kind of query from a client that stays open takes 6 to 35 ms, search included (section 2). `anything-cli` runs took 15 to 20 ms, so the cost belongs to `es.exe`, not to the machine.
 - Output is slow: streaming 1.0M paths to a console took 112 s, exporting them to a file 8 s [measured].
 - Build a `stats --json` and `--timing` switch into our own tool from the first version.
-- `es.exe` 1.1.0.9 has no result-count switch and prints its whole help text on an unknown switch.
+- `es.exe` 1.1.0.9 has no result-count switch and prints its whole help text on an unknown switch. The SDK library gives the total with any query, even one that asks for no rows.
 - Raw-volume tools need admin, and `sudo` is disabled on this machine: batch elevated work into one prompt.
 - Heavy builds churn the disk and wrap the change journal; pause them during timed runs.
 
@@ -269,6 +316,7 @@ The prototype has since measured 35.4 bytes per entry for a static index (sectio
 | Restart from saved index | 1.2 s (Everything 1.5) | under 1 s |
 | First index, Linux, 1.1M entries | 36.9 s cold, 2.9 s warm (plocate) | under 10 s cold, under 2 s warm |
 | Engine time, selective query | 3.9 ms (goz) | under 10 ms at 2.7M entries |
+| Query round trip from a client that stays open, 1.17M entries, first 100 rows by name | Everything 1.4: 17.6 ms `kernel32`, 13.9 ms `e`, 15.8 ms no match (section 2, all queries) | no slower on any standard query |
 | Live update visible | not timed on Windows (goz polls the journal every 50 ms [code]); 4.6 s on Linux (EverythingX) | under 1 s on all three |
 
 ## 5a. Product direction
@@ -308,10 +356,14 @@ All [claimed]: web and repository research on 2026-12-28, nothing run. Sources, 
 
 Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/Kojast user needs and scale/`. Figures marked with a dagger there were seen only in search summaries. The design consequences are applied in `architecture.md` and `verification.md`.
 
-- **Plain mode on Windows reaches almost everything, slowly** [measured, one run]: a non-elevated walk of the system drive found 2,294,076 files and 362,078 folders in 149 s and was refused at 105 folders, about 99% of Everything's count.
+- **Plain mode on Windows reaches almost everything, in about 20 s once the drive has been read recently** [measured, five runs in a row, 2026-12-29]: `kojast index` without admin on the whole system drive took a median of 21.5 s (19.4 to 44.3 s) to walk and save. The first run was the slowest, 44.3 s; the other four took 19.4 to 23.0 s. About 2 to 4 s of each run was saving. It found a median of 2,681,482 entries (2,681,476 to 2,681,487), was refused at 105 folders every time, and no entry failed. What lies below a refused folder is unknown.
+  - Machine state: on mains, 2.7 to 3.2 GiB of RAM free, Defender real-time protection on, little other load. The file cache cannot be dropped without admin, so its state before the first run is unknown and **there is no cold figure**: after a restart it may be slower than 44 s. One machine, one drive.
+  - Raw file: `bench/results/raw/w6a-plain-walk-windows-2026-12-29.log`; script: `bench/windows/plain_walk.ps1`.
+  - Earlier single run, different walker, 2026-12-28: 149 s, 2,656,154 entries, also 105 refused folders. Why it was slower was not looked into; do not use it as Kojast's figure.
+  - Everything 1.4 counted 2,682,619 entries on the same drive a day earlier (section 2). Not a like-for-like comparison: another day, and hard links and links may be counted differently. The installed Everything has an exclusion list and `es.exe` has no count switch, so no count was taken on the day.
 - **The unprivileged journal call works without admin but carries no names** [measured, undocumented call]: 204,600 records, file and parent ids only. Enough to know which folders to re-list after downtime.
 - **A recursive watch reports names from folders the user cannot list** [measured]: 174 of 180 events under `C:\Windows`. The index must drop events for folders it could not list, or it will differ from a fresh walk.
-- These three were measured under an account that may be a filtered administrator; repeat under a true standard account.
+- These three were measured under a filtered administrator account (not elevated; the Administrators group is present for deny only [measured, 2026-12-29]); repeat under a true standard account.
 - **Names are not always valid Unicode** on NTFS or Linux, so "stored in UTF-8" was wrong; store lossless bytes.
 - **macOS 27.3 steers users from Full Disk Access to per-folder grants**, which background daemons normally cannot hold [claimed]. Needs a real Mac.
 - **Scale:** no population data newer than 2009. Reported Everything indexes reach 4.7M, 6.7M and about 100M entries, with trouble during mass updates at the top [claimed]. Tiers adopted: budgets at 10M, usable at 30M, no silent loss at 100M [estimate].
@@ -321,6 +373,81 @@ Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/
 - **Every platform's built-in search failed quietly**: scope was narrowed to contain cost, and then files that exist could not be found with no explanation.
 - **Competitors moved in 2026** [claimed]: Windows Search began matching inside filenames; Raycast says it ships its own filename indexer on Mac and Windows, reading the NTFS file table. "Faster than the built-in search" has an expiry date; Linux coverage, completeness, an open protocol and visible honesty remain distinctive.
 - **Agents:** the dangerous failure is a false "nothing found"; needs are status, small capped answers, scope, ignore rules at query time, aggregates and "changed since". None of this is tested with an agent yet.
+
+## 5e. Listing tools as an oracle
+
+All [measured] on 2026-12-29, Windows 11 NTFS with `cmd` and PowerShell 7.6.4, and Docker image `ifs-bench:tools` on ext4 with GNU find 4.9.0. Asserted by `cargo test --locked -p xtask --test listing_facts` unless marked.
+
+- **`dir /s` silently skips what is inside a folder named with a trailing dot.** `cmd /c dir /s /b /a C:\R` lists `trail.` but not `trail.\inside`, exit 0; `dir /s /b /a \\?\C:\R` lists both.
+- **`find -printf %T@` is not a plain decimal before 1970.** After `touch -d '1969-12-31 23:59:58.5Z' f`, `find f -printf %T@` prints `-2.5000000000`; `stat -c %.9Y f` prints `-1.500000000`. The number before the point is the second rounded down, and the rest is added to it.
+- **`find` quotes a refused folder without loss only under `LC_ALL=C`**: `find: '/r/\330\263 it\'s\n\377': Permission denied`, exit 1. Under a UTF-8 locale the quote marks change and an apostrophe is not escaped [one manual run].
+- **`cmd /u /c dir /s /b /al` on a tree without links** prints "File Not Found" on stderr and exits 1, the same as for a folder it may not list or that is missing. With `/a` an empty folder is exit 0 and prints nothing.
+- **`dir` and .NET list paths over 260 units** when the root is in the `\\?\` form (measured with `LongPathsEnabled=1` only), and .NET's text encoders replace an unpaired 16-bit unit.
+
+## 5f. What inotify really does
+
+All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6.87.2 (WSL2), by `cargo test --locked -p kojast --test inotify_facts`, which asserts each of them.
+
+- **Events of all folders come in the order of the changes.** 8,000 events over 20 folders, made by one program, arrived in exactly that order.
+- **An overflow is one event with watch number -1, placed after the last event that was kept.** What came before it is complete, everything after it until the queue is read is lost, and new events then arrive normally. The queue held 16,384 here (`/proc/sys/fs/inotify/max_queued_events`).
+- **Setting only the modified time is reported as `MODIFY`; setting the access time with it is `ATTRIB`.** Changing a file's length is a `MODIFY` at once, while the file is still open.
+- **A watch belongs to the folder, not to its path.** It follows a rename, and watching the folder again under its new path gives the same number. After a watch is removed the next one gets a higher number.
+- **A rename onto an existing file reports no delete** for the file that was replaced.
+- **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
+- **A folder says nothing when a folder above it is moved.** Its watch goes on, so a program has to ask whether the path still leads to it, for example by device and inode number.
+- **The creation and the closing of one file can come in two reads.** Whoever sees a marker file created has all earlier changes, but its own `CLOSE_WRITE` may still be on its way [seen in a log of `kojast watch`, 3 of 38 rounds; not asserted].
+- **Equal events in a row are joined only while unread**: two writes are one `MODIFY`, but a write after a read is a new one.
+- **An event arrives when the change is already on the disk**, and changes by eight threads at once come in the order of each thread and before a later one.
+- **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
+
+## 5g. What ReadDirectoryChangesW really does
+
+All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not admin, by `cargo test --locked -p kojast --test windows_facts`, which asserts each of them unless marked. One handle on the root, everything below included, 64 KB reads.
+
+- **Opening the folder captures nothing; the first read does.** A folder made after the handle was opened and before the first read was issued is never reported. From the first read on, changes between two reads are kept. A plain read cannot say when it has been issued; an overlapped one can.
+- **An overflow is a successful read of zero bytes**, with no error code. Code that loops over the bytes of a buffer drops it silently. What is kept between reads has the size of the first read's buffer; a larger later one does not help. The feed goes on by itself after that read.
+- **Names come as the program that made the change spelled them, if that was the short 8.3 form**, and this holds for every folder on the way: `ALONGF~1\ALONGF~1.TEX`, never the long names. Another case is put right by the system.
+- **After a rename from `a` to `A`, the old name still finds the file.** To know whether an entry is gone, its exact name must be asked for: `GetFinalPathNameByHandleW` gives it, also for a link itself and for the one hard link that was opened.
+- **A rename within a folder is an old and a new name in one read; a move to another folder is a removal and an addition.** Either is one event (or pair) for a whole tree.
+- **After the pair of a renamed folder, Windows Server 2025 also reports the new name as "modified"** (build 10.0.26100, hosted runner, 3 of 3 runs, https://github.com/shaahink/kojast/actions/runs/52436928363 and https://github.com/shaahink/kojast/actions/runs/52438645664). Windows 11 build 10.0.26300 does not (190 of 190 runs). A renamed file had no such event on either. Cause not looked into.
+- **Nothing is said about the root itself**: not that it was moved, nor that its access changed. The feed of a moved root goes on. A deleted root ends the read with "Access is denied".
+- **A change of access to a folder is only "modified"**, like any other change to it.
+- **Names below a folder that the user cannot list are reported.**
+- **A new junction is "added" and then "modified"**; in between it is an empty folder.
+- **A folder cannot be renamed while anything below it is open**, even if opened with no access rights and all sharing. So an indexer that looks at files makes other programs' renames fail with "Access is denied" now and then: in 13 of 50 churn runs of 200 changes each, 32 refusals in all, each gone when tried again [`cargo xtask churn --seed N --ops 200`, N from 11 to 60; not asserted].
+- **Most of what arrives says only that something was modified.** In the recorded session that is 1,503 of 1,756 records, 1,229 of them for names two levels below the root, mostly folders made shortly before the watching began [`tests/golden/windows/feed.bin`; not asserted, cause not looked into].
+- **Closing a file is not always reported**, but then nothing changed since the last event about it: in 18 orders of writing, setting time or length, asking and closing, the size and time seen by path at the last event were the final ones. A plain write to an open file can stay unreported until the file is closed or somebody asks about it.
+- **The first look at a new folder is reported once**, as a change to it; more looks are not. This may be the cause of the many modified folders above [inference].
+- **A denial of listing makes `icacls` touch what is directly in the folder too**: each child is reported as modified, the root itself is not.
+- **Short names made by the system** have at most eight units with `~` and a number at the end, and an extension of at most three (310 names tried).
+- **A file that another program opened for itself alone can still be asked for its name and size.** One that denies everything cannot, but its folder's listing names it.
+
+## 5h. Files and folders in general
+
+All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locked -p kojast --test disk_facts`.
+
+- **A deleted name can be used again at once on Windows**, even while the file or folder is still open (deleted by Rust's standard library, NTFS, Windows 11).
+- **An open file's size in its folder's listing is old on NTFS** until somebody asks for the file by its path, or it is closed.
+- **Names that did not change are in every listing** taken while two threads create, rename and delete others in the same folder of 3,000: no counterexample in 200 listings per run.
+- **A rename over an existing file is seen as one step** by a program that reads it all the time, on both systems.
+- **A path below what is now a file** is "not a directory" on Linux and "not found" on Windows.
+
+## 5i. GitHub's hosted runners
+
+All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/runs/52436928363: two attempts on Windows, one on Linux and macOS.
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Image | `ubuntu-26.04`, 20261214.36.1, kernel 7.0.0-1024-azure | `windows-2025` (with VS 2026), 20261213.340.1, build 10.0.26100 | `macos-26` (arm64), 26.7.3 |
+| User | `runner`, uid 1001, not root | `runneradmin`, elevated (High Mandatory Level); the backup and restore rights are held but disabled | `runner`, uid 501, in group admin |
+| Temp folder | `/tmp` and `RUNNER_TEMP`, both ext4 | `TEMP` on C:, spelled with a short name (`RUNNER~1`); `RUNNER_TEMP` on D:; both NTFS | `RUNNER_TEMP`; the data volume is APFS |
+| Whole job | 37 s | 78 s and 66 s | 28 s, after 10 min in the queue |
+| Test step | 12 s | 36 s | none |
+
+- **Elevation does not get in the way of the unreadable-folder tests on Windows.** They deny listing to Everyone, and that refuses an elevated administrator too while the backup right is disabled.
+- **Windows Server 2025 reports one more event for a renamed folder** than Windows 11 does: see 5g.
+- **A macOS runner is not always to be had.** The wait was about 10 minutes in two of five runs and seconds in two; in the fifth, 52443563634, GitHub gave up after 15 minutes ("The job was not acquired by Runner of type hosted", with a notice about capacity for macOS arm64) and the run was red without the job having started. Run again, it began at once and was green.
+- Windows here has `LongPathsEnabled=1`, as the development machine has.
 
 ## 6. Reusable MIT-licensed code
 
@@ -335,7 +462,7 @@ Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/
 
 - Lertaro and Kerything were not run. Nothing was run on macOS.
 - FSearch's query latency was not captured.
-- Everything's engine time was not separated from `es.exe` round-trip time.
+- Everything's engine time alone. Its round trip without process start is measured (section 2), but that still includes the IPC.
 - Why anything indexes 5.2% fewer entries than Everything.
 - Cold-boot timings, GUI idle memory for any toolkit, and behaviour at 10M entries.
 - Whether Everything's main source will be published (announced May 2025, not done as of December 2026).
@@ -349,6 +476,7 @@ Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/
 | Source-reading notes per tool | `research_notes/Hands-on tool trials/` |
 | Windows results log | `bench/results/windows-2026-12-28.log` |
 | Linux results log | `bench/results/linux-2026-12-28.log` |
+| Everything's query round trips: script and raw output | `bench/windows/everything_ipc.py`, `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log` |
 | Windows elevated benchmark script | `bench/windows/elevated_bench.ps1` |
 | Linux scripts and image | `bench/linux/` (`Dockerfile`, `make_corpus.py`, `baseline.sh`, `tools.sh`, `followup.sh`) |
 | Name statistics script | `bench/corpus_stats.py` |

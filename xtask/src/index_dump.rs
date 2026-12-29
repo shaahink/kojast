@@ -1,0 +1,230 @@
+//! The index, taken from outside: builds the `kojast` program, runs it, and reads
+//! the JSON it prints. The reader is written apart from the product's own, so that
+//! a fault in how the product writes paths cannot cancel itself out.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+use crate::Result;
+use crate::compare::{Kind, Listing, Row};
+
+/// The cargo features that break Kojast on purpose, and the variable that must be set
+/// as well for them to build. All are explained in `crates/kojast/Cargo.toml`.
+pub const DROPS_ENTRIES: &str = "deliberate-fault-drops-every-hundredth-entry";
+pub const IGNORES_EVENTS: &str = "deliberate-fault-ignores-every-fiftieth-event";
+const FAULT_ALLOWED: &str = "KOJAST_ALLOW_DELIBERATE_FAULT";
+
+/// What the index said about a root.
+#[derive(Debug)]
+pub struct Dump {
+    pub listing: Listing,
+    /// `complete` or `partial`.
+    pub status: String,
+    /// Entries the index admits it could not read. They are not in `listing`.
+    pub failed: usize,
+}
+
+/// Builds `kojast`, with one deliberate fault if asked, and returns the program.
+pub fn build(fault: Option<&str>) -> Result<PathBuf> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
+    let mut build = Command::new(cargo);
+    build
+        .args(["build", "--locked", "--quiet", "--package", "kojast"])
+        .args(["--message-format", "json-render-diagnostics"])
+        .arg("--manifest-path")
+        .arg(manifest);
+    if let Some(fault) = fault {
+        // Built in a place of its own, so that it never replaces the good program.
+        let this = std::env::current_exe()?;
+        let beside = this.parent().ok_or("this program is in no folder")?;
+        build
+            .args(["--features", fault])
+            .env(FAULT_ALLOWED, "1")
+            .arg("--target-dir")
+            .arg(beside.join(fault));
+    }
+    let output = build.stderr(Stdio::inherit()).output()?;
+    if !output.status.success() {
+        return Err(format!("kojast did not build: {}", output.status).into());
+    }
+    let mut program = None;
+    for line in output.stdout.split(|b| *b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let message: Value = serde_json::from_slice(line)?;
+        if message["target"]["name"] == "kojast"
+            && let Some(path) = message["executable"].as_str()
+        {
+            program = Some(PathBuf::from(path));
+        }
+    }
+    program.ok_or_else(|| "cargo did not say where it put kojast".into())
+}
+
+/// Indexes `root` into the new file `index_file` and returns all of it.
+pub fn take(kojast: &Path, root: &Path, index_file: &Path) -> Result<Dump> {
+    let run = |command: &mut Command| -> Result<Vec<u8>> {
+        // What it says on stderr goes straight to the person watching.
+        let output = command.stderr(Stdio::inherit()).output()?;
+        if !output.status.success() {
+            return Err(format!("{command:?} failed: {}", output.status).into());
+        }
+        Ok(output.stdout)
+    };
+    let index_file = [OsString::from("--index-file"), index_file.into()];
+    run(Command::new(kojast)
+        .args(["index", "--root"])
+        .arg(root)
+        .args(&index_file))?;
+    parse(&run(Command::new(kojast)
+        .args(["search", "", "--json"])
+        .args(&index_file))?)
+}
+
+/// Reads the output of `kojast search "" --json`, or of `search` given to
+/// `kojast watch`.
+pub fn parse(json: &[u8]) -> Result<Dump> {
+    let answer: Value =
+        serde_json::from_slice(json).map_err(|e| format!("the index dump is not JSON: {e}"))?;
+    let list = |name: &str| {
+        let list = answer[name].as_array();
+        list.ok_or_else(|| format!("the index dump has no list {name:?}"))
+    };
+    let mut listing = Listing::default();
+    for result in list("results")? {
+        let row = row(result).ok_or_else(|| format!("the index dump has a row {result}"))?;
+        listing.rows.push(row);
+    }
+    for refused in list("refused")? {
+        let path = exact(&refused["path"]);
+        let path = path.ok_or_else(|| format!("the index dump refuses {refused}"))?;
+        listing.unlisted.push(path);
+    }
+    let status = answer["status"].as_str();
+    Ok(Dump {
+        listing,
+        status: status.ok_or("the index dump has no status")?.to_string(),
+        failed: list("failed")?.len(),
+    })
+}
+
+fn row(value: &Value) -> Option<Row> {
+    let size = &value["size"];
+    Some(Row {
+        path: exact(&value["path"])?,
+        kind: match value["kind"].as_str()? {
+            "file" => Kind::File,
+            "folder" => Kind::Folder,
+            "link" => Kind::Link,
+            "other" => Kind::Other,
+            _ => return None,
+        },
+        size: if size.is_null() {
+            None
+        } else {
+            Some(size.as_u64()?)
+        },
+        modified: Some(value["modified"].as_i64()?.into()),
+    })
+}
+
+/// A path: a string, or for one that is not Unicode a list of the numbers this
+/// system writes names in.
+fn exact(path: &Value) -> Option<OsString> {
+    if let Some(text) = path.as_str() {
+        return Some(text.into());
+    }
+    #[cfg(unix)]
+    return Some(std::os::unix::ffi::OsStringExt::from_vec(numbers(
+        &path["bytes"],
+    )?));
+    #[cfg(windows)]
+    return Some(std::os::windows::ffi::OsStringExt::from_wide(&numbers::<
+        u16,
+    >(
+        &path["units"],
+    )?));
+}
+
+fn numbers<T: TryFrom<u64>>(list: &Value) -> Option<Vec<T>> {
+    let numbers = list.as_array()?.iter();
+    numbers.map(|n| T::try_from(n.as_u64()?).ok()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compare::{Kind, Row};
+    use std::ffi::OsString;
+
+    #[cfg(unix)]
+    const ODD: (&str, &str) = (r#"{"bytes":[111,255]}"#, r#"{"units":[111,55296]}"#);
+    #[cfg(windows)]
+    const ODD: (&str, &str) = (r#"{"units":[111,55296]}"#, r#"{"bytes":[111,255]}"#);
+
+    fn odd_name() -> OsString {
+        #[cfg(unix)]
+        return std::os::unix::ffi::OsStringExt::from_vec(vec![111, 255]);
+        #[cfg(windows)]
+        return std::os::windows::ffi::OsStringExt::from_wide(&[111, 55296]);
+    }
+
+    fn answer(results: &str) -> String {
+        format!(
+            r#"{{"status":"partial","root":"r","taken_at":1,"age_seconds":0,
+                "refused":[{{"path":"shut","error":"no"}}],"failed":[],
+                "results":[{results}]}}"#
+        )
+    }
+
+    #[test]
+    fn every_part_of_the_dump_is_read() -> Result<()> {
+        let results = format!(
+            r#"{{"path":"a","kind":"file","size":5,"modified":-3}},
+               {{"path":"a","kind":"folder","size":null,"modified":7}},
+               {{"path":{},"kind":"link","size":null,"modified":7}}"#,
+            ODD.0
+        );
+        let dump = parse(answer(&results).as_bytes())?;
+        let row = |path: OsString, kind, size, modified| Row {
+            path,
+            kind,
+            size,
+            modified: Some(modified),
+        };
+        // Both rows for "a" are kept, so that the comparison sees the duplicate.
+        let expected = [
+            row("a".into(), Kind::File, Some(5), -3),
+            row("a".into(), Kind::Folder, None, 7),
+            row(odd_name(), Kind::Link, None, 7),
+        ];
+        assert_eq!(dump.listing.rows, expected);
+        assert_eq!(dump.listing.unlisted, ["shut"]);
+        assert_eq!((dump.status.as_str(), dump.failed), ("partial", 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_dump_that_is_not_understood_is_an_error() {
+        let foreign = format!(
+            r#"{{"path":{},"kind":"file","size":1,"modified":1}}"#,
+            ODD.1
+        );
+        for bad in [
+            String::new(),
+            "{}".into(),
+            answer(r#"{"path":"a","kind":"new","size":1,"modified":1}"#),
+            answer(r#"{"path":"a","kind":"file","size":-1,"modified":1}"#),
+            answer(r#"{"path":"a","kind":"file","size":1}"#),
+            answer(r#"{"kind":"file","size":1,"modified":1}"#),
+            answer(&foreign),
+        ] {
+            assert!(parse(bad.as_bytes()).is_err(), "accepted: {bad}");
+        }
+    }
+}

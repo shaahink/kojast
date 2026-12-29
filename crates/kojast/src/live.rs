@@ -1,0 +1,565 @@
+//! Keeping the index true while the disk changes. Data in, decisions out: this file
+//! reads no files and starts no threads. `watch.rs` does the reading it asks for,
+//! and a `feed` reports the events.
+//!
+//! # The ordering rule
+//!
+//! 1. **An event is a hint, not a fact.** It says that a name may mean something
+//!    else now. What goes into the index is what is on the disk when the event is
+//!    applied, never what the event claims. Nothing there means: no entry. By the
+//!    time an event arrives the disk is as it says, or newer
+//!    (`what_an_event_says_is_already_so_on_the_disk`).
+//! 2. **Events are applied one at a time, in the order of the feed.** If the disk
+//!    changes again after we looked, that change has an event of its own, later in
+//!    the feed, and we look again. Whoever makes the changes, they come in their order
+//!    (`changes_by_several_threads_at_once_come_in_order_before_a_later_one`). Events
+//!    may be joined, but not with one that was read already
+//!    (`equal_events_in_a_row_are_joined_until_they_are_read`,
+//!    `a_look_at_the_last_event_of_a_file_sees_its_final_size_and_time`). And looking
+//!    makes no events without end (`looking_at_files_and_folders_is_not_reported`,
+//!    `looking_again_at_what_has_not_changed_is_not_reported`).
+//! 3. **A folder is watched first and listed second**, so a change is either in the
+//!    listing or in the feed after it, or both.
+//! 4. **A listing has a point in the feed: the moment it was asked for. It loses to
+//!    any later event for that folder, name by name.** A listing read before a
+//!    delete but applied after it therefore cannot bring the file back: the listing
+//!    says nothing about names an event has touched since that point. Names no event
+//!    touched are taken from the listing, and names it does not have are removed: a
+//!    name that nothing happened to is in every listing
+//!    (`a_listing_during_changes_has_every_name_that_did_not_change`).
+//! 5. **A name that may now be another folder is read again with all below it.**
+//!    Listings of it that are still on their way are void, and its watches are given
+//!    up and made anew, because a moved folder changes the path of every watch below.
+//!    The same is done from the root after the feed has lost events.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ffi::{OsStr, OsString};
+use std::ops::Bound;
+use std::path::{Path, PathBuf};
+
+use crate::{Entry, Kind};
+
+/// Names directly in the root that start with this are sync markers: a test makes
+/// one and waits until the feed has delivered it (`docs/matches.md`, decision 8).
+/// They are ordinary entries otherwise.
+const MARKER: &str = ".kojast-sync-";
+
+/// What a feed can say. Paths are relative to the root; the root itself is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Something happened to this name.
+    Name(PathBuf, Change),
+    /// Any number of events, anywhere under the root, are missing at this point.
+    Lost,
+}
+
+/// What happened to a name. The kinds differ only in how much is read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// It was made here or moved here. A folder is read again with all below it.
+    Appeared,
+    /// It was deleted or moved away. If a folder is there again, as `Appeared`.
+    Vanished,
+    /// It may be another folder, or one that can or cannot be listed now. As
+    /// `Appeared`, but no proof that a sync marker was created.
+    Unsure,
+    /// Contents, size or time changed. A known folder is not read again.
+    Edited,
+}
+
+/// What is on the disk under one name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Look {
+    Nothing,
+    Entry(Entry),
+    /// Something is there, but its details cannot be read.
+    Unreadable(String),
+}
+
+/// What came of listing a folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Listing {
+    Names(Vec<(OsString, Look)>),
+    /// There is no such folder now.
+    Gone,
+    Refused(String),
+}
+
+/// What has to be done outside, in this order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// Stop watching this one folder.
+    Forget(PathBuf),
+    /// Watch this folder, then list it, and give the listing back with this point.
+    List(PathBuf, u64),
+}
+
+/// A folder that is being watched.
+struct Open {
+    /// The point in the feed its listing belongs to.
+    point: u64,
+    /// Until the listing is applied: the names that events have touched since.
+    waiting: Option<BTreeSet<OsString>>,
+}
+
+/// The index of one root, and what is still to be done to make it true.
+#[derive(Default)]
+pub struct Live {
+    pub entries: BTreeMap<PathBuf, Entry>,
+    pub refused: BTreeMap<PathBuf, String>,
+    pub failed: BTreeMap<PathBuf, String>,
+    /// Folders whose changes are not seen. While there is one, nothing is live.
+    pub unwatched: BTreeMap<PathBuf, String>,
+    /// How many times the feed has lost events.
+    pub lost: u64,
+    /// How many events have been applied.
+    pub events: u64,
+    /// The last sync marker whose creation came through the feed.
+    pub marker: Option<OsString>,
+    /// The root itself is no longer there.
+    pub root_is_gone: bool,
+    /// The first scan is over: at some moment no folder was waiting to be listed.
+    pub scanned: bool,
+    open: BTreeMap<PathBuf, Open>,
+    /// How many folders in `open` wait for their listing.
+    waiting: usize,
+    /// Goes up with every event and every listing asked for, so it orders them.
+    point: u64,
+    work: VecDeque<Work>,
+}
+
+impl Live {
+    /// An empty index that asks for its root to be listed.
+    pub fn new() -> Self {
+        let mut live = Live::default();
+        live.read_again(Path::new(""));
+        live
+    }
+
+    /// The next thing to do outside, if any.
+    pub fn next_work(&mut self) -> Option<Work> {
+        self.work.pop_front()
+    }
+
+    /// How many folders wait to be listed.
+    pub fn waiting(&self) -> usize {
+        self.waiting
+    }
+
+    /// Applies the next event of the feed. `look` reads one path from the disk; it
+    /// is called now, after the event was received (rule 1).
+    pub fn apply(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) {
+        self.point += 1;
+        self.events += 1;
+        let (path, change) = match event {
+            Event::Name(path, change) => (path, change),
+            Event::Lost => {
+                self.lost += 1;
+                self.read_again(Path::new(""));
+                return;
+            }
+        };
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            if change != Change::Edited {
+                self.read_again(Path::new(""));
+            }
+            return;
+        };
+        // A folder that is not open is unknown, refused, or about to be read again.
+        // In the last case it will be listed after this moment and so after the
+        // change; in the others nothing below it belongs in the index.
+        let Some(open) = self.open.get_mut(folder) else {
+            return;
+        };
+        if let Some(touched) = &mut open.waiting {
+            touched.insert(name.to_os_string()); // Rule 4.
+        }
+        let is_marker = name.as_encoded_bytes().starts_with(MARKER.as_bytes());
+        if is_marker && change == Change::Appeared && folder.as_os_str().is_empty() {
+            self.marker = Some(name.to_os_string());
+        }
+        self.put(&path, look(&path), change != Change::Edited);
+    }
+
+    /// Applies the listing of `folder` that was asked for at `point`.
+    pub fn listed(&mut self, folder: &Path, point: u64, listing: Listing) {
+        let Some(open) = self.open.get_mut(folder) else {
+            return; // Rule 5: no longer wanted.
+        };
+        if open.point != point {
+            return; // Rule 5: a newer listing has been asked for.
+        }
+        let Some(touched) = open.waiting.take() else {
+            return;
+        };
+        self.waiting -= 1;
+        match listing {
+            Listing::Names(names) => self.reconcile(folder, &touched, names),
+            Listing::Gone if folder.as_os_str().is_empty() => self.root_is_gone = true,
+            // The event that says so is still on its way.
+            Listing::Gone => self.remove(folder),
+            Listing::Refused(why) => {
+                for path in below(&self.entries, folder) {
+                    if path != folder {
+                        self.entries.remove(&path);
+                        self.refused.remove(&path);
+                    }
+                }
+                self.failed.retain(|path, _| !path.starts_with(folder));
+                self.close(folder);
+                self.refused.insert(folder.to_path_buf(), why.clone());
+                if folder.as_os_str().is_empty() {
+                    // No parent will report that it can be listed again.
+                    self.unwatched.insert(PathBuf::new(), why);
+                }
+            }
+        }
+        self.scanned |= self.waiting == 0;
+    }
+
+    /// `folder` could not be watched.
+    pub fn not_watched(&mut self, folder: &Path, why: String) {
+        self.unwatched.insert(folder.to_path_buf(), why);
+    }
+
+    /// Makes the names directly in `folder` those of its listing, except the ones
+    /// touched by later events (rule 4).
+    fn reconcile(
+        &mut self,
+        folder: &Path,
+        touched: &BTreeSet<OsString>,
+        names: Vec<(OsString, Look)>,
+    ) {
+        let listed: BTreeSet<&OsStr> = names.iter().map(|(name, _)| name.as_os_str()).collect();
+        let mut known = below(&self.entries, folder);
+        known.extend(below(&self.failed, folder));
+        for path in known {
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            let is_child = path.parent() == Some(folder);
+            if is_child && !listed.contains(name) && !touched.contains(name) {
+                self.remove(&path);
+            }
+        }
+        for (name, look) in names {
+            if !touched.contains(&name) {
+                self.put(&folder.join(name), look, false);
+            }
+        }
+    }
+
+    /// Makes the index say what was seen at `path`. With `again`, a folder there is
+    /// read again even if it is known.
+    fn put(&mut self, path: &Path, seen: Look, again: bool) {
+        match seen {
+            Look::Nothing => self.remove(path),
+            Look::Unreadable(why) => {
+                self.remove(path);
+                self.failed.insert(path.to_path_buf(), why);
+            }
+            Look::Entry(entry) => {
+                self.failed.remove(path);
+                let was_folder = self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder);
+                if entry.kind != Kind::Folder && was_folder {
+                    self.remove(path);
+                }
+                self.entries.insert(path.to_path_buf(), entry);
+                if entry.kind == Kind::Folder && (again || !self.open.contains_key(path)) {
+                    self.read_again(path);
+                }
+            }
+        }
+    }
+
+    /// Removes `path` and everything below it.
+    fn remove(&mut self, path: &Path) {
+        self.close(path);
+        for path in below(&self.entries, path) {
+            self.entries.remove(&path);
+        }
+        for problems in [&mut self.refused, &mut self.failed] {
+            for path in below(problems, path) {
+                problems.remove(&path);
+            }
+        }
+    }
+
+    /// Asks for `folder` to be watched and listed anew (rule 5). What is known below
+    /// it stays until the listings correct it, and nothing is live before that.
+    fn read_again(&mut self, folder: &Path) {
+        self.close(folder);
+        self.refused.remove(folder);
+        self.unwatched.remove(folder);
+        self.point += 1;
+        let open = Open {
+            point: self.point,
+            waiting: Some(BTreeSet::new()),
+        };
+        self.open.insert(folder.to_path_buf(), open);
+        self.waiting += 1;
+        let work = Work::List(folder.to_path_buf(), self.point);
+        self.work.push_back(work);
+    }
+
+    /// Gives up the watches of `folder` and all below it, and voids their listings.
+    fn close(&mut self, folder: &Path) {
+        for path in below(&self.open, folder) {
+            if let Some(open) = self.open.remove(&path) {
+                self.waiting -= usize::from(open.waiting.is_some());
+            }
+            self.unwatched.remove(&path);
+            self.work.push_back(Work::Forget(path));
+        }
+    }
+}
+
+/// The keys at or below `path`. They are neighbours, because paths are ordered name
+/// by name.
+fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
+    map.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
+        .map(|(key, _)| key)
+        .take_while(|key| key.starts_with(path))
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(size: u64) -> Look {
+        Look::Entry(Entry {
+            kind: Kind::File,
+            size: Some(size),
+            modified: 0,
+        })
+    }
+
+    fn folder() -> Look {
+        Look::Entry(Entry {
+            kind: Kind::Folder,
+            size: None,
+            modified: 0,
+        })
+    }
+
+    fn names(names: &[(&str, Look)]) -> Listing {
+        let names = names.iter().map(|(n, look)| ((*n).into(), look.clone()));
+        Listing::Names(names.collect())
+    }
+
+    fn event(live: &mut Live, path: &str, change: Change, now: Look) {
+        live.apply(Event::Name(system(path), change), |_| now);
+    }
+
+    fn system(path: &str) -> PathBuf {
+        path.split('/').collect()
+    }
+
+    /// Takes all the work; returns the points of the listings asked for.
+    fn asked(live: &mut Live) -> BTreeMap<PathBuf, u64> {
+        let mut lists = BTreeMap::new();
+        while let Some(work) = live.next_work() {
+            match work {
+                Work::List(folder, point) => drop(lists.insert(folder, point)),
+                Work::Forget(folder) => drop(lists.remove(&folder)),
+            }
+        }
+        lists
+    }
+
+    fn point(live: &mut Live, path: &str) -> u64 {
+        asked(live).get(&system(path)).copied().unwrap_or(0)
+    }
+
+    fn paths(live: &Live) -> Vec<String> {
+        let shown = |p: &PathBuf| p.to_string_lossy().replace('\\', "/");
+        live.entries.keys().map(shown).collect()
+    }
+
+    /// An index whose root was listed and held `listing`.
+    fn live_with(listing: &[(&str, Look)]) -> Live {
+        let mut live = Live::new();
+        let root = point(&mut live, "");
+        live.listed(Path::new(""), root, names(listing));
+        live
+    }
+
+    #[test]
+    fn a_listing_loses_to_a_later_delete() {
+        let mut live = Live::new();
+        let root = point(&mut live, "");
+        event(&mut live, "a", Change::Vanished, Look::Nothing);
+        live.listed(
+            Path::new(""),
+            root,
+            names(&[("a", file(1)), ("b", file(1))]),
+        );
+        assert_eq!(paths(&live), ["b"]);
+        assert_eq!(live.waiting(), 0);
+    }
+
+    #[test]
+    fn a_listing_loses_to_a_later_create_and_a_later_edit() {
+        let mut live = Live::new();
+        let root = point(&mut live, "");
+        event(&mut live, "new", Change::Appeared, file(1));
+        event(&mut live, "edited", Change::Edited, file(9));
+        live.listed(Path::new(""), root, names(&[("edited", file(1))]));
+        assert_eq!(paths(&live), ["edited", "new"]);
+        assert_eq!(live.entries[Path::new("edited")].size, Some(9));
+    }
+
+    #[test]
+    fn a_listing_wins_over_what_was_known_before_it() {
+        let mut live = live_with(&[("gone", file(1)), ("d", folder())]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        live.apply(Event::Lost, |_| Look::Nothing);
+        assert_eq!((live.lost, live.waiting()), (1, 1), "not live after a loss");
+        let root = point(&mut live, "");
+        live.listed(Path::new(""), root, names(&[("new", file(1))]));
+        assert_eq!(paths(&live), ["new"]);
+        assert_eq!(live.waiting(), 0);
+    }
+
+    #[test]
+    fn after_a_loss_every_known_folder_is_read_again() {
+        let mut live = live_with(&[("d", folder())]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        live.apply(Event::Lost, |_| Look::Nothing);
+        let root = point(&mut live, "");
+        // An edit of a folder that is about to be read again must not hide it.
+        event(&mut live, "d", Change::Edited, folder());
+        live.listed(Path::new(""), root, names(&[("d", folder())]));
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[]));
+        assert_eq!(paths(&live), ["d"]);
+    }
+
+    #[test]
+    fn a_listing_of_a_folder_that_was_replaced_is_void() {
+        let mut live = live_with(&[("d", folder())]);
+        let old = point(&mut live, "d");
+        event(&mut live, "d", Change::Vanished, folder());
+        let new = point(&mut live, "d");
+        assert!(new > old);
+        live.listed(Path::new("d"), old, names(&[("stale", file(1))]));
+        assert_eq!((paths(&live), live.waiting()), (vec!["d".into()], 1));
+        live.listed(Path::new("d"), new, names(&[("fresh", file(1))]));
+        assert_eq!(paths(&live), ["d", "d/fresh"]);
+    }
+
+    #[test]
+    fn a_folder_that_leaves_takes_everything_below_it() {
+        let mut live = live_with(&[("d", folder()), ("d-not-below", file(1))]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("e", folder())]));
+        let e = point(&mut live, "d/e");
+        event(&mut live, "d", Change::Vanished, Look::Nothing);
+        let forgotten: Vec<Work> = std::iter::from_fn(|| live.next_work()).collect();
+        assert_eq!(
+            forgotten,
+            [Work::Forget("d".into()), Work::Forget(system("d/e"))]
+        );
+        live.listed(&system("d/e"), e, names(&[("late", file(1))]));
+        event(&mut live, "d/e/late", Change::Edited, file(1));
+        assert_eq!(paths(&live), ["d-not-below"]);
+        assert_eq!(live.waiting(), 0);
+    }
+
+    /// Windows Server 2025 reports a renamed folder as modified as well. That must not
+    /// void the listing that the new name asked for, nor ask for another.
+    #[test]
+    fn an_edit_after_a_folder_rename_changes_nothing() {
+        let mut live = live_with(&[("d", folder())]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        event(&mut live, "d", Change::Vanished, Look::Nothing);
+        event(&mut live, "moved", Change::Appeared, folder());
+        event(&mut live, "moved", Change::Edited, folder());
+        let moved = point(&mut live, "moved");
+        live.listed(Path::new("moved"), moved, names(&[("x", file(1))]));
+        assert_eq!(paths(&live), ["moved", "moved/x"]);
+        // The same if it comes only after the listing.
+        event(&mut live, "moved", Change::Edited, folder());
+        assert_eq!(paths(&live), ["moved", "moved/x"]);
+        assert_eq!((live.waiting(), live.next_work()), (0, None));
+    }
+
+    #[test]
+    fn a_folder_that_becomes_something_else_is_emptied() {
+        let mut live = live_with(&[("d", folder())]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        event(&mut live, "d", Change::Appeared, file(3));
+        assert_eq!(paths(&live), ["d"]);
+    }
+
+    #[test]
+    fn nothing_stays_or_arrives_below_a_refused_folder() {
+        let mut live = live_with(&[("d", folder())]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        event(&mut live, "d", Change::Unsure, folder());
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, Listing::Refused("no".into()));
+        event(&mut live, "d/y", Change::Appeared, file(1));
+        assert_eq!(paths(&live), ["d"]);
+        assert_eq!(live.refused.len(), 1);
+        // Access comes back.
+        event(&mut live, "d", Change::Unsure, folder());
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        assert_eq!(paths(&live), ["d", "d/x"]);
+        assert!(live.refused.is_empty());
+    }
+
+    #[test]
+    fn a_root_that_can_be_listed_again_is_no_longer_unwatched() {
+        let mut live = live_with(&[("a", file(1))]);
+        event(&mut live, "", Change::Unsure, Look::Nothing);
+        let root = point(&mut live, "");
+        live.listed(Path::new(""), root, Listing::Refused("no".into()));
+        assert_eq!((live.unwatched.len(), paths(&live).len()), (1, 0));
+        event(&mut live, "", Change::Unsure, Look::Nothing);
+        let root = point(&mut live, "");
+        live.listed(Path::new(""), root, names(&[("a", file(1))]));
+        assert_eq!((live.unwatched.len(), paths(&live).len()), (0, 1));
+    }
+
+    #[test]
+    fn an_unreadable_entry_is_a_problem_until_it_is_read_or_gone() {
+        let bad = || Look::Unreadable("no".into());
+        let mut live = live_with(&[("a", bad()), ("b", bad())]);
+        assert_eq!((live.failed.len(), live.entries.len()), (2, 0));
+        event(&mut live, "a", Change::Edited, file(1));
+        event(&mut live, "b", Change::Vanished, Look::Nothing);
+        assert_eq!((live.failed.len(), live.entries.len()), (0, 1));
+    }
+
+    #[test]
+    fn only_a_created_event_in_the_root_proves_a_marker() {
+        let mut live = live_with(&[(".kojast-sync-1", file(0)), ("d", folder())]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[]));
+        event(&mut live, ".kojast-sync-1", Change::Edited, file(0));
+        event(&mut live, "d/.kojast-sync-1", Change::Appeared, file(0));
+        assert_eq!(live.marker, None);
+        event(&mut live, ".kojast-sync-2", Change::Appeared, file(0));
+        assert_eq!(live.marker, Some(".kojast-sync-2".into()));
+        assert!(live.entries.contains_key(Path::new(".kojast-sync-2")));
+    }
+
+    #[test]
+    fn a_root_that_is_gone_is_said_and_its_entries_stay() {
+        let mut live = live_with(&[("a", file(1))]);
+        event(&mut live, "", Change::Unsure, Look::Nothing);
+        let root = point(&mut live, "");
+        live.listed(Path::new(""), root, Listing::Gone);
+        assert!(live.root_is_gone);
+        assert_eq!(paths(&live), ["a"]);
+    }
+}
