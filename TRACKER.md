@@ -35,7 +35,7 @@ New in phase two:
 - **The detectors must still detect.** After any change to `watch`, `live`, the feeds or the compare: `cargo xtask compare ROOT --with-deliberate-fault` exits 1, and the faulted churn is red for at least 5 of seeds 1 to 10 (`cargo xtask check` does both).
 - **`unsafe` stays in `feed/windows_calls.rs`** or one new file like it, each block with its `SAFETY` comment, and is listed for the owner.
 - **Nothing from the owner's disk goes into a tracked file.** Raw files hold counts and timings only: no file name, no path below the root. Anything with names goes to `private/` or `eval/results/local/`. Before every push the orchestrator searches the outgoing diff for paths under `C:\Users` and for the owner's names.
-- **One answer shape.** W11, W12 and W19 change what an answer looks like (W19 adds two fields). They change `xtask` and the bench scripts in the same commit; no other task changes the shape.
+- **One answer shape.** W11, W12 and W19 change what an answer looks like (W19 adds two fields), and W16 bounds the lists of refused, failed and unwatched folders, which W15 found to make answers of up to 21.5 MB. They change `xtask` and the bench scripts in the same commit; no other task changes the shape.
 - **A figure counts only when measured by the orchestrator** on mains with no worker running: release build, the script's own run counts, median of 10. Never straight after a gate or a build: first the Linux machine of Docker is told to let go of its file cache (`wsl -d docker-desktop sh -c "sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory"`; after a gate it holds about 4 GB of this machine's 16), then two runs of `kojast index` on the same root with `--index-file` under `target/` bring the folder back into the file cache, then two minutes of rest. The script is run in the foreground: a measurement left in the background while the session waits was stopped by the system for want of memory. If the first scan is still more than 1.5 times the row before with no reason in the code, the run is repeated once and both files are kept. Between two runs of unchanged code this machine has given 259 to 323 ms for the same search, so a difference under a fifth is not a result. On battery the raw file's name ends in `-battery`, the figure is marked provisional, and it is repeated at the close (W20).
 
 ## Running on both systems
@@ -581,7 +581,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The second Linux run** needs the container's system-call filter and its cover over `/proc/sys` switched off for that one container, to set a low watch limit without root. Nothing outside the container changes.
 
 ### W16. One command asks the running engine
-- **Status:** todo
+- **Status:** doing. The design note is written and committed on `task/w16`; an independent review of it comes next, then the same worker writes the code.
 - **Read:** `docs/architecture.md` sections 3 (the last paragraph, on pipes), 8 and 9; `2 Review.md` section 4, rows "One thread…" and "Standard input…".
 - **Do:** first a design note, `reports/Design note, asking the running engine.md`, one page: who starts the engine; a named pipe on Windows and a Unix socket on Linux that only the engine's user can open, and how that is made so and tested; what a slow or silent client can and cannot hold up; what `kojast search` says when no engine runs or it serves another root; a version line. A second, independent reviewer reads the note before code is written. Then the code.
 - **Gate G4** below. Built as: the user starts the engine (`kojast watch --root DIR --serve`); `kojast search` never starts one, and without one it says so and uses the saved file only when asked to.
@@ -589,7 +589,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 - **Evidence:**
 
 ### W17. Compact live index, an experiment under `spikes/`
-- **Status:** todo
+- **Status:** doing, on `task/w17` in a worktree of its own (`git worktree list` shows where), beside W16. The worker edits nothing but `spikes/live-index`, its report and its raw file; the tracker and `docs/knowledge.md` are written by the orchestrator from the report.
 - **Read:** `docs/architecture.md` section 7 and the open faults in section 0; `docs/knowledge.md` section 2, "Our own layout prototype"; `2 Review.md` section 4, last paragraph.
 - **Do:** under `spikes/live-index`, a workspace of its own: an index with parent links and names in order that takes live changes. Driven by recorded sequences of changes, checked after each step against the product's map as the model: equal answers for name search, "everything below this folder", and size order. Tried with: a folder move with 100,000 entries below it; 100,000 mixed events; a merge of the delta into the base while changes go on. Sizes: the entries of `C:\Code` (about 640,000) and of the system drive (about 2.7 million), names read from the disk at run time and never written to a tracked file.
 - **Done when:** `reports/Compact index experiment.md`, short: bytes per entry live and after a merge, query times (no match, `e`, a two-fragment query, below-a-folder), time for the folder move and the merge, each against the targets of 80 bytes per entry and 20 ms per query; what broke; and one word, go or stop, with the reason. The raw output is beside it in `bench/results/raw/`.
@@ -668,6 +668,8 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 ## Notes and handoff
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
+
+- 2026-12-29, evening: a new orchestrator session took over from this file after W15 was merged and pushed (CI green on Linux and Windows). In flight: W16, whose design note is under independent review before any code, and W17 in its worktree. The rule "One answer shape" now names W16, since W15 handed it the bounding of the lists.
 
 - 2026-12-29: W15 done: bursts, questions during the scan, paths compared for every search, Linux, the whole drive. No engine code changed. No wrong count, no `complete` during a scan, no lost events. Half-done: the official figures, which are the orchestrator's.
   - *For W16 and W17:* on Windows the engine falls behind a fast writer. After 20,000 files made in 9.5 s it was right 3.2 s after the last one (Everything: 0.7 s), and the first question waited those 3 s, since questions stand in the same queue as events. It got a right answer late, not a `behind` answer at once. A client of W16 needs to expect that wait. Making and removing a file came to 4 events together, each with one look at the disk.
