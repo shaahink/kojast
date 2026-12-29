@@ -229,6 +229,8 @@ mod tests {
     use crate::compare::Kind;
     use crate::fixture::system_path;
     use crate::watcher::Status;
+    #[cfg(target_os = "linux")]
+    use crate::watcher::{LIMIT, PAUSE};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -245,11 +247,20 @@ mod tests {
     impl Live {
         /// Waits until the index is quiet and compares it with the disk.
         fn check(&mut self) -> Result<Status> {
+            let status = self.quiet()?;
+            self.matches()?;
+            Ok(status)
+        }
+
+        fn quiet(&mut self) -> Result<Status> {
             let settled = self.watcher.settle(&mut self.tree)?;
-            let status = settled.map_err(|NeverQuiet(s)| format!("never quiet: {}", s.text))?;
+            Ok(settled.map_err(|NeverQuiet(s)| format!("never quiet: {}", s.text))?)
+        }
+
+        fn matches(&mut self) -> Result<()> {
             let dump = self.watcher.dump()?;
             assert_eq!(judge_dump(&self.tree, &dump)?.0, Verdict::Match);
-            Ok(status)
+            Ok(())
         }
     }
 
@@ -346,8 +357,8 @@ mod tests {
     /// On Linux only, because Windows has no `kill -STOP`. There the same is tested in
     /// `crates/kojast/tests/watch.rs`, by holding up the thread that reads the feed.
     ///
-    /// The program is stopped while the queue of the system overflows, so events are
-    /// certain to be lost, the marker among them.
+    /// The program is stopped while twice as many events are made as the queue of the
+    /// system holds, so events are certain to be lost, the marker among them.
     #[cfg(target_os = "linux")]
     #[test]
     fn after_an_overflow_the_index_is_read_again_and_right() -> Result<()> {
@@ -357,7 +368,8 @@ mod tests {
             let program = live.watcher.process_id().to_string();
             let signal = |name: &str| said_by("kill", &[name, &program]);
             signal("-STOP")?;
-            for n in 0..limit / 2 {
+            wait_until_stopped(&program)?; // Until then it still reads events.
+            for n in 0..limit {
                 // Two different events each, so that none are joined
                 // (`equal_events_in_a_row_are_joined_until_they_are_read`).
                 live.tree.folder(system_path(&format!("many/{n}")))?;
@@ -370,12 +382,33 @@ mod tests {
             live.tree.file(system_path("a/b/unseen"), 7, Some(0))?;
             live.tree.delete_file("x")?;
             signal("-CONT")?;
-            let status = live.check()?;
+            let status = live.quiet()?;
             assert!(status.lost > 0, "nothing was lost: {}", status.text);
+            live.matches()?;
             // The new watches work.
             live.tree.file(system_path("many/b/later"), 1, Some(0))?;
             live.tree.delete_file(system_path("a/b/unseen"))
         })
+    }
+
+    /// `kill` returns when the signal is sent, not when every thread has stopped.
+    #[cfg(target_os = "linux")]
+    fn wait_until_stopped(program: &str) -> Result<()> {
+        let start = Instant::now();
+        while start.elapsed() < LIMIT {
+            let mut all_stopped = true;
+            for thread in fs::read_dir(format!("/proc/{program}/task"))? {
+                let stat = fs::read_to_string(thread?.path().join("stat"))?;
+                // The state follows the name, which is in brackets.
+                let (_, state) = stat.rsplit_once(") ").ok_or("an odd stat file")?;
+                all_stopped &= state.starts_with('T');
+            }
+            if all_stopped {
+                return Ok(());
+            }
+            std::thread::sleep(PAUSE);
+        }
+        Err("the program does not stop".into())
     }
 
     #[test]

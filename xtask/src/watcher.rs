@@ -16,10 +16,10 @@ use crate::fixture::Driver;
 use crate::index_dump::{self, Dump};
 
 /// `docs/matches.md`, decision 8.
-const LIMIT: Duration = Duration::from_secs(30);
+pub const LIMIT: Duration = Duration::from_secs(30);
 
 /// How often the status is asked for. It decides nothing: the marker does.
-const PAUSE: Duration = Duration::from_millis(5);
+pub const PAUSE: Duration = Duration::from_millis(5);
 
 pub struct Watcher {
     child: Child,
