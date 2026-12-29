@@ -188,8 +188,9 @@ mod tests {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    /// Seeds that once went red for a real reason. None is ever removed.
-    const WENT_RED: [u64; 0] = [];
+    /// Seeds run by every `cargo test`: one ordinary one, and after it each seed that
+    /// ever went red for a real reason (none so far). None is ever removed.
+    const KEPT_SEEDS: [u64; 1] = [1];
 
     struct Live {
         tree: Driver,
@@ -342,6 +343,23 @@ mod tests {
     }
 
     #[test]
+    fn odd_names_come_through_the_feed_unchanged() -> Result<()> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        live(&[], |live| {
+            // The longest name there can be, and one that fills its record exactly.
+            let (long, full) = ("n".repeat(255), "n".repeat(15));
+            for name in [b"odd\xff" as &[u8], b"two\nlines", b"back\\slash", b" "] {
+                live.tree.folder(OsStr::from_bytes(name))?;
+                let below = [name, b"/", name].concat();
+                live.tree.file(OsStr::from_bytes(&below), 1, Some(0))?;
+            }
+            live.tree.file(long, 1, Some(0))?;
+            live.tree.file(full, 1, Some(0))
+        })
+    }
+
+    #[test]
     fn a_folder_that_loses_and_regains_access_is_followed() -> Result<()> {
         live(&["a/", "a/b/", "a/b/file"], |live| {
             live.tree.deny_listing("a")?;
@@ -355,8 +373,8 @@ mod tests {
     }
 
     #[test]
-    fn seeds_that_once_went_red_stay_green() -> Result<()> {
-        for seed in WENT_RED {
+    fn kept_seeds_stay_green() -> Result<()> {
+        for seed in KEPT_SEEDS {
             in_workspace(|workspace| {
                 let options = Options {
                     seed,

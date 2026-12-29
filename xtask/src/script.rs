@@ -150,6 +150,12 @@ enum Node {
 /// The folder most changes happen in, so that they meet each other. It stays.
 const BUSY: &str = "busy";
 
+/// Folders with so many files that listing one takes a while, and changes happen in
+/// it meanwhile. Without them a run stays green when listings do not lose to later
+/// events (measured: 0 of 60 seeds red). Many, so that one is being listed at any time.
+const WIDE: usize = 12;
+const WIDE_FILES: usize = 300;
+
 struct Writer {
     random: Random,
     inside: BTreeMap<String, Node>,
@@ -212,6 +218,15 @@ impl Writer {
                     self.note(&op);
                     ops.push(op);
                 }
+            }
+        }
+        for wide in 0..WIDE {
+            let folder = Op::Folder(format!("wide{wide}"));
+            let files = (0..WIDE_FILES).map(|n| format!("wide{wide}/w{n}"));
+            let files: Vec<Op> = files.map(|path| self.file(path)).collect();
+            for op in std::iter::once(folder).chain(files) {
+                self.note(&op);
+                ops.push(op);
             }
         }
         ops
@@ -299,10 +314,14 @@ impl Writer {
         names.map(|(path, _)| path).collect()
     }
 
-    /// One name for which `wanted` holds: most often in the busy folder.
+    /// One name for which `wanted` holds: most often in the busy folder or a wide one.
     fn choose(&mut self, wanted: impl Fn(&str, Node) -> bool) -> Option<String> {
-        let busy = self.random.below(100) < 75;
-        let names = self.names(|path, node| wanted(path, node) && (!busy || in_busy(path)));
+        let place = match self.random.below(100) {
+            0..50 => BUSY,
+            50..80 => "wide",
+            _ => "",
+        };
+        let names = self.names(|path, node| wanted(path, node) && path.starts_with(place));
         let index = names.len();
         let names: Vec<String> = names.into_iter().cloned().collect();
         names.get(self.random.below(index)).cloned()
@@ -390,10 +409,6 @@ impl Writer {
     }
 }
 
-fn in_busy(path: &str) -> bool {
-    is_at_or_below(path, BUSY)
-}
-
 fn is_at_or_below(path: &str, folder: &str) -> bool {
     let rest = path.strip_prefix(folder);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -420,7 +435,7 @@ mod tests {
     fn a_seed_always_gives_the_same_script() {
         let script = write(1, 200);
         let text = text(&script.before) + &text(&script.ops);
-        assert_eq!(hash(&text), 14_709_854_750_758_439_113, "{text}");
+        assert_eq!(hash(&text), 16_004_152_352_110_262_366, "{text}");
     }
 
     #[test]
