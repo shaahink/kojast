@@ -269,9 +269,17 @@ fn talk(
     // Until it closes: what it has not read yet would be lost
     // (`what_a_client_has_not_read_is_lost_when_it_is_disconnected`), and what it still
     // sends is dropped.
-    let mut rest = [0; 4096];
-    while stream.read(&mut rest, until)? > 0 {}
+    drop_the_rest(|room| stream.read(room, until), until)?;
     Ok(Owner::There)
+}
+
+fn drop_the_rest(
+    mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
+    _until: Instant,
+) -> io::Result<()> {
+    let mut rest = [0; 4096];
+    while read(&mut rest)? > 0 {}
+    Ok(())
 }
 
 fn write_all(stream: &mut system::Stream, mut bytes: &[u8], until: Instant) -> io::Result<()> {

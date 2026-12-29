@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Bounds, Complaints, PROTOCOL, Place, Service, attend, claim, hello, system};
+use super::{
+    Bounds, Complaints, PROTOCOL, Place, Service, attend, claim, drop_the_rest, hello, system,
+};
 use crate::ask::{Asked, NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
 use crate::inbox::Inbox;
 use crate::watch_and_serve;
@@ -307,6 +309,23 @@ fn a_client_that_never_stops_sending_gives_up_its_place() -> Result<(), String> 
         thread::spawn(move || while endless.get_mut().write_all(&[b'x'; 1 << 16]).is_ok() {});
         engine.is_answered_at_last()
     })
+}
+
+/// Reading does not look at the clock as long as there is something to read, and here
+/// there always is.
+#[test]
+fn what_a_client_goes_on_sending_is_dropped_until_the_deadline_only() {
+    let mut reads = 0;
+    let always = |room: &mut [u8]| {
+        reads += 1;
+        match reads {
+            1000 => Err(std::io::Error::other("it never looks at the clock")),
+            _ => Ok(room.len()),
+        }
+    };
+    let ended = drop_the_rest(always, Instant::now()).map_err(|e| e.kind());
+    assert_eq!(ended, Err(std::io::ErrorKind::TimedOut));
+    assert_eq!(reads, 1);
 }
 
 /// Both places are taken for an hour, so the third client cannot be answered.
