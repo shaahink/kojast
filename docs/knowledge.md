@@ -169,7 +169,7 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - **Everything on the same kind of burst:** right 0.7 s after the last file was made and 1.0 s after the last was removed. On Windows Kojast needed 3.2 s after the making: the first question waited those 3 s for its answer, behind the events that stood before it in the same queue [read in the code]. On Linux it kept up.
 - **Every answer during the first scan said `partial` with the reason `scanning`:** 12 of 12 on Windows, 20 of 20 on Linux, asked every second. The first after the scan said `complete` with every entry.
 - **Path by path, all twelve searches have the same matches in Kojast and Everything** once Everything's exclusions are applied. The empty search has 20 more in Kojast, all of them files with several hard links. On Linux all twelve counts equal those of a separate walk of the tree.
-- **Watches on Linux:** 144,743 held, one per folder, of 1,048,576 allowed. With 10,000 allowed, 134,743 folders went unwatched, and the index still had every entry and said `partial`, `degraded`. That answer names every unwatched folder: 21.5 MB for a search with no match, 198 ms instead of 111. Every folder gives the reason "No space left on device", the system's words for the watch limit.
+- **Watches on Linux:** 144,743 held, one per folder, of 1,048,576 allowed. With 10,000 allowed, 134,743 folders went unwatched, and the index still had every entry and said `partial`, `degraded`. That answer names every unwatched folder: 21.5 MB for a search with no match, 198 ms instead of 111. Every folder gives the reason "No space left on device", the system's words for the watch limit. Since W16 an answer counts them all and names ten.
 - **A low watch limit can be tried without root:** `unshare --user --map-root-user`, then write to `/proc/sys/user/max_inotify_watches`. In Docker that needs `seccomp=unconfined` and `systempaths=unconfined`, but no capability.
 - **The first scan of `C:\Code` took 5.7 s here and 8.2 s after W14, on the same engine code.** Single scan times differ by more than the fifth seen between searches.
 - **The raw files hold a second run of each, by the orchestrator; the table above is the worker's first.** The second gave: `C:\Code` scan 5.7 s, no match 61.7 ms, right 3.30 s after the making and 0.06 s after the removal (Everything 1.20 and 0.90 s), 162 MB and 171 after the burst; Linux scan 10.7 s, no match 113.6 ms, 0.13 and 0.11 s, 363 and 367 MB; whole drive scan **29.8 s** for 2,708,025 entries against 49.2 s in the first run, when a browser was busy, 725 MB, no match 325 ms. So only the whole-drive scan time differs by more than a few percent, and a scan of a whole drive of 2.7 million entries without admin takes half a minute to under a minute with a warm cache.
@@ -514,6 +514,19 @@ All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/r
 - **Windows Server 2025 reports one more event for a renamed folder** than Windows 11 does: see 5g.
 - **A macOS runner is not always to be had.** The wait was about 10 minutes in two of five runs and seconds in two; in the fifth, 52443563634, GitHub gave up after 15 minutes ("The job was not acquired by Runner of type hosted", with a notice about capacity for macOS arm64) and the run was red without the job having started. Run again, it began at once and was green.
 - Windows here has `LongPathsEnabled=1`, as the development machine has.
+
+## 5j. Pipes, sockets and held files, for asking a running engine
+
+All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locked -p kojast --test serve_facts`, as an ordinary user. No second account was used.
+
+- **A named pipe whose access list names somebody else refuses its own maker**, with error 5. A pipe cannot be given an owner we are not (1307), so a foreign server can only be imitated by comparing with another user.
+- **A pipe is "busy" (231), not free, between two clients**: after a disconnect, until the server waits again. A client has to try again.
+- **What a client has not read when the server disconnects is lost.** So the server has to wait until the client closes.
+- **A client that came and went before the server waited** gives the server error 232 at its next wait; after a disconnect the pipe works on.
+- **A server that dies in the middle of an answer looks like an ordinary end** to the client, on both systems. Only a missing end of line shows it.
+- **A file held for writing on Windows, shared for reading only,** can be read by others and not be held twice. But who tests whether it is held, holds it for a moment, so an engine has to try more than once.
+- **`flock` goes with its process; a socket's name does not:** connecting to what is left is refused.
+- **On Linux, a client that closes with something unread** gives the other end "connection reset" and not an ordinary end (seen in a test, no fact test of its own).
 
 ## 6. Reusable MIT-licensed code
 

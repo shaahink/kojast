@@ -186,6 +186,7 @@ fn search<'a>(index: &'a Index, text: &str, sort: Sort, limit: usize, now: i64) 
         sort,
         limit,
         view,
+        problems: 0,
     };
     kojast::search(index, &query, now)
 }
@@ -332,7 +333,7 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
     let answer: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(answer["status"], "partial");
     assert_eq!(answer["reasons"], json!(["denied"]));
-    assert_eq!(answer["refused"][0]["path"], "secret");
+    assert_eq!(answer["refused_folders"]["first"][0]["path"], "secret");
     assert_eq!(answer["results"][0]["path"], "open.txt");
     Ok(())
 }
@@ -635,7 +636,7 @@ fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
     assert_eq!(answer["status"], "complete");
     assert_eq!(answer["state"], "saved");
     assert_eq!(answer["reasons"], json!([]));
-    for field in ["pending", "unwatched"] {
+    for field in ["pending", "unwatched_folders"] {
         assert_eq!(answer.get(field), Some(&Value::Null), "{field}");
     }
     let problem = |path: &str| Problem {
@@ -650,6 +651,49 @@ fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
     let answer = serde_json::to_value(answer)?;
     assert_eq!(answer["status"], "partial");
     assert_eq!(answer["reasons"], json!(["denied", "failed"]));
+    Ok(())
+}
+
+/// The count is always the whole one. `index` still names every path to people.
+#[test]
+fn a_long_list_of_problems_is_counted_and_cut_unless_asked_for() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    let mut index = index_of(&[("a", 1)]);
+    let problem = |n: usize| Problem {
+        path: format!("shut {n:02}").into(),
+        error: "no".into(),
+    };
+    index.refused.extend((0..11).map(problem));
+    index.failed.extend((0..2).map(problem));
+    index.save(&file)?;
+    let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let output = kojast(&file, &[&["search", "a", "--json"], more].concat(), None)?;
+        let answer: Value = serde_json::from_slice(&output.stdout)?;
+        let list = |name: &str| {
+            let first = answer[name]["first"].as_array().map(Vec::len);
+            json!([answer[name]["count"], first])
+        };
+        Ok(json!([list("refused_folders"), list("failed_entries")]))
+    };
+    assert_eq!(ask(&[])?, json!([[11, 10], [2, 2]]));
+    assert_eq!(ask(&["--problems", "1"])?, json!([[11, 1], [2, 1]]));
+    assert_eq!(ask(&["--problems", "0"])?, json!([[11, 11], [2, 2]]));
+
+    let output = kojast(&file, &["search", "a"], None)?;
+    let text = String::from_utf8(output.stdout)?;
+    assert!(
+        text.contains("folders refused: 11, entries failed: 2\n"),
+        "{text}"
+    );
+    assert_eq!(text.matches("  refused: root").count(), 10, "{text}");
+    assert!(
+        text.contains("  refused: 1 more; --problems 0 names all\n"),
+        "{text}"
+    );
+    let text = index.status_text(1000);
+    assert_eq!(text.matches("  refused: root").count(), 11, "{text}");
+    assert!(!text.contains("more"), "{text}");
     Ok(())
 }
 
@@ -769,6 +813,7 @@ fn viewed(index: &Index, view: View, text: &str, sort: Sort, limit: usize) -> Va
         sort,
         limit,
         view,
+        problems: 0,
     };
     json!(kojast::search(index, &query, 0))
 }
@@ -1016,6 +1061,7 @@ fn tidy_agrees_with_the_model_on_generated_trees() {
             sort: Sort::Path,
             limit: 0,
             view: View::Tidy,
+            problems: 0,
         };
         let answer = kojast::search(&index, &query, 0);
         assert_eq!(result_paths(&answer.results), expected);

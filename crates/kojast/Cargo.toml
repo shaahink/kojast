@@ -26,11 +26,20 @@ deliberate-fault-ignores-every-fiftieth-event = []
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# The change feed. Everything inotify needs is safe here; no `unsafe` of our own.
+# The change feed (`fs`), and the socket that other programs ask through: waiting with a
+# deadline (`event`), who is at the other end (`net`), who we are (`process`). All of it
+# is safe here; no `unsafe` of our own.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "event", "net", "process"] }
 
-# The same on Windows. The three system calls made with it are in one file,
-# `src/feed/windows_calls.rs`.
+# The same on Windows. The system calls made with it are in two files,
+# `src/feed/windows_calls.rs` and `src/serve/windows_calls.rs`.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_System_IO"] }
+windows-sys = { version = "0.101", features = [
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }

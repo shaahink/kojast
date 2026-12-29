@@ -84,14 +84,14 @@ pub fn take(kojast: &Path, root: &Path, index_file: &Path) -> Result<Dump> {
         .arg(root)
         .args(&index_file))?;
     parse(&run(Command::new(kojast)
-        .args(["search", "", "--json", "--limit", "0"])
+        .args(["search", "", "--json", "--limit", "0", "--problems", "0"])
         .args(&index_file))?)
 }
 
-/// Reads the output of `kojast search "" --json --limit 0`, or the answer of
+/// Reads the output of `kojast search "" --json --limit 0 --problems 0`, or the answer of
 /// `kojast watch` to the same search. An answer that was cut, or from which a view hid
 /// something, is an error: the rows left out would look like entries missing from the
-/// index.
+/// index. So is one that does not name every folder it could not list.
 pub fn parse(json: &[u8]) -> Result<Dump> {
     let answer: Value =
         serde_json::from_slice(json).map_err(|e| format!("the index dump is not JSON: {e}"))?;
@@ -114,7 +114,20 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
         let (view, hidden) = (&answer["view"], &answer["hidden"]);
         return Err(format!("the index dump is not whole: view {view} hid {hidden}").into());
     }
-    for refused in list("refused")? {
+    // How many there are, and those that are named.
+    let problems = |name: &str| {
+        let (count, first) = (answer[name]["count"].as_u64(), &answer[name]["first"]);
+        let first = first.as_array();
+        first
+            .zip(count.and_then(|count| usize::try_from(count).ok()))
+            .ok_or_else(|| format!("the index dump has no list of problems {name:?}"))
+    };
+    let (refused_folders, count) = problems("refused_folders")?;
+    if refused_folders.len() != count {
+        let named = refused_folders.len();
+        return Err(format!("the index dump names {named} of {count} refused folders").into());
+    }
+    for refused in refused_folders {
         let path = exact(&refused["path"]);
         let path = path.ok_or_else(|| format!("the index dump refuses {refused}"))?;
         listing.unlisted.push(path);
@@ -126,7 +139,7 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
         let reason = reason.as_str();
         reasons.push(reason.ok_or("a reason is not a word")?.to_string());
     }
-    let failed = list("failed")?.len();
+    let (_, failed) = problems("failed_entries")?;
     let state = answer["state"].as_str();
     let state = state.ok_or("the index dump has no state")?;
     if !is_honest(&status, state, &reasons, listing.unlisted.len(), failed) {
@@ -223,8 +236,9 @@ mod tests {
         let total = results.matches("\"path\"").count();
         format!(
             r#"{{"status":"partial","state":"saved","reasons":["denied"],"pending":null,
-                "unwatched":null,"root":"r","taken_at":1,"age_seconds":0,
-                "refused":[{{"path":"shut","error":"no"}}],"failed":[],
+                "unwatched_folders":null,"root":"r","taken_at":1,"age_seconds":0,
+                "refused_folders":{{"count":1,"first":[{{"path":"shut","error":"no"}}]}},
+                "failed_entries":{{"count":0,"first":[]}},
                 "total":{total},"truncated":false,"limit":0,
                 "view":"all","hidden":0,"results":[{results}]}}"#
         )
@@ -267,7 +281,17 @@ mod tests {
             (r#"["denied"]"#, "[]"),
             (r#"["denied"]"#, r#"["failed"]"#),
             (r#""state":"saved""#, r#""state":"scanning""#),
-            (r#""failed":[]"#, r#""failed":[{"path":"a","error":"no"}]"#),
+            (
+                r#""failed_entries":{"count":0"#,
+                r#""failed_entries":{"count":1"#,
+            ),
+            // One more that is not named, and lists in the shape they had before.
+            (
+                r#""refused_folders":{"count":1"#,
+                r#""refused_folders":{"count":2"#,
+            ),
+            ("refused_folders", "refused"),
+            ("failed_entries", "failed"),
         ] {
             let bad = good.replace(part, wrong);
             assert_ne!(bad, good);

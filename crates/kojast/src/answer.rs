@@ -5,10 +5,10 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::view::Tidy;
-use crate::{Entry, Index, Problem, View, exact_path};
+use crate::{Entry, Index, Problem, Row, View, exact_path};
 
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
 /// That there is a limit by default is not approved yet: gate G1 in `TRACKER.md`.
@@ -22,8 +22,14 @@ pub const DEFAULT_VIEW: View = View::All;
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
 pub const OUTPUT_BUFFER: usize = 256 * 1024;
 
+/// The most paths in each list of problems of an answer to a request that names no
+/// number; 0 sends all. The count is always there. With too few watches on Linux whole
+/// lists made every answer 21.5 MB.
+pub const DEFAULT_PROBLEMS: usize = 10;
+
 /// The order of results.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Sort {
     /// By path, folder by folder.
     Path,
@@ -42,10 +48,32 @@ pub struct Query<'a> {
     pub limit: usize,
     /// Which matches to show.
     pub view: View,
+    /// The most paths to name in each list of problems, 0 for all.
+    pub problems: usize,
+}
+
+/// Paths that something is wrong with: how many, and the first of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problems {
+    /// All of them.
+    pub count: usize,
+    /// The first in the order of their paths, as many as were asked for.
+    pub first: Vec<Problem>,
+}
+
+impl Problems {
+    /// Counts `all` and keeps `most` of them, or all if that is 0. Only those are copied.
+    pub(crate) fn of(all: impl ExactSizeIterator<Item = Problem>, most: usize) -> Self {
+        let most = if most == 0 { usize::MAX } else { most };
+        Problems {
+            count: all.len(),
+            first: all.take(most).collect(),
+        }
+    }
 }
 
 /// Whether the index has everything under its root.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     /// No [`Reason`] applies: every folder was listed and every entry read, and an
@@ -57,7 +85,7 @@ pub enum Status {
 
 /// How the index relates to the disk at this moment. If several of the first three are
 /// so, it is the first of them; the reasons name the others too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
     /// The first scan is not finished.
@@ -73,7 +101,7 @@ pub enum State {
 }
 
 /// Why something may be missing from an answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reason {
     /// As [`State::Scanning`]. Work that waits is then part of the scan, and `Behind`
@@ -81,11 +109,11 @@ pub enum Reason {
     Scanning,
     /// As [`State::Behind`].
     Behind,
-    /// As [`State::Degraded`]; `unwatched` says which folders.
+    /// As [`State::Degraded`]; `unwatched_folders` says which.
     Degraded,
-    /// Folders could not be listed; `refused` says which.
+    /// Folders could not be listed; `refused_folders` says which.
     Denied,
-    /// The details of some entries could not be read; `failed` says which.
+    /// The details of some entries could not be read; `failed_entries` says which.
     Failed,
 }
 
@@ -96,7 +124,7 @@ pub(crate) struct Following {
     /// Folders waiting to be listed, and batches of events waiting to be applied.
     pub pending: usize,
     /// Folders whose changes are not seen.
-    pub unwatched: Vec<Problem>,
+    pub unwatched: Problems,
 }
 
 /// How far an index can be trusted. Made in one place, [`Trust::judge`], for every
@@ -107,12 +135,14 @@ pub(crate) struct Trust {
     pub state: State,
     pub reasons: Vec<Reason>,
     pub pending: Option<usize>,
-    pub unwatched: Option<Vec<Problem>>,
+    pub unwatched_folders: Option<Problems>,
+    pub refused_folders: Problems,
+    pub failed_entries: Problems,
 }
 
 impl Trust {
     /// `following` is `None` for a saved index.
-    pub fn judge(following: Option<Following>, any_refused: bool, any_failed: bool) -> Self {
+    pub fn judge(following: Option<Following>, refused: Problems, failed: Problems) -> Self {
         let mut reasons = Vec::new();
         let mut state = State::Saved;
         if let Some(following) = &following {
@@ -121,16 +151,16 @@ impl Trust {
             } else if following.pending > 0 {
                 reasons.push((Reason::Behind, State::Behind));
             }
-            if !following.unwatched.is_empty() {
+            if following.unwatched.count > 0 {
                 reasons.push((Reason::Degraded, State::Degraded));
             }
             state = reasons.first().map_or(State::Live, |(_, state)| *state);
         }
         let mut reasons: Vec<Reason> = reasons.into_iter().map(|(reason, _)| reason).collect();
-        if any_refused {
+        if refused.count > 0 {
             reasons.push(Reason::Denied);
         }
-        if any_failed {
+        if failed.count > 0 {
             reasons.push(Reason::Failed);
         }
         let status = if reasons.is_empty() {
@@ -138,24 +168,23 @@ impl Trust {
         } else {
             Status::Partial
         };
-        let (pending, unwatched) = following.map(|f| (f.pending, f.unwatched)).unzip();
+        let (pending, unwatched_folders) = following.map(|f| (f.pending, f.unwatched)).unzip();
         Trust {
             status,
             state,
             reasons,
             pending,
-            unwatched,
+            unwatched_folders,
+            refused_folders: refused,
+            failed_entries: failed,
         }
     }
 }
 
-/// What a search looks through. The entries stay where they are, however many there are;
-/// the problems are few, and an answer needs them as lists of its own.
+/// What a search looks through. The entries stay where they are, however many there are.
 pub(crate) struct Searched<'a> {
     pub root: &'a Path,
     pub taken_at: i64,
-    pub refused: Vec<Problem>,
-    pub failed: Vec<Problem>,
     pub entries: &'a BTreeMap<PathBuf, Entry>,
 }
 
@@ -184,18 +213,20 @@ pub struct Answer<'a> {
     /// `None` for a saved index, which nobody keeps up with the disk.
     pub pending: Option<usize>,
     /// Folders whose changes are not seen. `None` for a saved index: that is all.
-    pub unwatched: Option<Vec<Problem>>,
+    pub unwatched_folders: Option<Problems>,
     /// The indexed folder; every other path is relative to it.
     #[serde(with = "exact_path")]
     pub root: &'a Path,
-    /// When the index was taken, in seconds since 1970 UTC.
+    /// The last moment, in seconds since 1970 UTC, at which the index is known to have
+    /// had everything it can see: now if it is live, else the last moment it was, and the
+    /// start of the program if it never was. For a saved index the start of its walk.
     pub taken_at: i64,
     /// Seconds since then. Negative if the clock has been set back.
     pub age_seconds: i64,
     /// Folders that could not be listed.
-    pub refused: Vec<Problem>,
+    pub refused_folders: Problems,
     /// Entries whose details could not be read.
-    pub failed: Vec<Problem>,
+    pub failed_entries: Problems,
     /// How many entries match and are not hidden by the view, sent or not.
     pub total: usize,
     /// Whether `results` holds fewer than `total`. This is not a reason for `Partial`:
@@ -231,11 +262,9 @@ pub fn search<'a>(index: &'a Index, query: &Query, now: i64) -> Answer<'a> {
     let searched = Searched {
         root: &index.root,
         taken_at: index.taken_at,
-        refused: index.refused.clone(),
-        failed: index.failed.clone(),
         entries: &index.entries,
     };
-    search_trusting(searched, index.trust(), query, now)
+    search_trusting(searched, index.trust(query.problems), query, now)
 }
 
 /// [`search`], with what is known about how far the entries can be trusted.
@@ -250,6 +279,7 @@ pub(crate) fn search_trusting<'a>(
         sort,
         limit,
         view,
+        problems: _, // Bounded already, in `trust`.
     } = *query;
     let fragments = fragments(text);
     let most = if limit == 0 { usize::MAX } else { limit };
@@ -293,12 +323,12 @@ pub(crate) fn search_trusting<'a>(
         state: trust.state,
         reasons: trust.reasons,
         pending: trust.pending,
-        unwatched: trust.unwatched,
+        unwatched_folders: trust.unwatched_folders,
         root: searched.root,
         taken_at: searched.taken_at,
         age_seconds: now.saturating_sub(searched.taken_at),
-        refused: searched.refused,
-        failed: searched.failed,
+        refused_folders: trust.refused_folders,
+        failed_entries: trust.failed_entries,
         total,
         truncated: results.len() < total,
         limit,
@@ -346,6 +376,11 @@ fn contains(name: &str, lower_part: &str) -> bool {
 }
 
 /// The fragments of a query in lower case, by the rules at [`search`]. None is empty.
+///
+/// All of them have to be in a name, so order and repeats change no answer. Repeats are
+/// dropped, and a name of n letters has at most n of each length, so however long the
+/// query is, a name is soon found to lack one. The longest are first, as they are in the
+/// fewest names, and in none that is shorter.
 fn fragments(query: &str) -> Vec<String> {
     let mut fragments = Vec::new();
     let mut rest = query;
@@ -362,6 +397,8 @@ fn fragments(query: &str) -> Vec<String> {
             fragments.push(lower(&fragment));
         }
     }
+    fragments.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    fragments.dedup();
     fragments
 }
 
@@ -390,22 +427,23 @@ fn lower_letters(text: &str) -> impl Iterator<Item = char> + Clone {
 }
 
 impl Index {
-    /// Of the index by itself, as it was taken.
-    fn trust(&self) -> Trust {
-        Trust::judge(None, !self.refused.is_empty(), !self.failed.is_empty())
+    /// Of the index by itself, as it was taken, with this many `problems` in each list.
+    fn trust(&self, problems: usize) -> Trust {
+        let refused = Problems::of(self.refused.iter().cloned(), problems);
+        let failed = Problems::of(self.failed.iter().cloned(), problems);
+        Trust::judge(None, refused, failed)
     }
 
     /// Whether everything under the root was seen.
     pub fn status(&self) -> Status {
-        self.trust().status
+        self.trust(1).status
     }
 
     /// The status for people: complete or partial and why, with every path that could
     /// not be read, and the age of the index at `now`.
     pub fn status_text(&self, now: i64) -> String {
         let age = now.saturating_sub(self.taken_at);
-        let reasons = self.trust().reasons;
-        status_text(&self.root, &reasons, &self.refused, &self.failed, age)
+        status_text(&self.root, &self.trust(0), age)
     }
 }
 
@@ -435,40 +473,103 @@ impl Answer<'_> {
         } else {
             String::new()
         };
-        let status = status_text(
-            self.root,
-            &self.reasons,
-            &self.refused,
-            &self.failed,
-            self.age_seconds,
-        );
+        let trust = Trust {
+            status: self.status,
+            state: self.state,
+            reasons: self.reasons.clone(),
+            pending: self.pending,
+            unwatched_folders: self.unwatched_folders.clone(),
+            refused_folders: self.refused_folders.clone(),
+            failed_entries: self.failed_entries.clone(),
+        };
+        let status = status_text(self.root, &trust, self.age_seconds);
         text + &format!("{total} {matches}{cut}\n{hidden}{status}")
     }
 }
 
-fn status_text(
-    root: &Path,
-    reasons: &[Reason],
-    refused: &[Problem],
-    failed: &[Problem],
-    age: i64,
-) -> String {
-    let mut text = if reasons.is_empty() {
+/// An [`Answer`] that came from another process.
+#[derive(Debug, Deserialize)]
+pub struct Reply {
+    status: Status,
+    state: State,
+    reasons: Vec<Reason>,
+    pending: Option<usize>,
+    unwatched_folders: Option<Problems>,
+    #[serde(with = "exact_path")]
+    root: PathBuf,
+    taken_at: i64,
+    age_seconds: i64,
+    refused_folders: Problems,
+    failed_entries: Problems,
+    total: usize,
+    truncated: bool,
+    limit: usize,
+    view: View,
+    hidden: usize,
+    results: Vec<Row>,
+}
+
+fn found(row: &Row) -> Found<'_> {
+    let Row { path, entry } = row;
+    Found { path, entry }
+}
+
+impl Reply {
+    /// The same as [`Answer::to_text`].
+    pub fn to_text(&self, sort: Sort) -> String {
+        let answer = Answer {
+            status: self.status,
+            state: self.state,
+            reasons: self.reasons.clone(),
+            pending: self.pending,
+            unwatched_folders: self.unwatched_folders.clone(),
+            root: &self.root,
+            taken_at: self.taken_at,
+            age_seconds: self.age_seconds,
+            refused_folders: self.refused_folders.clone(),
+            failed_entries: self.failed_entries.clone(),
+            total: self.total,
+            truncated: self.truncated,
+            limit: self.limit,
+            view: self.view,
+            hidden: self.hidden,
+            results: self.results.iter().map(found).collect(),
+        };
+        answer.to_text(sort)
+    }
+}
+
+fn status_text(root: &Path, trust: &Trust, age: i64) -> String {
+    let (refused, failed) = (&trust.refused_folders, &trust.failed_entries);
+    let none = Problems::default();
+    let unwatched = trust.unwatched_folders.as_ref().unwrap_or(&none);
+    let mut text = if trust.reasons.is_empty() {
         "status: complete\n".to_string()
     } else {
         // The same words as in JSON.
-        let words: Vec<String> = reasons.iter().map(|r| format!("{r:?}")).collect();
+        let words: Vec<String> = trust.reasons.iter().map(|r| format!("{r:?}")).collect();
+        let words = words.join(", ").to_lowercase();
+        let (refused, failed) = (refused.count, failed.count);
+        let unwatched = match unwatched.count {
+            0 => String::new(),
+            count => format!(", folders not watched: {count}"),
+        };
         format!(
-            "status: partial ({}), folders refused: {}, entries failed: {}\n",
-            words.join(", ").to_lowercase(),
-            refused.len(),
-            failed.len()
+            "status: partial ({words}), folders refused: {refused}, entries failed: {failed}{unwatched}\n"
         )
     };
-    for (what, problems) in [("refused", refused), ("failed", failed)] {
-        for problem in problems {
+    for (what, problems) in [
+        ("refused", refused),
+        ("failed", failed),
+        ("not watched", unwatched),
+    ] {
+        for problem in &problems.first {
             let path = shown(&root.join(&problem.path));
             text += &format!("  {what}: {path}: {}\n", problem.error);
+        }
+        let more = problems.count.saturating_sub(problems.first.len());
+        if more > 0 {
+            text += &format!("  {what}: {more} more; --problems 0 names all\n");
         }
     }
     text + &format!("index of {}, taken {}\n", shown(root), age_text(age))
@@ -499,7 +600,15 @@ fn age_text(seconds: i64) -> String {
 mod tests {
     use std::ffi::OsString;
 
-    use super::{Path, age_text, lower, name_contains, shown};
+    use super::{Path, age_text, fragments, lower, name_contains, shown};
+
+    /// A line of 64 kB has room for 32,000 times `e`, and every one of them would be
+    /// looked for in every name that has an `e`.
+    #[test]
+    fn a_fragment_said_again_is_looked_for_once_and_the_longest_first() {
+        let query = "e E \"e\" rs readme ".repeat(5000);
+        assert_eq!(fragments(&query), ["readme", "rs", "e"]);
+    }
 
     /// What matching means: the plain way to do it, with new strings for every name.
     /// The matching in use must agree with this on everything.

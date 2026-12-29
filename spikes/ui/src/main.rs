@@ -261,7 +261,7 @@ impl Window {
             (None, Some(state)) => match state.state.as_str() {
                 "scanning" => (format!("Scanning · {}", count(state.entries)), Tone::Warn),
                 "behind" => (format!("Catching up · {} waiting", count(state.pending)), Tone::Warn),
-                "degraded" => (format!("Degraded · {} not watched", count(state.unwatched.len())), Tone::Warn),
+                "degraded" => (format!("Degraded · {} not watched", count(state.unwatched.first.len())), Tone::Warn),
                 "live" => (format!("Live · {}", count(state.entries)), Tone::Good),
                 other => (other.to_string(), Tone::Quiet),
             },
@@ -488,7 +488,7 @@ impl Window {
                 Some(listing) => (&listing.refused, &listing.failed),
                 None => (&[], &[]),
             };
-            if refused.is_empty() && failed.is_empty() && state.unwatched.is_empty() {
+            if refused.is_empty() && failed.is_empty() && state.unwatched.first.is_empty() {
                 ui.add_space(6.0);
                 ui.label("Nothing was refused, failed or left unwatched.");
                 return;
@@ -497,7 +497,7 @@ impl Window {
                 let lists = [
                     ("Folders that refused to be listed", "They are in the index; nothing below them is.", refused),
                     ("Names whose details could not be read", "They are not in the index.", failed),
-                    ("Folders that cannot be watched", "Listed once; later changes in them are missed.", &state.unwatched[..]),
+                    ("Folders that cannot be watched", "Listed once; later changes in them are missed.", &state.unwatched.first[..]),
                 ];
                 for (title, meaning, problems) in lists {
                     if problems.is_empty() {

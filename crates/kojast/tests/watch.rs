@@ -311,11 +311,11 @@ mod on_a_real_tree {
         let (later, mut commands) = std::io::pipe()?;
         let (answers, out) = std::io::pipe()?;
         let watch = std::thread::spawn(move || {
-            let mut out = MarksFirst {
+            let out = MarksFirst {
                 marker: Some(root.join(".kojast-sync-1")),
                 out,
             };
-            let ended = kojast::watch(&root, None, BufReader::new(later), &mut out);
+            let ended = kojast::watch(&root, None, BufReader::new(later), out);
             ended.map_err(|e| e.to_string())
         });
         let mut answers = BufReader::new(answers).lines();
@@ -369,20 +369,30 @@ mod on_a_real_tree {
 
     /// Counts the writes and flushes that reach it.
     #[derive(Default)]
-    struct Counting {
+    struct Counts {
         text: Vec<u8>,
         writes: usize,
         flushes: usize,
     }
 
+    #[derive(Clone, Default)]
+    struct Counting(std::sync::Arc<std::sync::Mutex<Counts>>);
+
+    impl Counting {
+        fn counts(&self) -> std::io::Result<std::sync::MutexGuard<'_, Counts>> {
+            self.0.lock().map_err(|_| std::io::Error::other("poisoned"))
+        }
+    }
+
     impl Write for Counting {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.writes += 1;
-            self.text.write(bytes)
+            let mut counts = self.counts()?;
+            counts.writes += 1;
+            counts.text.write(bytes)
         }
 
         fn flush(&mut self) -> std::io::Result<()> {
-            self.flushes += 1;
+            self.counts()?.flushes += 1;
             Ok(())
         }
     }
@@ -391,9 +401,10 @@ mod on_a_real_tree {
     #[test]
     fn an_answer_is_one_write_and_one_flush() -> TestResult {
         let folder = Folder(new_folder()?);
-        let mut out = Counting::default();
+        let out = Counting::default();
         let commands = std::io::Cursor::new("status\nsearch\nsearch file\nnonsense\n");
-        kojast::watch(&folder.0.join("root"), None, commands, &mut out)?;
+        kojast::watch(&folder.0.join("root"), None, commands, out.clone())?;
+        let out = out.counts()?;
         let lines = out.text.iter().filter(|byte| **byte == b'\n').count();
         assert_eq!((lines, out.writes, out.flushes), (5, 5, 5));
         Ok(())
@@ -418,6 +429,11 @@ mod on_a_real_tree {
             r#"{"search":"file","view":"Tidy"}"#,
             r#"{"search":"file","view":""}"#,
             r#"{"search":"file","view":null}"#,
+            r#"{"search":"file","sort":"name"}"#,
+            r#"{"search":"file","problems":-1}"#,
+            r#"{"status":false}"#,
+            r#"{"status":true,"limit":1}"#,
+            r#"{"status":true,"search":"file"}"#,
         ] {
             let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
             let error = answer["error"]
@@ -429,6 +445,37 @@ mod on_a_real_tree {
         // It goes on, and a text that begins like a request can still be searched for.
         let answer = watch.ask("search {")?;
         assert!(answer.contains(r#""results":[]"#), "{answer}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_can_be_asked_for_in_json_with_every_problem() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.wait_for_state("live")?;
+        set_listable(&watch.root(), false)?;
+        watch.wait_for_state("degraded")?;
+        for line in [
+            "status",
+            r#"{"status":true}"#,
+            r#"{"status":true,"problems":0}"#,
+        ] {
+            let status: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+            assert_eq!(status["entries"], 0, "{line}: {status}");
+            for list in ["unwatched_folders", "refused_folders"] {
+                assert_eq!(status[list]["count"], 1, "{line}: {status}");
+                assert_eq!(status[list]["first"][0]["path"], "", "{line}: {status}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_that_is_not_text_is_an_error_and_not_the_end() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.commands.write_all(b"search \xff\n")?;
+        let answer = watch.answer()?;
+        assert!(answer.contains("not valid UTF-8"), "{answer}");
+        assert!(watch.ask("status")?.contains(r#""state""#));
         Ok(())
     }
 
@@ -567,11 +614,11 @@ mod on_a_real_tree {
                 queued: Some(send),
                 later,
             };
-            let mut out = HeldOutput {
+            let out = HeldOutput {
                 queued: Some(queued),
                 out,
             };
-            let ended = kojast::watch(&root, None, BufReader::new(commands), &mut out);
+            let ended = kojast::watch(&root, None, BufReader::new(commands), out);
             ended.map_err(|e| e.to_string())
         });
         let mut answers = BufReader::new(answers).lines();
@@ -607,7 +654,7 @@ mod on_a_real_tree {
         assert_eq!(answer["state"], "scanning", "{answer}");
         let reasons = serde_json::json!(["scanning"]);
         assert_eq!(answer["reasons"], reasons, "{answer}");
-        assert_eq!(answer["unwatched"], serde_json::json!([]), "{answer}");
+        assert_eq!(answer["unwatched_folders"]["count"], 0, "{answer}");
         assert!(answer["pending"].as_u64() >= Some(1), "{answer}");
     }
 
@@ -671,7 +718,10 @@ mod on_a_real_tree {
         watch.wait_for_state("degraded")?;
         let answer: serde_json::Value = serde_json::from_str(&watch.ask("search file")?)?;
         assert_eq!(answer["status"], "partial", "{answer}");
-        assert_eq!(answer["unwatched"][0]["path"], "", "{answer}");
+        assert_eq!(
+            answer["unwatched_folders"]["first"][0]["path"], "",
+            "{answer}"
+        );
         let reasons = answer["reasons"].as_array().ok_or("no reasons")?;
         for reason in ["degraded", "denied"] {
             assert!(reasons.contains(&reason.into()), "{answer}");
@@ -712,12 +762,12 @@ mod on_a_real_tree {
         let (mut record, record_end) = std::io::pipe()?;
         let record_end = fs::File::from(std::os::windows::io::OwnedHandle::from(record_end));
         let (commands_end, mut commands) = std::io::pipe()?;
-        let (answers, mut answers_end) = std::io::pipe()?;
+        let (answers, answers_end) = std::io::pipe()?;
         let mut answers = BufReader::new(answers);
         let watched = root.clone();
         let watch = std::thread::spawn(move || {
             let commands = BufReader::new(commands_end);
-            let ended = kojast::watch(&watched, Some(record_end), commands, &mut answers_end);
+            let ended = kojast::watch(&watched, Some(record_end), commands, answers_end);
             ended.map_err(|e| e.to_string())
         });
         let mut ask = |command: &str| -> Result<serde_json::Value, Box<dyn Error>> {

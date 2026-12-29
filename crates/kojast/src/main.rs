@@ -1,40 +1,51 @@
 //! The `kojast` command line. Reads arguments, calls the library, prints the
 //! answer. Exit code 0 means answered (even if partial or empty), 1 that it
-//! failed, 2 that the arguments were wrong.
+//! failed, 2 that the arguments were wrong or left it open which engine to ask, 3 that no
+//! engine is running for the root.
 
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use kojast::{
-    DEFAULT_LIMIT, DEFAULT_VIEW, Index, OUTPUT_BUFFER, Query, Sort, View, search, unix_seconds,
-    walk, watch,
+    DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Index, NotAnswered, OUTPUT_BUFFER, Query, Reply,
+    Service, Sort, View, ask, search, service_folder, unix_seconds, walk, watch, watch_and_serve,
 };
+
+/// How long a search waits for the engine.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 fn usage() -> String {
     let default_view = format!("{DEFAULT_VIEW:?}").to_lowercase();
     format!(
         "\
 usage: kojast index --root DIR [--index-file FILE]
-       kojast search QUERY [--json] [--sort path|size] [--limit N]
-                     [--view all|tidy] [--index-file FILE]
-       kojast watch --root DIR [--record-feed FILE]
+       kojast search QUERY [--root DIR | --saved | --index-file FILE] [--json]
+                     [--sort path|size] [--limit N] [--view all|tidy] [--problems N]
+       kojast watch --root DIR [--serve] [--record-feed FILE]
 
 index   walks DIR and saves what it finds, replacing the previous index
-search  lists entries whose name contains every word of QUERY, in any case and order;
+search  asks the running engine (watch --serve), the one for DIR if there are several;
+        with --saved it reads the saved index instead, with --index-file this one
+        exit code 3: no engine is running for DIR
+        lists entries whose name contains every word of QUERY, in any case and order;
         words in double quotes are one, and the quotes must reach kojast through the
         shell: '\"two words\"'; an empty QUERY lists all
         put -- before a QUERY that starts with a dash
         --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT}
         --view tidy hides and counts what tools make: .git, node_modules, build output,
         caches; --view all hides nothing; without it, {default_view}
+        --problems N names at most N folders of each kind that could not be read or are
+        not watched, 0 names all; without it, {DEFAULT_PROBLEMS}; they are always counted
 watch   indexes DIR in memory and keeps up with its changes until its input ends;
         answers each input line with one line of JSON; a line is status, search QUERY
         or, to give a limit or a view, {{\"search\":\"QUERY\",\"limit\":N,\"view\":\"tidy\"}}
+        with --serve, kojast search can ask it, and only you; it then goes on when its
+        input ends, until it is stopped
         --record-feed also writes the raw bytes of the change feed to a new FILE
 "
     )
@@ -51,12 +62,22 @@ enum Command {
         sort: Sort,
         limit: usize,
         view: View,
-        file: Option<PathBuf>,
+        problems: usize,
+        source: Source,
     },
     Watch {
         root: PathBuf,
         record: Option<PathBuf>,
+        serve: bool,
     },
+}
+
+/// Where a search gets its answer.
+enum Source {
+    /// The engine for this root, or the only one.
+    Engine(Option<PathBuf>),
+    /// A saved index: this file, or the user's own.
+    Saved(Option<PathBuf>),
 }
 
 fn main() -> ExitCode {
@@ -71,7 +92,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("kojast: {e}");
-            ExitCode::FAILURE
+            match e.downcast_ref() {
+                Some(NotAnswered::NoEngine { .. }) => ExitCode::from(3),
+                Some(NotAnswered::WhichRoot(_)) => ExitCode::from(2),
+                Some(NotAnswered::Failed(_)) | None => ExitCode::FAILURE,
+            }
         }
     }
 }
@@ -80,7 +105,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
     let (mut root, mut file, mut query) = (None, None, None);
     let (mut json, mut sort, mut limit, mut view, mut record) = (false, None, None, None, None);
-    let mut options_ended = false;
+    let (mut problems, mut options_ended) = (None, false);
+    let (mut saved, mut serve) = (false, false);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
         match arg.to_str() {
@@ -89,6 +115,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             Some("--index-file") if !options_ended => file = Some(PathBuf::from(value()?)),
             Some("--record-feed") if !options_ended => record = Some(PathBuf::from(value()?)),
             Some("--json") if !options_ended => json = true,
+            Some("--saved") if !options_ended => saved = true,
+            Some("--serve") if !options_ended => serve = true,
             Some("--sort") if !options_ended => {
                 sort = Some(match value()?.to_str() {
                     Some("path") => Sort::Path,
@@ -99,6 +127,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             Some("--limit") if !options_ended => {
                 let number = value()?.to_str().and_then(|text| text.parse().ok());
                 limit = Some(number.ok_or("--limit takes a whole number, 0 for all")?);
+            }
+            Some("--problems") if !options_ended => {
+                let number = value()?.to_str().and_then(|text| text.parse().ok());
+                problems = Some(number.ok_or("--problems takes a whole number, 0 for all")?);
             }
             Some("--view") if !options_ended => {
                 view = Some(match value()?.to_str() {
@@ -124,24 +156,45 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     if view.is_some() && command != "search" {
         return Err("only search takes --view".into());
     }
+    if problems.is_some() && command != "search" {
+        return Err("only search takes --problems".into());
+    }
+    if saved && command != "search" {
+        return Err("only search takes --saved".into());
+    }
+    if serve && command != "watch" {
+        return Err("only watch takes --serve".into());
+    }
     match (command.to_str(), root, query) {
         (Some("index"), Some(root), None) if !json && sort.is_none() => {
             Ok(Command::Index { root, file })
         }
         (Some("index"), ..) => Err("index takes --root DIR and --index-file only".into()),
-        (Some("search"), None, Some(query)) => Ok(Command::Search {
+        (Some("search"), Some(_), Some(_)) if saved || file.is_some() => {
+            Err("--root asks an engine; it does not go with --saved or --index-file".into())
+        }
+        (Some("search"), root, Some(query)) => Ok(Command::Search {
             query,
             json,
             sort: sort.unwrap_or(Sort::Path),
             limit: limit.unwrap_or(DEFAULT_LIMIT),
             view: view.unwrap_or(DEFAULT_VIEW),
-            file,
+            problems: problems.unwrap_or(DEFAULT_PROBLEMS),
+            source: if saved || file.is_some() {
+                Source::Saved(file)
+            } else {
+                Source::Engine(root)
+            },
         }),
-        (Some("search"), ..) => Err("search takes one QUERY and no --root".into()),
+        (Some("search"), ..) => Err("search takes one QUERY".into()),
         (Some("watch"), Some(root), None) if !json && sort.is_none() && file.is_none() => {
-            Ok(Command::Watch { root, record })
+            Ok(Command::Watch {
+                root,
+                record,
+                serve,
+            })
         }
-        (Some("watch"), ..) => Err("watch takes --root DIR and --record-feed only".into()),
+        (Some("watch"), ..) => Err("watch takes --root DIR, --serve and --record-feed only".into()),
         _ => Err(format!("unknown command {command:?}")),
     }
 }
@@ -172,17 +225,25 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             sort,
             limit,
             view,
-            file,
+            problems,
+            source,
         } => {
-            let file = file.map_or_else(default_index_file, Ok)?;
-            let index = Index::load(&file)?;
-            let now = unix_seconds(SystemTime::now())?;
             let query = Query {
                 text: &query,
                 sort,
                 limit,
                 view,
+                problems,
             };
+            let file = match source {
+                Source::Engine(root) => {
+                    out.write_all(&ask_engine(root.as_deref(), &query, json)?)?;
+                    return Ok(out.flush()?);
+                }
+                Source::Saved(file) => file.map_or_else(default_index_file, Ok)?,
+            };
+            let index = Index::load(&file)?;
+            let now = unix_seconds(SystemTime::now())?;
             let answer = search(&index, &query, now);
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
             if json {
@@ -193,13 +254,62 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             }
             out.flush()?;
         }
-        Command::Watch { root, record } => {
+        Command::Watch {
+            root,
+            record,
+            serve,
+        } => {
+            drop(out); // Another thread writes the answers.
             let record = record.map(fs::File::create_new).transpose()?;
-            watch(&root, record, io::BufReader::new(io::stdin()), &mut out)?;
+            let input = io::BufReader::new(io::stdin());
+            if !serve {
+                return Ok(watch(&root, record, input, io::stdout())?);
+            }
+            let service = Service::of_this_user()?;
+            // A program in the background that reads from its terminal is stopped on
+            // Linux, and would keep its place while it is.
+            let is_terminal = io::stdin().is_terminal();
+            let input = (!is_terminal).then(|| Box::new(input) as _);
+            let out = io::stdout();
+            return Ok(watch_and_serve(
+                &root,
+                record,
+                input,
+                out,
+                &service,
+                io::stderr(),
+            )?);
         }
     }
     out.flush()?;
     Ok(())
+}
+
+/// The answer of a running engine: its own line of JSON, or the text for people. Every
+/// choice is sent, so that the defaults are those of this program.
+fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
+    let request = serde_json::json!({
+        "search": query.text,
+        "sort": query.sort,
+        "limit": query.limit,
+        "view": query.view,
+        "problems": query.problems,
+    });
+    let asked = ask(&service_folder()?, root, &request.to_string(), PATIENCE);
+    for engine in asked.passed_over {
+        eprintln!("kojast: {engine}");
+    }
+    let line = asked.answer?;
+    if line.starts_with(br#"{"error":"#) {
+        let answer: serde_json::Value = serde_json::from_slice(&line)?;
+        let why = answer["error"].as_str().unwrap_or("it does not say why");
+        return Err(format!("the engine could not answer: {why}").into());
+    }
+    if json {
+        return Ok(line);
+    }
+    let reply: Reply = serde_json::from_slice(&line)?;
+    Ok(reply.to_text(query.sort).into_bytes())
 }
 
 /// One index per user, in the system's place for files that can be rebuilt.

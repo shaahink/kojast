@@ -87,12 +87,13 @@ def times_line(label, times):
 class Kojast:
     """`kojast watch`: a line in, a line out. As a context it is stopped at the end, whatever happens."""
 
-    def __init__(self, program, root, limit_seconds=1800):
+    def __init__(self, program, root, limit_seconds=1800, serve=False):
+        self.serve = serve
         self.errors = tempfile.TemporaryFile()
         self.began = time.perf_counter()
         # A reader with a large buffer: read in small pieces, a large answer takes several times as long to
         # arrive as the engine takes to write it.
-        self.process = subprocess.Popen([program, "watch", "--root", root], stdin=subprocess.PIPE,
+        self.process = subprocess.Popen([program, "watch", "--root", root, *(["--serve"] if serve else [])], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=self.errors, bufsize=1 << 20)
         self.pid = self.process.pid
         # An answer that never comes would hold this program for ever.
@@ -173,8 +174,9 @@ class Kojast:
         require(answer["view"] == "tidy", f"asked for the view tidy, the answer is of {str(answer['view'])[:20]}")
         return answer["total"], answer["hidden"]
 
-    def status(self):
-        return json.loads(self.ask("status")[0])
+    def status(self, every_problem=False):
+        """With at most a few paths in each list of problems, or with all of them. The counts are always whole."""
+        return json.loads(self.ask('{"status":true,"problems":0}' if every_problem else "status")[0])
 
     def wait_until_scanned(self, seconds=1800, every=0.25):
         """The status once the scan is over and nothing waits, and the seconds since the start."""
@@ -184,11 +186,14 @@ class Kojast:
             if status["state"] != "scanning" and status["pending"] == 0:
                 return status, now
             require(now < seconds, f"after {now:.0f} s the first scan was not over: {claims(status)}, "
-                    f"{status['entries']} entries, {status['refused']} folders refused")
+                    f"{status['entries']} entries, {status['refused_folders']['count']} folders refused")
             time.sleep(every)
 
     def close(self):
-        """The way it is meant to end: its input ends."""
+        """The way it is meant to end: its input ends. One that serves other programs goes on, so it is stopped."""
+        if self.serve:
+            require(self.process.poll() is None, "kojast watch ended before it was stopped")
+            return self.stop()
         self.process.stdin.close()
         code = self.process.wait(timeout=60)
         self.watchdog.cancel()
@@ -204,7 +209,7 @@ class Kojast:
 def claims(answer):
     """What an answer says of itself, without the folders it names."""
     return (f"status {answer['status']}, state {answer['state']}, reasons {'+'.join(answer['reasons']) or 'none'}, "
-            f"pending {answer['pending']}, unwatched {len(answer['unwatched'])}")
+            f"pending {answer['pending']}, unwatched {answer['unwatched_folders']['count']}")
 
 
 def say_feed(label, status, before=None):
