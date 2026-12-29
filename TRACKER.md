@@ -793,11 +793,47 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 - **Evidence:**
 
 ### W9. Baseline: Everything's real query time
-- **Status:** todo. The Everything SDK download is `blocked: owner` until approved; no admin needed.
+- **Status:** done, 2026-12-29. Measured through the SDK library already installed with EverythingToolbar (`C:\Program Files\EverythingToolbar\Everything64.dll`); nothing was downloaded, so the SDK download no longer needs approval for this task.
 - **Why:** we have never measured Everything's own search time. The only figure is a whole `es.exe` run, 80 to 100 ms, most of it process start. Without the real number, "as fast as Everything" cannot be checked and slowness would be found late.
 - **Do:** from one long-lived process, send the standard queries to the installed Everything over its IPC in a loop; ten runs each; record time to first results and to full count. Same queries, sorted by name and by size.
 - **Done when:** raw output is in `bench/results/raw/` and the figures are in `docs/knowledge.md` as the numbers to match.
-- **Evidence:**
+- **Evidence:** 2026-12-29, Everything 1.4.1.1032, 1,169,850 entries indexed, not elevated, on mains. Medians of 10 runs after one warm-up. These are query round trips over IPC from a long-lived client, not engine times.
+  - Command: `python bench/windows/everything_ipc.py --report bench/results/raw/w9-everything-ipc-windows-2026-12-29.log`. Raw file with every timing and the machine state: `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log`.
+  - An earlier run is kept as `bench/results/raw/w9-everything-ipc-windows-2026-12-29-earlier-run.log`. It was repeated because a light polling loop of ours was probably still running during it. Its header names the main file, where it was first written.
+
+    | Query | Results | Order | First 100, median | Full reply, median |
+    |---|---|---|---|---|
+    | `kernel32` | 55 | default | 19.4 ms | 20.1 ms |
+    | `kernel32` | 55 | name | 17.6 ms | 16.6 ms |
+    | `kernel32` | 55 | size, descending | 22.9 ms | 23.0 ms |
+    | `e` | 774,627 | default | 13.5 ms | 510.5 ms |
+    | `e` | 774,627 | name | 13.9 ms | 511.7 ms |
+    | `e` | 774,627 | size, descending | 21.3 ms | 747.5 ms |
+    | `test` | 32,011 | default | 24.8 ms | 43.7 ms |
+    | `test` | 32,011 | name | 20.8 ms | 41.7 ms |
+    | `test` | 32,011 | size, descending | 27.4 ms | 52.4 ms |
+    | `ext:dll` | 91,900 | default | 5.9 ms | 62.1 ms |
+    | `ext:dll` | 91,900 | name | 5.9 ms | 58.8 ms |
+    | `ext:dll` | 91,900 | size, descending | 11.5 ms | 83.5 ms |
+    | `startwith:readme` | 2,508 | default | 7.1 ms | 7.3 ms |
+    | `startwith:readme` | 2,508 | name | 6.0 ms | 7.2 ms |
+    | `startwith:readme` | 2,508 | size, descending | 10.2 ms | 11.5 ms |
+    | `*.dll` | 91,900 | default | 6.9 ms | 61.3 ms |
+    | `*.dll` | 91,900 | name | 6.7 ms | 65.7 ms |
+    | `*.dll` | 91,900 | size, descending | 12.1 ms | 83.0 ms |
+    | `regex:^test.*\.py$` | 7,077 | default | 31.4 ms | 34.4 ms |
+    | `regex:^test.*\.py$` | 7,077 | name | 35.1 ms | 35.9 ms |
+    | `regex:^test.*\.py$` | 7,077 | size, descending | 41.5 ms | 54.8 ms |
+    | `windows\system32` | 30,369 | default | 100.7 ms | 117.8 ms |
+    | `windows\system32` | 30,369 | name | 101.8 ms | 117.1 ms |
+    | `windows\system32` | 30,369 | size, descending | 123.8 ms | 144.7 ms |
+    | `zzqqxxyyzz` | 0 | default | 15.8 ms | 15.8 ms |
+    | `zzqqxxyyzz` | 0 | name | 15.8 ms | 16.2 ms |
+    | `zzqqxxyyzz` | 0 | size, descending | 21.9 ms | 21.6 ms |
+
+  - Cross-check: in all 27 cases (9 queries, 3 orders) the library's total equalled the number of rows `es.exe` printed, on the first attempt, and the first 100 paths were the same in the same order.
+  - Fast sort: available for name and for size. "Default" is by name, so those two rows are the same request.
+  - The script stops with an error and writes no report when it finds no Everything (tried with an instance name that does not run) or no library.
 
 ### W8. Daily use
 - **Status:** todo, owner. Starts when W2 is done.
@@ -823,6 +859,7 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W9 done: Everything's query round trips over IPC, without any download. First 100 rows by name: `kernel32` 17.6 ms, `e` 13.9 ms, no match 15.8 ms; the slowest is a path term, 101.8 ms. For the owner, not edited: `docs/verification.md` 3.3 says of "Engine time, worst query, 1.1M" that the other tools' figure is "not separable from client time"; there is now an upper bound for Everything, the round trips above. The standard set in its 3.2 also asks for date order, which W9 did not measure.
 - 2026-12-29: W6(a) done: five plain walks of the system drive, median 21.5 s, 105 refused folders each time. (b) waits for the owner. No sign of a walker fault.
   Surprises: run 1 took twice as long as the others (44.3 s against 19.4 to 23.0 s), probably because less was in the file cache; not proven, and a walk after a restart was not measured. All five are far below the earlier single run of 149 s with another walker; the reason was not looked into. The refused folders are as many as then, with the same count per top-level folder.
   For the owner, not edited: `docs/architecture.md` ("Windows", plain mode) and `docs/verification.md` (budget "First index, Windows plain, 2.7M") still give 149 s as the evidence. The 60 s budget was met in all five runs, but none is known to be cold and the naive index was saved, not the final format, so this does not settle the budget. The reports and the cold review also argue from 149 s.
