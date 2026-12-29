@@ -7,28 +7,11 @@ use std::process::Command;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// On these systems an error is the right answer until their feed is built. The task
-/// that builds the feed replaces this test with the ones below.
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn it_says_that_it_is_not_built_for_this_system() -> TestResult {
-    let output = Command::new(env!("CARGO_BIN_EXE_kojast"))
-        .args(["watch", "--root"])
-        .arg(std::env::temp_dir())
-        .output()?;
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    let said = String::from_utf8(output.stderr)?;
-    assert!(said.contains("not built for this system yet"), "{said}");
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-mod linux {
+#[cfg(any(target_os = "linux", windows))]
+mod on_a_real_tree {
     use super::*;
     use std::fs;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, ChildStdin, ChildStdout, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -44,12 +27,7 @@ mod linux {
     impl Watch {
         /// Watches the folder `root` in a new folder, with one file in it.
         fn start() -> Result<Self, Box<dyn Error>> {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let name = format!("kojast-watch-{}-{n}", std::process::id());
-            let folder = std::env::temp_dir().join(name);
-            fs::create_dir_all(folder.join("root"))?;
-            fs::write(folder.join("root/file"), "x")?;
+            let folder = new_folder()?;
             let mut child = Command::new(env!("CARGO_BIN_EXE_kojast"))
                 .args(["watch", "--root"])
                 .arg(folder.join("root"))
@@ -107,16 +85,49 @@ mod linux {
         }
     }
 
+    fn new_folder() -> std::io::Result<PathBuf> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("kojast-watch-{}-{n}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(folder.join("root"))?;
+        fs::write(folder.join("root/file"), "x")?;
+        Ok(folder)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn set_listable(folder: &Path, listable: bool) -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if listable { 0o700 } else { 0o000 };
+        Ok(fs::set_permissions(
+            folder,
+            fs::Permissions::from_mode(mode),
+        )?)
+    }
+
+    /// S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
+    #[cfg(windows)]
+    fn set_listable(folder: &Path, listable: bool) -> TestResult {
+        let change = match listable {
+            true => ["/remove:d", "*S-1-1-0"],
+            false => ["/deny", "*S-1-1-0:(RD)"],
+        };
+        let output = Command::new("icacls").arg(folder).args(change).output()?;
+        match output.status.success() {
+            true => Ok(()),
+            false => Err(format!("icacls: {output:?}").into()),
+        }
+    }
+
     impl Drop for Watch {
         fn drop(&mut self) {
             // It has often ended already.
             if let Err(e) = self.child.kill().and_then(|()| self.child.wait()) {
                 eprintln!("could not end kojast watch: {e}");
             }
-            let open = fs::Permissions::from_mode(0o700);
             for root in ["root", "moved"].map(|name| self.folder.join(name)) {
                 if root.exists()
-                    && let Err(e) = fs::set_permissions(root, open.clone())
+                    && let Err(e) = set_listable(&root, true)
                 {
                     eprintln!("could not give access back: {e}");
                 }
@@ -134,10 +145,10 @@ mod linux {
         assert!(watch.ask("search FIL")?.contains(r#""path":"file""#));
         assert!(watch.ask("search nothing")?.contains(r#""results":[]"#));
         assert!(watch.ask("dance")?.contains("unknown command"));
-        let output = Command::new("sh")
-            .args(["-c", r#""$0" watch --root "$1" </dev/null"#])
-            .arg(env!("CARGO_BIN_EXE_kojast"))
+        let output = Command::new(env!("CARGO_BIN_EXE_kojast"))
+            .args(["watch", "--root"])
             .arg(watch.root())
+            .stdin(Stdio::null())
             .output()?;
         assert!(output.status.success(), "{output:?}");
         Ok(())
@@ -145,14 +156,26 @@ mod linux {
 
     #[test]
     fn a_root_that_goes_away_ends_it_with_an_error() -> TestResult {
-        let change: [fn(&Path) -> std::io::Result<()>; 2] = [
+        let change: [fn(&Path) -> std::io::Result<()>; 3] = [
             |root| fs::rename(root, root.with_file_name("moved")),
+            |root| {
+                fs::rename(root, root.with_file_name("moved"))?;
+                fs::create_dir(root) // Another folder, whose changes are not seen.
+            },
             |root| fs::remove_dir_all(root),
         ];
         for change in change {
             let mut watch = Watch::start()?;
             watch.wait_for_state("live")?;
             change(&watch.root())?;
+            // Windows does not report a move of the root. It is found out before the
+            // next answer; there must not be one.
+            if let Err(e) = writeln!(watch.commands, "search")
+                && e.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                return Err(e.into());
+            }
+            assert_eq!(watch.answer()?, "");
             let said = watch.error_when_it_ends()?;
             assert!(said.contains("cannot keep watching"), "{said}");
         }
@@ -162,12 +185,114 @@ mod linux {
     /// A folder that cannot be watched must never look live. The root is the one that
     /// an ordinary user can bring into that state.
     #[test]
-    fn a_root_that_cannot_be_watched_any_more_is_not_live() -> TestResult {
+    fn a_root_that_cannot_be_listed_any_more_is_not_live() -> TestResult {
         let mut watch = Watch::start()?;
         watch.wait_for_state("live")?;
-        fs::set_permissions(watch.root(), fs::Permissions::from_mode(0o000))?;
+        set_listable(&watch.root(), false)?;
         watch.wait_for_state("degraded")?;
-        assert!(watch.ask("search")?.contains(r#""status":"partial""#));
+        let answer = watch.ask("search")?;
+        assert!(answer.contains(r#""status":"partial""#), "{answer}");
+        assert!(answer.contains(r#""results":[]"#), "{answer}");
+        Ok(())
+    }
+
+    /// Linux does not notice this, see `TRACKER.md`.
+    #[cfg(windows)]
+    #[test]
+    fn a_root_that_can_be_listed_again_is_live_again() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.wait_for_state("live")?;
+        set_listable(&watch.root(), false)?;
+        watch.wait_for_state("degraded")?;
+        fs::write(watch.root().join("meanwhile"), "x")?;
+        set_listable(&watch.root(), true)?;
+        watch.wait_for_state("live")?;
+        let answer = watch.ask("search")?;
+        assert!(answer.contains(r#""path":"file""#), "{answer}");
+        assert!(answer.contains(r#""path":"meanwhile""#), "{answer}");
+        Ok(())
+    }
+
+    /// The thread that reads the feed is held up: it records into a pipe that nobody
+    /// empties. Meanwhile more happens than the system keeps, so changes are certain to
+    /// be lost. Once the index says it is live again, it must be right.
+    #[cfg(windows)]
+    #[test]
+    fn after_an_overflow_the_index_is_read_again_and_right() -> TestResult {
+        struct Folder(PathBuf);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                if let Err(e) = fs::remove_dir_all(&self.0) {
+                    eprintln!("could not remove {:?}: {e}", self.0);
+                }
+            }
+        }
+        let folder = Folder(new_folder()?);
+        let root = folder.0.join("root");
+        fs::create_dir_all(root.join(r"a\b"))?;
+        fs::write(root.join(r"a\b\deep"), "x")?;
+        let (mut record, record_end) = std::io::pipe()?;
+        let record_end = fs::File::from(std::os::windows::io::OwnedHandle::from(record_end));
+        let (commands_end, mut commands) = std::io::pipe()?;
+        let (answers, mut answers_end) = std::io::pipe()?;
+        let mut answers = BufReader::new(answers);
+        let watched = root.clone();
+        let watch = std::thread::spawn(move || {
+            let commands = BufReader::new(commands_end);
+            let ended = kojast::watch(&watched, Some(record_end), commands, &mut answers_end);
+            ended.map_err(|e| e.to_string())
+        });
+        let mut ask = |command: &str| -> Result<serde_json::Value, Box<dyn Error>> {
+            if !command.is_empty() {
+                writeln!(commands, "{command}")?;
+            }
+            let mut line = String::new();
+            answers.read_line(&mut line)?;
+            Ok(serde_json::from_str(&line)?)
+        };
+        ask("")?;
+        let start = Instant::now();
+        while ask("status")?["state"] != "live" {
+            assert!(start.elapsed() < Duration::from_secs(30));
+        }
+
+        for n in 0..1000 {
+            let name = root.join(format!("{n}{}", "n".repeat(200)));
+            fs::create_dir(&name)?;
+            fs::remove_dir(&name)?;
+        }
+        fs::rename(root.join("a"), root.join("c"))?;
+        fs::remove_file(root.join("file"))?;
+        fs::write(root.join("unseen"), "12345")?;
+        assert_eq!(ask("status")?["lost"], 0, "the reader was not held up");
+        let drain = std::thread::spawn(move || std::io::copy(&mut record, &mut std::io::sink()));
+
+        let start = Instant::now();
+        loop {
+            let status = ask("status")?;
+            if status["lost"] != 0 && status["state"] == "live" {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+        }
+        let answer = ask("search")?;
+        let results = answer["results"].as_array().ok_or("no results")?;
+        let paths: Vec<_> = results.iter().map(|row| row["path"].as_str()).collect();
+        let expected = ["c", r"c\b", r"c\b\deep", "unseen"];
+        assert_eq!(paths, expected.map(Some));
+
+        // The feed goes on.
+        fs::write(root.join("later"), "x")?;
+        let start = Instant::now();
+        while ask("search later")?["results"].as_array().map(Vec::len) != Some(1) {
+            assert!(start.elapsed() < Duration::from_secs(30));
+        }
+        drop(ask);
+        drop(commands);
+        watch.join().map_err(|_| "it panicked")??;
+        drop(folder);
+        // Gone with its folder, so the thread that read the feed has ended too.
+        drain.join().map_err(|_| "it panicked")??;
         Ok(())
     }
 }

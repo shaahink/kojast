@@ -178,11 +178,12 @@ fn said_by(program: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim_end().to_string())
 }
 
-/// Real changes, seen by the real program. Built for Linux only, because `kojast
-/// watch` is; when it can watch on Windows, these tests belong there too.
-#[cfg(all(test, target_os = "linux"))]
+/// Real changes, seen by the real program.
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::compare::Kind;
     use crate::fixture::system_path;
     use crate::watcher::Status;
     use std::sync::OnceLock;
@@ -255,8 +256,9 @@ mod tests {
         live(&[], |live| {
             for n in 0..300 {
                 live.tree.folder(format!("a{n}"))?;
-                live.tree.folder(format!("a{n}/b"))?;
-                live.tree.file(format!("a{n}/b/c"), n, Some(0))?;
+                live.tree.folder(system_path(&format!("a{n}/b")))?;
+                live.tree
+                    .file(system_path(&format!("a{n}/b/c")), n, Some(0))?;
             }
             Ok(())
         })
@@ -265,16 +267,18 @@ mod tests {
     #[test]
     fn a_renamed_folder_is_followed_to_its_new_path() -> Result<()> {
         live(&["a/", "a/b/", "a/b/c/", "a/b/c/file", "x/"], |live| {
-            live.tree.rename("a/b", "x/new")?;
-            live.tree.file("x/new/c/early", 1, Some(0))?;
+            live.tree.rename(system_path("a/b"), system_path("x/new"))?;
+            live.tree.file(system_path("x/new/c/early"), 1, Some(0))?;
             live.check()?;
-            live.tree.file("x/new/c/late", 1, Some(0))?;
+            live.tree.file(system_path("x/new/c/late"), 1, Some(0))?;
             // The old name is another folder now.
-            live.tree.folder("a/b")?;
-            live.tree.folder("a/b/c")?;
-            live.tree.file("a/b/c/other", 1, Some(0))?;
-            live.tree.rename("x/new/c", "x/new/d")?;
-            live.tree.append("x/new/d/file", 5, 1_000_000_000)
+            live.tree.folder(system_path("a/b"))?;
+            live.tree.folder(system_path("a/b/c"))?;
+            live.tree.file(system_path("a/b/c/other"), 1, Some(0))?;
+            live.tree
+                .rename(system_path("x/new/c"), system_path("x/new/d"))?;
+            live.tree
+                .append(system_path("x/new/d/file"), 5, 1_000_000_000)
         })
     }
 
@@ -285,18 +289,23 @@ mod tests {
             let before = live.check()?.events;
             let marker = live.check()?.events - before;
             for n in 0..50 {
-                live.outside.file(format!("gone/b/{n}"), 1, Some(0))?;
+                live.outside
+                    .file(system_path(&format!("gone/b/{n}")), 1, Some(0))?;
             }
             let after = live.check()?.events;
             assert_eq!(after - before, 2 * marker, "events from outside the root");
             live.outside.move_to("gone", &mut live.tree, "back")?;
             live.check()?;
-            live.tree.delete_file("back/b/7")
+            live.tree.delete_file(system_path("back/b/7"))
         })
     }
 
+    /// On Linux only, because Windows has no `kill -STOP`. There the same is tested in
+    /// `crates/kojast/tests/watch.rs`, by holding up the thread that reads the feed.
+    ///
     /// The program is stopped while the queue of the system overflows, so events are
     /// certain to be lost, the marker among them.
+    #[cfg(target_os = "linux")]
     #[test]
     fn after_an_overflow_the_index_is_read_again_and_right() -> Result<()> {
         let limit = fs::read_to_string("/proc/sys/fs/inotify/max_queued_events")?;
@@ -307,20 +316,21 @@ mod tests {
             signal("-STOP")?;
             for n in 0..limit / 2 {
                 // Two different events each, so that none are joined.
-                live.tree.folder(format!("many/{n}"))?;
-                live.tree.delete_folder(format!("many/{n}"))?;
+                live.tree.folder(system_path(&format!("many/{n}")))?;
+                live.tree.delete_folder(system_path(&format!("many/{n}")))?;
             }
             // None of this is reported.
-            live.tree.rename("a/b", "many/b")?;
-            live.tree.folder("a/b")?;
-            live.tree.file("a/b/unseen", 7, Some(0))?;
+            live.tree
+                .rename(system_path("a/b"), system_path("many/b"))?;
+            live.tree.folder(system_path("a/b"))?;
+            live.tree.file(system_path("a/b/unseen"), 7, Some(0))?;
             live.tree.delete_file("x")?;
             signal("-CONT")?;
             let status = live.check()?;
             assert!(status.lost > 0, "nothing was lost: {}", status.text);
             // The new watches work.
-            live.tree.file("many/b/later", 1, Some(0))?;
-            live.tree.delete_file("a/b/unseen")
+            live.tree.file(system_path("many/b/later"), 1, Some(0))?;
+            live.tree.delete_file(system_path("a/b/unseen"))
         })
     }
 
@@ -333,15 +343,16 @@ mod tests {
                 live.tree.link_to_folder("a", &other)?;
                 live.tree.delete_file("a")?;
                 live.tree.folder("a")?;
-                live.tree.folder("a/b")?;
+                live.tree.folder(system_path("a/b"))?;
             }
             live.tree.delete_folder("a")?;
             live.tree.link_to_folder("a", &other)?;
             live.check()?;
-            live.tree.file("other/b/y", 1, Some(0))
+            live.tree.file(system_path("other/b/y"), 1, Some(0))
         })
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn odd_names_come_through_the_feed_unchanged() -> Result<()> {
         use std::ffi::OsStr;
@@ -359,6 +370,85 @@ mod tests {
         })
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn odd_names_come_through_the_feed_unchanged() -> Result<()> {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        live(&[], |live| {
+            let odd = OsString::from_wide(&[0xD800, 0x61]);
+            // The last three look like short names and are not.
+            let plain = ["trail.", "space ", "سلام", "A~1", "b~1.txt", "c~"];
+            for name in plain.map(OsString::from).into_iter().chain([odd]) {
+                live.tree.folder(&name)?;
+                let below = Path::new(&name).join(&name);
+                live.tree.file(&below, 1, Some(0))?;
+                live.tree.rename(&below, Path::new(&name).join("d~1"))?;
+            }
+            live.check()?;
+            live.tree.delete_file(system_path("A~1/d~1"))?;
+            live.tree.file("n".repeat(255), 1, Some(0))
+        })
+    }
+
+    /// The names differ in case only, so on Windows the old one still finds the file.
+    #[test]
+    fn a_rename_to_another_case_leaves_one_name() -> Result<()> {
+        live(&["Folder/", "Folder/a", "File"], |live| {
+            live.tree.rename("File", "FILE")?;
+            live.tree.rename("Folder", "folder")?;
+            live.check()?;
+            live.tree.file(system_path("folder/b"), 1, Some(0))?;
+            live.tree
+                .rename(system_path("folder/a"), system_path("folder/A"))
+        })
+    }
+
+    /// Windows reports these under the short names (`tests/windows_facts.rs` in
+    /// `crates/kojast`).
+    #[cfg(windows)]
+    #[test]
+    fn changes_made_through_short_names_are_found_under_the_long_ones() -> Result<()> {
+        let before = [
+            "a long folder/",
+            "a long folder/one long file.text",
+            "a long folder/two long file.text",
+            "a long folder/below/",
+            "a long folder/below/x",
+            "long name in the root",
+        ];
+        live(&before, |live| {
+            let root = live.tree.root().to_path_buf();
+            let short = |path: &str| root.join(system_path(path));
+            // The driver is told what each change comes to under the long names.
+            let made = |live: &mut Live, path: &str, size: Option<u64>| {
+                let kind = size.map_or(Kind::Folder, |_| Kind::File);
+                live.tree.remember(&system_path(path), kind, size, None);
+            };
+            let gone = |live: &mut Live, path: &str| live.tree.forget(&system_path(path));
+
+            fs::write(short("ALONGF~1/new"), "123")?;
+            made(live, "a long folder/new", Some(3));
+            fs::write(short("ALONGF~1/ONELON~1.TEX"), "1234")?;
+            made(live, "a long folder/one long file.text", Some(4));
+            live.check()?;
+
+            fs::remove_file(short("ALONGF~1/TWOLON~1.TEX"))?;
+            gone(live, "a long folder/two long file.text");
+            live.check()?;
+            fs::remove_file(short("LONGNA~1"))?;
+            gone(live, "long name in the root");
+            live.check()?;
+
+            fs::rename(short("ALONGF~1/below"), short("ALONGF~1/below2"))?;
+            gone(live, "a long folder/below/x");
+            gone(live, "a long folder/below");
+            made(live, "a long folder/below2", None);
+            made(live, "a long folder/below2/x", Some(1));
+            Ok(())
+        })
+    }
+
     #[test]
     fn a_folder_that_loses_and_regains_access_is_followed() -> Result<()> {
         live(&["a/", "a/b/", "a/b/file"], |live| {
@@ -366,7 +456,7 @@ mod tests {
             live.check()?;
             live.tree.allow_listing("a")?;
             live.check()?;
-            live.tree.file("a/b/later", 1, Some(0))?;
+            live.tree.file(system_path("a/b/later"), 1, Some(0))?;
             live.tree.folder("c")?;
             live.tree.deny_listing("c")
         })

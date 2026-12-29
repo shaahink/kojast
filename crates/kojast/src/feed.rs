@@ -1,15 +1,22 @@
 //! The change feed: the one part of live updates that differs by system. Each
 //! system has a file with the same two types, and only one is compiled.
 //!
-//! - `Feed::open(root)` starts receiving changes. When it returns, no change to a
-//!   watched folder is missed any more.
-//! - `Feed::reader()` gives a [`Reader`] for a thread of its own; `Reader::next`
-//!   waits for the next batch of raw bytes, exactly as the system gave them.
+//! - `Feed::open(root)` gives the feed and a [`Reader`] for a thread of its own;
+//!   `Reader::next` waits for the next batch of raw bytes, exactly as the system gave
+//!   them.
+//! - `Feed::watch` and `Feed::forget` start and stop watching one folder, not what is
+//!   below it. When `watch` returns, no change to that folder is missed any more. The
+//!   reader must be running by then, because on Windows nothing is captured before its
+//!   first read, and `watch` waits for that. A feed that covers the whole root at once
+//!   has nothing else to do in either.
 //! - `Feed::next_events` takes one record off a batch and says it as events, with
 //!   paths relative to the root. It is called just before those events are applied,
-//!   because what a record means can depend on the events before it.
-//! - `Feed::watch` and `Feed::forget` start and stop watching one folder, not what is
-//!   below it. A feed that covers the whole root at once does nothing in either.
+//!   because what a record means can depend on the events before it. It is called for
+//!   an empty batch too: on Windows that is how the system says that changes were lost.
+//! - `Feed::check_root` says what the system does not report about the root itself. It
+//!   is called before each answer, and an error means that the root is gone.
+//! - `is_spelled_so` tells whether a path names what is there exactly, and not only in
+//!   another case or by another name the system accepts.
 //!
 //! What `live.rs` needs from any feed: every change below a watched folder comes out
 //! at least once, in order; too many or doubtful events are harmless, because each is
@@ -18,8 +25,11 @@
 #[cfg(target_os = "linux")]
 #[path = "feed/linux.rs"]
 mod system;
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[path = "feed/windows.rs"]
+mod system;
+#[cfg(not(any(target_os = "linux", windows)))]
 #[path = "feed/none.rs"]
 mod system;
 
-pub use system::{Feed, Reader};
+pub use system::{Feed, Reader, is_spelled_so};

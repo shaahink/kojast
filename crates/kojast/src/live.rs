@@ -36,10 +36,6 @@ const MARKER: &str = ".kojast-sync-";
 
 /// What a feed can say. Paths are relative to the root; the root itself is empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "only the Linux feed is built so far")
-)]
 pub enum Event {
     /// Something happened to this name.
     Name(PathBuf, Change),
@@ -49,10 +45,6 @@ pub enum Event {
 
 /// What happened to a name. The kinds differ only in how much is read again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "only the Linux feed is built so far")
-)]
 pub enum Change {
     /// It was made here or moved here. A folder is read again with all below it.
     Appeared,

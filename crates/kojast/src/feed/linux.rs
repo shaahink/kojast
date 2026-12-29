@@ -52,21 +52,19 @@ pub struct Reader {
 }
 
 impl Feed {
-    pub fn open(root: &Path) -> Result<Self, Error> {
+    pub fn open(root: &Path) -> Result<(Self, Reader), Error> {
         let queue = inotify::init(CreateFlags::CLOEXEC);
-        let queue = queue.map_err(|e| Error::io("watch", root, e.into()))?;
-        Ok(Feed {
+        let queue = Arc::new(queue.map_err(|e| Error::io("watch", root, e.into()))?);
+        let reader = Reader {
+            queue: Arc::clone(&queue),
+        };
+        let feed = Feed {
             root: root.to_path_buf(),
-            queue: Arc::new(queue),
+            queue,
             paths: HashMap::new(),
             watches: HashMap::new(),
-        })
-    }
-
-    pub fn reader(&self) -> Reader {
-        Reader {
-            queue: Arc::clone(&self.queue),
-        }
+        };
+        Ok((feed, reader))
     }
 
     pub fn watch(&mut self, folder: &Path) -> io::Result<()> {
@@ -100,6 +98,12 @@ impl Feed {
             Ok(()) | Err(Errno::INVAL) => Ok(()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Nothing to say: the root is watched like any folder and reports itself, see
+    /// `next_events`.
+    pub fn check_root(&mut self) -> io::Result<Option<Event>> {
+        Ok(None)
     }
 
     pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
@@ -144,6 +148,12 @@ impl Feed {
         let name = |folder: &PathBuf| Event::Name(folder.join(record.name), change);
         Ok(folders.iter().map(name).collect())
     }
+}
+
+/// A name on Linux is found by its exact bytes and by nothing else, except in folders
+/// that were set to ignore case, which are not provided for.
+pub fn is_spelled_so(_path: &Path) -> io::Result<bool> {
+    Ok(true)
 }
 
 impl Reader {

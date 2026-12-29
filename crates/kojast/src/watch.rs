@@ -19,7 +19,7 @@ use std::time::SystemTime;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::feed::{Feed, Reader};
+use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
 use crate::{Error, Index, Problem, Sort, exact_path, search, unix_seconds};
@@ -93,12 +93,12 @@ pub fn watch(
         shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
         disk: folder_on_disk(root)?,
     };
-    let feed = Feed::open(&root.disk)?;
+    let (feed, reader) = Feed::open(&root.disk)?;
     let (send, messages) = channel();
     let (ask, asked) = channel();
     let unapplied = Arc::new(AtomicUsize::new(0));
 
-    let (reader, feed_send, counter) = (feed.reader(), send.clone(), Arc::clone(&unapplied));
+    let (feed_send, counter) = (send.clone(), Arc::clone(&unapplied));
     start(move || read_feed(reader, record, &counter, &feed_send))?;
     let (disk, list_send) = (root.disk.clone(), send.clone());
     start(move || list_folders(&disk, &asked, &list_send))?;
@@ -142,6 +142,9 @@ impl Watcher {
         for message in messages {
             match message {
                 Message::Feed(batch) => {
+                    if batch.is_err() {
+                        self.check_root()?; // Says it better if the root is gone.
+                    }
                     self.apply(&batch.map_err(|e| self.broken("read the changes of", e))?)?;
                     self.unapplied.fetch_sub(1, Ordering::SeqCst);
                 }
@@ -154,6 +157,7 @@ impl Watcher {
                     let Some(line) = line else {
                         return Ok(());
                     };
+                    self.check_root()?;
                     self.command(&line, out)?;
                 }
             }
@@ -166,9 +170,10 @@ impl Watcher {
     }
 
     /// Applies one batch, record by record: watching or forgetting a folder because
-    /// of one event decides what the next record means.
+    /// of one event decides what the next record means. An empty batch means something
+    /// too, see `feed.rs`.
     fn apply(&mut self, mut batch: &[u8]) -> Result<(), Error> {
-        while !batch.is_empty() {
+        loop {
             let events = self.feed.next_events(&mut batch);
             for event in events.map_err(|e| self.broken("understand the changes of", e))? {
                 #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
@@ -176,9 +181,22 @@ impl Watcher {
                     continue;
                 }
                 let disk = &self.root.disk;
-                self.live.apply(event, |path| look(&disk.join(path)));
+                self.live.apply(event, |path| look_for(&disk.join(path)));
                 self.do_work()?;
             }
+            if batch.is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Asks for news of the root that the feed does not deliver. An error if it is gone.
+    fn check_root(&mut self) -> Result<(), Error> {
+        let news = self.feed.check_root();
+        if let Some(event) = news.map_err(|e| self.broken("keep watching", e))? {
+            let disk = &self.root.disk;
+            self.live.apply(event, |path| look_for(&disk.join(path)));
+            self.do_work()?;
         }
         Ok(())
     }
@@ -349,6 +367,17 @@ fn list(folder: &Path) -> Listing {
         Ok(names) => Listing::Names(names),
         Err(e) if is_gone(&e) => Listing::Gone,
         Err(e) => Listing::Refused(e.to_string()),
+    }
+}
+
+/// What has the name `path` now. An event can give a name that is no longer the right
+/// one and still leads to something; a listing cannot.
+fn look_for(path: &Path) -> Look {
+    match is_spelled_so(path) {
+        Ok(true) => look(path),
+        Ok(false) => Look::Nothing,
+        Err(e) if is_gone(&e) => Look::Nothing,
+        Err(e) => Look::Unreadable(e.to_string()),
     }
 }
 

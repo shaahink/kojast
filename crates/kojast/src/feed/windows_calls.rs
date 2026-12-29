@@ -70,7 +70,11 @@ impl Changes {
     ///
     /// `issued` is told when the system has accepted the read, before the wait. That
     /// is why the read is an overlapped one: a plain one cannot say so.
-    pub fn read(&mut self, room: u32, issued: Option<Sender<()>>) -> io::Result<Vec<u8>> {
+    pub fn read(
+        &mut self,
+        room: u32,
+        issued: Option<Sender<io::Result<()>>>,
+    ) -> io::Result<Vec<u8>> {
         let folder = self.0.as_raw_handle();
         let mut request = Box::new(Request {
             state: OVERLAPPED::default(),
@@ -105,7 +109,7 @@ impl Changes {
             }
         }
         if let Some(issued) = issued {
-            let _ = issued.send(()); // Whoever does not listen need not know.
+            let _ = issued.send(Ok(())); // Whoever does not listen need not know.
         }
         let mut length = 0;
         // SAFETY: `folder` is still open, as above, and `state` belongs to the one read

@@ -14,12 +14,8 @@ pub struct Feed(());
 pub struct Reader(());
 
 impl Feed {
-    pub fn open(_root: &Path) -> Result<Self, Error> {
+    pub fn open(_root: &Path) -> Result<(Self, Reader), Error> {
         Err(Error::Unsupported(NOT_BUILT))
-    }
-
-    pub fn reader(&self) -> Reader {
-        Reader(())
     }
 
     pub fn watch(&mut self, _folder: &Path) -> io::Result<()> {
@@ -27,6 +23,10 @@ impl Feed {
     }
 
     pub fn forget(&mut self, _folder: &Path) -> io::Result<()> {
+        not_built()
+    }
+
+    pub fn check_root(&mut self) -> io::Result<Option<Event>> {
         not_built()
     }
 
@@ -39,6 +39,10 @@ impl Reader {
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
         not_built()
     }
+}
+
+pub fn is_spelled_so(_path: &Path) -> io::Result<bool> {
+    not_built()
 }
 
 fn not_built<T>() -> io::Result<T> {

@@ -295,7 +295,7 @@ impl Driver {
     }
 
     /// Gives back what [`Driver::deny_listing`] took.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn allow_listing(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
         let path = path.as_ref();
         set_listable(&self.root.join(path), true)?;
@@ -326,7 +326,8 @@ impl Driver {
         }
     }
 
-    fn forget(&mut self, path: &OsStr) {
+    /// Notes that one name is gone.
+    pub fn forget(&mut self, path: &OsStr) {
         self.tree.entries.remove(path);
         self.hard_links.remove(path);
         self.held_open.remove(path);
@@ -339,7 +340,14 @@ impl Driver {
         entry.ok_or_else(|| format!("the driver never made {path:?}").into())
     }
 
-    fn remember(&mut self, path: &OsStr, kind: Kind, size: Option<u64>, modified: Option<i128>) {
+    /// Notes what one name must be from now on.
+    pub fn remember(
+        &mut self,
+        path: &OsStr,
+        kind: Kind,
+        size: Option<u64>,
+        modified: Option<i128>,
+    ) {
         let entry = Expected {
             kind,
             size,

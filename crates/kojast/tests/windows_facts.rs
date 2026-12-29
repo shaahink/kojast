@@ -88,7 +88,7 @@ impl Probe {
         let (issued, is_issued) = channel();
         let room = self.room;
         let read = thread::spawn(move || (changes.read(room, Some(issued)), changes));
-        is_issued.recv()?;
+        is_issued.recv()??;
         change(&self.root)?;
         let (bytes, changes) = read.join().map_err(|_| "the reader panicked")?;
         self.changes = Some(changes);
