@@ -302,6 +302,7 @@ mod linux {
     use rustix::fs::{FlockOperation, flock};
     use std::fs::{self, OpenOptions};
     use std::io::{BufRead, BufReader, ErrorKind};
+    use std::os::fd::OwnedFd;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::process::{Command, Stdio};
@@ -341,8 +342,16 @@ mod linux {
     fn a_socket_whose_server_is_gone_refuses_and_its_name_stays() -> TestResult {
         let folder = Folder::new()?;
         let path = folder.0.join("socket");
-        drop(UnixListener::bind(&path)?);
+        let listener = UnixListener::bind(&path)?;
+        // A child that is started here and has a copy of the socket until the test ends.
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(OwnedFd::from(listener.try_clone()?)))
+            .spawn()?;
+        drop(listener);
         let refused = UnixStream::connect(&path).map_err(|e| e.kind());
+        child.kill()?;
+        child.wait()?;
         assert_eq!(refused.err(), Some(ErrorKind::ConnectionRefused));
         let taken = UnixListener::bind(&path).map_err(|e| e.kind());
         assert_eq!(taken.err(), Some(ErrorKind::AddrInUse));
