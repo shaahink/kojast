@@ -171,8 +171,13 @@ impl Driver {
     /// Deletes one name that is not a folder.
     pub fn delete_file(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
         let path = path.as_ref();
-        self.known(path)?;
-        at(path, fs::remove_file(self.root.join(path)))?;
+        let kind = self.known(path)?.kind;
+        // A junction is deleted as the folder that it is to Windows.
+        let removed = match cfg!(windows) && kind == Kind::Link {
+            true => fs::remove_dir(self.root.join(path)),
+            false => fs::remove_file(self.root.join(path)),
+        };
+        at(path, removed)?;
         self.forget(path);
         Ok(())
     }

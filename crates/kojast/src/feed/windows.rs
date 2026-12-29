@@ -96,7 +96,7 @@ impl Feed {
     /// (`a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path`,
     /// `a_change_of_access_is_a_modified_folder_but_not_for_the_root`), so it is asked.
     pub fn check_root(&mut self) -> io::Result<Option<Event>> {
-        if path_of(&self.place)? != self.root && false {
+        if path_of(&self.place)? != self.root {
             return Err(io::ErrorKind::NotFound.into());
         }
         // Why it cannot be listed is found and kept by the listing that follows.
@@ -108,7 +108,7 @@ impl Feed {
     pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
         if batch.is_empty() {
             // `an_overflow_is_a_read_without_bytes_and_the_feed_recovers`
-            return Ok(Vec::new()); // STAND-IN
+            return Ok(vec![Event::Lost]);
         }
         let record = Record::take(batch)?;
         // A rename is two records and a move removes and adds, and neither is put
@@ -119,10 +119,7 @@ impl Feed {
             FILE_ACTION_MODIFIED => Change::Edited,
             _ => Change::Unsure, // Not known, so assume the most.
         };
-        // STAND-IN, to see the tests red: only the sync markers are followed.
-        let event = self.event(&record.name, change);
-        let is_marker = record.name.to_string_lossy().starts_with(".kojast-sync-");
-        Ok(is_marker.then_some(event).into_iter().collect())
+        Ok(vec![self.event(&record.name, change)])
     }
 
     /// Says a record as an event about names as they are on the disk. A record can hold

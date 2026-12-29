@@ -280,6 +280,7 @@ impl Live {
     fn read_again(&mut self, folder: &Path) {
         self.close(folder);
         self.refused.remove(folder);
+        self.unwatched.remove(folder);
         self.point += 1;
         let open = Open {
             point: self.point,
@@ -485,6 +486,19 @@ mod tests {
         live.listed(Path::new("d"), d, names(&[("x", file(1))]));
         assert_eq!(paths(&live), ["d", "d/x"]);
         assert!(live.refused.is_empty());
+    }
+
+    #[test]
+    fn a_root_that_can_be_listed_again_is_no_longer_unwatched() {
+        let mut live = live_with(&[("a", file(1))]);
+        event(&mut live, "", Change::Unsure, Look::Nothing);
+        let root = point(&mut live, "");
+        live.listed(Path::new(""), root, Listing::Refused("no".into()));
+        assert_eq!((live.unwatched.len(), paths(&live).len()), (1, 0));
+        event(&mut live, "", Change::Unsure, Look::Nothing);
+        let root = point(&mut live, "");
+        live.listed(Path::new(""), root, names(&[("a", file(1))]));
+        assert_eq!((live.unwatched.len(), paths(&live).len()), (0, 1));
     }
 
     #[test]
