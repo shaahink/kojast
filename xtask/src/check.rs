@@ -116,7 +116,8 @@ pub fn run(quick: bool) -> bool {
             codes.join(" "),
             match step.wanted {
                 Wanted::Clean => String::new(),
-                Wanted::FaultFound { at_least } => format!("  (wanted: {at_least} or more of 1)"),
+                Wanted::FaultFound { at_least } =>
+                    format!("  (wanted: exit 1, {at_least} or more times)"),
             }
         ));
         steps_passed.push(passed);
