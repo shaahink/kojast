@@ -109,7 +109,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 
 | Stretch | Task | Needs | Status |
 |---|---|---|---|
-| Ground | W33 the flaky socket test; every red run recorded | | todo |
+| Ground | W33 the flaky socket test; every red run recorded | | done |
 | Ground | W21 measuring as one command, with records and one file of targets | | todo |
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | todo |
 | Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
