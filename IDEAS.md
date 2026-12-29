@@ -33,6 +33,14 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 - **How it can be more modern, given the rise of AI.**
   Exists: only the agent points above. Open, and worth its own piece of research.
 
+## 2026-12-29, later, from the owner
+
+- **Safety of actions; permissions; areas it must not touch.**
+  Exists: the rule that Kojast never changes files for a client, and that commands which change files are not in the first version (`docs/engineering.md` principle 2; `docs/architecture.md` section 1). Not thought about yet: what happens the day it does act (open, move, delete, clean up): asking first, undo, and folders that are never acted on whatever the request.
+- **Guardrails, so that an attacker cannot use it as a tool.**
+  Exists: one index per user, never served to another; no network port; a pipe or socket that only its user can open, with the lesson of Everything's pipe that was open to all local users until 2025 (`docs/architecture.md` section 3); clients limited to named roots, with counts that leak nothing (section 9); entries a user could not list themselves marked restricted. Not thought about yet: an index of every file name is exactly what an intruder, or a careless agent, wants first (keys, wallets, password stores, `.env` files). Worth its own design: names that are never shown to a scoped client; a record of who asked what; limits on how much one client can pull; and what an agent with a prompt injected into it could make Kojast reveal.
+- **For agents: a small tool for one problem, not a context system with many features.** The owner's liking, and a test for every feature asked for later: does it help find a file, or know that there is none?
+
 ## From the run of 2026-12-29
 
 - **Steadier measurements.** In order of value for cost: measure the old and the new engine alternately in one session and report the ratio; a frozen tree in place of the live code folder; a machine that does nothing else. Shared cloud machines are noisier than this laptop for timings, so they help with variations (sizes, file systems, cold and warm cache), not with steadiness. Worth building once the compact index is tuned against Everything's 15 ms, where a wobble of a fifth hides real effects.
