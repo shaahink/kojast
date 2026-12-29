@@ -323,7 +323,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     matching_agrees_with_the_model_on_generated_names ... FAILED    "Kİ\u{307}ßЖİẞ\\" with ["İ\u{307}", "\u{307}ẞ"]  left: false  right: true
     an_answer_is_one_write_and_one_flush ... FAILED                 lines, writes, flushes: left: (5, 342, 5) (Linux: 5, 300, 5)  right: (5, 5, 5)
     ```
-  - **Green**, `pwsh tools/gate.ps1`, exit 0, on the last code commit `c807a4d`, first run. 306 tests on the two systems together, none failed. Faulted churn red for 9 of 10 seeds on Windows and 9 of 10 on Linux.
+  - **Green**, `pwsh tools/gate.ps1`, exit 0, on the last code commit `c807a4d`, first run. 306 tests on the two systems together, none failed. Faulted churn red for 8 of 10 seeds on Windows and 9 of 10 on Linux.
   - **The model** is the old matching, kept in the tests of `answer.rs`. The table crosses every text, alone and with a part that is not Unicode, with every text and every part of its lower case, one and two fragments at a time; the generator makes 6,000 pairs from a fixed seed, and the test checks that neither "match" nor "no match" is rare among them.
   - **Whole answers, byte for byte**, against a build of `week-2`, both programs running at once, without `taken_at` and `age_seconds`; half of the requests with the default limit, half with 0:
 
