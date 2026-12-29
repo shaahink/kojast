@@ -537,7 +537,9 @@ fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
             Ok(line.bytes)
         }
         Err(_) if line.is_full => Ok(error_line(&format!(
-            "the answer would be larger than {bound} bytes; ask for less, with limit and problems"
+            "the answer would be larger than {bound} bytes; ask for less, with limit and \
+             problems, or for all of it from a saved index, which has no such bound: \
+             kojast index --root DIR, then kojast search QUERY --saved"
         ))),
         Err(e) => Err(Error::io("write", Path::new("an answer"), e.into())),
     }

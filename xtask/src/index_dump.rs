@@ -142,8 +142,23 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
     let (_, failed) = problems("failed_entries")?;
     let state = answer["state"].as_str();
     let state = state.ok_or("the index dump has no state")?;
-    if !is_honest(&status, state, &reasons, listing.unlisted.len(), failed) {
-        let said = format!("{status}, {state}, {reasons:?}");
+    // `Value` gives null for a field that is missing too, and that is not the same.
+    let is_null = |name: &str| match answer.get(name) {
+        Some(value) => Ok(value.is_null()),
+        None => Err(format!("the index dump has no {name}")),
+    };
+    let following = match (is_null("pending")?, is_null("unwatched_folders")?) {
+        (true, true) => None,
+        (false, false) => {
+            let pending = answer["pending"].as_u64();
+            let pending = pending.ok_or("what is pending is not a number")?;
+            Some((pending, problems("unwatched_folders")?.1))
+        }
+        _ => return Err("only one of pending and unwatched_folders is null".into()),
+    };
+    let refused = listing.unlisted.len();
+    if !is_honest(&status, state, &reasons, following, refused, failed) {
+        let said = format!("{status}, {state}, {reasons:?}, pending and unwatched {following:?}");
         return Err(format!("the index dump contradicts itself: {said}").into());
     }
     Ok(Dump {
@@ -156,17 +171,45 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
 
 /// Whether the parts of an answer that say how far it can be trusted agree: `complete`
 /// needs an index that is live or saved and nothing refused or failed, and whatever
-/// stands in its way is a reason.
-fn is_honest(status: &str, state: &str, reasons: &[String], refused: usize, failed: usize) -> bool {
+/// stands in its way is a reason. `following` is how much is pending and how many folders
+/// are not watched, or `None` if both are null.
+///
+/// Every condition holds for each honest answer, because `Trust::judge` in
+/// `crates/kojast/src/answer.rs` makes all parts at once from the same few values:
+/// - The two numbers are there exactly if the index follows the disk, and else it is
+///   `saved`, for which none of the three reasons below is ever given.
+/// - `degraded` is given exactly if the number of unwatched folders is not 0.
+/// - `behind` is given exactly if something is pending and `scanning` is not given. During
+///   the scan what is pending is part of it. That `scanning` needs something pending is not
+///   promised, so it is not asked for.
+/// - The state is the first of the reasons given, in this order, and `live` without any.
+fn is_honest(
+    status: &str,
+    state: &str,
+    reasons: &[String],
+    following: Option<(u64, usize)>,
+    refused: usize,
+    failed: usize,
+) -> bool {
     let given = |reason: &str| reasons.iter().any(|given| given == reason);
-    let state_is_said = matches!(state, "live" | "saved") || given(state);
+    let first = ["scanning", "behind", "degraded"]
+        .into_iter()
+        .find(|reason| given(reason));
+    let state_is_right = match following {
+        None => state == "saved" && first.is_none(),
+        Some((pending, unwatched)) => {
+            state == first.unwrap_or("live")
+                && given("behind") == (pending > 0 && !given("scanning"))
+                && given("degraded") == (unwatched > 0)
+        }
+    };
     status
         == if reasons.is_empty() {
             "complete"
         } else {
             "partial"
         }
-        && state_is_said
+        && state_is_right
         && given("denied") == (refused > 0)
         && given("failed") == (failed > 0)
 }
