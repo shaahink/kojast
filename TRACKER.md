@@ -818,6 +818,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
        ```
 
        The system does not promise that the creation and the closing of a file arrive together. The test now renames each marker and waits for the new name, which only the last event brings, and compares the same counts as before. With a product that keeps the watches of the moved folder it is still red: `left: 167  right: 8`. Nothing in the product relies on the two arriving together (by reading the code: it looks at each event alone), so no fact test was added.
+    - CI on the final code: https://github.com/shaahink/kojast/actions/runs/52443563634. Linux 30 s and Windows 79 s green at once; macOS was cancelled by GitHub after 15 min without a runner, before any step, and was green in 35 s when run again.
     - Proof on the final code: 100 rounds of all 39 `xtask` unit tests in Docker, none failed; churn seeds 1 to 10 in Docker, exit 0; the second test 33 times on Windows, none failed.
   - Compare and churn also run when the tests failed, and the job stays red. `cargo test` has `--no-fail-fast`, so one run shows every failure.
   - macOS compiles unchanged, with two warnings about parts of `Event` and `Change` that only a real feed makes.

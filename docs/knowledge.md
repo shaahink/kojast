@@ -446,7 +446,7 @@ All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/r
 
 - **Elevation does not get in the way of the unreadable-folder tests on Windows.** They deny listing to Everyone, and that refuses an elevated administrator too while the backup right is disabled.
 - **Windows Server 2025 reports one more event for a renamed folder** than Windows 11 does: see 5g.
-- **Waiting for a macOS runner** took about 10 minutes in two of four runs and seconds in the other two.
+- **A macOS runner is not always to be had.** The wait was about 10 minutes in two of five runs and seconds in two; in the fifth, 52443563634, GitHub gave up after 15 minutes ("The job was not acquired by Runner of type hosted", with a notice about capacity for macOS arm64) and the run was red without the job having started. Run again, it began at once and was green.
 - Windows here has `LongPathsEnabled=1`, as the development machine has.
 
 ## 6. Reusable MIT-licensed code
