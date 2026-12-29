@@ -1,7 +1,8 @@
 # Runs on every push and pull request: format, lints, tests, the three-way compare and
 # one churn seed on Linux and Windows; compile and walk only on macOS, which has no
-# change feed yet. No failure is ignored. `if: ${{ !cancelled() }}` makes a check run even
-# when one before it failed; the job is red all the same.
+# change feed yet. On Linux and Windows that is `cargo xtask check --quick`, the same
+# program as the local gate (`tools/gate.ps1`): it goes on after a red step and ends with
+# one line per step. No failure is ignored.
 name: ci
 
 on:
@@ -36,18 +37,8 @@ jobs:
           findmnt --target "$RUNNER_TEMP"
           cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_queued_events
           rustc --version
-      - name: Format
-        run: cargo fmt -p kojast -p xtask --check
-      - name: Lints
-        run: cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --locked --no-fail-fast -p kojast -p xtask
-      - name: Compare with the disk
-        if: ${{ !cancelled() }}
-        run: cargo xtask compare "$RUNNER_TEMP/compare"
-      - name: Churn, one seed
-        if: ${{ !cancelled() }}
-        run: cargo xtask churn --seed 1 --ops 200
+      - name: The gate, quick
+        run: cargo xtask check --quick
 
   windows:
     runs-on: windows-2025
@@ -69,18 +60,8 @@ jobs:
           Get-Volume | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
           Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem | Format-List LongPathsEnabled, NtfsDisable8dot3NameCreation
           rustc --version
-      - name: Format
-        run: cargo fmt -p kojast -p xtask --check
-      - name: Lints
-        run: cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --locked --no-fail-fast -p kojast -p xtask
-      - name: Compare with the disk
-        if: ${{ !cancelled() }}
-        run: cargo xtask compare "$env:RUNNER_TEMP\compare"
-      - name: Churn, one seed
-        if: ${{ !cancelled() }}
-        run: cargo xtask churn --seed 1 --ops 200
+      - name: The gate, quick
+        run: cargo xtask check --quick
 
   # No tests, compare or churn here: they are written for Linux and Windows, and there
   # is no change feed for macOS. This job shows that it compiles and walks a tree.

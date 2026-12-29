@@ -1,5 +1,6 @@
 //! Developer commands for Kojast, run as `cargo xtask`.
 
+mod check;
 mod churn;
 mod compare;
 mod decisions;
@@ -19,11 +20,18 @@ use fixture::{Driver, Workspace};
 use index_dump::Dump;
 
 const USAGE: &str = "\
-usage: cargo xtask compare ROOT [--with-deliberate-fault]
+usage: cargo xtask check [--quick]
+       cargo xtask compare ROOT [--with-deliberate-fault]
        cargo xtask churn --seed N [--ops 200] [--with-deliberate-fault]
                          [--record DIR --note TEXT]
 
-Builds test trees in ROOT, which must be empty or not exist, and compares three
+check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
+last two again with the deliberate fault, which must be found: by compare, and by
+churn with at least 5 of the 10 seeds. It goes on after a red step, prints one line
+per step at the end, and exits with 0 if all passed and 1 if not. --quick leaves out
+the faulted steps and runs churn with seed 1 only.
+
+compare builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what
 Kojast has in its index. What must be equal is defined in docs/matches.md.
 Everything made in ROOT is removed afterwards.
@@ -37,7 +45,8 @@ every system. It prints the changes if anything goes wrong.
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
 
-exit code 0  the index matches the disk
+exit codes of compare and churn:
+          0  the index matches the disk
           1  product fault: the index does not match the disk, or never came to rest
           2  test or platform surprise: the driver and the system's tools disagree
           3  the comparison could not be made
@@ -46,6 +55,7 @@ exit code 0  the index matches the disk
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 enum Command {
+    Check { quick: bool },
     Compare { root: PathBuf, with_fault: bool },
     Churn(churn::Options),
 }
@@ -59,6 +69,7 @@ fn main() -> ExitCode {
         }
     };
     let (what, outcome) = match command {
+        Command::Check { quick } => return ExitCode::from(u8::from(!check::run(quick))),
         Command::Compare { root, with_fault } => {
             ("all fixtures".to_string(), compare_in(&root, with_fault))
         }
@@ -83,6 +94,13 @@ fn main() -> ExitCode {
 
 fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
+    if command == "check" {
+        return match (args.next(), args.next()) {
+            (None, _) => Ok(Command::Check { quick: false }),
+            (Some(only), None) if only == "--quick" => Ok(Command::Check { quick: true }),
+            _ => Err("check takes nothing but --quick".into()),
+        };
+    }
     let (mut root, mut with_fault) = (None, false);
     let (mut seed, mut ops, mut record, mut note) = (None, None, None, None);
     while let Some(arg) = args.next() {
