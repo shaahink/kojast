@@ -803,6 +803,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     test result: FAILED. 28 passed; 1 failed
     ```
 
+  - Then compare and churn were made to run even after a failed test. Run https://github.com/shaahink/kojast/actions/runs/52438645664: Linux green, 27 s; macOS green, 31 s; Windows red on the same test alone, 105 s, with compare and churn seed 1 both MATCH (1,733 events, none lost). That is the third red for one reason, so work stopped there. Two pushes used.
   - What it means: Windows Server 2025 (build 10.0.26100) also reports a renamed folder as modified. On the development machine the same test passed 190 times out of 190 (150 alone, 40 with the whole file). By reading the code the product is not harmed: "modified" only makes it look at that name again, and its live rename tests pass on the runner.
   - Nothing outside `.github/`, this file and `docs/knowledge.md` was changed. No `allow`, no dependency, no time limit changed.
   - macOS compiles with two warnings about parts of `Event` and `Change` that only a real feed makes. `kojast index` found the 6 entries the job made, and `kojast search report` its 2 matches, both with `status: complete`.
