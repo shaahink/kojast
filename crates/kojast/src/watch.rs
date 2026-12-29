@@ -132,8 +132,9 @@ struct Root {
 
 /// Indexes `root` and keeps the index true until `commands` ends.
 ///
-/// First writes `{"watching": ROOT}` to `out`, when no change can be missed any more
-/// and before the first folder is listed. Then answers each line of `commands` with
+/// First writes a line that begins with `{"watching": ROOT` to `out`, when no change can
+/// be missed any more and before the first folder is listed. It also has the root as the
+/// system resolves it, and the version of the protocol. Then answers each line of `commands` with
 /// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
 /// that of `kojast search --json` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
