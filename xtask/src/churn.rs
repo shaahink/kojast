@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use crate::compare::{OsListing, Verdict};
-use crate::fixture::{Driver, Workspace};
+use crate::fixture::{self, Driver, Workspace};
 use crate::script::{self, Op, Script};
 use crate::watcher::{NeverQuiet, Watcher};
 use crate::{Result, as_typed, index_dump, judge_dump};
@@ -101,6 +101,12 @@ fn change_and_compare(
         status.events,
         status.events - live.events
     );
+    if fixture::repeated() > 0 {
+        println!(
+            "  {} times a change was refused because something was open, and tried again",
+            fixture::repeated()
+        );
+    }
     // Before the OS tool runs (`docs/matches.md`, "Who is compared with whom").
     let dump = watcher.dump()?;
     let (verdict, listing) = judge_dump(&tree, &dump)?;

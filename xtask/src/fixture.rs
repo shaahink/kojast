@@ -11,7 +11,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::Result;
 use crate::compare::{Expected, Kind, Tree};
@@ -111,7 +112,7 @@ impl Driver {
 
     pub fn folder(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
         let path = path.as_ref();
-        at(path, fs::create_dir(self.root.join(path)))?;
+        at(path, patiently(|| fs::create_dir(self.root.join(path))))?;
         self.remember(path, Kind::Folder, None, None);
         Ok(())
     }
@@ -125,7 +126,7 @@ impl Driver {
         modified: Option<i128>,
     ) -> Result<()> {
         let path = path.as_ref();
-        let mut file = at(path, File::create_new(self.root.join(path)))?;
+        let mut file = at(path, patiently(|| File::create_new(self.root.join(path))))?;
         at(path, fill(&mut file, size, modified))?;
         self.remember(path, Kind::File, Some(size), modified);
         Ok(())
@@ -135,7 +136,7 @@ impl Driver {
     /// long as the driver lives.
     pub fn file_held_open(&mut self, path: impl AsRef<OsStr>, size: u64) -> Result<()> {
         let path = path.as_ref();
-        let mut file = at(path, File::create_new(self.root.join(path)))?;
+        let mut file = at(path, patiently(|| File::create_new(self.root.join(path))))?;
         at(path, fill(&mut file, size, None))?;
         self.held_open.insert(path.into(), file);
         self.remember(path, Kind::File, Some(size), None);
@@ -173,10 +174,10 @@ impl Driver {
         let path = path.as_ref();
         let kind = self.known(path)?.kind;
         // A junction is deleted as the folder that it is to Windows.
-        let removed = match cfg!(windows) && kind == Kind::Link {
+        let removed = patiently(|| match cfg!(windows) && kind == Kind::Link {
             true => fs::remove_dir(self.root.join(path)),
             false => fs::remove_file(self.root.join(path)),
-        };
+        });
         at(path, removed)?;
         self.forget(path);
         Ok(())
@@ -186,7 +187,7 @@ impl Driver {
     pub fn delete_folder(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
         let path = path.as_ref();
         self.known(path)?;
-        at(path, fs::remove_dir_all(self.root.join(path)))?;
+        at(path, patiently(|| fs::remove_dir_all(self.root.join(path))))?;
         for path in self.at_or_below(path) {
             self.forget(&path);
         }
@@ -203,7 +204,10 @@ impl Driver {
             // Linux does nothing at all and calls it a success.
             return Err(format!("{from:?} and {to:?} are the same file").into());
         }
-        at(from, fs::rename(self.root.join(from), self.root.join(to)))?;
+        at(
+            from,
+            patiently(|| fs::rename(self.root.join(from), self.root.join(to))),
+        )?;
         self.forget(to);
         for old in self.at_or_below(from) {
             let new = moved(&old, from, to)?;
@@ -235,7 +239,10 @@ impl Driver {
         if let Some(path) = paths.iter().find(|path| tied(*path)) {
             return Err(format!("{path:?} is held open or has other names here").into());
         }
-        at(from, fs::rename(self.root.join(from), other.root.join(to)))?;
+        at(
+            from,
+            patiently(|| fs::rename(self.root.join(from), other.root.join(to))),
+        )?;
         for old in paths {
             if let Some(entry) = self.tree.entries.remove(&old) {
                 other.tree.entries.insert(moved(&old, from, to)?, entry);
@@ -248,7 +255,7 @@ impl Driver {
     pub fn hard_link(&mut self, existing: impl AsRef<OsStr>, new: impl AsRef<OsStr>) -> Result<()> {
         let (existing, new) = (existing.as_ref(), new.as_ref());
         let entry = self.known(existing)?.clone();
-        let made = fs::hard_link(self.root.join(existing), self.root.join(new));
+        let made = patiently(|| fs::hard_link(self.root.join(existing), self.root.join(new)));
         at(new, made)?;
         self.next_hard_link += 1;
         let next = self.next_hard_link;
@@ -517,6 +524,37 @@ fn fill(file: &mut File, size: u64, modified: Option<i128>) -> io::Result<()> {
     })
 }
 
+/// Makes one change, on Windows again if access is denied, for up to ten seconds.
+///
+/// There a folder cannot be renamed while anything below it is open, and a name cannot
+/// be used again while what was deleted under it is still open. Kojast opens files for
+/// moments to look at them, so this happens to any program that changes a tree while
+/// it is indexed. It is no fault of the index, and nothing was changed when it happens;
+/// a folder that was only half deleted is deleted further.
+fn patiently<T>(change: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match change() {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == io::ErrorKind::PermissionDenied
+                    && start.elapsed() < Duration::from_secs(10) =>
+            {
+                REPEATED.fetch_add(1, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// How often [`patiently`] had to try again so far.
+pub fn repeated() -> usize {
+    REPEATED.load(Ordering::Relaxed)
+}
+
+static REPEATED: AtomicUsize = AtomicUsize::new(0);
+
 fn at<T>(path: &OsStr, done: io::Result<T>) -> Result<T> {
     done.map_err(|e| format!("fixture {path:?}: {e}").into())
 }
@@ -574,7 +612,7 @@ mod tests {
     use super::*;
     use crate::compare::{Report, Verdict, compare};
     use crate::os_listing;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::AtomicU32;
 
     /// Builds a tree in the temp folder, lets `check` look at it, and removes it.
     fn with_workspace(check: impl FnOnce(&mut Workspace) -> Result<()>) -> Result<()> {
@@ -685,6 +723,28 @@ mod tests {
             let report = driver_against_os_tool(&driver)?;
             assert_eq!(report.verdict(), Verdict::Surprise, "\n{report}");
             assert_eq!(report.surprises.len(), 1);
+            Ok(())
+        })
+    }
+
+    /// Windows does not rename a folder while something below it is open, and an index
+    /// that follows the tree looks at files all the time.
+    #[cfg(windows)]
+    #[test]
+    fn a_change_that_someone_is_in_the_way_of_is_made_when_they_are_gone() -> Result<()> {
+        with_workspace(|workspace| {
+            let mut driver = Driver::new(workspace.folder("tree")?);
+            driver.folder("d")?;
+            driver.file(system_path("d/f"), 1, Some(0))?;
+            let open = File::open(driver.root().join(r"d\f"))?;
+            let closing = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(open);
+            });
+            driver.rename("d", "e")?;
+            closing.join().map_err(|_| "it panicked")?;
+            let report = driver_against_os_tool(&driver)?;
+            assert_eq!(report.verdict(), Verdict::Match, "\n{report}");
             Ok(())
         })
     }
