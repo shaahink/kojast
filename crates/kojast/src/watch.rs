@@ -19,7 +19,9 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::answer::{DEFAULT_LIMIT, Following, OUTPUT_BUFFER, Searched, Trust, search_trusting};
+use crate::answer::{
+    DEFAULT_LIMIT, Following, OUTPUT_BUFFER, Query, Searched, Trust, search_trusting,
+};
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
@@ -237,7 +239,14 @@ impl Watcher {
     fn command(&self, line: &str, out: &mut impl Write) -> Result<(), Error> {
         if line.starts_with('{') {
             return match serde_json::from_str::<Request>(line) {
-                Ok(request) => self.search(&request.search, request.limit, out),
+                Ok(request) => {
+                    let query = Query {
+                        text: &request.search,
+                        sort: Sort::Path,
+                        limit: request.limit,
+                    };
+                    self.search(&query, out)
+                }
                 Err(e) => {
                     let why = format!("request not understood: {e}");
                     answer(out, &json!({ "error": why }))
@@ -250,7 +259,14 @@ impl Watcher {
                 let unapplied = self.unapplied.load(Ordering::SeqCst);
                 answer(out, &report(&self.live, unapplied))
             }
-            "search" => self.search(rest, DEFAULT_LIMIT, out),
+            "search" => {
+                let query = Query {
+                    text: rest,
+                    sort: Sort::Path,
+                    limit: DEFAULT_LIMIT,
+                };
+                self.search(&query, out)
+            }
             _ => answer(
                 out,
                 &json!({"error": format!("unknown command {command:?}")}),
@@ -258,11 +274,11 @@ impl Watcher {
         }
     }
 
-    fn search(&self, query: &str, limit: usize, out: &mut impl Write) -> Result<(), Error> {
+    fn search(&self, query: &Query, out: &mut impl Write) -> Result<(), Error> {
         let unapplied = self.unapplied.load(Ordering::SeqCst);
         let now = unix_seconds(SystemTime::now())?;
         let (root, started_at) = (&self.root.shown, self.started_at);
-        let found = find(&self.live, unapplied, root, started_at, query, limit, now);
+        let found = find(&self.live, unapplied, root, started_at, query, now);
         answer(out, &found)
     }
 
@@ -303,8 +319,7 @@ fn find<'a>(
     unapplied: usize,
     root: &'a Path,
     started_at: i64,
-    query: &str,
-    limit: usize,
+    query: &Query,
     now: i64,
 ) -> Answer<'a> {
     let trust = trust(live, unapplied);
@@ -319,7 +334,7 @@ fn find<'a>(
         failed: problems(&live.failed),
         entries: &live.entries,
     };
-    search_trusting(searched, trust, query, Sort::Path, limit, now)
+    search_trusting(searched, trust, query, now)
 }
 
 #[derive(Serialize)]
@@ -480,7 +495,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{find, report};
+    use super::{Query, Sort, find, report};
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::{Entry, Kind};
 
@@ -524,7 +539,12 @@ mod tests {
         reasons: &[&str],
         found: usize,
     ) -> Result<Value, Box<dyn Error>> {
-        let answer = serde_json::to_value(find(live, unapplied, Path::new("r"), 1, query, 0, 9))?;
+        let query = Query {
+            text: query,
+            sort: Sort::Path,
+            limit: 0,
+        };
+        let answer = serde_json::to_value(find(live, unapplied, Path::new("r"), 1, &query, 9))?;
         let is_complete = reasons.is_empty();
         let expected = if is_complete { "complete" } else { "partial" };
         assert_eq!(answer["status"], expected, "{answer}");

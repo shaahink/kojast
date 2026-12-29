@@ -26,6 +26,17 @@ pub enum Sort {
     Size,
 }
 
+/// What a search asks for.
+#[derive(Clone, Copy, Debug)]
+pub struct Query<'a> {
+    /// The fragments to look for; see [`search`].
+    pub text: &'a str,
+    /// The order of the rows.
+    pub sort: Sort,
+    /// The most rows to send, 0 for all.
+    pub limit: usize,
+}
+
 /// Whether the index has everything under its root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -191,8 +202,8 @@ pub struct Answer<'a> {
 
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
-/// Finds every entry whose name (not its folder) contains each fragment of `query`, in
-/// any order, ignoring case. An empty query matches everything. The answer counts them
+/// Finds every entry whose name (not its folder) contains each fragment of the text, in
+/// any order, ignoring case. An empty text matches everything. The answer counts them
 /// all and holds the first `limit` in the order of `sort`, or all if `limit` is 0.
 /// `now` is in seconds since 1970 UTC.
 ///
@@ -204,7 +215,7 @@ pub struct Answer<'a> {
 ///
 /// Case is ignored letter by letter in any script; accents still count. A part of
 /// a name that is not valid Unicode can only be matched by the text around it.
-pub fn search<'a>(index: &'a Index, query: &str, sort: Sort, limit: usize, now: i64) -> Answer<'a> {
+pub fn search<'a>(index: &'a Index, query: &Query, now: i64) -> Answer<'a> {
     let searched = Searched {
         root: &index.root,
         taken_at: index.taken_at,
@@ -212,19 +223,18 @@ pub fn search<'a>(index: &'a Index, query: &str, sort: Sort, limit: usize, now: 
         failed: index.failed.clone(),
         entries: &index.entries,
     };
-    search_trusting(searched, index.trust(), query, sort, limit, now)
+    search_trusting(searched, index.trust(), query, now)
 }
 
 /// [`search`], with what is known about how far the entries can be trusted.
 pub(crate) fn search_trusting<'a>(
     searched: Searched<'a>,
     trust: Trust,
-    query: &str,
-    sort: Sort,
-    limit: usize,
+    query: &Query,
     now: i64,
 ) -> Answer<'a> {
-    let fragments = fragments(query);
+    let Query { text, sort, limit } = *query;
+    let fragments = fragments(text);
     let most = if limit == 0 { usize::MAX } else { limit };
     let entries = searched.entries.iter();
     let mut matches = entries

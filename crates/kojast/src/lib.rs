@@ -15,7 +15,7 @@ mod walk;
 mod watch;
 
 pub use answer::{
-    Answer, DEFAULT_LIMIT, Found, OUTPUT_BUFFER, Reason, Sort, State, Status, search,
+    Answer, DEFAULT_LIMIT, Found, OUTPUT_BUFFER, Query, Reason, Sort, State, Status, search,
 };
 pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};

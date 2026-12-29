@@ -14,7 +14,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
-use kojast::{DEFAULT_LIMIT, Entry, Found, Index, Kind, Problem, Sort, Status, search, walk};
+use kojast::{
+    Answer, DEFAULT_LIMIT, Entry, Found, Index, Kind, Problem, Query, Sort, Status, walk,
+};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -173,6 +175,10 @@ fn paths(problems: &[Problem]) -> Vec<&Path> {
 
 fn result_paths<'a>(results: &[Found<'a>]) -> Vec<&'a Path> {
     results.iter().map(|r| r.path).collect()
+}
+
+fn search<'a>(index: &'a Index, text: &str, sort: Sort, limit: usize, now: i64) -> Answer<'a> {
+    kojast::search(index, &Query { text, sort, limit }, now)
 }
 
 /// An index made by hand, for tests of searching alone.
