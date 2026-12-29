@@ -1,0 +1,443 @@
+//! The threads that list folders for `watch.rs`. They only read the disk: a finished
+//! listing is handed over with the point it was asked for with, and `live.rs` decides
+//! what of it still counts.
+//!
+//! Folders are taken in the order they were asked for and are finished in any order.
+//! That is harmless, because a listing is only ever compared with the events for names
+//! in its own folder since its own point (rule 4 of `live.rs`).
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use crate::Error;
+use crate::live::{Listing, Look};
+use crate::walk::entry_of;
+use crate::watch::start;
+
+/// More threads than this are not started, however many the machine can run at once.
+const MOST_LISTERS: usize = 8;
+
+/// How many listings may be finished and not taken yet. A lister that has one more
+/// waits with it.
+const ROOM: usize = 64;
+
+/// How many listers this machine should have.
+pub fn usual_count() -> usize {
+    // An error means that it cannot be told, and one lister is always right.
+    thread::available_parallelism().map_or(1, |most| most.get().min(MOST_LISTERS))
+}
+
+/// They end when this is dropped or nobody wants their listings any more.
+pub struct Listers {
+    ask: Sender<(PathBuf, u64)>,
+    /// Holds one thing for each listing that was handed over and not taken yet.
+    room: Receiver<()>,
+}
+
+impl Listers {
+    /// Starts `count` threads that list folders below `root`. Each calls `hand_over`
+    /// with the folder, its point and the listing, and ends if that says `false`.
+    pub fn start(
+        count: usize,
+        root: &Path,
+        hand_over: impl Fn(PathBuf, u64, Listing) -> bool + Clone + Send + 'static,
+    ) -> Result<Self, Error> {
+        let (ask, asked) = channel::<(PathBuf, u64)>();
+        let asked = Arc::new(Mutex::new(asked));
+        let (fill, room) = room();
+        for _ in 0..count {
+            let (asked, fill) = (Arc::clone(&asked), fill.clone());
+            let (root, hand_over) = (root.to_path_buf(), hand_over.clone());
+            // One waits for the next folder and the others wait for the lock.
+            let next = move || asked.lock().ok()?.recv().ok();
+            start(move || {
+                while let Some((folder, point)) = next() {
+                    let listing = list(&root.join(&folder));
+                    if fill.send(()).is_err() || !hand_over(folder, point, listing) {
+                        return;
+                    }
+                }
+            })?;
+        }
+        Ok(Listers { ask, room })
+    }
+
+    /// Asks for `folder` to be listed. Never waits.
+    pub fn ask(&self, folder: PathBuf, point: u64) -> Result<(), Error> {
+        let asked = self.ask.send((folder, point));
+        asked.map_err(|_| Error::Worker("the listers ended".into()))
+    }
+
+    /// To be called once for each listing that was handed over, when it has been
+    /// received: it makes room for another. Never waits.
+    pub fn taken(&self) -> Result<(), Error> {
+        let taken = self.room.recv();
+        taken.map_err(|_| Error::Worker("the listers ended".into()))
+    }
+}
+
+/// Who fills it waits while there are [`ROOM`] things in it.
+fn room() -> (SyncSender<()>, Receiver<()>) {
+    sync_channel(ROOM)
+}
+
+/// The names in one folder. All or nothing, as in `walk.rs`.
+///
+/// On Windows size, time and kind come with the listing, and no file is opened. For a
+/// file that is open for writing they can be old
+/// (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`), but then an event
+/// about it is still to come
+/// (`a_listing_that_is_old_about_a_file_is_followed_by_an_event`), and what an event
+/// said is in the listing (`a_listing_after_the_last_event_of_a_name_is_final`). Under
+/// the other names of a file with hard links they stay old
+/// (`a_write_through_one_hard_link_is_reported_under_that_name_only`;
+/// `docs/matches.md`, decision 5). This is gate G3 of `TRACKER.md`: to ask for each entry
+/// again, put `look(&item.path())` in place of `seen(item.metadata())`.
+///
+/// On Linux a listing has no sizes and times, and `metadata` asks the system for them,
+/// by the name in the folder that is being listed.
+fn list(folder: &Path) -> Listing {
+    let name = |item: io::Result<fs::DirEntry>| {
+        let item = item?;
+        Ok((item.file_name(), seen(item.metadata())))
+    };
+    let names = fs::read_dir(folder).and_then(|items| items.map(name).collect());
+    match names {
+        Ok(names) => Listing::Names(names),
+        Err(e) if is_gone(&e) => Listing::Gone,
+        Err(e) => Listing::Refused(e.to_string()),
+    }
+}
+
+/// What is at `path` now.
+pub fn look(path: &Path) -> Look {
+    seen(fs::symlink_metadata(path))
+}
+
+/// That nothing is there is an answer and not a problem: by the time an event or a name
+/// is followed up, the file may have gone again.
+fn seen(meta: io::Result<fs::Metadata>) -> Look {
+    match meta.and_then(|meta| entry_of(&meta)) {
+        Ok(entry) => Look::Entry(entry),
+        Err(e) if is_gone(&e) => Look::Nothing,
+        Err(e) => Look::Unreadable(e.to_string()),
+    }
+}
+
+/// The path is not there, or something on the way to it is no longer a folder
+/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
+pub fn is_gone(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    use crate::live::{Change, Event, Live, Work};
+    use crate::{Entry, Kind};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type Handed = (PathBuf, u64, Listing);
+
+    /// How long to wait for a listing that must come.
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    /// A new folder, in the form the disk is read by. Removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> io::Result<Self> {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("kojast-lister-{}-{n}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            fs::create_dir(&folder)?;
+            Ok(Temp(fs::canonicalize(folder)?))
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            if let Err(e) = fs::remove_dir_all(&self.0) {
+                eprintln!("could not remove {:?}: {e}", self.0);
+            }
+        }
+    }
+
+    /// A folder that may not be listed until this is dropped.
+    struct Refused(PathBuf);
+
+    impl Refused {
+        fn new(folder: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+            let refused = Refused(folder);
+            set_listable(&refused.0, false)?;
+            assert!(fs::read_dir(&refused.0).is_err(), "it can still be listed");
+            Ok(refused)
+        }
+    }
+
+    impl Drop for Refused {
+        fn drop(&mut self) {
+            if let Err(e) = set_listable(&self.0, true) {
+                eprintln!("could not give access back: {e}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn set_listable(folder: &Path, listable: bool) -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if listable { 0o700 } else { 0o000 };
+        Ok(fs::set_permissions(
+            folder,
+            fs::Permissions::from_mode(mode),
+        )?)
+    }
+
+    /// S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
+    #[cfg(windows)]
+    fn set_listable(folder: &Path, listable: bool) -> TestResult {
+        let change = match listable {
+            true => ["/remove:d", "*S-1-1-0"],
+            false => ["/deny", "*S-1-1-0:(RD)"],
+        };
+        let folder = folder.to_str().ok_or("an odd path")?;
+        let folder = folder.strip_prefix(r"\\?\").unwrap_or(folder);
+        let mut icacls = std::process::Command::new("icacls");
+        let output = icacls.arg(folder).args(change).output()?;
+        match output.status.success() {
+            true => Ok(()),
+            false => Err(format!("icacls: {output:?}").into()),
+        }
+    }
+
+    /// Listers that hand over into a channel.
+    fn listers(count: usize, root: &Path) -> Result<(Listers, Receiver<Handed>), Error> {
+        let (send, handed) = channel();
+        let listers = Listers::start(count, root, move |folder, point, listing| {
+            send.send((folder, point, listing)).is_ok()
+        })?;
+        Ok((listers, handed))
+    }
+
+    /// What must be equal in two indexes of one tree: not the time of a folder
+    /// (`docs/matches.md`, decision 2).
+    fn compared(entries: &BTreeMap<PathBuf, Entry>) -> BTreeMap<&Path, Entry> {
+        let without_folder_times = |(path, entry): (_, &Entry)| {
+            let mut entry = *entry;
+            if entry.kind == Kind::Folder {
+                entry.modified = 0;
+            }
+            (PathBuf::as_path(path), entry)
+        };
+        entries.iter().map(without_folder_times).collect()
+    }
+
+    /// Asks for what `live` wants listed. Returns the folders.
+    fn ask(live: &mut Live, listers: &Listers) -> Result<Vec<PathBuf>, Error> {
+        let mut asked = Vec::new();
+        while let Some(work) = live.next_work() {
+            if let Work::List(folder, point) = work {
+                asked.push(folder.clone());
+                listers.ask(folder, point)?;
+            }
+        }
+        Ok(asked)
+    }
+
+    /// Gate G3 of `TRACKER.md`. `the_listing_of_an_open_file_is_old_until_the_file_is_asked`
+    /// is why the size tells whether the file was asked.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_is_not_opened_when_its_folder_is_listed() -> TestResult {
+        use std::io::Write;
+        let temp = Temp::new()?;
+        let mut file = fs::File::create_new(temp.0.join("open"))?;
+        file.write_all(&[0; 5000])?;
+        let Listing::Names(names) = list(&temp.0) else {
+            return Err("not listed".into());
+        };
+        let [(name, Look::Entry(entry))] = names.as_slice() else {
+            return Err(format!("{names:?}").into());
+        };
+        assert_eq!((name.to_str(), entry.kind), (Some("open"), Kind::File));
+        assert_eq!(entry.size, Some(0), "the file was asked");
+        drop(file);
+        Ok(())
+    }
+
+    /// The first listings are held where they are handed over, so with fewer threads
+    /// the last of them would never come.
+    #[test]
+    fn as_many_folders_are_listed_at_once_as_there_are_listers() -> TestResult {
+        let temp = Temp::new()?;
+        for count in [1, 2, 5] {
+            let (send, handed) = channel();
+            let (release, held) = channel::<()>();
+            let held = Arc::new(Mutex::new(held));
+            let listers = Listers::start(count, &temp.0, move |_, point, _| {
+                let sent = send.send(point).is_ok();
+                // An error once `release` is gone, which lets all of them go on.
+                sent && held.lock().is_ok_and(|held| held.recv().is_err())
+            })?;
+            for point in 0..count as u64 {
+                listers.ask(PathBuf::new(), point)?;
+            }
+            let mut points = BTreeSet::new();
+            for _ in 0..count {
+                let point = handed.recv_timeout(LIMIT);
+                points.insert(point.map_err(|e| format!("{count} listers: {e}"))?);
+            }
+            assert_eq!(points.len(), count);
+            drop(release);
+        }
+        Ok(())
+    }
+
+    /// With the refused folder among them, and compared with the plain walk.
+    #[test]
+    fn every_folder_is_handed_over_once_whatever_the_number_of_listers() -> TestResult {
+        let temp = Temp::new()?;
+        let mut folders = BTreeSet::from([PathBuf::new()]);
+        for a in 0..20 {
+            for b in 0..10 {
+                for c in 0..15 {
+                    let parts = [format!("a{a}"), format!("b{b}"), format!("c{c}")];
+                    let folder: PathBuf = parts.iter().collect();
+                    fs::create_dir_all(temp.0.join(&folder))?;
+                    fs::write(temp.0.join(&folder).join("file"), &parts[2])?;
+                    folders.extend(folder.ancestors().map(Path::to_path_buf));
+                }
+            }
+        }
+        assert_eq!(folders.len(), 1 + 20 + 200 + 3000);
+        let refused: PathBuf = ["a3", "b4", "c5"].iter().collect();
+        let _refused = Refused::new(temp.0.join(&refused))?;
+        let walked = crate::walk(&temp.0)?;
+        assert_eq!(walked.entries.len(), 20 + 200 + 3000 + 2999);
+
+        for count in [1, 2, 8] {
+            let (listers, handed) = listers(count, &temp.0)?;
+            let mut live = Live::new();
+            let mut times = BTreeMap::new();
+            ask(&mut live, &listers)?;
+            while live.waiting() > 0 {
+                let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
+                listers.taken()?;
+                live.listed(&folder, point, listing);
+                *times.entry(folder).or_insert(0) += 1;
+                ask(&mut live, &listers)?;
+            }
+            // When the listers have ended, nothing more can come.
+            drop(listers);
+            assert_eq!(handed.iter().count(), 0, "{count} listers");
+            assert!(times.values().all(|times| *times == 1), "{count} listers");
+            assert!(times.into_keys().eq(folders.iter().cloned()));
+            assert!(
+                compared(&live.entries) == compared(&walked.entries),
+                "{count} listers"
+            );
+            assert!(live.refused.keys().eq([&refused]), "{:?}", live.refused);
+            assert!(live.failed.is_empty(), "{:?}", live.failed);
+        }
+        Ok(())
+    }
+
+    /// Rule 4 of `live.rs`, with real listings held back by hand: all are read before the
+    /// changes and handed over after them, the last folder first.
+    #[test]
+    fn listings_handed_over_late_and_out_of_order_lose_to_the_events_before() -> TestResult {
+        const FOLDERS: usize = 20;
+        let temp = Temp::new()?;
+        for n in 0..FOLDERS {
+            fs::create_dir(temp.0.join(format!("d{n}")))?;
+            for name in ["stays", "goes", "grows"] {
+                fs::write(temp.0.join(format!("d{n}")).join(name), "x")?;
+            }
+        }
+        let (listers, handed) = listers(4, &temp.0)?;
+        let mut live = Live::new();
+        ask(&mut live, &listers)?;
+        let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
+        listers.taken()?;
+        live.listed(&folder, point, listing);
+        assert_eq!(ask(&mut live, &listers)?.len(), FOLDERS);
+        let mut late = Vec::new();
+        for _ in 0..FOLDERS {
+            late.push(handed.recv_timeout(LIMIT)?);
+            listers.taken()?;
+        }
+
+        for n in 0..FOLDERS {
+            let folder = PathBuf::from(format!("d{n}"));
+            fs::remove_file(temp.0.join(&folder).join("goes"))?;
+            fs::write(temp.0.join(&folder).join("grows"), "xyz")?;
+            fs::write(temp.0.join(&folder).join("comes"), "xy")?;
+            for (name, change) in [
+                ("goes", Change::Vanished),
+                ("grows", Change::Edited),
+                ("comes", Change::Appeared),
+            ] {
+                let event = Event::Name(folder.join(name), change);
+                live.apply(event, |path| look(&temp.0.join(path)));
+            }
+        }
+        late.sort_by(|a, b| b.0.cmp(&a.0));
+        for (folder, point, listing) in late {
+            live.listed(&folder, point, listing);
+        }
+        assert_eq!(live.waiting(), 0);
+        let walked = crate::walk(&temp.0)?;
+        assert!(compared(&live.entries) == compared(&walked.entries));
+        Ok(())
+    }
+
+    /// How many have been finished and not taken cannot be read off by waiting: a lister
+    /// that waits for room looks like one that is slow. So the test ends them instead. When
+    /// as many are handed over as there is room for and nothing more is taken, all of them
+    /// have to be waiting for room or on their way there, and end without handing over.
+    /// Listers that do not wait for room go on until everything asked for is handed over,
+    /// since what was asked for stays in their queue. The end of the channel says that all
+    /// have ended. Holding them in `hand_over` would not do: each then holds one listing,
+    /// and they never come to the bound.
+    #[test]
+    fn finished_listings_do_not_pile_up() -> TestResult {
+        let temp = Temp::new()?;
+        for taken in [0, 1, ROOM + 1] {
+            let (listers, handed) = listers(4, &temp.0)?;
+            for point in 0..4 * ROOM as u64 {
+                listers.ask(PathBuf::new(), point)?;
+            }
+            for _ in 0..ROOM {
+                handed.recv_timeout(LIMIT)?;
+            }
+            for _ in 0..taken {
+                listers.taken()?;
+                handed.recv_timeout(LIMIT)?;
+            }
+            drop(listers);
+            let more = handed.iter().count();
+            assert_eq!(more, 0, "more than {ROOM} finished, {taken} taken");
+        }
+        Ok(())
+    }
+
+    /// The other half of the bound: how much room there is.
+    #[test]
+    fn there_is_room_for_so_many_listings_and_no_more() {
+        let (fill, _room) = room();
+        let filled = (0..10 * ROOM).take_while(|_| fill.try_send(()).is_ok());
+        assert_eq!(filled.count(), ROOM);
+    }
+}

@@ -73,9 +73,16 @@ impl Feed {
         Ok((feed, reader))
     }
 
+    /// The root is watched twice when `watch.rs` starts: before it says so, and again
+    /// before the root is listed. A watch that is there already is kept
+    /// (`a_second_watch_of_a_folder_keeps_the_events_that_wait`), because ending it would
+    /// drop what has happened in between, see `forget`.
     pub fn watch(&mut self, folder: &Path) -> io::Result<()> {
-        self.forget(folder)?;
-        let watch = inotify::add_watch(&self.queue, self.root.join(folder), MASK)?;
+        let watch = inotify::add_watch(&self.queue, self.root.join(folder), MASK);
+        if watch.ok() != self.watches.get(folder).copied() {
+            self.forget(folder)?; // It was for another folder, or there is none now.
+        }
+        let watch = watch?;
         self.watches.insert(folder.to_path_buf(), watch);
         let paths = self.paths.entry(watch).or_default();
         paths.insert(folder.to_path_buf());

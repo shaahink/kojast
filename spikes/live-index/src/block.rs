@@ -1,0 +1,422 @@
+//! A run of neighbouring entries in path order, packed side by side in columns.
+//!
+//! There is no parent number. Entries stand in the order of a walk that goes into each
+//! folder at once, so a depth says it all: the parent of an entry is the nearest one
+//! before it that is one less deep, and what is below a folder is everything after it
+//! that is deeper, up to the first that is not. A block keeps the full path of its first
+//! entry, for the parents that are in blocks before it. So no entry says where another
+//! one is, and entries can be put in, taken out and moved without renumbering any.
+
+use std::cmp::Ordering;
+use std::ops::Range;
+
+use kojast::{Entry, Kind};
+use memchr::memchr;
+
+use crate::ask::{self, Text};
+use crate::{bits, path};
+
+/// The most bytes of names in one block, a little under what 16 bits can count.
+const NAMES_MOST: usize = 60_000;
+
+const KIND: u8 = 0b11;
+/// The size or time does not fit its column; the entry is in `wide`.
+const WIDE: u8 = 0b100;
+/// The name cannot be told from `names` and `upper`; it is in `odd_names`.
+const ODD_NAME: u8 = 0b1000;
+const KINDS: [Kind; 4] = [Kind::File, Kind::Folder, Kind::Link, Kind::Other];
+
+#[derive(Clone, Default)]
+pub struct Block {
+    /// The path of the first entry.
+    pub first: Vec<u8>,
+    /// The names in lower case without separators, just as searches look at them.
+    names: Vec<u8>,
+    /// For each byte of `names`: it is an upper-case ASCII letter on the disk.
+    upper: Vec<u64>,
+    /// Where each name ends.
+    ends: Vec<u16>,
+    depths: Vec<u16>,
+    sizes: Vec<u32>,
+    times: Vec<u32>,
+    flags: Vec<u8>,
+    /// Entries of 4 GiB or more, or from before 1970 or after 2106, by place.
+    wide: Vec<(u16, Entry)>,
+    /// Names with an upper-case letter that is not ASCII, or that are not valid Unicode,
+    /// as they are on the disk; by place, in order.
+    odd_names: Vec<(u16, Box<[u8]>)>,
+}
+
+impl Block {
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// Whether `more` entries with names of `bytes` in all still fit.
+    pub fn has_room(&self, max: usize, more: usize, bytes: usize) -> bool {
+        self.len() + more <= max && self.names.len() + bytes <= NAMES_MOST
+    }
+
+    pub fn names_len(&self) -> usize {
+        self.names.len()
+    }
+
+    fn name_range(&self, at: usize) -> Range<usize> {
+        let start = if at == 0 { 0 } else { self.ends[at - 1] };
+        start.into()..self.ends[at].into()
+    }
+
+    /// The bytes of name `at` as they are on the disk.
+    fn name(&self, at: usize) -> impl Iterator<Item = u8> {
+        let (odd, range) = if self.flags[at] & ODD_NAME != 0 {
+            let found = self
+                .odd_names
+                .binary_search_by_key(&at, |(i, _)| (*i).into());
+            (
+                &*self.odd_names[found.expect("an odd name is in the list")].1,
+                0..0,
+            )
+        } else {
+            (&[][..], self.name_range(at))
+        };
+        let plain = range.map(|i| self.names[i] ^ u8::from(bits::is_set(&self.upper, i)) << 5);
+        odd.iter().copied().chain(plain)
+    }
+
+    pub fn depth(&self, at: usize) -> usize {
+        self.depths[at].into()
+    }
+
+    pub fn is_folder(&self, at: usize) -> bool {
+        self.flags[at] & KIND == Kind::Folder as u8
+    }
+
+    pub fn entry(&self, at: usize) -> Entry {
+        if self.flags[at] & WIDE != 0 {
+            let wide = self.wide.iter().find(|(i, _)| usize::from(*i) == at);
+            return wide.expect("a wide entry is in the list").1;
+        }
+        let kind = KINDS[usize::from(self.flags[at] & KIND)];
+        Entry {
+            kind,
+            size: (kind == Kind::File).then_some(self.sizes[at].into()),
+            modified: self.times[at].into(),
+        }
+    }
+
+    /// For size order: 0 without a size, otherwise the size and one.
+    pub fn size_rank(&self, at: usize) -> u64 {
+        match self.flags[at] & (WIDE | KIND) {
+            0 => u64::from(self.sizes[at]) + 1,
+            flags if flags & WIDE != 0 => self.entry(at).size.map_or(0, |size| size + 1),
+            _ => 0,
+        }
+    }
+
+    pub fn path(&self, at: usize) -> Vec<u8> {
+        let mut chain = vec![at];
+        let mut depth = self.depth(at);
+        for i in (0..at).rev() {
+            if depth == 0 {
+                break;
+            }
+            if self.depth(i) + 1 == depth {
+                chain.push(i);
+                depth -= 1;
+            }
+        }
+        let mut full = path::first_names(&self.first, depth).to_vec();
+        for &i in chain.iter().rev() {
+            if !full.is_empty() {
+                full.push(path::SEP);
+            }
+            full.extend(self.name(i));
+        }
+        full
+    }
+
+    /// Calls `f` with every entry and its path, faster than one [`Block::path`] each.
+    pub fn each_path(&self, mut f: impl FnMut(usize, &[u8])) {
+        let mut path = path::first_names(&self.first, self.depth(0)).to_vec();
+        // How long the path is after each of its names.
+        let mut lengths: Vec<usize> = (1..=self.depth(0))
+            .map(|count| path::first_names(&self.first, count).len())
+            .collect();
+        for at in 0..self.len() {
+            let depth = self.depth(at);
+            lengths.truncate(depth);
+            path.truncate(lengths.last().copied().unwrap_or(0));
+            if depth > 0 {
+                path.push(path::SEP);
+            }
+            path.extend(self.name(at));
+            lengths.push(path.len());
+            f(at, &path);
+        }
+    }
+
+    /// Where `wanted` is, or where it would have to be put in. It must not be before
+    /// the first entry.
+    pub fn find(&self, wanted: &[u8]) -> Result<usize, usize> {
+        let mut rest = path::names(wanted).peekable();
+        let above = path::names(&self.first).take(self.depth(0));
+        // How many names of `wanted` the entry looked at has above it.
+        let mut same = 0;
+        for name in above {
+            if rest.next_if_eq(&name).is_none() {
+                break;
+            }
+            same += 1;
+        }
+        let Some(mut name) = rest.next() else {
+            return Err(0); // A folder above the first entry; it is in a block before.
+        };
+        for at in 0..self.len() {
+            match self.depth(at).cmp(&same) {
+                Ordering::Greater => {}
+                Ordering::Less => return Err(at),
+                Ordering::Equal => match self.name(at).cmp(name.iter().copied()) {
+                    Ordering::Less => {}
+                    Ordering::Greater => return Err(at),
+                    Ordering::Equal => match rest.next() {
+                        None => return Ok(at),
+                        Some(next) => (name, same) = (next, same + 1),
+                    },
+                },
+            }
+        }
+        Err(self.len())
+    }
+
+    /// The first entry from `from` on that is not deeper than `depth`.
+    pub fn end_of_deeper(&self, from: usize, depth: usize) -> Option<usize> {
+        let found = self.depths[from..]
+            .iter()
+            .position(|&d| usize::from(d) <= depth);
+        found.map(|i| from + i)
+    }
+
+    /// Changes everything about an entry but its name.
+    pub fn set(&mut self, at: usize, entry: Entry) {
+        self.wide.retain(|(i, _)| usize::from(*i) != at);
+        let size = u32::try_from(entry.size.unwrap_or(0));
+        let time = u32::try_from(entry.modified);
+        // A size on something that is no file has no column either.
+        let fits =
+            size.is_ok() && time.is_ok() && entry.size.is_some() == (entry.kind == Kind::File);
+        self.flags[at] = self.flags[at] & ODD_NAME | entry.kind as u8;
+        if !fits {
+            self.flags[at] |= WIDE;
+            self.wide.push((at as u16, entry));
+        }
+        self.sizes[at] = size.unwrap_or(0);
+        self.times[at] = time.unwrap_or(0);
+    }
+
+    /// Puts an entry in before the one at `at`.
+    pub fn insert(&mut self, at: usize, depth: usize, name: &[u8], entry: Entry) {
+        if at == self.len() {
+            self.push(depth, name, entry);
+            return;
+        }
+        let tail = self.part(at..self.len(), Vec::new());
+        self.cut(at);
+        self.push(depth, name, entry);
+        self.append(&tail);
+        self.shrink();
+    }
+
+    pub fn push(&mut self, depth: usize, name: &[u8], entry: Entry) {
+        let lower = ask::lower_name(name);
+        let mut upper = vec![0; lower.len().div_ceil(64)];
+        let mut is_odd = lower.len() != name.len();
+        if !is_odd {
+            for (i, (&byte, &lower)) in name.iter().zip(lower.iter()).enumerate() {
+                if byte.is_ascii_uppercase() {
+                    bits::set(&mut upper, i);
+                } else {
+                    is_odd |= byte != lower;
+                }
+            }
+        }
+        if is_odd {
+            self.odd_names.push((self.len() as u16, name.into()));
+        }
+        bits::append(&mut self.upper, self.names.len(), &upper, lower.len());
+        self.names.extend_from_slice(&lower);
+        self.ends.push(self.names.len() as u16);
+        self.depths.push(depth as u16);
+        self.sizes.push(0);
+        self.times.push(0);
+        self.flags.push(if is_odd { ODD_NAME } else { 0 });
+        self.set(self.len() - 1, entry);
+    }
+
+    /// A copy of some of the entries.
+    pub fn part(&self, range: Range<usize>, first: Vec<u8>) -> Block {
+        let from = if range.start == 0 {
+            0
+        } else {
+            usize::from(self.ends[range.start - 1])
+        };
+        let to = if range.end == 0 {
+            0
+        } else {
+            usize::from(self.ends[range.end - 1])
+        };
+        let wide = self
+            .wide
+            .iter()
+            .filter(|(i, _)| range.contains(&usize::from(*i)));
+        let odd_names = self
+            .odd_names
+            .iter()
+            .filter(|(i, _)| range.contains(&usize::from(*i)));
+        Block {
+            first,
+            names: self.names[from..to].to_vec(),
+            upper: bits::copy(&self.upper, from, to - from),
+            ends: self.ends[range.clone()]
+                .iter()
+                .map(|end| end - from as u16)
+                .collect(),
+            depths: self.depths[range.clone()].to_vec(),
+            sizes: self.sizes[range.clone()].to_vec(),
+            times: self.times[range.clone()].to_vec(),
+            flags: self.flags[range.clone()].to_vec(),
+            wide: wide
+                .map(|(i, entry)| (i - range.start as u16, *entry))
+                .collect(),
+            odd_names: odd_names
+                .map(|(i, name)| (i - range.start as u16, name.clone()))
+                .collect(),
+        }
+    }
+
+    /// Drops the entries from `at` on.
+    pub fn cut(&mut self, at: usize) {
+        let bytes = if at == 0 {
+            0
+        } else {
+            usize::from(self.ends[at - 1])
+        };
+        self.upper = bits::copy(&self.upper, 0, bytes);
+        self.names.truncate(bytes);
+        self.ends.truncate(at);
+        self.depths.truncate(at);
+        self.sizes.truncate(at);
+        self.times.truncate(at);
+        self.flags.truncate(at);
+        self.wide.retain(|(i, _)| usize::from(*i) < at);
+        self.odd_names.retain(|(i, _)| usize::from(*i) < at);
+    }
+
+    /// Puts all entries of `other` behind these.
+    pub fn append(&mut self, other: &Block) {
+        let (count, bytes) = (self.len() as u16, self.names.len());
+        bits::append(&mut self.upper, bytes, &other.upper, other.names.len());
+        self.names.extend_from_slice(&other.names);
+        self.ends
+            .extend(other.ends.iter().map(|end| end + bytes as u16));
+        self.depths.extend_from_slice(&other.depths);
+        self.sizes.extend_from_slice(&other.sizes);
+        self.times.extend_from_slice(&other.times);
+        self.flags.extend_from_slice(&other.flags);
+        self.wide
+            .extend(other.wide.iter().map(|(i, entry)| (i + count, *entry)));
+        self.odd_names.extend(
+            other
+                .odd_names
+                .iter()
+                .map(|(i, name)| (i + count, name.clone())),
+        );
+    }
+
+    /// Takes `range` out. `first` has to be set by the caller if the range begins at 0.
+    pub fn remove(&mut self, range: Range<usize>) {
+        let tail = self.part(range.end..self.len(), Vec::new());
+        self.cut(range.start);
+        self.append(&tail);
+        self.shrink();
+    }
+
+    /// Makes a block that was cut out below `from` one below `to`.
+    pub fn move_below(&mut self, from: &[u8], to: &[u8]) {
+        self.first = [to, &self.first[from.len()..]].concat();
+        let (from, to) = (path::depth(from), path::depth(to));
+        for depth in &mut self.depths {
+            *depth = (usize::from(*depth) + to - from) as u16;
+        }
+    }
+
+    pub fn shrink(&mut self) {
+        self.first.shrink_to_fit();
+        self.names.shrink_to_fit();
+        self.upper.shrink_to_fit();
+        self.ends.shrink_to_fit();
+        self.depths.shrink_to_fit();
+        self.sizes.shrink_to_fit();
+        self.times.shrink_to_fit();
+        self.flags.shrink_to_fit();
+        self.wide.shrink_to_fit();
+        self.odd_names.shrink_to_fit();
+    }
+
+    /// Bytes held, without what the allocator adds.
+    pub fn bytes(&self) -> usize {
+        size_of::<Block>()
+            + 2 * size_of::<usize>() // The counts in front of it in its `Arc`.
+            + self.first.capacity()
+            + self.names.capacity()
+            + self.upper.capacity() * 8
+            + self.ends.capacity() * 2
+            + self.depths.capacity() * 2
+            + self.sizes.capacity() * 4
+            + self.times.capacity() * 4
+            + self.flags.capacity()
+            + self.wide.capacity() * size_of::<(u16, Entry)>()
+            + self.odd_names.capacity() * size_of::<(u16, Box<[u8]>)>()
+            + self.odd_names.iter().map(|(_, name)| name.len()).sum::<usize>()
+    }
+
+    /// Sets the bit of every entry whose name matches. `out` has one bit per entry.
+    pub fn search(&self, text: &Text, out: &mut Vec<u64>) {
+        out.clear();
+        out.resize(self.len().div_ceil(64), 0);
+        if text.is_empty() {
+            out.fill(u64::MAX);
+            bits::keep(out, 0, self.len());
+            return;
+        }
+        // Looks for the first fragment in all names at once, and for the others in the
+        // names that have it.
+        let (first, others) = text.finders.split_first().expect("not empty");
+        let needle = first.needle();
+        let (mut from, mut at) = (0, 0);
+        loop {
+            let rest = &self.names[from..];
+            let found = match needle {
+                [byte] => memchr(*byte, rest),
+                _ => first.find(rest),
+            };
+            let Some(found) = found.map(|i| from + i) else {
+                return;
+            };
+            while usize::from(self.ends[at]) <= found {
+                at += 1;
+            }
+            let name = self.name_range(at);
+            if found + needle.len() > name.end {
+                from = found + 1; // It runs over into the next name.
+                continue;
+            }
+            if others
+                .iter()
+                .all(|part| part.find(&self.names[name.clone()]).is_some())
+            {
+                bits::set(out, at);
+            }
+            from = name.end;
+        }
+    }
+}

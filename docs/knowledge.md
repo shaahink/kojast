@@ -111,6 +111,106 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - For every query and order the total equalled the number of rows `es.exe` printed, and the first 100 paths were the same in the same order.
 - Not measured: date order, the 2.7M-entry index without exclusions, Everything 1.5, and the first query after idle.
 
+### Kojast's week-one engine against Everything, on one folder
+
+[measured] on 2026-12-29 on mains with `bench/windows/kojast_vs_everything.py`, root `C:\Code`, one session, both programs alive; medians of 10 runs after one warm-up. Raw output: `bench/results/raw/engine-w10-windows-2026-12-29.log`. An earlier run on battery, with the script before its corrections, is `kojast-vs-everything-engine-windows-2026-12-29.log`. How it was measured, an independent review and the response: `reports/Engine comparison 2026-12-29/`.
+
+**This is the skeleton with its naive index, the starting line of phase two, not a figure for the product.** The two do not hold the same entries: Kojast 638,835 under the root, Everything 102,328 of them (its exclusion list leaves out the rest) and 1,193,242 in all.
+
+| | Kojast, week one | Everything 1.4 |
+|---|---|---|
+| A search with no match, whole answer | 259 ms | 14 ms over all it holds, 10 ms limited to the root |
+| A selective name (`cargo.toml`), first byte | 282 ms | first 100 rows: 15 ms, 14 ms in the root |
+| `e`, first byte and whole answer | 314 ms and 929 ms (478,287 rows) | first 100: 13 ms; all 788,721 rows: 511 ms |
+| The empty search, whole answer | 1,197 ms (638,835 rows) | all rows: 802 ms |
+| First scan of the root in `watch` | 45.9 s | not comparable: it reads the volume through its service |
+| The same folder by `kojast index` | 3.5 and 3.8 s, a 97 MB file | |
+| One command for one search | 5.3 to 5.5 s (`kojast search`, loads the file) | 0.26 to 0.38 s (`es.exe`) |
+| Private memory after the scan | 156 MB, 255 bytes per entry | 123 MB, 108 bytes per entry |
+| Private memory after the questions | 320 MB, 302 MB at the end | 119 MB |
+| A new file: until the index has it | 3.7 ms made, 1.5 ms removed | |
+| A new file: until a search returns it | 220 ms made, 230 ms removed | 201 ms made, 329 ms removed; single runs from 9 to 1,013 ms |
+
+- **Kojast's search time does not depend on what is typed:** 248 to 314 ms to the first byte for all twelve searches. It is one pass over every entry.
+- **Counts agree where both look.** After Everything's exclusions are applied to Kojast's answers, ten of twelve searches have equal counts. `package json` gives 0 against 153, because Kojast reads a space as a character. The empty search has 20 more in Kojast, all of them second names of hard-linked files, which Everything 1.4 does not hold.
+- **Everything looks at the disk about once a second:** its time to return a change is spread evenly from 9 to 1,013 ms. Kojast has a change in its index within 5 ms; its 220 ms is the time of one search.
+- **Mains against battery made little difference here:** no match 259 against 297 ms, first scan 45.9 against 51.2 s (and 40.5 s in an unsaved run before that).
+- The machine was not quite idle at the start: a background download used most of one core in the 10 s sample before the run.
+- **The first scan in `watch` took 86.8 s, not 46 s, when started straight after five minutes of builds and a container run**, and 46.4 s again in the next run [measured, `engine-w11-windows-2026-12-29-right-after-the-gate.log` and `engine-w11-windows-2026-12-29.log`]. The likely cause is that the folder's details had left the system's file cache [estimate]. So this scan costs about twice as much when the cache is cold, and a scan time means nothing without the state of the cache.
+- **Since 2026-12-29 (W12) a space means "and" and an answer is cut to 100 rows with the total given.** `package json` then has 153 matches after exclusions, as Everything has, and the whole answer for `e` takes 300 ms, the time of the pass, where sending all 479,663 rows took 929 ms [measured, `engine-w12-windows-2026-12-29.log`].
+- **Without the copy of the map and without a new string per name (W13), a search takes about 56 ms where it took about 290**, some 90 ns per entry [informal measurement, 2026-12-29, 641,647 entries, single runs after builds, no raw file]. The strings were about 105 ms of it, the copy and its freeing about 125 ms. How the remaining 90 ns divide between walking the map, finding the last part of the path and comparing was not measured.
+- **The private memory that stayed after searches was the copy of the map:** without it, 156 MiB after the scan and 157 after a request for all rows, against 213 before [informal measurement, the same runs].
+- **Output in small pieces was two thirds of the time of a large answer:** all rows, 98 MB, took 1,075 ms, and 356 ms through a buffer of 256 KB [informal measurement, the same runs, read by a Python client].
+- **Since W13 (2026-12-29) a search of the naive map takes 47 to 73 ms on 641,344 entries, 62 ms without a match, and memory stays at 158 MB after any series of searches** [measured, `engine-w13-windows-2026-12-29.log`]. Three changes did it: no new string per name, no copy of the map per search, one large output buffer. That is about 97 ns per entry held, against about 16 ns for Everything over the entries it holds, IPC included. The map is not tuned further.
+- **The first scan in `watch` takes about 7 s instead of about 38 (W14)**, with eight listers and the details taken from the folder listing: 7.2, 7.5, 6.5 and 6.5 s, against 37.8 s for the code before, run in between [informal measurement, 2026-12-29, 641,996 entries, warm file cache, no raw file]. `kojast index` took 4.0 to 4.6 s and had the same number of entries each time.
+- **W14, measured by the orchestrator (2026-12-29, mains, idle machine): first scan 8.2 s for 642,003 entries**, against 38 to 46 s; memory 161 MB after the scan (157 before). An independent reading of the change found two faults in the rules of `live.rs`, both fixed with a test: on Windows a refusal to list a folder could be applied after the edit event that said the folder may be listed again, and stood; and a first scan never ended if the last folder it waited for was deleted before its listing came. Lesson (code): a rule about names in a folder says nothing about events on the folder itself, and a bounded hand-over makes an old window wide. Lesson (method): the tests, 60 churn seeds on two systems and the worker's own argument were all green with both faults present; a reader asked to build a failing sequence found them in minutes.
+- **What the listing said was right for all but one of 553,090 files** of that folder, compared with asking for each by path: no wrong size, one wrong time, of a file with several hard links; 103,271 files have those [informal measurement, 2026-12-29, one run]. Earlier scans had asked for every file and so may have put old details right.
+- **A view that hides build and package folders (W19) leaves 429 of 9,544 matches for `readme`**, where the owner's exclusion list leaves 421, all of them among the 429; of all 641,806 entries it leaves 103,710. It adds about 30 ms to a search that takes about 60, and hides nothing from the index [informal measurement, 2026-12-29, no raw file].
+- **After a gate run, Docker's Linux machine held 4.1 GB of this machine's 15.7 GB**, and a measurement started then was stopped for want of memory. Telling it to drop its file cache gave 2.5 GB back within 20 s [measured]. Do that before any measurement that follows work in the container.
+- **The same search on unchanged code gave 259, 297, 309 and 323 ms in four runs** (mains, battery, mains, mains straight after builds). Treat a difference under a fifth between two runs as noise.
+
+### Kojast's engine on three trees, with bursts and questions during the scan (W15)
+
+[measured] on 2026-12-29, the naive index after W14, one run each, medians of 10 searches. Raw files: `bench/results/raw/engine-w15-windows-2026-12-29.log`, `engine-w15-linux-2026-12-29.log`, `engine-w15-whole-drive-2026-12-29.log`. Windows on mains, not elevated. Linux is the corpus volume in the container, ordinary user, 8 processors. File cache warmed for the first two, not for the whole drive.
+
+| | Windows, `C:\Code` | Linux, `ifs-corpus` | Windows, whole `C:\` |
+|---|---|---|---|
+| Entries | 642,035 | 1,146,500 | 2,707,988 |
+| First scan in `watch` | 5.7 s | 10.4 s | 49.2 s |
+| Folders refused, entries failed, folders unwatched | 0, 0, 0 | 0, 0, 0 | 105, 0, 0 |
+| No match, whole answer | 60.6 ms | 111.0 ms | 329.2 ms |
+| Memory after the scan (Windows private, Linux anonymous) | 162 MB, 265 bytes per entry | 364 MB, 333 | 725 MB, 281 |
+| after the questions | 163 MB, 266 | 364 MB, 333 | 725 MB |
+| after the burst | 172 MB, 280 | 369 MB, 338 | not made |
+| 20,000 files made: the making; right after the last change | 9.5 s; 3.2 s | 1.0 s; 0.1 s | |
+| the same files removed | 3.8 s; 0.1 s | 0.5 s; 0.1 s | |
+| Events applied for the burst; losses | 80,018; 0 | 80,014; 0 | |
+
+- **Everything on the same kind of burst:** right 0.7 s after the last file was made and 1.0 s after the last was removed. On Windows Kojast needed 3.2 s after the making: the first question waited those 3 s for its answer, behind the events that stood before it in the same queue [read in the code]. On Linux it kept up.
+- **Every answer during the first scan said `partial` with the reason `scanning`:** 12 of 12 on Windows, 20 of 20 on Linux, asked every second. The first after the scan said `complete` with every entry.
+- **Path by path, all twelve searches have the same matches in Kojast and Everything** once Everything's exclusions are applied. The empty search has 20 more in Kojast, all of them files with several hard links. On Linux all twelve counts equal those of a separate walk of the tree.
+- **Watches on Linux:** 144,743 held, one per folder, of 1,048,576 allowed. With 10,000 allowed, 134,743 folders went unwatched, and the index still had every entry and said `partial`, `degraded`. That answer names every unwatched folder: 21.5 MB for a search with no match, 198 ms instead of 111. Every folder gives the reason "No space left on device", the system's words for the watch limit. Since W16 an answer counts them all and names ten.
+- **A low watch limit can be tried without root:** `unshare --user --map-root-user`, then write to `/proc/sys/user/max_inotify_watches`. In Docker that needs `seccomp=unconfined` and `systempaths=unconfined`, but no capability.
+- **The first scan of `C:\Code` took 5.7 s here and 8.2 s after W14, on the same engine code.** Single scan times differ by more than the fifth seen between searches.
+- **The raw files hold a second run of each, by the orchestrator; the table above is the worker's first.** The second gave: `C:\Code` scan 5.7 s, no match 61.7 ms, right 3.30 s after the making and 0.06 s after the removal (Everything 1.20 and 0.90 s), 162 MB and 171 after the burst; Linux scan 10.7 s, no match 113.6 ms, 0.13 and 0.11 s, 363 and 367 MB; whole drive scan **29.8 s** for 2,708,025 entries against 49.2 s in the first run, when a browser was busy, 725 MB, no match 325 ms. So only the whole-drive scan time differs by more than a few percent, and a scan of a whole drive of 2.7 million entries without admin takes half a minute to under a minute with a warm cache.
+- Not measured: a cold file cache, a search while a burst is being made, and a burst large enough to make the feed lose events (Linux keeps 16,384 waiting events here).
+
+### The engine at the close of phase two: asked by a second process, three bursts, a forced loss (W16, W20)
+
+[measured] on 2026-12-29 after 22:00, Windows, on mains, not elevated, the machine left alone, one run each. Raw files: `bench/results/raw/engine-w16-windows-2026-12-29.log`, `recovery-w20-windows-2026-12-29.log`, `engine-w20-whole-drive-2026-12-29.log` and `engine-w20-whole-drive-second-2026-12-29.log`. `C:\Code` had 649,565 entries.
+
+- **One command that asks the running engine takes 72 ms** (`kojast search cargo.toml`, the whole program run, median of 5; `readme` 83 ms). Loading the saved file for the same question takes 5.5 s, and `es.exe` asking Everything 230 ms.
+- **From a client that stays connected nothing changed:** no match 60.6 ms, `e` 65.8 ms, first scan 5.8 s, 163 MB after the scan.
+- **Memory after a burst grows once.** 163.4 MB after the scan, then 172.3, 173.0 and 173.5 MB after three bursts of 20,000 files made and removed.
+- **Since W16 the engine is right later after a burst if it is asked all the time: 6.6, 6.9 and 7.2 s after the last file, where it was 3.3 s.** Then the first question waited 3 s; now each is answered at once and says `behind` (55 answers a burst, none wrong). A question earns the feed as much of the index's time as the question took [read in the code, `inbox.rs`], so questions without pause halve the speed of catching up. [estimate] 55 searches of 65 ms are 3.6 s, which is the difference; no run without the questions was made.
+- **Peak working set 326 MB, where it was 188 MB,** during the questions for all rows. Since W16 an answer is made whole in memory before it is written [read in the code, `to_line` in `watch.rs`]; a client on the pipe is bounded at 32 MB, the engine's own input is not.
+- **A loss of events, forced:** the engine was held for 7.1 s while 20,000 files were made, and the feed lost events once. It said so 0.34 s after it went on, and was right and said so after 7.8 s; the first scan of that tree took 5.65 s. No answer claimed to be up to date while the index was wrong. Peak working set 239 MB against 165 MB. On Linux the same was tried on a small tree only (8,000 files overflow a queue of 16,384 events; 5,000 do not); there the first status after the engine went on said `live` with nothing pending while the queue was unread, which the engine cannot know.
+- **The whole drive: 58.9 s for the first scan, and 29.3 s two minutes later** (2,718,390 entries, 104 folders refused, 730 MB, no match 320 and 309 ms). The difference is the file cache. An answer without a match is 1.4 kB now, 9.8 kB before the lists were bounded.
+
+### The compact index prototype, repeated on a quiet machine (W17)
+
+[measured] on 2026-12-29 after 22:30, `spikes/live-index`, the variant with blocks changed in place; medians of 21 in one process, the total and the first 100 rows. Raw files: `bench/results/raw/compact-index-w17-repeat-2026-12-29.log` and `compact-index-w17-repeat-whole-drive-2026-12-29.log`. The first run, with another build going on, is `compact-index-w17-2026-12-29.log`; the report is `reports/Compact index experiment.md`.
+
+| | `C:\Code`, 649,569 entries: blocks / the product's map | Whole `C:\`, 2,718,395 entries: blocks / map |
+|---|---|---|
+| Private bytes per entry, built | 40.9 / 235 | 45.2 / 254 |
+| after 100,000 scattered changes | 72.0 / 241 | 67.4 / 255 |
+| after 500,000 | 78.5 / 263 | 68.8 / 263 |
+| after packing all blocks anew | 59.2 | 63.5 |
+| No match, ms | 0.21 / 73 | 1.78 / 353 |
+| `e`, ms | 1.08 / 70 | 4.63 / 375 |
+| `package json`, ms | 0.52 / 74 | 2.11 / 356 |
+| The 100 largest, ms | 1.09 / 161 | 3.63 / 1,413 |
+| `e`, the 100 largest, with 100,000 changes in, ms | 2.22 / 250 | 8.85 / 936 |
+| `e` on one thread, ms | 4.37 | 21.9 |
+| A folder moved as one change, ms | 0.22 / 989 | 0.16 / 608 |
+| Build from the walk's result, one thread, ms | 210 | 966 |
+
+- **Every question is under 20 ms on all threads, on both trees,** also the one that missed it in the first run (`e` by size on the whole drive after changes: 8.9 ms now, 23 to 25 then). On one thread `e` on the whole drive is over (21.9 ms, by size 28.6).
+- **What the engine holds beside the entries, on Windows:** the engine has 163.3 MB where the map alone has 152.8 MB (`C:\Code`, 83,560 folders), and 729.9 against 690.6 MB (whole drive, 363,033 folders): 10.5 and 39.3 MB, so 16 and 14.5 bytes per entry, or 126 and 108 bytes per folder if all of it is counted to the folders.
+- **[estimate] So a whole engine on blocks would hold about 57 to 60 bytes per entry at first and 83 to 95 after 500,000 scattered changes,** or 75 to 78 after packing anew. The target of 80 holds only with packing now and then. The growth is room the Windows heap keeps, not the structures (34 to 46 bytes per entry throughout).
+- **Linux was not run.** There the engine holds 332 bytes per entry (W15) with a watch for each of 144,743 folders; the map alone was not measured there, so what a folder costs is not known.
+
 ### Linux: 1,146,499 entries recreated from the real Windows tree
 
 | Step | Cold cache | Warm cache | Notes |
@@ -396,6 +496,7 @@ All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6
 - **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
 - **A folder says nothing when a folder above it is moved.** Its watch goes on, so a program has to ask whether the path still leads to it, for example by device and inode number.
 - **The creation and the closing of one file can come in two reads.** Whoever sees a marker file created has all earlier changes, but its own `CLOSE_WRITE` may still be on its way [seen in a log of `kojast watch`, 3 of 38 rounds; not asserted].
+- **Watching a folder again that is watched already keeps the events that wait; removing the watch and adding it again loses them** for a program that no longer knows the old number. Kojast did the second at its start, so a change in the first moments could be in the index and yet never come through the feed.
 - **Equal events in a row are joined only while unread**: two writes are one `MODIFY`, but a write after a read is a new one.
 - **An event arrives when the change is already on the disk**, and changes by eight threads at once come in the order of each thread and before a later one.
 - **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
@@ -417,6 +518,7 @@ All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not ad
 - **A folder cannot be renamed while anything below it is open**, even if opened with no access rights and all sharing. So an indexer that looks at files makes other programs' renames fail with "Access is denied" now and then: in 13 of 50 churn runs of 200 changes each, 32 refusals in all, each gone when tried again [`cargo xtask churn --seed N --ops 200`, N from 11 to 60; not asserted].
 - **Most of what arrives says only that something was modified.** In the recorded session that is 1,503 of 1,756 records, 1,229 of them for names two levels below the root, mostly folders made shortly before the watching began [`tests/golden/windows/feed.bin`; not asserted, cause not looked into].
 - **Closing a file is not always reported**, but then nothing changed since the last event about it: in 18 orders of writing, setting time or length, asking and closing, the size and time seen by path at the last event were the final ones. A plain write to an open file can stay unreported until the file is closed or somebody asks about it.
+- **A listing that is old about an open file is always followed by an event about it.** In 258 orders of writing, setting time or length, asking, renaming and a second handle, each followed by a listing, no listing stayed wrong without an event after it. And a listing taken after the last event of a name has its final size (300 files made while the feed was read). So a scan need not open every file. Not tried: writing through a file mapped into memory.
 - **The first look at a new folder is reported once**, as a change to it; more looks are not. This may be the cause of the many modified folders above [inference].
 - **A denial of listing makes `icacls` touch what is directly in the folder too**: each child is reported as modified, the root itself is not.
 - **Short names made by the system** have at most eight units with `~` and a number at the end, and an extension of at most three (310 names tried).
@@ -449,6 +551,19 @@ All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/r
 - **A macOS runner is not always to be had.** The wait was about 10 minutes in two of five runs and seconds in two; in the fifth, 52443563634, GitHub gave up after 15 minutes ("The job was not acquired by Runner of type hosted", with a notice about capacity for macOS arm64) and the run was red without the job having started. Run again, it began at once and was green.
 - Windows here has `LongPathsEnabled=1`, as the development machine has.
 
+## 5j. Pipes, sockets and held files, for asking a running engine
+
+All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locked -p kojast --test serve_facts`, as an ordinary user. No second account was used.
+
+- **A named pipe whose access list names somebody else refuses its own maker**, with error 5. A pipe cannot be given an owner we are not (1307), so a foreign server can only be imitated by comparing with another user.
+- **A pipe is "busy" (231), not free, between two clients**: after a disconnect, until the server waits again. A client has to try again.
+- **What a client has not read when the server disconnects is lost.** So the server has to wait until the client closes.
+- **A client that came and went before the server waited** gives the server error 232 at its next wait; after a disconnect the pipe works on.
+- **A server that dies in the middle of an answer looks like an ordinary end** to the client, on both systems. Only a missing end of line shows it.
+- **A file held for writing on Windows, shared for reading only,** can be read by others and not be held twice. But who tests whether it is held, holds it for a moment, so an engine has to try more than once.
+- **`flock` goes with its process; a socket's name does not:** connecting to what is left is refused.
+- **On Linux, a client that closes with something unread** gives the other end "connection reset" and not an ordinary end (seen in a test, no fact test of its own).
+
 ## 6. Reusable MIT-licensed code
 
 | Source | Part | Use |
@@ -477,6 +592,7 @@ All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/r
 | Windows results log | `bench/results/windows-2026-12-28.log` |
 | Linux results log | `bench/results/linux-2026-12-28.log` |
 | Everything's query round trips: script and raw output | `bench/windows/everything_ipc.py`, `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log` |
+| Kojast's engine: scripts for `C:\Code` beside Everything, a whole drive, and Linux; raw output | `bench/common.py`, `bench/windows/kojast_vs_everything.py`, `bench/windows/kojast_whole_drive.py`, `bench/linux/kojast_engine.sh`; `bench/results/raw/engine-w*` |
 | Windows elevated benchmark script | `bench/windows/elevated_bench.ps1` |
 | Linux scripts and image | `bench/linux/` (`Dockerfile`, `make_corpus.py`, `baseline.sh`, `tools.sh`, `followup.sh`) |
 | Name statistics script | `bench/corpus_stats.py` |

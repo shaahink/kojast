@@ -555,6 +555,32 @@ mod tests {
         })
     }
 
+    /// The only folder an ordinary user can make unwatched is the root, on both systems, and
+    /// it stays so. Every answer on the way there goes through the checker of
+    /// `index_dump.rs`, so an index that has such a folder and does not say `degraded` is
+    /// an error of the checker, and not a wait for a word that never comes.
+    #[test]
+    fn an_index_with_an_unwatched_root_says_so_to_the_checker() -> Result<()> {
+        in_workspace(|workspace| {
+            let mut tree = Driver::new(workspace.folder("tree")?);
+            tree.file("file", 1, Some(0))?;
+            let mut watcher = Watcher::start(kojast()?, tree.root(), None)?;
+            let live = watcher.wait_until_live()?;
+            live.map_err(|NeverQuiet(s)| format!("never live: {}", s.text))?;
+            tree.deny_listing("")?;
+            let start = Instant::now();
+            loop {
+                let dump = watcher.dump()?;
+                if dump.reasons.iter().any(|reason| reason == "degraded") {
+                    assert_eq!(dump.status, "partial");
+                    return watcher.stop();
+                }
+                assert!(start.elapsed() < LIMIT, "never degraded: {dump:?}");
+                std::thread::sleep(PAUSE);
+            }
+        })
+    }
+
     /// Windows reports what happens in there
     /// (`names_below_a_folder_that_cannot_be_listed_are_reported`). It is no entry
     /// all the same (`docs/matches.md`, decision 7), until the folder can be listed.

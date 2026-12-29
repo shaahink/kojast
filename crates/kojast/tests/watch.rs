@@ -10,6 +10,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 #[cfg(any(target_os = "linux", windows))]
 mod on_a_real_tree {
     use super::*;
+    use kojast::{DEFAULT_LIMIT, DEFAULT_VIEW};
     use std::fs;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
@@ -27,7 +28,11 @@ mod on_a_real_tree {
     impl Watch {
         /// Watches the folder `root` in a new folder, with one file in it.
         fn start() -> Result<Self, Box<dyn Error>> {
-            let folder = new_folder()?;
+            Watch::on(new_folder()?)
+        }
+
+        /// Watches the folder `root` in `folder`, which is removed at the end.
+        fn on(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
             let mut child = Command::new(env!("CARGO_BIN_EXE_kojast"))
                 .args(["watch", "--root"])
                 .arg(folder.join("root"))
@@ -102,6 +107,16 @@ mod on_a_real_tree {
         Ok(folder)
     }
 
+    /// Removed when dropped.
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            if let Err(e) = fs::remove_dir_all(&self.0) {
+                eprintln!("could not remove {:?}: {e}", self.0);
+            }
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn set_listable(folder: &Path, listable: bool) -> TestResult {
         use std::os::unix::fs::PermissionsExt;
@@ -158,6 +173,367 @@ mod on_a_real_tree {
             .stdin(Stdio::null())
             .output()?;
         assert!(output.status.success(), "{output:?}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn link_to_folder(target: &Path, link: &Path) -> TestResult {
+        Ok(std::os::unix::fs::symlink(target, link)?)
+    }
+
+    /// A junction, because symbolic links need extra rights on Windows.
+    #[cfg(windows)]
+    fn link_to_folder(target: &Path, link: &Path) -> TestResult {
+        let mut mklink = Command::new("cmd");
+        let mklink = mklink.args(["/c", "mklink", "/J"]).arg(link).arg(target);
+        let output = mklink.output()?;
+        match output.status.success() {
+            true => Ok(()),
+            false => Err(format!("mklink: {output:?}").into()),
+        }
+    }
+
+    /// Each batch written there would be a change that makes the next batch. The input is
+    /// empty, so a program that does not refuse ends as well, and has made the file.
+    #[test]
+    fn a_record_of_the_feed_below_the_root_is_refused_and_not_made() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let at = |path: &str| folder.0.join(path);
+        fs::create_dir(at("root/sub"))?;
+        // Its path begins with the letters of the root, and it is not in it.
+        fs::create_dir(at("root beside"))?;
+        link_to_folder(&at("root"), &at("link"))?;
+        let watch = |root: PathBuf, record: PathBuf| {
+            Command::new(env!("CARGO_BIN_EXE_kojast"))
+                .current_dir(at("root"))
+                .args(["watch", "--root"])
+                .arg(root)
+                .arg("--record-feed")
+                .arg(record)
+                .stdin(Stdio::null())
+                .output()
+        };
+        for (root, record, made) in [
+            (at("root"), at("root/feed"), "root/feed"),
+            (at("root"), at("root/sub/feed"), "root/sub/feed"),
+            (at("root"), "feed".into(), "root/feed"),
+            (at("root"), at("root beside/../root/feed"), "root/feed"),
+            (at("root"), at("link/sub/feed"), "root/sub/feed"),
+            (at("link"), at("root/feed"), "root/feed"),
+        ] {
+            let output = watch(root, record.clone())?;
+            let said = String::from_utf8(output.stderr)?;
+            assert_eq!(output.status.code(), Some(1), "{record:?}: {said}");
+            assert!(said.contains("is inside the root"), "{record:?}: {said}");
+            assert!(output.stdout.is_empty(), "{record:?}: it began to watch");
+            assert!(!at(made).exists(), "{record:?} was made");
+        }
+        let output = watch(at("root"), at("root beside/feed"))?;
+        assert!(output.status.success(), "{output:?}");
+        assert!(at("root beside/feed").exists());
+        Ok(())
+    }
+
+    /// `total`, `truncated`, `limit` and the number of rows, of an answer to `line`.
+    fn cut(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+        let rows = answer["results"].as_array().ok_or(format!("{answer}"))?;
+        let field = |name: &str| answer[name].clone();
+        let rows = rows.len();
+        Ok(serde_json::json!([
+            field("total"),
+            field("truncated"),
+            field("limit"),
+            rows
+        ]))
+    }
+
+    #[test]
+    fn a_plain_search_has_the_default_limit_and_a_request_in_json_its_own() -> TestResult {
+        let mut watch = Watch::start()?;
+        // Together with `file`, five more than the default limit.
+        let total = DEFAULT_LIMIT + 5;
+        for n in 1..total {
+            fs::write(watch.root().join(format!("file {n}")), "x")?;
+        }
+        let start = Instant::now();
+        while !watch
+            .ask("status")?
+            .contains(&format!(r#""entries":{total},"#))
+        {
+            assert!(start.elapsed() < Duration::from_secs(30));
+        }
+        // 0 as the default, should it be chosen, sends all.
+        let rows = if DEFAULT_LIMIT == 0 {
+            total
+        } else {
+            DEFAULT_LIMIT
+        };
+        let default = serde_json::json!([total, rows < total, DEFAULT_LIMIT, rows]);
+        for line in ["search", "search file", r#"{"search":"file"}"#] {
+            assert_eq!(cut(&mut watch, line)?, default, "{line}");
+        }
+        let all = serde_json::json!([total, false, 0, total]);
+        assert_eq!(cut(&mut watch, r#"{"search":"","limit":0}"#)?, all);
+        let two = serde_json::json!([total, true, 2, 2]);
+        assert_eq!(cut(&mut watch, r#"{"limit":2,"search":"file"}"#)?, two);
+        // The text means the same in both forms. Only the last name holds this one.
+        let last = total - 1;
+        let one = serde_json::json!([1, false, 9, 1]);
+        let line = format!(r#"{{"search":"\"FILE {last}\"","limit":9}}"#);
+        assert_eq!(cut(&mut watch, &line)?, one);
+        let one = serde_json::json!([1, false, DEFAULT_LIMIT, 1]);
+        assert_eq!(cut(&mut watch, &format!("search \"FILE {last}\""))?, one);
+        Ok(())
+    }
+
+    /// `view`, `total` and `hidden` of an answer to `line`.
+    fn view(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+        let [view, total, hidden] = ["view", "total", "hidden"].map(|name| &answer[name]);
+        Ok(serde_json::json!([view, total, hidden]))
+    }
+
+    /// The view is made from what the index holds at that moment. That it holds a change
+    /// is certain, not waited for: a sync marker comes through the feed after it.
+    #[test]
+    fn a_folder_is_hidden_from_the_search_after_its_tag_appears() -> TestResult {
+        let mut watch = Watch::start()?;
+        let folder = watch.root().join("build");
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("inside"), "x")?;
+        settle(&mut watch, 1)?;
+        let tidy = r#"{"search":"i","view":"tidy"}"#;
+        // `file`, `build` and `inside`.
+        assert_eq!(view(&mut watch, tidy)?, serde_json::json!(["tidy", 3, 0]));
+        assert_eq!(
+            view(&mut watch, "search i")?[0],
+            serde_json::json!(DEFAULT_VIEW)
+        );
+
+        let tag = folder.join("CACHEDIR.TAG");
+        fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55")?;
+        settle(&mut watch, 2)?;
+        // The tag itself has an `i` too.
+        assert_eq!(view(&mut watch, tidy)?, serde_json::json!(["tidy", 1, 3]));
+        let all = r#"{"search":"i","view":"all"}"#;
+        assert_eq!(view(&mut watch, all)?, serde_json::json!(["all", 4, 0]));
+
+        fs::remove_file(&tag)?;
+        settle(&mut watch, 3)?;
+        assert_eq!(view(&mut watch, tidy)?, serde_json::json!(["tidy", 3, 0]));
+        Ok(())
+    }
+
+    /// Makes the sync marker `number` and waits until the feed has delivered it and
+    /// nothing is left to do; every earlier change is then in the index
+    /// (`changes_by_several_threads_at_once_come_in_order_before_a_later_one`).
+    fn settle(watch: &mut Watch, number: usize) -> TestResult {
+        let marker = format!(".kojast-sync-{number}");
+        fs::write(watch.root().join(&marker), "")?;
+        let start = Instant::now();
+        loop {
+            let status: serde_json::Value = serde_json::from_str(&watch.ask("status")?)?;
+            if status["marker"] == marker && status["state"] == "live" {
+                return Ok(());
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+        }
+    }
+
+    /// An output that makes a sync marker while it takes the first line.
+    struct MarksFirst<W> {
+        marker: Option<PathBuf>,
+        out: W,
+    }
+
+    impl<W: Write> Write for MarksFirst<W> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if let Some(marker) = self.marker.take() {
+                fs::write(marker, "")?;
+            }
+            self.out.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.out.flush()
+        }
+    }
+
+    /// The first line says that no change can be missed any more. So a marker made at
+    /// that moment, before the first folder is listed, must come through the feed.
+    #[test]
+    fn a_marker_made_as_soon_as_the_root_is_watched_is_not_missed() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let root = folder.0.join("root");
+        let (later, mut commands) = std::io::pipe()?;
+        let (answers, out) = std::io::pipe()?;
+        let watch = std::thread::spawn(move || {
+            let out = MarksFirst {
+                marker: Some(root.join(".kojast-sync-1")),
+                out,
+            };
+            let ended = kojast::watch(&root, None, BufReader::new(later), out);
+            ended.map_err(|e| e.to_string())
+        });
+        let mut answers = BufReader::new(answers).lines();
+        answers.next().ok_or("no first line")??;
+        let start = Instant::now();
+        loop {
+            writeln!(commands, "status")?;
+            let status: serde_json::Value =
+                serde_json::from_str(&answers.next().ok_or("it ended")??)?;
+            if status["marker"] == ".kojast-sync-1" && status["state"] == "live" {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+        }
+        drop(commands);
+        watch.join().map_err(|_| "it panicked")??;
+        Ok(())
+    }
+
+    /// `kind`, `size` and `modified` of the only entry that `line` finds.
+    fn only(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+        assert_eq!(answer["total"], 1, "{answer}");
+        let [kind, size, modified] =
+            ["kind", "size", "modified"].map(|name| &answer["results"][0][name]);
+        Ok(serde_json::json!([kind, size, modified]))
+    }
+
+    /// Gate G3 of `TRACKER.md`: while the file is open its size and time may be old, and
+    /// nothing is said about them here. That it is open during the whole scan is certain:
+    /// it is opened before the program starts and closed after the index is live.
+    #[test]
+    fn a_file_that_was_open_during_the_scan_is_right_after_it_is_closed() -> TestResult {
+        let folder = new_folder()?;
+        let path = folder.join("root").join("held");
+        let mut file = fs::File::create_new(&path)?;
+        file.write_all(&[0; 5000])?;
+        let mut watch = Watch::on(folder)?;
+        settle(&mut watch, 1)?;
+        assert_eq!(only(&mut watch, "search held")?[0], "file");
+
+        file.write_all(&[0; 3000])?;
+        let time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        file.set_modified(time)?;
+        drop(file);
+        settle(&mut watch, 2)?;
+        let closed = serde_json::json!(["file", 8000, 1_000_000_000]);
+        assert_eq!(only(&mut watch, "search held")?, closed);
+        Ok(())
+    }
+
+    /// Counts the writes and flushes that reach it.
+    #[derive(Default)]
+    struct Counts {
+        text: Vec<u8>,
+        writes: usize,
+        flushes: usize,
+    }
+
+    #[derive(Clone, Default)]
+    struct Counting(std::sync::Arc<std::sync::Mutex<Counts>>);
+
+    impl Counting {
+        fn counts(&self) -> std::io::Result<std::sync::MutexGuard<'_, Counts>> {
+            self.0.lock().map_err(|_| std::io::Error::other("poisoned"))
+        }
+    }
+
+    impl Write for Counting {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let mut counts = self.counts()?;
+            counts.writes += 1;
+            counts.text.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.counts()?.flushes += 1;
+            Ok(())
+        }
+    }
+
+    /// Whatever the state is when a line is answered: the count does not depend on it.
+    #[test]
+    fn an_answer_is_one_write_and_one_flush() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let out = Counting::default();
+        let commands = std::io::Cursor::new("status\nsearch\nsearch file\nnonsense\n");
+        kojast::watch(&folder.0.join("root"), None, commands, out.clone())?;
+        let out = out.counts()?;
+        let lines = out.text.iter().filter(|byte| **byte == b'\n').count();
+        assert_eq!((lines, out.writes, out.flushes), (5, 5, 5));
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_that_is_not_understood_is_an_error_and_not_a_guess() -> TestResult {
+        let mut watch = Watch::start()?;
+        for line in [
+            "{",
+            "{}",
+            r#"{"search":"file""#,
+            r#"{"search":"file"} more"#,
+            r#"{"search":5}"#,
+            r#"{"limit":0}"#,
+            r#"{"search":"file","limit":-1}"#,
+            r#"{"search":"file","limit":"0"}"#,
+            r#"{"search":"file","limit":null}"#,
+            r#"{"search":"file","limt":0}"#,
+            r#"{"search":"file","search":"other"}"#,
+            r#"{"search":"file","view":"none"}"#,
+            r#"{"search":"file","view":"Tidy"}"#,
+            r#"{"search":"file","view":""}"#,
+            r#"{"search":"file","view":null}"#,
+            r#"{"search":"file","sort":"name"}"#,
+            r#"{"search":"file","problems":-1}"#,
+            r#"{"status":false}"#,
+            r#"{"status":true,"limit":1}"#,
+            r#"{"status":true,"search":"file"}"#,
+        ] {
+            let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+            let error = answer["error"]
+                .as_str()
+                .ok_or(format!("{line}: {answer}"))?;
+            assert!(error.contains("request not understood"), "{line}: {error}");
+            assert_eq!(answer.as_object().map(serde_json::Map::len), Some(1));
+        }
+        // It goes on, and a text that begins like a request can still be searched for.
+        let answer = watch.ask("search {")?;
+        assert!(answer.contains(r#""results":[]"#), "{answer}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_can_be_asked_for_in_json_with_every_problem() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.wait_for_state("live")?;
+        set_listable(&watch.root(), false)?;
+        watch.wait_for_state("degraded")?;
+        for line in [
+            "status",
+            r#"{"status":true}"#,
+            r#"{"status":true,"problems":0}"#,
+        ] {
+            let status: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+            assert_eq!(status["entries"], 0, "{line}: {status}");
+            for list in ["unwatched_folders", "refused_folders"] {
+                assert_eq!(status[list]["count"], 1, "{line}: {status}");
+                assert_eq!(status[list]["first"][0]["path"], "", "{line}: {status}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_that_is_not_text_is_an_error_and_not_the_end() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.commands.write_all(b"search \xff\n")?;
+        let answer = watch.answer()?;
+        assert!(answer.contains("not valid UTF-8"), "{answer}");
+        assert!(watch.ask("status")?.contains(r#""state""#));
         Ok(())
     }
 
@@ -241,6 +617,179 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// The commands of a program that asks one question before it lets the scan begin.
+    /// `watch` reads on only when the first line is in the queue of the index.
+    struct AskFirst<R> {
+        first: Option<&'static [u8]>,
+        queued: Option<std::sync::mpsc::Sender<()>>,
+        later: R,
+    }
+
+    impl<R: Read> Read for AskFirst<R> {
+        fn read(&mut self, room: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(mut first) = self.first.take() {
+                return first.read(room);
+            }
+            if let Some(queued) = self.queued.take() {
+                queued.send(()).map_err(std::io::Error::other)?;
+            }
+            self.later.read(room)
+        }
+    }
+
+    /// An output that takes nothing before the first question is in the queue.
+    struct HeldOutput<W> {
+        queued: Option<std::sync::mpsc::Receiver<()>>,
+        out: W,
+    }
+
+    impl<W: Write> Write for HeldOutput<W> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if let Some(queued) = self.queued.take() {
+                queued.recv().map_err(std::io::Error::other)?;
+            }
+            self.out.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.out.flush()
+        }
+    }
+
+    /// The first scan is held, not raced: `watch` writes its first line before it asks
+    /// for the first folder, and that line is not taken until the search is queued. So
+    /// the search comes before every listing, and finds nothing although `file` is there.
+    #[test]
+    fn a_search_during_the_first_scan_says_so_and_a_later_one_is_complete() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let root = folder.0.join("root");
+        let (send, queued) = std::sync::mpsc::channel();
+        let (later, mut commands) = std::io::pipe()?;
+        let (answers, out) = std::io::pipe()?;
+        let watch = std::thread::spawn(move || {
+            let commands = AskFirst {
+                first: Some(b"search file\n"),
+                queued: Some(send),
+                later,
+            };
+            let out = HeldOutput {
+                queued: Some(queued),
+                out,
+            };
+            let ended = kojast::watch(&root, None, BufReader::new(commands), out);
+            ended.map_err(|e| e.to_string())
+        });
+        let mut answers = BufReader::new(answers).lines();
+        let mut answer = || -> Result<serde_json::Value, Box<dyn Error>> {
+            Ok(serde_json::from_str(&answers.next().ok_or("it ended")??)?)
+        };
+        assert!(answer()?["watching"].is_string());
+        assert_held(&answer()?);
+
+        let start = Instant::now();
+        loop {
+            writeln!(commands, "search file")?;
+            let later = answer()?;
+            if later["state"] == "live" {
+                assert_eq!(later["status"], "complete", "{later}");
+                assert_eq!(later["reasons"], serde_json::json!([]), "{later}");
+                assert_eq!(later["results"][0]["path"], "file", "{later}");
+                break;
+            }
+            assert_eq!(later["status"], "partial", "{later}");
+            assert!(start.elapsed() < Duration::from_secs(30), "{later}");
+        }
+        drop(commands);
+        watch.join().map_err(|_| "it panicked")??;
+        Ok(())
+    }
+
+    /// An answer given before any folder was listed.
+    #[track_caller]
+    fn assert_held(answer: &serde_json::Value) {
+        assert_eq!(answer["results"], serde_json::json!([]), "{answer}");
+        assert_eq!(answer["status"], "partial", "{answer}");
+        assert_eq!(answer["state"], "scanning", "{answer}");
+        let reasons = serde_json::json!(["scanning"]);
+        assert_eq!(answer["reasons"], reasons, "{answer}");
+        assert_eq!(answer["unwatched_folders"]["count"], 0, "{answer}");
+        assert!(answer["pending"].as_u64() >= Some(1), "{answer}");
+    }
+
+    /// The same with the program itself. Its output is a pipe that is full, so it cannot
+    /// write its first line, and does not ask for the first folder, until the pipe is
+    /// read. It is read only when the program has taken in a second line much longer
+    /// than all that can lie in between, and so has queued the first.
+    /// On Linux only: filling a pipe to the last byte needs writes that do not wait, and
+    /// on Windows those need `unsafe`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_program_says_that_its_first_scan_is_not_finished() -> TestResult {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        let folder = Folder(new_folder()?);
+        let (mut answers, mut out) = std::io::pipe()?;
+        let flags = fcntl_getfl(&out)?;
+        fcntl_setfl(&out, flags | OFlags::NONBLOCK)?;
+        let mut filled = 0;
+        let full = loop {
+            match out.write(b"-") {
+                Ok(written) => filled += written,
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(full.kind(), std::io::ErrorKind::WouldBlock);
+        fcntl_setfl(&out, flags)?;
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kojast"))
+            .args(["watch", "--root"])
+            .arg(folder.0.join("root"))
+            .stdin(Stdio::piped())
+            .stdout(out)
+            .spawn()?;
+        let mut commands = child.stdin.take().ok_or("no input")?;
+        writeln!(commands, "search file")?;
+        writeln!(commands, "search {}", "z".repeat(4 << 20))?;
+        drop(commands);
+
+        answers.read_exact(&mut vec![0; filled])?;
+        let mut answers = BufReader::new(answers).lines();
+        let hello = answers.next().ok_or("no first line")??;
+        assert!(hello.starts_with(r#"{"watching":"#), "{hello}");
+        let answer = answers.next().ok_or("no answer")??;
+        // Read to the end, so that the program can end.
+        let rest: Result<Vec<_>, _> = answers.collect();
+        assert_eq!(rest?.len(), 1);
+        assert!(child.wait()?.success());
+        assert_held(&serde_json::from_str(&answer)?);
+        Ok(())
+    }
+
+    /// An ordinary user can bring only the root into this state, on both systems: any
+    /// other folder that cannot be watched cannot be listed either, and is then refused
+    /// and no longer wanted. The status says when the state is reached; from then on the
+    /// root stays unwatched, so the search is certain to come after it.
+    #[test]
+    fn a_search_while_the_root_is_unwatched_says_so() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.wait_for_state("live")?;
+        set_listable(&watch.root(), false)?;
+        watch.wait_for_state("degraded")?;
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask("search file")?)?;
+        assert_eq!(answer["status"], "partial", "{answer}");
+        assert_eq!(
+            answer["unwatched_folders"]["first"][0]["path"], "",
+            "{answer}"
+        );
+        let reasons = answer["reasons"].as_array().ok_or("no reasons")?;
+        for reason in ["degraded", "denied"] {
+            assert!(reasons.contains(&reason.into()), "{answer}");
+        }
+        // Not only `degraded`: what the change of access itself caused may still come in.
+        assert!(answer["state"] != "live" && answer["state"] != "scanning");
+        assert_eq!(answer["results"], serde_json::json!([]), "{answer}");
+        Ok(())
+    }
+
     /// Linux does not notice this, see `TRACKER.md`.
     #[cfg(windows)]
     #[test]
@@ -264,14 +813,6 @@ mod on_a_real_tree {
     #[cfg(windows)]
     #[test]
     fn after_an_overflow_the_index_is_read_again_and_right() -> TestResult {
-        struct Folder(PathBuf);
-        impl Drop for Folder {
-            fn drop(&mut self) {
-                if let Err(e) = fs::remove_dir_all(&self.0) {
-                    eprintln!("could not remove {:?}: {e}", self.0);
-                }
-            }
-        }
         let folder = Folder(new_folder()?);
         let root = folder.0.join("root");
         fs::create_dir_all(root.join(r"a\b"))?;
@@ -279,12 +820,12 @@ mod on_a_real_tree {
         let (mut record, record_end) = std::io::pipe()?;
         let record_end = fs::File::from(std::os::windows::io::OwnedHandle::from(record_end));
         let (commands_end, mut commands) = std::io::pipe()?;
-        let (answers, mut answers_end) = std::io::pipe()?;
+        let (answers, answers_end) = std::io::pipe()?;
         let mut answers = BufReader::new(answers);
         let watched = root.clone();
         let watch = std::thread::spawn(move || {
             let commands = BufReader::new(commands_end);
-            let ended = kojast::watch(&watched, Some(record_end), commands, &mut answers_end);
+            let ended = kojast::watch(&watched, Some(record_end), commands, answers_end);
             ended.map_err(|e| e.to_string())
         });
         let mut ask = |command: &str| -> Result<serde_json::Value, Box<dyn Error>> {

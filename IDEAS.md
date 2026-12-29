@@ -1,0 +1,51 @@
+# Ideas for later
+
+Things the owner wants looked into at some point. **Nothing here is decided or planned**; the current work is in `TRACKER.md`. An idea leaves this file when it becomes a task, a decision in `docs/architecture.md`, or is dropped with a reason.
+
+Each entry keeps the owner's words, then what already exists on it, so nobody starts from nothing.
+
+## 2026-12-29, from the owner, as they came to mind
+
+- **Security audit.**
+  Exists: the rules on privilege and on pipes that only one user can open (`docs/architecture.md` sections 3 and 4); three `unsafe` blocks waiting for the owner's review (`TRACKER.md`, "For the owner"); W16 adds the first pipe and socket. No audit has been done.
+- **AI-agent friendly.**
+  Exists: agents are named as first-class users (`docs/architecture.md` section 1 and 9; `docs/knowledge.md` section 5c); answers that say whether they are complete, are cut to a limit and give the total (W11, W12). Not done: the trial with a real agent (experiment 5), scopes, the MCP server.
+- **Seamless install on all platforms.**
+  Exists: nothing. No package, installer or release yet.
+- **Smart update.**
+  Exists: nothing on updating the program itself. (If this means the index keeping itself current: that is the live feed, done, and catch-up after downtime, not done.)
+- **Keyboard friendly; shortcuts.**
+  Exists: a throwaway window in `spikes/ui`. The real interface comes after the engine (`docs/architecture.md` section 15).
+- **Integrations.**
+  Exists: the design says front ends, launchers and editors are clients of one protocol, with no plugin system (`docs/architecture.md` section 10).
+- **Everything import.**
+  Exists: a deferred bridge that speaks Everything's IPC so its front ends work unchanged (`docs/architecture.md` section 0 and 15, step 7). Not thought about yet: importing a user's Everything settings, such as its exclusion list, filters and bookmarks.
+- **Multi tab?**
+  Exists: nothing. A question for the interface.
+- **Insights from the data: file and folder sizes, cleaning options and the like.**
+  Exists: largest files by size order; the owner's requirement that folder totals come first after the skeleton (`TRACKER.md`, "Owner's requirements to carry forward"); the `tidy` view already counts what build and package folders hold (W19), which is most of a "what can I clean" answer.
+- **A tool mindset, with scoping.**
+  Exists: scope as a rule of the protocol (`docs/architecture.md` section 9); the views of W19. Not built: limiting a client to named roots, "this project" as a scope.
+- **Consistency and modularity.**
+  Exists: `docs/engineering.md`; the planned split into crates (`docs/architecture.md` section 5), not made yet: the skeleton is one crate.
+- **Look for what people complain about in search on every platform, and their wishes for Everything, its bugs and annoying parts.**
+  Exists: a first round for Everything (`docs/knowledge.md` sections 5b and 5d; `reports/Kojast user needs and scale.md`). Not done: the same for Windows Search, Spotlight, and the Linux tools.
+- **How it can be more modern, given the rise of AI.**
+  Exists: only the agent points above. Open, and worth its own piece of research.
+
+## 2026-12-29, later, from the owner
+
+- **Safety of actions; permissions; areas it must not touch.**
+  Exists: the rule that Kojast never changes files for a client, and that commands which change files are not in the first version (`docs/engineering.md` principle 2; `docs/architecture.md` section 1). Not thought about yet: what happens the day it does act (open, move, delete, clean up): asking first, undo, and folders that are never acted on whatever the request.
+- **Guardrails, so that an attacker cannot use it as a tool.**
+  Exists: one index per user, never served to another; no network port; a pipe or socket that only its user can open, with the lesson of Everything's pipe that was open to all local users until 2025 (`docs/architecture.md` section 3); clients limited to named roots, with counts that leak nothing (section 9); entries a user could not list themselves marked restricted. Not thought about yet: an index of every file name is exactly what an intruder, or a careless agent, wants first (keys, wallets, password stores, `.env` files). Worth its own design: names that are never shown to a scoped client; a record of who asked what; limits on how much one client can pull; and what an agent with a prompt injected into it could make Kojast reveal.
+- **For agents: a small tool for one problem, not a context system with many features.** The owner's liking, and a test for every feature asked for later: does it help find a file, or know that there is none?
+
+## 2026-12-29, evening, from the owner
+
+- **Connect to other sub systems and resources like VPS, Docker, VM etc.**
+  Exists: one engine serves one root on one machine to its own user; remote access and several roots in one engine are left out of W16 on purpose (`reports/Design note, asking the running engine.md`, section 9), and there is no network port (`docs/architecture.md` section 3). The Linux engine already runs inside a container for the tests. Known traps: file-change events do not arrive reliably for folders mounted from Windows into a container (`TRACKER.md`, "Running on both systems"), and nothing yet marks a network or other mounted folder inside a root as one whose changes may go unseen. Not thought about yet: an engine on the other side (a server over SSH, inside a container or a virtual machine, WSL) that is asked from here with the same one-line protocol; container volumes and virtual disks that are not mounted; one search across several such engines, with each answer saying where it came from and how far it can be trusted.
+
+## From the run of 2026-12-29
+
+- **Steadier measurements.** In order of value for cost: measure the old and the new engine alternately in one session and report the ratio; a frozen tree in place of the live code folder; a machine that does nothing else. Shared cloud machines are noisier than this laptop for timings, so they help with variations (sizes, file systems, cold and warm cache), not with steadiness. Worth building once the compact index is tuned against Everything's 15 ms, where a wobble of a fifth hides real effects.

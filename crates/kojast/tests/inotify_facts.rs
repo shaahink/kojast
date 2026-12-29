@@ -235,6 +235,19 @@ fn a_watch_follows_its_folder_and_a_second_watch_has_the_same_number() -> TestRe
 }
 
 #[test]
+fn a_second_watch_of_a_folder_keeps_the_events_that_wait() -> TestResult {
+    let probe = Probe::new()?;
+    let wd = probe.watch(&probe.root)?;
+    probe.folder("before")?;
+    assert_eq!(probe.watch(&probe.root)?, wd);
+    probe.folder("after")?;
+    let created = ReadFlags::CREATE | ReadFlags::ISDIR;
+    let expected = [row(wd, created, "before"), row(wd, created, "after")];
+    assert_eq!(probe.short()?, expected);
+    Ok(())
+}
+
+#[test]
 fn a_removed_watch_says_so_last_and_its_number_is_not_used_again() -> TestResult {
     let probe = Probe::new()?;
     let old = probe.watch(&probe.folder("d")?)?;

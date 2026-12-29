@@ -1,0 +1,38 @@
+Kojast after a loss of events
+
+Counts and timings only. No name or path from below the root is in this file.
+command         python bench/windows/kojast_recovery.py --root C:\Code --report bench/results/raw/recovery-w20-windows-2026-12-29.log
+kojast          target\release\kojast.exe, 1459712 bytes, commit 48cf04a, crates/ unchanged
+started         2026-12-29 22:24:43 +0000
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 7.3 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      132.2 MB private memory, 2 processes
+busiest         in a 10 s sample, processor time: com.docker.backend 0.0 s, Docker Desktop 0.0 s, explorer 0.0 s, com.docker.backend 0.0 s, pwsh 0.0 s
+
+RECOVERY AFTER LOST EVENTS
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+eval\results\local, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  first scan, to compare 5.65 s from starting the program, state live, 649566 entries, 0 folders refused
+  before                 events applied 10, times the feed lost events 0
+  before                 entries 649570
+  kojast watch                       private   163.3 MB  working set   165.2 MB  peak working set   165.2 MB  processor    18.2 s  (1 of 1 processes readable)
+  engine held            7.11 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      7.77 s after the engine went on; the loss was first seen in a status: 0.34 s (38 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 13, times the feed lost events 1; since the line before 3 and 1
+  after                  entries 669570
+  kojast watch                       private   178.8 MB  working set   179.4 MB  peak working set   239.1 MB  processor    38.0 s  (1 of 1 processes readable)
+
+ended           2026-12-29 22:25:23 +0000
+
+SECTIONS THAT FAILED: 0

@@ -1,0 +1,148 @@
+Compact live index, experiment W17 (`spikes/live-index`)
+
+Counts, sizes and times only. No name or path of the tree is in this file.
+command         live-index-spike measure C:\
+
+MACHINE
+started         2026-12-29 22:35:11 +00:00
+windows         build 26300
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads, 11% busy now
+ram             15.7 GiB, 6.7 GiB free
+power           Online
+elevated        False
+
+THE TREE
+  walk 16.1 s (the product's `kojast::walk`), 2718395 entries, 104 folders refused, 0 entries failed
+  363033 folders; a name has 25.5 bytes, a path 107.1; 355 names are not ASCII
+
+BUILD the blocks from the walk's sorted map, one thread: 965.54 (956.75 to 1025.60) ms
+  (compared: all 2718395 entries of both variants are those of the map)
+  the folder asked about and moved has 101190 entries below it
+
+QUERIES, in ms: median of 21 after 2 for nothing (least to greatest). Whole answer: the total and
+the first 100 rows with their paths. `map` is the product's `kojast::search` on its map, except below
+a folder, which is a range of the map. In turn, in this one process.
+
+  Nothing changed yet:
+                    matches  map                        blocks                     blocks, one thread         delta                     
+  no match                0  352.52 (336.34 to 377.36)    1.78 (1.64 to 1.92)        4.73 (4.66 to 4.79)        1.74 (1.57 to 1.88)     
+  e                 1912555  375.28 (338.99 to 381.20)    4.63 (4.23 to 5.32)       21.87 (21.53 to 22.19)      5.19 (4.81 to 5.70)     
+  package json        22168  355.96 (354.14 to 384.45)    2.11 (1.96 to 2.27)        6.94 (6.82 to 7.47)        2.20 (2.00 to 2.29)     
+  a rare name             1  338.27 (323.12 to 361.49)    2.14 (1.84 to 2.48)        5.61 (5.43 to 5.73)        2.16 (1.85 to 2.66)     
+  below a folder     101190   27.32 (25.02 to 27.90)      0.19 (0.18 to 0.21)        0.10 (0.10 to 0.11)        0.18 (0.18 to 0.23)     
+  100 largest       2718395  1412.74 (998.02 to 1764.55)   3.63 (2.76 to 3.89)       10.94 (10.55 to 12.70)      3.46 (3.03 to 3.75)     
+  e, 100 largest    1912555  994.85 (845.65 to 1289.33)   8.09 (7.55 to 9.28)       28.60 (28.07 to 30.25)      7.82 (7.14 to 8.21)     
+  the 100 largest on the map without sorting all:  40.50 (39.21 to 44.80) ms
+
+A FOLDER MOVED with 101190 entries below it, in ms
+  as one change:  blocks   0.16 (0.14 to 0.41) (22 moves)
+                  delta  109.6
+                  map    608.4
+  (compared: all 2718395 entries of both variants are those of the map)
+  Queries after it (the delta holds what was moved):
+                    matches  map                        blocks                     blocks, one thread         delta                     
+  no match                0  344.17 (338.38 to 380.39)    1.76 (1.62 to 2.02)        4.68 (4.64 to 5.06)        5.94 (5.74 to 6.23)     
+  e                 1912555  341.11 (337.16 to 517.26)    5.23 (4.47 to 5.78)       19.59 (17.66 to 20.62)     10.14 (9.22 to 11.19)    
+  package json        22168  371.74 (351.33 to 404.06)    2.19 (2.06 to 2.42)        6.46 (6.34 to 6.57)        6.49 (6.02 to 7.28)     
+  a rare name             1  359.73 (323.36 to 365.73)    2.12 (1.91 to 2.29)        5.97 (5.91 to 6.08)        6.45 (5.74 to 6.95)     
+  below a folder     101190   11.16 (10.45 to 17.37)      0.19 (0.18 to 0.20)        0.09 (0.09 to 0.10)        1.82 (1.74 to 2.22)     
+  100 largest       2718395  1036.36 (992.42 to 1464.19)   3.46 (2.84 to 3.74)       10.22 (9.18 to 10.70)      11.34 (10.87 to 19.62)   
+  e, 100 largest    1912555  936.54 (849.03 to 1262.34)   7.41 (6.30 to 10.90)      28.34 (28.16 to 28.58)     22.45 (14.95 to 24.75)   
+  as the product sees it, 101192 changes one by one (a removal, then a new name each):
+                  map    996.2
+  blocks all changes in after 758 with somebody asking all the time
+  blocks `e` meanwhile, waiting included:   6.23 (4.74 to 7.71) in 103 questions
+  (compared: all 2718395 entries of both variants are those of the map)
+
+100000 MIXED CHANGES all over the tree: 45% edits, 25% new files, 17% files removed, 8% files
+renamed, 3% new folders, 1% small folders renamed, 1% small folders removed (seed 17). In ms.
+  map    1006
+  delta  546
+  blocks all changes in after 1682 with somebody asking all the time
+  blocks `e` meanwhile, waiting included:   7.88 (6.02 to 9.09) in 187 questions
+  blocks 895 with nobody asking, 2718395 entries before and 2718527 after
+  (compared: all 2718527 entries of both variants are those of the map)
+  Queries with them in the index:
+                    matches  map                        blocks                     blocks, one thread         delta                     
+  no match                0  359.63 (351.15 to 487.01)    2.18 (2.01 to 2.33)        6.39 (6.32 to 6.52)        6.83 (6.54 to 7.35)     
+  e                 1923435  364.30 (348.55 to 398.74)    5.48 (4.96 to 6.08)       22.48 (22.11 to 23.51)     10.73 (9.55 to 11.42)    
+  package json        21839  386.89 (367.30 to 452.13)    2.58 (2.49 to 2.71)        8.47 (8.37 to 8.71)        7.51 (6.99 to 7.86)     
+  a rare name             1  342.32 (336.52 to 427.78)    2.49 (2.14 to 2.88)        8.12 (7.66 to 8.39)        7.22 (6.68 to 7.88)     
+  below a folder     100526   26.15 (22.53 to 27.19)      0.22 (0.22 to 0.24)        0.11 (0.11 to 0.14)        0.35 (0.31 to 0.39)     
+  100 largest       2718527  1004.11 (943.42 to 1660.70)   3.68 (3.50 to 4.47)       12.27 (11.55 to 12.91)     18.84 (10.09 to 23.08)   
+  e, 100 largest    1923435  935.65 (816.76 to 1279.10)   8.85 (8.01 to 9.38)       31.79 (29.40 to 36.38)     27.16 (18.44 to 36.73)   
+
+MERGE of the delta into a new base (only the variant `delta` has one), in ms
+  nothing else going on: 1207; of it 16.8 at the start holds up changes and questions
+  (compared: all 2718527 entries of both variants are those of the map)
+  with 100000 changes in the delta, and 100000 more coming while it goes on:
+  delta  holds up everything at its start for 12.8
+  delta  new base ready and taken after 2377; 19100 changes made again, which holds up everything for 116.8
+  delta  all changes in after 6979 with somebody asking all the time
+  delta  `e` meanwhile, waiting included:  10.68 (5.17 to 122.11) in 574 questions
+  (compared: all 2711642 entries of both variants are those of the map)
+  Queries after it (what came during the merge is in the delta):
+                    matches  map                        blocks                     blocks, one thread         delta                     
+  no match                0  386.53 (370.75 to 413.17)    2.28 (2.10 to 2.54)        7.35 (6.66 to 8.81)        7.69 (7.12 to 8.24)     
+  e                 1940217  369.65 (366.36 to 401.83)    5.88 (5.02 to 6.26)       21.38 (20.47 to 22.21)     11.20 (9.68 to 11.91)    
+  package json        21223  386.51 (382.15 to 404.34)    2.65 (2.45 to 2.98)        8.10 (7.90 to 8.24)        7.44 (7.03 to 7.71)     
+  a rare name             1  367.27 (356.90 to 453.07)    2.56 (2.20 to 2.81)        7.29 (6.99 to 7.67)        7.40 (6.83 to 7.81)     
+  below a folder      99513   31.80 (25.56 to 44.13)      0.24 (0.22 to 0.37)        0.12 (0.12 to 0.16)        0.46 (0.40 to 0.53)     
+  100 largest       2711642  1349.38 (1004.60 to 1813.83)   4.25 (3.52 to 5.19)       12.51 (11.16 to 14.41)     19.08 (10.10 to 20.53)   
+  e, 100 largest    1940217  1046.79 (865.22 to 1361.19)   8.35 (7.48 to 9.01)       32.84 (32.57 to 34.31)     32.47 (19.53 to 35.15)   
+
+TRIED: each distinct name once, against names side by side (one thread, ASCII only)
+  distinct names 881544 (32.4% of entries); names, case bits and offsets: 21.3 bytes per entry, side by side 30.6
+  zqxjkvbw   distinct   9.35 (8.99 to 9.78) ms, side by side   4.98 (4.81 to 7.90) ms
+  e          distinct   8.58 (8.48 to 9.28) ms, side by side  20.83 (20.42 to 21.18) ms
+  readme     distinct   4.22 (4.16 to 4.41) ms, side by side   6.13 (5.95 to 6.75) ms
+
+TRIED: other block sizes (search on all threads; an edit is a new size for one of 2,000 entries)
+     64:  47.6 bytes per entry, no match   2.73 (2.56 to 2.99) ms, e   6.74 (6.40 to 7.04) ms, an edit 4.2 us, a new name 12.0 us
+    128:  44.6 bytes per entry, no match   2.23 (2.05 to 2.47) ms, e   5.84 (5.42 to 6.59) ms, an edit 5.3 us, a new name 12.6 us
+    256:  43.1 bytes per entry, no match   1.99 (1.82 to 2.11) ms, e   5.75 (5.24 to 6.36) ms, an edit 5.5 us, a new name 12.6 us
+    512:  42.4 bytes per entry, no match   1.81 (1.64 to 1.95) ms, e   5.72 (5.25 to 6.16) ms, an edit 7.6 us, a new name 15.7 us
+   1024:  42.0 bytes per entry, no match   1.71 (1.64 to 1.78) ms, e   5.61 (5.09 to 6.36) ms, an edit 10.4 us, a new name 20.6 us
+   2048:  41.9 bytes per entry, no match   1.57 (1.51 to 1.66) ms, e   5.59 (5.02 to 6.07) ms, an edit 14.1 us, a new name 32.2 us
+
+TRIED: the same names with every Latin letter made a Cyrillic one (no name is ASCII then)
+  no match: all threads   2.84 (2.73 to 3.00) ms, one thread   8.95 (8.75 to 8.99) ms
+  the letter for e: all threads   9.08 (8.44 to 10.03) ms, one thread  33.04 (32.99 to 33.61) ms
+  78.0 bytes per entry
+
+MEMORY, each index alone in a process of its own that got its entries through a pipe
+  structures: what the index says it holds (for the maps, by the shape of their nodes); private and
+  peak: what Windows says of the process, peak since its start. Mixed changes as above.
+  blocks: an empty process has 0.7 MB private
+    built                               2718395 entries, bytes per entry: structures   42.4, private   45.2; private  123.0 MB, peak  123.0 MB
+    after 20 questions                  2718395 entries, bytes per entry: structures   42.4, private   45.6; private  123.9 MB, peak  123.9 MB
+    after 100000 changes                2718527 entries, bytes per entry: structures   45.5, private   67.4; private  183.2 MB, peak  183.2 MB
+    after 20 questions more             2718527 entries, bytes per entry: structures   45.5, private   67.4; private  183.2 MB, peak  183.2 MB
+    after 200000 changes                2715226 entries, bytes per entry: structures   46.0, private   68.1; private  184.9 MB, peak  184.9 MB
+    after 300000 changes                2711642 entries, bytes per entry: structures   46.0, private   68.2; private  184.9 MB, peak  184.9 MB
+    after 400000 changes                2707907 entries, bytes per entry: structures   46.0, private   68.6; private  185.7 MB, peak  185.7 MB
+    after 500000 changes                2702421 entries, bytes per entry: structures   46.4, private   68.8; private  186.0 MB, peak  186.0 MB
+    after packing all blocks anew       2702421 entries, bytes per entry: structures   42.7, private   63.5; private  171.7 MB, peak  225.4 MB
+  delta: an empty process has 0.7 MB private
+    built                               2718395 entries, bytes per entry: structures   42.5, private   45.5; private  123.7 MB, peak  123.7 MB
+    after 20 questions                  2718395 entries, bytes per entry: structures   42.5, private   45.9; private  124.7 MB, peak  124.7 MB
+    after 100000 changes                2718527 entries, bytes per entry: structures   48.4, private   53.1; private  144.4 MB, peak  144.4 MB
+    after 20 questions more             2718527 entries, bytes per entry: structures   48.4, private   55.4; private  150.7 MB, peak  153.9 MB
+    after a merge                       2718527 entries, bytes per entry: structures   42.6, private   54.2; private  147.3 MB, peak  270.0 MB
+    after 200000 changes                2715226 entries, bytes per entry: structures   48.6, private   60.4; private  163.9 MB, peak  270.0 MB
+    after a merge                       2715226 entries, bytes per entry: structures   42.6, private   54.0; private  146.5 MB, peak  272.0 MB
+    after 300000 changes                2711642 entries, bytes per entry: structures   48.6, private   59.5; private  161.4 MB, peak  272.0 MB
+    after a merge                       2711642 entries, bytes per entry: structures   42.7, private   54.0; private  146.5 MB, peak  274.5 MB
+    after 400000 changes                2707907 entries, bytes per entry: structures   48.8, private   61.2; private  165.8 MB, peak  274.5 MB
+    after a merge                       2707907 entries, bytes per entry: structures   42.8, private   59.6; private  161.5 MB, peak  275.5 MB
+    after 500000 changes                2702421 entries, bytes per entry: structures   49.1, private   65.5; private  177.1 MB, peak  275.5 MB
+    after a merge                       2702421 entries, bytes per entry: structures   42.9, private   59.2; private  160.0 MB, peak  275.5 MB
+  map: an empty process has 0.7 MB private
+    built                               2718395 entries, bytes per entry: structures  192.2, private  254.1; private  690.6 MB, peak  690.6 MB
+    after 20 questions                  2718395 entries, bytes per entry: structures  192.2, private  254.5; private  691.9 MB, peak  843.4 MB
+    after 100000 changes                2718527 entries, bytes per entry: structures  192.7, private  255.2; private  693.9 MB, peak  843.4 MB
+    after 20 questions more             2718527 entries, bytes per entry: structures  192.7, private  255.8; private  695.5 MB, peak  846.8 MB
+    after 200000 changes                2715226 entries, bytes per entry: structures  193.3, private  257.2; private  698.3 MB, peak  846.8 MB
+    after 300000 changes                2711642 entries, bytes per entry: structures  193.8, private  259.1; private  702.6 MB, peak  846.8 MB
+    after 400000 changes                2707907 entries, bytes per entry: structures  194.3, private  261.1; private  707.0 MB, peak  846.8 MB
+    after 500000 changes                2702421 entries, bytes per entry: structures  194.9, private  263.3; private  711.6 MB, peak  846.8 MB

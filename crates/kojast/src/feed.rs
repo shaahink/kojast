@@ -32,4 +32,4 @@ mod system;
 #[path = "feed/none.rs"]
 mod system;
 
-pub use system::{Feed, Reader, is_spelled_so};
+pub use system::{Feed, is_spelled_so};

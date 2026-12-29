@@ -1,12 +1,20 @@
 # Runs on every push and pull request: format, lints, tests, the three-way compare and
-# one churn seed on Linux and Windows; compile and walk only on macOS, which has no
-# change feed yet. No failure is ignored. `if: ${{ !cancelled() }}` makes a check run even
-# when one before it failed; the job is red all the same.
+# one churn seed on Linux and Windows. That is `cargo xtask check --quick`, the same
+# program as the local gate (`tools/gate.ps1`): it goes on after a red step and ends with
+# one line per step. No failure is ignored.
+#
+# macOS is not in version one and has no change feed yet. Every push checks on the Linux
+# runner that the code still compiles for it. The job on a real Mac, which also walks a
+# tree, runs once a week and when started by hand: its runners are often short, and a
+# push should not wait for them.
 name: ci
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -36,18 +44,13 @@ jobs:
           findmnt --target "$RUNNER_TEMP"
           cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_queued_events
           rustc --version
-      - name: Format
-        run: cargo fmt -p kojast -p xtask --check
-      - name: Lints
-        run: cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --locked --no-fail-fast -p kojast -p xtask
-      - name: Compare with the disk
+      - name: The gate, quick
+        run: cargo xtask check --quick
+      - name: Compiles for macOS
         if: ${{ !cancelled() }}
-        run: cargo xtask compare "$RUNNER_TEMP/compare"
-      - name: Churn, one seed
-        if: ${{ !cancelled() }}
-        run: cargo xtask churn --seed 1 --ops 200
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check --locked -p kojast -p xtask --target aarch64-apple-darwin
 
   windows:
     runs-on: windows-2025
@@ -69,22 +72,13 @@ jobs:
           Get-Volume | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
           Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem | Format-List LongPathsEnabled, NtfsDisable8dot3NameCreation
           rustc --version
-      - name: Format
-        run: cargo fmt -p kojast -p xtask --check
-      - name: Lints
-        run: cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --locked --no-fail-fast -p kojast -p xtask
-      - name: Compare with the disk
-        if: ${{ !cancelled() }}
-        run: cargo xtask compare "$env:RUNNER_TEMP\compare"
-      - name: Churn, one seed
-        if: ${{ !cancelled() }}
-        run: cargo xtask churn --seed 1 --ops 200
+      - name: The gate, quick
+        run: cargo xtask check --quick
 
   # No tests, compare or churn here: they are written for Linux and Windows, and there
   # is no change feed for macOS. This job shows that it compiles and walks a tree.
   macos:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
     runs-on: macos-26
     timeout-minutes: 20
     defaults:

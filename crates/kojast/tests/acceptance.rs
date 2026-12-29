@@ -14,7 +14,10 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
-use kojast::{Entry, Index, Kind, Problem, Row, Sort, Status, search, walk};
+use kojast::{
+    Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Index, Kind, Problem, Query, Sort, Status,
+    View, walk,
+};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -171,8 +174,21 @@ fn paths(problems: &[Problem]) -> Vec<&Path> {
     problems.iter().map(|p| p.path.as_path()).collect()
 }
 
-fn result_paths(results: &[Row]) -> Vec<&Path> {
-    results.iter().map(|r| r.path.as_path()).collect()
+fn result_paths<'a>(results: &[Found<'a>]) -> Vec<&'a Path> {
+    results.iter().map(|r| r.path).collect()
+}
+
+/// Everything is shown, whatever the default view is.
+fn search<'a>(index: &'a Index, text: &str, sort: Sort, limit: usize, now: i64) -> Answer<'a> {
+    let view = View::All;
+    let query = Query {
+        text,
+        sort,
+        limit,
+        view,
+        problems: 0,
+    };
+    kojast::search(index, &query, now)
 }
 
 /// An index made by hand, for tests of searching alone.
@@ -296,7 +312,7 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
     assert_tree(&index, &expected);
     // Partial even when the refused folder has nothing to do with the query.
     assert_eq!(
-        search(&index, "open", Sort::Path, 0).status,
+        search(&index, "open", Sort::Path, 0, 0).status,
         Status::Partial
     );
 
@@ -312,10 +328,12 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
         said.contains("partial") && said.contains("secret"),
         "{said}"
     );
+    assert!(said.contains("denied"), "{said}");
     let output = kojast(&file, &["search", "open", "--json"], None)?;
     let answer: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(answer["status"], "partial");
-    assert_eq!(answer["refused"][0]["path"], "secret");
+    assert_eq!(answer["reasons"], json!(["denied"]));
+    assert_eq!(answer["refused_folders"]["first"][0]["path"], "secret");
     assert_eq!(answer["results"][0]["path"], "open.txt");
     Ok(())
 }
@@ -340,7 +358,7 @@ fn entry_that_cannot_be_read_is_counted() -> TestResult {
 
     let index = walk(&temp.0)?;
     assert_eq!(paths(&index.failed), [Path::new("names-only/file")]);
-    assert_eq!(search(&index, "", Sort::Path, 0).status, Status::Partial);
+    assert_eq!(search(&index, "", Sort::Path, 0, 0).status, Status::Partial);
     Ok(())
 }
 
@@ -399,12 +417,12 @@ fn search_matches_part_of_the_name_in_any_case() {
         ("x/my REPORT", 3),
         ("ÉTÉ", 4),
     ]);
-    let found = search(&index, "rePort", Sort::Path, 0);
+    let found = search(&index, "rePort", Sort::Path, 0, 0);
     let expected = [Path::new("Report.TXT"), Path::new("x/my REPORT")];
     assert_eq!(result_paths(&found.results), expected);
-    let found = search(&index, "été", Sort::Path, 0);
+    let found = search(&index, "été", Sort::Path, 0, 0);
     assert_eq!(result_paths(&found.results), [Path::new("ÉTÉ")]);
-    assert_eq!(search(&index, "", Sort::Path, 0).results.len(), 4);
+    assert_eq!(search(&index, "", Sort::Path, 0, 0).results.len(), 4);
 }
 
 #[test]
@@ -416,21 +434,333 @@ fn sort_by_size_puts_the_largest_first() {
         modified: 0,
     };
     index.entries.insert("Folder".into(), folder);
-    let found = search(&index, "", Sort::Size, 0);
+    let found = search(&index, "", Sort::Size, 0, 0);
     let expected = ["d", "b", "c", "a", "Folder"].map(Path::new);
     assert_eq!(result_paths(&found.results), expected);
+}
+
+/// The names found by `query` in a list of names, in path order.
+fn found<'a>(names: &[&'a str], query: &str) -> Vec<&'a str> {
+    let index = index_of(&names.iter().map(|name| (*name, 0)).collect::<Vec<_>>());
+    let answer = search(&index, query, Sort::Path, 0, 0);
+    let is_found = |name: &&&str| answer.results.iter().any(|row| row.path == Path::new(name));
+    names.iter().filter(is_found).copied().collect()
+}
+
+#[test]
+fn a_space_means_and_and_the_order_does_not_matter() {
+    let names = [
+        "package.json",
+        "my Package (JSON).txt",
+        "package json",
+        "package.txt",
+        "a.json",
+    ];
+    let both = &names[..3];
+    for query in [
+        "package json",
+        "json package",
+        "JSON pack",
+        "package    json",
+        "  package json ",
+        "json package json age",
+    ] {
+        assert_eq!(found(&names, query), both, "{query:?}");
+    }
+    assert_eq!(found(&names, "package json txt"), names[1..2]);
+    assert_eq!(found(&names, "package json zzz"), [""; 0]);
+    for query in ["", " ", "    "] {
+        assert_eq!(found(&names, query), names, "{query:?}");
+    }
+    // Every fragment is looked for in the name, none of them in the folder.
+    assert_eq!(found(&["package/a.json"], "package json"), [""; 0]);
+}
+
+#[test]
+fn a_fragment_in_quotes_keeps_its_spaces() {
+    let names = ["my package json.txt", "package  json", "package.json"];
+    assert_eq!(found(&names, "\"package json\""), names[..1]);
+    assert_eq!(found(&names, "\"PACKAGE  json\""), names[1..2]);
+    assert_eq!(found(&names, "txt \"package json\" my"), names[..1]);
+    assert_eq!(found(&names, "\"package json\"txt"), names[..1]);
+    assert_eq!(found(&names, "\" json\""), names[..2]);
+    assert_eq!(found(&names, "\"json\" \"package\""), names);
+}
+
+/// So that the list does not jump while the closing quote is still to be typed.
+#[test]
+fn a_quote_that_is_not_closed_runs_to_the_end() {
+    let names = ["my package json.txt", "package  json", "package.json"];
+    assert_eq!(found(&names, "\"package json"), names[..1]);
+    assert_eq!(found(&names, "txt \"package js"), names[..1]);
+    assert_eq!(found(&names, "\"package "), names[..2]);
+    for nothing in ["\"", "\"\"", "package \"", "package \"\""] {
+        assert_eq!(found(&names, nothing), names, "{nothing:?}");
+    }
+}
+
+#[test]
+fn a_quote_inside_a_word_or_doubled_in_quotes_is_a_letter() {
+    let names = ["5\" disk", "a \"b\" c", "5 disk"];
+    assert_eq!(found(&names, "5\""), names[..1]);
+    assert_eq!(found(&names, "disk 5\""), names[..1]);
+    assert_eq!(found(&names, "\"5\"\" d\""), names[..1]);
+    assert_eq!(found(&names, "\"a \"\"b\"\" c\""), names[1..2]);
+    assert_eq!(found(&names, "\"\"\"\""), names[..2]);
+}
+
+/// What an answer says of its rows: `total`, `truncated`, `limit`, and how many it has.
+fn cut(answer: &Value) -> (Value, Value, Value, Option<usize>) {
+    let field = |name: &str| answer[name].clone();
+    let rows = answer["results"].as_array().map(Vec::len);
+    (field("total"), field("truncated"), field("limit"), rows)
+}
+
+#[test]
+fn a_limit_cuts_the_rows_and_the_answer_says_so() -> TestResult {
+    let mut index = index_of(&[("a1", 1), ("a2", 1), ("a3", 1), ("a4", 1), ("b", 1)]);
+    for (limit, truncated, rows) in [
+        (1, true, 1),
+        (3, true, 3),
+        (4, false, 4),
+        (9, false, 4),
+        (0, false, 4),
+    ] {
+        for sort in [Sort::Path, Sort::Size] {
+            let answer = search(&index, "a", sort, limit, 0);
+            // The first in the order asked for.
+            let expected = &["a1", "a2", "a3", "a4"].map(Path::new)[..rows];
+            assert_eq!(result_paths(&answer.results), expected);
+            let answer = serde_json::to_value(answer)?;
+            let expected = (json!(4), json!(truncated), json!(limit), Some(rows));
+            assert_eq!(cut(&answer), expected);
+            // Nothing is missing from the index, only from the rows.
+            assert_eq!(answer["status"], "complete");
+        }
+    }
+    let answer = serde_json::to_value(search(&index, "none", Sort::Path, 1, 0))?;
+    assert_eq!(cut(&answer), (json!(0), json!(false), json!(1), Some(0)));
+
+    index.refused.push(Problem {
+        path: "b".into(),
+        error: "no".into(),
+    });
+    let answer = serde_json::to_value(search(&index, "a", Sort::Path, 1, 0))?;
+    assert_eq!(cut(&answer), (json!(4), json!(true), json!(1), Some(1)));
+    assert_eq!(answer["status"], "partial");
+    Ok(())
+}
+
+#[test]
+fn a_limit_in_size_order_keeps_the_largest() {
+    let index = index_of(&[("a", 1), ("b", 30), ("c", 30), ("d", 200), ("e", 2)]);
+    for (limit, expected) in [
+        (1, &["d"][..]),
+        (2, &["d", "b"]),
+        (4, &["d", "b", "c", "e"]),
+    ] {
+        let answer = search(&index, "", Sort::Size, limit, 0);
+        let expected: Vec<_> = expected.iter().map(Path::new).collect();
+        assert_eq!(result_paths(&answer.results), expected);
+    }
+}
+
+#[test]
+fn a_cut_answer_tells_people_how_many_there_are_and_how_to_get_them() {
+    let index = index_of(&[("a", 1), ("b", 1), ("c", 1)]);
+    let text = |limit| search(&index, "", Sort::Path, limit, 0).to_text(Sort::Path);
+    let cut = text(2);
+    let expected = "\n3 matches, 2 shown; --limit 0 shows all\n";
+    assert!(cut.contains(expected), "{cut}");
+    assert!(text(3).contains("\n3 matches\n"), "{}", text(3));
+}
+
+#[test]
+fn the_command_line_has_a_default_limit_and_takes_another() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    let total = DEFAULT_LIMIT + 5;
+    let names: Vec<String> = (0..total).map(|n| format!("f{n}")).collect();
+    let files: Vec<(&str, u64)> = names.iter().map(|name| (name.as_str(), 1)).collect();
+    index_of(&files).save(&file)?;
+    let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let output = kojast(&file, &[&["search", "f", "--json"], more].concat(), None)?;
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    // 0 as the default, should it be chosen, sends all.
+    let rows = if DEFAULT_LIMIT == 0 {
+        total
+    } else {
+        DEFAULT_LIMIT
+    };
+    let expected = (json!(total), json!(rows < total), json!(DEFAULT_LIMIT));
+    let (all, truncated, limit, sent) = cut(&ask(&[])?);
+    assert_eq!((all, truncated, limit), expected);
+    assert_eq!(sent, Some(rows));
+    let three = (json!(total), json!(true), json!(3), Some(3));
+    assert_eq!(cut(&ask(&["--limit", "3"])?), three);
+    let all = (json!(total), json!(false), json!(0), Some(total));
+    assert_eq!(cut(&ask(&["--limit", "0"])?), all);
+
+    for bad in [&["--limit"][..], &["--limit", "-1"], &["--limit", "few"]] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kojast"));
+        let output = command.args(["search", "f"]).args(bad).output()?;
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let said = String::from_utf8(output.stderr)?;
+        assert!(
+            said.contains("--limit\" needs") || said.contains("--limit takes"),
+            "{said}"
+        );
+    }
+    Ok(())
+}
+
+/// All but the last would be passed over: `--root A --root B` would index B alone and
+/// could say `complete`. Nothing here gets as far as the disk.
+#[test]
+fn an_option_given_twice_is_an_error_that_names_it() -> TestResult {
+    let mut accepted = Vec::new();
+    for (command, option, values) in [
+        ("index", "--root", &["a", "b"][..]),
+        ("index", "--index-file", &["a", "b"]),
+        ("search", "--root", &["a", "a"]),
+        ("search", "--index-file", &["a", "b"]),
+        ("search", "--sort", &["path", "size"]),
+        ("search", "--limit", &["1", "2"]),
+        ("search", "--view", &["all", "tidy"]),
+        ("search", "--problems", &["1", "2"]),
+        ("search", "--json", &[]),
+        ("search", "--saved", &[]),
+        ("watch", "--root", &["a", "b"]),
+        ("watch", "--record-feed", &["a", "b"]),
+        ("watch", "--serve", &[]),
+    ] {
+        let temp = TempDir::new()?;
+        let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+        program.arg(command).current_dir(plain(&temp.0));
+        for n in 0..2 {
+            program.arg(option).args(values.get(n));
+        }
+        program.args((command == "search").then_some("query"));
+        let output = program.stdin(std::process::Stdio::null()).output()?;
+        let said = String::from_utf8(output.stderr)?;
+        let named = said.contains(&format!("kojast: {option} is given twice\n"));
+        if output.status.code() != Some(2) || !named {
+            let first = said.lines().next().unwrap_or("").to_string();
+            accepted.push((command, option, output.status.code(), first));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+
+    // The value of an option, and what follows `--`, are no options.
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    index_of(&[("--json", 1)]).save(&file)?;
+    let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+    let program = program.args(["search", "--json", "--index-file"]);
+    let output = run(program.arg(&file).args(["--", "--json"]))?;
+    let answer: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(answer["total"], 1, "{answer}");
+    Ok(())
+}
+
+#[test]
+fn the_help_says_how_much_an_engine_sends_and_how_to_get_the_rest() -> TestResult {
+    let output = Command::new(env!("CARGO_BIN_EXE_kojast")).output()?;
+    let help = String::from_utf8(output.stderr)?;
+    let most = kojast::Bounds::default().answer;
+    assert_eq!(most % (1 << 20), 0, "the help would round it");
+    let most = format!("an engine sends at most {} MiB", most >> 20);
+    let (_, after) = help.split_once(&most).ok_or(format!("{most:?}: {help}"))?;
+    assert!(
+        after
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains("--saved"))
+    );
+    Ok(())
 }
 
 #[test]
 fn answer_states_its_status_and_age() {
     let index = index_of(&[]);
-    let answer = search(&index, "nothing", Sort::Path, 1090);
+    let answer = search(&index, "nothing", Sort::Path, 0, 1090);
     assert_eq!(answer.status, Status::Complete);
     assert_eq!((answer.taken_at, answer.age_seconds), (1000, 90));
     let text = answer.to_text(Sort::Path);
     assert!(text.contains("0 matches"), "{text}");
     assert!(text.contains("complete"), "{text}");
     assert!(text.contains("1 minute ago"), "{text}");
+}
+
+/// A saved index is complete if the walk saw everything. It is followed by nobody, so
+/// it is not `live`, and says nothing of waiting changes or watched folders.
+#[test]
+fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
+    let mut index = index_of(&[("a", 1)]);
+    let answer = serde_json::to_value(search(&index, "none", Sort::Path, 0, 1000))?;
+    assert_eq!(answer["status"], "complete");
+    assert_eq!(answer["state"], "saved");
+    assert_eq!(answer["reasons"], json!([]));
+    for field in ["pending", "unwatched_folders"] {
+        assert_eq!(answer.get(field), Some(&Value::Null), "{field}");
+    }
+    let problem = |path: &str| Problem {
+        path: path.into(),
+        error: "no".into(),
+    };
+    index.refused.push(problem("shut"));
+    index.failed.push(problem("odd"));
+    let answer = search(&index, "none", Sort::Path, 0, 1000);
+    let text = answer.to_text(Sort::Path);
+    assert!(text.contains("partial (denied, failed)"), "{text}");
+    let answer = serde_json::to_value(answer)?;
+    assert_eq!(answer["status"], "partial");
+    assert_eq!(answer["reasons"], json!(["denied", "failed"]));
+    Ok(())
+}
+
+/// The count is always the whole one. `index` still names every path to people.
+#[test]
+fn a_long_list_of_problems_is_counted_and_cut_unless_asked_for() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    let mut index = index_of(&[("a", 1)]);
+    let problem = |n: usize| Problem {
+        path: format!("shut {n:02}").into(),
+        error: "no".into(),
+    };
+    index.refused.extend((0..11).map(problem));
+    index.failed.extend((0..2).map(problem));
+    index.save(&file)?;
+    let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let output = kojast(&file, &[&["search", "a", "--json"], more].concat(), None)?;
+        let answer: Value = serde_json::from_slice(&output.stdout)?;
+        let list = |name: &str| {
+            let first = answer[name]["first"].as_array().map(Vec::len);
+            json!([answer[name]["count"], first])
+        };
+        Ok(json!([list("refused_folders"), list("failed_entries")]))
+    };
+    assert_eq!(ask(&[])?, json!([[11, 10], [2, 2]]));
+    assert_eq!(ask(&["--problems", "1"])?, json!([[11, 1], [2, 1]]));
+    assert_eq!(ask(&["--problems", "0"])?, json!([[11, 11], [2, 2]]));
+
+    let output = kojast(&file, &["search", "a"], None)?;
+    let text = String::from_utf8(output.stdout)?;
+    assert!(
+        text.contains("folders refused: 11, entries failed: 2\n"),
+        "{text}"
+    );
+    assert_eq!(text.matches("  refused: root").count(), 10, "{text}");
+    assert!(
+        text.contains("  refused: 1 more; --problems 0 names all\n"),
+        "{text}"
+    );
+    let text = index.status_text(1000);
+    assert_eq!(text.matches("  refused: root").count(), 11, "{text}");
+    assert!(!text.contains("more"), "{text}");
+    Ok(())
 }
 
 #[test]
@@ -446,5 +776,408 @@ fn what_cannot_be_used_is_an_error_not_an_empty_answer() -> TestResult {
     let whole = fs::read(&file)?;
     fs::write(&file, &whole[..whole.len() / 2])?;
     assert!(Index::load(&file).is_err(), "a cut-off file must not load");
+    Ok(())
+}
+
+/// Files of a tree, `/` between folders. What `tidy` hides of it is in [`CLUTTER`].
+const TREE: &[&str] = &[
+    "git/.git/config",
+    "git/.git/objects/ab/cd/deep",
+    "git/.github/workflows/ci.yml",
+    "git/.gitignore",
+    // In a work tree it is a file.
+    "git/worktree/.git",
+    "js/node_modules/a/index.js",
+    "js/node_modules/a/node_modules/b/index.js",
+    "js/node_modules_old/index.js",
+    "js/node_modules.txt",
+    "js/package.json",
+    "py/__pycache__/m.pyc",
+    "py/__pycache__ 2/m.pyc",
+    "py/.venv/pyvenv.cfg",
+    "py/.venv/lib/site/m.py",
+    "py/.venv2/m.py",
+    // A neighbour beside it, and only there.
+    "rust/Cargo.toml",
+    "rust/src/target/notes",
+    "rust/target/debug/deps/app",
+    "java/pom.xml",
+    "java/target/app.jar",
+    "plain/target/notes",
+    "lookalike/target/notes",
+    "lookalike/My Cargo.toml",
+    "lookalike/Cargo.toml/keep",
+    "csharp/App.csproj",
+    "csharp/bin/Debug/app.dll",
+    "csharp/obj/app.json",
+    "fsharp/App.fsproj",
+    "fsharp/bin/app.dll",
+    "fsharp/obj/app.json",
+    "basic/App.vbproj",
+    "basic/bin/app.dll",
+    "basic/obj/app.json",
+    "tools/App.csproj.txt",
+    "tools/bin/run.sh",
+    "tools/obj/cube",
+    "tools/sub/App.csproj",
+    "within/bin/App.csproj",
+    // The tag sorts after some of what it hides, and hides folders of any name.
+    "cache/A",
+    "cache/CACHEDIR.TAG",
+    "cache/z/deep/file",
+    "cache.txt",
+    "cached/file",
+    "tagged/target/CACHEDIR.TAG",
+    "tagged/target/debug/app",
+    "tag/CACHEDIR.TAG.txt",
+    "tag/CACHEDIR.TAG folder/file",
+    "tag/not a file/CACHEDIR.TAG/file",
+    "os/.DS_Store",
+    "os/Thumbs.db",
+    "os/Thumbs.db.txt",
+    "os/folder/Thumbs.db/file",
+    "zz/file",
+];
+
+/// The files and folders of [`TREE`] that `tidy` hides, with everything below them.
+const CLUTTER: &[&str] = &[
+    "git/.git",
+    "js/node_modules",
+    "py/__pycache__",
+    "py/.venv",
+    "rust/target",
+    "java/target",
+    "csharp/bin",
+    "csharp/obj",
+    "fsharp/bin",
+    "fsharp/obj",
+    "basic/bin",
+    "basic/obj",
+    "cache",
+    "tagged/target",
+    "os/.DS_Store",
+    "os/Thumbs.db",
+];
+
+/// Makes the files on the disk and walks them.
+fn walked(files: &[&str]) -> Result<Index, Box<dyn Error>> {
+    let temp = TempDir::new()?;
+    for (size, file) in files.iter().enumerate() {
+        let path = temp
+            .0
+            .join(Path::new(file).components().collect::<PathBuf>());
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        write_file(&path, size, 0)?;
+    }
+    Ok(walk(&temp.0)?)
+}
+
+/// An answer as a program reads it.
+fn viewed(index: &Index, view: View, text: &str, sort: Sort, limit: usize) -> Value {
+    let query = Query {
+        text,
+        sort,
+        limit,
+        view,
+        problems: 0,
+    };
+    json!(kojast::search(index, &query, 0))
+}
+
+/// The paths in an answer, with `/` between folders.
+fn shown(answer: &Value) -> Vec<String> {
+    let rows = answer["results"].as_array().into_iter().flatten();
+    rows.map(|row| row["path"].as_str().unwrap_or("?").replace('\\', "/"))
+        .collect()
+}
+
+#[test]
+fn tidy_hides_what_its_table_says_with_everything_below_and_nothing_else() -> TestResult {
+    let index = walked(TREE)?;
+    let is_clutter = |path: &str| CLUTTER.iter().any(|c| Path::new(path).starts_with(c));
+    let all = viewed(&index, View::All, "", Sort::Path, 0);
+    assert_eq!(all["total"], index.entries.len(), "nothing is hidden");
+    let (clutter, expected): (Vec<_>, Vec<_>) =
+        shown(&all).into_iter().partition(|path| is_clutter(path));
+    for path in CLUTTER {
+        assert!(clutter.iter().any(|c| c == path), "{path} is not there");
+    }
+
+    let tidy = viewed(&index, View::Tidy, "", Sort::Path, 0);
+    assert_eq!(shown(&tidy), expected);
+    assert_eq!(tidy["hidden"], clutter.len());
+    assert_eq!(
+        (&tidy["view"], &all["view"]),
+        (&json!("tidy"), &json!("all"))
+    );
+    assert_eq!(
+        tidy["status"], "complete",
+        "hiding is not a reason for partial"
+    );
+    Ok(())
+}
+
+#[test]
+fn what_a_view_hides_is_counted_whatever_is_asked() -> TestResult {
+    let index = walked(TREE)?;
+    for (text, some_hidden) in [
+        ("", true),
+        ("e", true),
+        ("a p", true),
+        ("deep", true),
+        ("node_modules", true),
+        ("TARGET", true),
+        ("index.js", true),
+        ("thumbs.db", true),
+        ("cachedir", true),
+        ("package json", false),
+        ("workflows", false),
+        ("zzqqxxyyzz", false),
+    ] {
+        for sort in [Sort::Path, Sort::Size] {
+            let all = viewed(&index, View::All, text, sort, 0);
+            let tidy = viewed(&index, View::Tidy, text, sort, 0);
+            let count = |answer: &Value, field: &str| answer[field].as_u64().ok_or("no count");
+            let (total, hidden) = (count(&tidy, "total")?, count(&tidy, "hidden")?);
+            assert_eq!(total + hidden, count(&all, "total")?, "{text:?}");
+            assert_eq!(hidden > 0, some_hidden, "{text:?}");
+            assert_eq!(all["hidden"], 0);
+            // The rows are those of `all` without the hidden ones, in the same order.
+            let (rows, mut every) = (shown(&tidy), shown(&all));
+            every.retain(|path| rows.contains(path));
+            assert_eq!(rows, every, "{text:?}");
+            for limit in [1, 2, 7] {
+                let cut = viewed(&index, View::Tidy, text, sort, limit);
+                assert_eq!(shown(&cut), rows[..limit.min(rows.len())], "{text:?}");
+                assert_eq!(
+                    (&cut["total"], &cut["hidden"]),
+                    (&json!(total), &json!(hidden))
+                );
+                assert_eq!(cut["truncated"], limit < rows.len());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A user who indexes a folder wants to see into it. It is not an entry, and no rule
+/// looks above it; what lies directly in it is judged as anywhere else.
+#[test]
+fn the_root_itself_is_never_hidden() -> TestResult {
+    let index = walked(&["CACHEDIR.TAG", "Cargo.toml", "src/a", "target/b", ".git/c"])?;
+    let tidy = viewed(&index, View::Tidy, "", Sort::Path, 0);
+    assert_eq!(shown(&tidy), ["CACHEDIR.TAG", "Cargo.toml", "src", "src/a"]);
+    assert_eq!(tidy["hidden"], 4);
+    Ok(())
+}
+
+/// A link is one row, and what it leads to is not below it.
+#[test]
+fn a_link_with_the_name_of_a_hidden_folder_is_shown() -> TestResult {
+    let temp = TempDir::new()?;
+    fs::create_dir(temp.0.join("modules"))?;
+    link_to_folder(&temp.0.join("modules"), &temp.0.join("node_modules"))?;
+    let tidy = viewed(&walk(&temp.0)?, View::Tidy, "", Sort::Path, 0);
+    assert_eq!(shown(&tidy), ["modules", "node_modules"]);
+    assert_eq!(tidy["hidden"], 0);
+    Ok(())
+}
+
+/// `Node_Modules` is the same folder as `node_modules` on Windows and another on Linux.
+#[test]
+fn names_are_compared_as_the_system_does() -> TestResult {
+    let files = [
+        "a/Node_Modules/x",
+        "b/CARGO.toml",
+        "b/target/x",
+        "c/Cargo.toml",
+        "c/Target/x",
+        "d/App.CsProj",
+        "d/bin/x",
+        "e/cachedir.tag",
+        "f/THUMBS.DB",
+    ];
+    let index = walked(&files)?;
+    let tidy = viewed(&index, View::Tidy, "", Sort::Path, 0);
+    if cfg!(windows) {
+        let expected = [
+            "a",
+            "b",
+            "b/CARGO.toml",
+            "c",
+            "c/Cargo.toml",
+            "d",
+            "d/App.CsProj",
+            "f",
+        ];
+        assert_eq!(shown(&tidy), expected);
+    } else {
+        assert_eq!(tidy["total"], index.entries.len());
+        assert_eq!(tidy["hidden"], 0);
+    }
+    Ok(())
+}
+
+/// Whether `tidy` hides an entry, found the slow way: by asking of it and of every
+/// folder above it what it is.
+fn is_hidden_by_model(index: &Index, path: &Path) -> bool {
+    let same = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let has_file = |folder: &Path, wanted: &dyn Fn(&str) -> bool| {
+        index.entries.iter().any(|(path, entry)| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            entry.kind == Kind::File && path.parent() == Some(folder) && name.is_some_and(wanted)
+        })
+    };
+    path.ancestors().any(|at| {
+        let Some(name) = at.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        let is = |names: &[&str]| names.iter().any(|n| same(name, n));
+        if index.entries[at].kind != Kind::Folder {
+            return is(&["Thumbs.db", ".DS_Store"]);
+        }
+        let beside = |wanted: &dyn Fn(&str) -> bool| {
+            at.parent().is_some_and(|above| has_file(above, wanted))
+        };
+        is(&[".git", "node_modules", "__pycache__", ".venv"])
+            || is(&["target"]) && beside(&|n| same(n, "Cargo.toml") || same(n, "pom.xml"))
+            || is(&["bin", "obj"])
+                && beside(&|n| {
+                    let end = n.rsplit_once('.').map_or("", |(_, end)| end);
+                    ["csproj", "fsproj", "vbproj"].iter().any(|e| same(end, e))
+                })
+            || has_file(at, &|n| same(n, "CACHEDIR.TAG"))
+    })
+}
+
+#[test]
+fn tidy_agrees_with_the_model_on_generated_trees() {
+    // SplitMix64 from a fixed seed: the same trees on every run and system.
+    let mut state = 19_u64;
+    let mut below = |limit: usize| {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) % limit as u64) as usize
+    };
+    // Names of the table, and names that sort closely around them.
+    let names = [
+        "a",
+        "b",
+        "src",
+        "~",
+        "target",
+        "target ",
+        "target!",
+        "target-x",
+        "target.d",
+        "Target",
+        "targets",
+        "bin",
+        "bin.x",
+        "obj",
+        ".git",
+        ".git ",
+        ".gitignore",
+        "node_modules",
+        "Node_Modules",
+        ".DS_Store",
+        "Thumbs.db",
+        "Cargo.toml",
+        "cargo.toml",
+        "pom.xml",
+        "x.csproj",
+        "X.VBPROJ",
+        "CACHEDIR.TAG",
+        "cachedir.tag",
+        "کتاب",
+    ];
+    let (mut hidden, mut entries) = (0, 0);
+    for _ in 0..400 {
+        let mut index = index_of(&[]);
+        for _ in 0..below(30) {
+            let mut path = PathBuf::new();
+            for _ in 0..=below(4) {
+                path.push(names[below(names.len())]);
+            }
+            let mut kind = Kind::File;
+            for at in path.ancestors().filter(|at| at.file_name().is_some()) {
+                let entry = index.entries.entry(at.into()).or_insert(Entry {
+                    kind,
+                    size: None,
+                    modified: 0,
+                });
+                if kind == Kind::Folder {
+                    entry.kind = kind;
+                }
+                kind = Kind::Folder;
+            }
+        }
+        let is_shown = |path: &&PathBuf| !is_hidden_by_model(&index, path);
+        let expected: Vec<_> = index.entries.keys().filter(is_shown).collect();
+        let query = Query {
+            text: "",
+            sort: Sort::Path,
+            limit: 0,
+            view: View::Tidy,
+            problems: 0,
+        };
+        let answer = kojast::search(&index, &query, 0);
+        assert_eq!(result_paths(&answer.results), expected);
+        hidden += index.entries.len() - expected.len();
+        entries += index.entries.len();
+    }
+    // Neither answer is rare, so agreeing means something.
+    assert!(
+        (entries / 10..entries * 9 / 10).contains(&hidden),
+        "{hidden} of {entries}"
+    );
+}
+
+#[test]
+fn the_command_line_takes_a_view_and_tells_people_what_it_hid() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    walked(&["readme", "node_modules/a/readme", "node_modules/b/readme"])?.save(&file)?;
+    let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let output = kojast(
+            &file,
+            &[&["search", "readme", "--json"], more].concat(),
+            None,
+        )?;
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let says = |answer: Value| json!([answer["view"], answer["total"], answer["hidden"]]);
+    assert_eq!(says(ask(&["--view", "all"])?), json!(["all", 3, 0]));
+    assert_eq!(says(ask(&["--view", "tidy"])?), json!(["tidy", 1, 2]));
+    assert_eq!(ask(&[])?["view"], json!(DEFAULT_VIEW));
+
+    let text = |more: &[&str]| -> Result<String, Box<dyn Error>> {
+        let output = kojast(&file, &[&["search", "readme"], more].concat(), None)?;
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    let tidy = text(&["--view", "tidy"])?;
+    let expected = "\n1 match\n2 more hidden by the view tidy; --view all shows them\n";
+    assert!(tidy.contains(expected), "{tidy}");
+    let all = text(&["--view", "all"])?;
+    assert!(all.contains("\n3 matches\nstatus"), "{all}");
+
+    for bad in [&["--view"][..], &["--view", "none"], &["--view", "Tidy"]] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kojast"));
+        let output = command.args(["search", "f"]).args(bad).output()?;
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let said = String::from_utf8(output.stderr)?;
+        assert!(
+            said.contains("--view\" needs") || said.contains("--view takes all or tidy"),
+            "{said}"
+        );
+    }
     Ok(())
 }

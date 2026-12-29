@@ -1,6 +1,7 @@
 //! The Windows calls that the standard library does not have, each behind a safe
-//! function. This is the only file in Kojast with `unsafe` in it, and it holds nothing
-//! else: what the bytes and paths mean is worked out in `windows.rs`, in safe code.
+//! function. Beside `serve/windows_calls.rs` this is the only file in Kojast with `unsafe`
+//! in it, and it holds nothing else: what the bytes and paths mean is worked out in
+//! `windows.rs`, in safe code.
 //!
 //! It uses nothing from the rest of Kojast, because `tests/windows_facts.rs` includes
 //! it to ask the real system the same way the product does.
