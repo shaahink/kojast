@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::answer::{
-    DEFAULT_LIMIT, Following, OUTPUT_BUFFER, Query, Searched, Trust, search_trusting,
+    DEFAULT_LIMIT, DEFAULT_VIEW, Following, OUTPUT_BUFFER, Query, Searched, Trust, search_trusting,
 };
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
@@ -244,6 +244,7 @@ impl Watcher {
                         text: &request.search,
                         sort: Sort::Path,
                         limit: request.limit,
+                        view: DEFAULT_VIEW,
                     };
                     self.search(&query, out)
                 }
@@ -264,6 +265,7 @@ impl Watcher {
                     text: rest,
                     sort: Sort::Path,
                     limit: DEFAULT_LIMIT,
+                    view: DEFAULT_VIEW,
                 };
                 self.search(&query, out)
             }
@@ -496,6 +498,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{Query, Sort, find, report};
+    use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::{Entry, Kind};
 
@@ -543,6 +546,7 @@ mod tests {
             text: query,
             sort: Sort::Path,
             limit: 0,
+            view: View::All,
         };
         let answer = serde_json::to_value(find(live, unapplied, Path::new("r"), 1, &query, 9))?;
         let is_complete = reasons.is_empty();

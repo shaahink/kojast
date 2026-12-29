@@ -220,7 +220,8 @@ mod tests {
             r#"{{"status":"partial","state":"saved","reasons":["denied"],"pending":null,
                 "unwatched":null,"root":"r","taken_at":1,"age_seconds":0,
                 "refused":[{{"path":"shut","error":"no"}}],"failed":[],
-                "total":{total},"truncated":false,"limit":0,"results":[{results}]}}"#
+                "total":{total},"truncated":false,"limit":0,
+                "view":"all","hidden":0,"results":[{results}]}}"#
         )
     }
 
@@ -280,6 +281,9 @@ mod tests {
             (r#""total":1"#, r#""total":2"#),
             (r#""total":1"#, r#""total":0"#),
             (r#""total":1,"#, ""),
+            // What a view hid is in the index too.
+            (r#""hidden":0"#, r#""hidden":1"#),
+            (r#""hidden":0,"#, ""),
         ] {
             let bad = good.replace(part, wrong);
             assert_ne!(bad, good);

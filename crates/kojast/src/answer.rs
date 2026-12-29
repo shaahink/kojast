@@ -7,11 +7,15 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::{Entry, Index, Problem, exact_path};
+use crate::{Entry, Index, Problem, View, exact_path};
 
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
 /// That there is a limit by default is not approved yet: gate G1 in `TRACKER.md`.
 pub const DEFAULT_LIMIT: usize = 100;
+
+/// The view of a request that names none. Which one it should be is not decided yet:
+/// gate G6 in `TRACKER.md`.
+pub const DEFAULT_VIEW: View = View::All;
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
@@ -35,6 +39,8 @@ pub struct Query<'a> {
     pub sort: Sort,
     /// The most rows to send, 0 for all.
     pub limit: usize,
+    /// Which matches to show.
+    pub view: View,
 }
 
 /// Whether the index has everything under its root.
@@ -233,7 +239,9 @@ pub(crate) fn search_trusting<'a>(
     query: &Query,
     now: i64,
 ) -> Answer<'a> {
-    let Query { text, sort, limit } = *query;
+    let Query {
+        text, sort, limit, ..
+    } = *query;
     let fragments = fragments(text);
     let most = if limit == 0 { usize::MAX } else { limit };
     let entries = searched.entries.iter();

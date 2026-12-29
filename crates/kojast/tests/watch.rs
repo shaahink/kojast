@@ -10,7 +10,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 #[cfg(any(target_os = "linux", windows))]
 mod on_a_real_tree {
     use super::*;
-    use kojast::DEFAULT_LIMIT;
+    use kojast::{DEFAULT_LIMIT, DEFAULT_VIEW};
     use std::fs;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
@@ -225,6 +225,60 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// `view`, `total` and `hidden` of an answer to `line`.
+    fn view(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+        let [view, total, hidden] = ["view", "total", "hidden"].map(|name| &answer[name]);
+        Ok(serde_json::json!([view, total, hidden]))
+    }
+
+    /// The view is made from what the index holds at that moment. That it holds a change
+    /// is certain, not waited for: a sync marker comes through the feed after it.
+    #[test]
+    fn a_folder_is_hidden_from_the_search_after_its_tag_appears() -> TestResult {
+        let mut watch = Watch::start()?;
+        let folder = watch.root().join("build");
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("inside"), "x")?;
+        settle(&mut watch, 1)?;
+        let tidy = r#"{"search":"i","view":"tidy"}"#;
+        // `file`, `build` and `inside`.
+        assert_eq!(view(&mut watch, tidy)?, serde_json::json!(["tidy", 3, 0]));
+        assert_eq!(
+            view(&mut watch, "search i")?[0],
+            serde_json::json!(DEFAULT_VIEW)
+        );
+
+        let tag = folder.join("CACHEDIR.TAG");
+        fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55")?;
+        settle(&mut watch, 2)?;
+        // The tag itself has an `i` too.
+        assert_eq!(view(&mut watch, tidy)?, serde_json::json!(["tidy", 1, 3]));
+        let all = r#"{"search":"i","view":"all"}"#;
+        assert_eq!(view(&mut watch, all)?, serde_json::json!(["all", 4, 0]));
+
+        fs::remove_file(&tag)?;
+        settle(&mut watch, 3)?;
+        assert_eq!(view(&mut watch, tidy)?, serde_json::json!(["tidy", 3, 0]));
+        Ok(())
+    }
+
+    /// Makes the sync marker `number` and waits until the feed has delivered it and
+    /// nothing is left to do; every earlier change is then in the index
+    /// (`changes_by_several_threads_at_once_come_in_order_before_a_later_one`).
+    fn settle(watch: &mut Watch, number: usize) -> TestResult {
+        let marker = format!(".kojast-sync-{number}");
+        fs::write(watch.root().join(&marker), "")?;
+        let start = Instant::now();
+        loop {
+            let status: serde_json::Value = serde_json::from_str(&watch.ask("status")?)?;
+            if status["marker"] == marker && status["state"] == "live" {
+                return Ok(());
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+        }
+    }
+
     /// Counts the writes and flushes that reach it.
     #[derive(Default)]
     struct Counting {
@@ -272,6 +326,10 @@ mod on_a_real_tree {
             r#"{"search":"file","limit":null}"#,
             r#"{"search":"file","limt":0}"#,
             r#"{"search":"file","search":"other"}"#,
+            r#"{"search":"file","view":"none"}"#,
+            r#"{"search":"file","view":"Tidy"}"#,
+            r#"{"search":"file","view":""}"#,
+            r#"{"search":"file","view":null}"#,
         ] {
             let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
             let error = answer["error"]

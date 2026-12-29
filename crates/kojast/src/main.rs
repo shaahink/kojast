@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use kojast::{DEFAULT_LIMIT, Index, OUTPUT_BUFFER, Query, Sort, search, unix_seconds, walk, watch};
+use kojast::{
+    DEFAULT_LIMIT, DEFAULT_VIEW, Index, OUTPUT_BUFFER, Query, Sort, search, unix_seconds, walk,
+    watch,
+};
 
 fn usage() -> String {
     format!(
@@ -162,6 +165,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 text: &query,
                 sort,
                 limit,
+                view: DEFAULT_VIEW,
             };
             let answer = search(&index, &query, now);
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
