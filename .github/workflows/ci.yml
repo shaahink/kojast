@@ -1,6 +1,7 @@
 # Runs on every push and pull request: format, lints, tests, the three-way compare and
 # one churn seed on Linux and Windows; compile and walk only on macOS, which has no
-# change feed yet. Each step is one plain command, and none may be skipped or ignored.
+# change feed yet. No failure is ignored. `if: ${{ !cancelled() }}` makes a check run even
+# when one before it failed; the job is red all the same.
 name: ci
 
 on:
@@ -42,8 +43,10 @@ jobs:
       - name: Tests
         run: cargo test --locked --no-fail-fast -p kojast -p xtask
       - name: Compare with the disk
+        if: ${{ !cancelled() }}
         run: cargo xtask compare "$RUNNER_TEMP/compare"
       - name: Churn, one seed
+        if: ${{ !cancelled() }}
         run: cargo xtask churn --seed 1 --ops 200
 
   windows:
@@ -73,8 +76,10 @@ jobs:
       - name: Tests
         run: cargo test --locked --no-fail-fast -p kojast -p xtask
       - name: Compare with the disk
+        if: ${{ !cancelled() }}
         run: cargo xtask compare "$env:RUNNER_TEMP\compare"
       - name: Churn, one seed
+        if: ${{ !cancelled() }}
         run: cargo xtask churn --seed 1 --ops 200
 
   # No tests, compare or churn here: they are written for Linux and Windows, and there
