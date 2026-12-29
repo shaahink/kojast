@@ -1,52 +1,77 @@
 //! Developer commands for Kojast, run as `cargo xtask`.
 
+mod churn;
 mod compare;
 mod decisions;
 mod fixture;
 mod index_dump;
 mod os_listing;
+mod script;
+mod watcher;
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use compare::Verdict;
+use compare::{OsListing, Verdict};
 use fixture::{Driver, Workspace};
+use index_dump::Dump;
 
 const USAGE: &str = "\
 usage: cargo xtask compare ROOT [--with-deliberate-fault]
+       cargo xtask churn --seed N [--ops 200] [--with-deliberate-fault]
+                         [--record DIR --note TEXT]
 
 Builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what
 Kojast has in its index. What must be equal is defined in docs/matches.md.
 Everything made in ROOT is removed afterwards.
 
---with-deliberate-fault  judges a Kojast that drops every hundredth entry
+churn does the same for `kojast watch`, on a tree in the temp folder that changes
+while it is watched: the seed decides the tree and the changes, the same ones on
+every system. It prints the changes if anything goes wrong.
+
+--with-deliberate-fault  judges a Kojast that drops every hundredth entry, or for
+                         churn one that ignores every fiftieth event
+--record DIR             keeps the raw bytes of the feed, the changes and the final
+                         listing in DIR; TEXT says where and how it was run
 
 exit code 0  the index matches the disk
-          1  product fault: the index does not match the disk
+          1  product fault: the index does not match the disk, or never came to rest
           2  test or platform surprise: the driver and the system's tools disagree
           3  the comparison could not be made
 ";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+enum Command {
+    Compare { root: PathBuf, with_fault: bool },
+    Churn(churn::Options),
+}
+
 fn main() -> ExitCode {
-    let (root, with_fault) = match parse() {
+    let command = match parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(why) => {
             eprintln!("xtask: {why}\n{USAGE}");
             return ExitCode::from(3);
         }
     };
-    match compare_in(&root, with_fault) {
+    let (what, outcome) = match command {
+        Command::Compare { root, with_fault } => {
+            ("all fixtures".to_string(), compare_in(&root, with_fault))
+        }
+        Command::Churn(options) => (format!("churn seed {}", options.seed), churn::run(&options)),
+    };
+    match outcome {
         Ok(verdict) => {
             let (said, code) = match verdict {
                 Verdict::Match => ("MATCH", 0),
                 Verdict::ProductFault => ("PRODUCT FAULT", 1),
                 Verdict::Surprise => ("TEST OR PLATFORM SURPRISE", 2),
             };
-            println!("all fixtures: {said}, exit code {code}");
+            println!("{what}: {said}, exit code {code}");
             ExitCode::from(code)
         }
         Err(e) => {
@@ -56,28 +81,52 @@ fn main() -> ExitCode {
     }
 }
 
-fn parse() -> std::result::Result<(PathBuf, bool), String> {
-    let mut args = std::env::args_os().skip(1);
-    match args.next() {
-        Some(command) if command == "compare" => {}
-        other => return Err(format!("unknown command {other:?}")),
-    }
+fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
+    let command = args.next().ok_or("no command given")?;
     let (mut root, mut with_fault) = (None, false);
-    for arg in args {
-        if arg == "--with-deliberate-fault" {
-            with_fault = true;
-        } else if arg.as_encoded_bytes().starts_with(b"-") || root.is_some() {
-            return Err(format!("unexpected argument {arg:?}"));
-        } else {
-            root = Some(PathBuf::from(arg));
+    let (mut seed, mut ops, mut record, mut note) = (None, None, None, None);
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
+        let mut number = || {
+            let value = value()?;
+            let number = value.to_str().and_then(|text| text.parse::<u64>().ok());
+            number.ok_or(format!("{value:?} is not a number"))
+        };
+        match arg.to_str() {
+            Some("--with-deliberate-fault") => with_fault = true,
+            Some("--seed") => seed = Some(number()?),
+            Some("--ops") => {
+                ops = Some(usize::try_from(number()?).map_err(|_| "too many changes")?)
+            }
+            Some("--record") => record = Some(PathBuf::from(value()?)),
+            Some("--note") => note = Some(value()?.to_string_lossy().into_owned()),
+            _ if arg.as_encoded_bytes().starts_with(b"-") || root.is_some() => {
+                return Err(format!("unexpected argument {arg:?}"));
+            }
+            _ => root = Some(PathBuf::from(arg)),
         }
     }
-    Ok((root.ok_or("compare needs a ROOT")?, with_fault))
+    match (command.to_str(), root, seed) {
+        (Some("compare"), Some(root), None) if ops.is_none() && record.is_none() => {
+            Ok(Command::Compare { root, with_fault })
+        }
+        (Some("compare"), ..) => Err("compare takes a ROOT and --with-deliberate-fault".into()),
+        (Some("churn"), None, Some(seed)) if record.is_some() == note.is_some() => {
+            Ok(Command::Churn(churn::Options {
+                seed,
+                ops: ops.unwrap_or(200),
+                with_fault,
+                record: record.zip(note),
+            }))
+        }
+        (Some("churn"), ..) => Err("churn needs --seed N, and --record with --note".into()),
+        _ => Err(format!("unknown command {command:?}")),
+    }
 }
 
 /// Compares every fixture once. A red result is never retried.
 fn compare_in(root: &Path, with_fault: bool) -> Result<Verdict> {
-    let kojast = index_dump::build(with_fault)?;
+    let kojast = index_dump::build(with_fault.then_some(index_dump::DROPS_ENTRIES))?;
     let mut workspace = Workspace::new(root)?;
     let compared = compare_fixtures(&kojast, &mut workspace);
     let removed = workspace.remove();
@@ -103,16 +152,16 @@ fn compare_fixtures(kojast: &Path, workspace: &mut Workspace) -> Result<Verdict>
 /// runs, because asking a file for its size can refresh a stale folder listing
 /// (`docs/matches.md`, "Who is compared with whom").
 fn judge(name: &str, kojast: &Path, driver: &Driver, index_files: &Path) -> Result<Verdict> {
-    // As a user types it, not in the form that spares Kojast the odd names.
-    #[cfg(windows)]
-    let root = &plain(driver.root())?;
-    #[cfg(not(windows))]
-    let root = driver.root();
-    let dump = index_dump::take(kojast, root, &index_files.join(name))?;
+    let dump = index_dump::take(kojast, &as_typed(driver.root())?, &index_files.join(name))?;
+    println!("fixture {name}");
+    Ok(judge_dump(driver, &dump)?.0)
+}
+
+/// Compares an index dump with the tree as it is now, and prints the outcome. Also
+/// returns what the OS tool listed.
+fn judge_dump(driver: &Driver, dump: &Dump) -> Result<(Verdict, OsListing)> {
     let os = os_listing::list(driver.root())?;
     let report = compare::compare(&driver.tree, &os, &dump.listing);
-
-    println!("fixture {name}");
     let line = |who: &str, entries: usize, unlisted: usize| {
         println!("  {who}: {entries} entries, {unlisted} unlisted folders");
     };
@@ -133,7 +182,18 @@ fn judge(name: &str, kojast: &Path, driver: &Driver, index_files: &Path) -> Resu
         dump.status, dump.failed
     );
     println!("{report}");
-    Ok(report.verdict())
+    Ok((report.verdict(), os))
+}
+
+/// A root as a user types it, not in the form that spares Kojast the odd names.
+#[cfg(windows)]
+fn as_typed(root: &Path) -> Result<PathBuf> {
+    plain(root)
+}
+
+#[cfg(not(windows))]
+fn as_typed(root: &Path) -> Result<PathBuf> {
+    Ok(root.to_path_buf())
 }
 
 /// `path` without the `\\?\` that `canonicalize` puts in front, for programs that

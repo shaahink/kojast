@@ -1,0 +1,7 @@
+date: 2026-12-29
+system: Microsoft Windows [Version 10.0.26300.10253], NTFS
+recorded with: cargo xtask churn --seed 1 --ops 200 --record
+how: natively, from the repository root in PowerShell or Git Bash, as an ordinary user, in the temp folder; --record tests\golden\windows with its full path
+feed.bin: 55922 bytes, as read from the feed, sha256 1c1d4b95ff49fe0a23635148aafd120b7e0a7297ff1f36c1c642ea21482849f5
+script.txt: the changes that produced it
+listing.txt: kind, size, modified second and path at the end, by the OS tool

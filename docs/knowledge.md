@@ -332,6 +332,34 @@ All [measured] on 2026-12-29, Windows 11 NTFS with `cmd` and PowerShell 7.6.4, a
 - **`find` quotes a refused folder without loss only under `LC_ALL=C`**: `find: '/r/\330\263 it\'s\n\377': Permission denied`, exit 1. Under a UTF-8 locale the quote marks change and an apostrophe is not escaped [one manual run].
 - **`cmd /u /c dir /s /b /al` on a tree without links** prints "File Not Found" on stderr and exits 1, the same as for a folder it may not list.
 
+## 5f. What inotify really does
+
+All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6.87.2 (WSL2), by `cargo test --locked -p kojast --test inotify_facts`, which asserts each of them.
+
+- **Events of all folders come in the order of the changes.** 8,000 events over 20 folders, made by one program, arrived in exactly that order.
+- **An overflow is one event with watch number -1, placed after the last event that was kept.** What came before it is complete, everything after it until the queue is read is lost, and new events then arrive normally. The queue held 16,384 here (`/proc/sys/fs/inotify/max_queued_events`).
+- **Setting only the modified time is reported as `MODIFY`; setting the access time with it is `ATTRIB`.** Changing a file's length is a `MODIFY` at once, while the file is still open.
+- **A watch belongs to the folder, not to its path.** It follows a rename, and watching the folder again under its new path gives the same number. After a watch is removed the next one gets a higher number.
+- **A rename onto an existing file reports no delete** for the file that was replaced.
+- **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
+- **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
+
+## 5g. What ReadDirectoryChangesW really does
+
+All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not admin, by `cargo test --locked -p kojast --test windows_facts`, which asserts each of them unless marked. One handle on the root, everything below included, 64 KB reads.
+
+- **Opening the folder captures nothing; the first read does.** A folder made after the handle was opened and before the first read was issued is never reported. From the first read on, changes between two reads are kept. A plain read cannot say when it has been issued; an overlapped one can.
+- **An overflow is a successful read of zero bytes**, with no error code. Code that loops over the bytes of a buffer drops it silently. What is kept between reads has the size of the first read's buffer; a larger later one does not help. The feed goes on by itself after that read.
+- **Names come as the program that made the change spelled them, if that was the short 8.3 form**, and this holds for every folder on the way: `ALONGF~1\ALONGF~1.TEX`, never the long names. Another case is put right by the system.
+- **After a rename from `a` to `A`, the old name still finds the file.** To know whether an entry is gone, its exact name must be asked for: `GetFinalPathNameByHandleW` gives it, also for a link itself and for the one hard link that was opened.
+- **A rename within a folder is an old and a new name in one read; a move to another folder is a removal and an addition.** Either is one event (or pair) for a whole tree.
+- **Nothing is said about the root itself**: not that it was moved, nor that its access changed. The feed of a moved root goes on. A deleted root ends the read with "Access is denied".
+- **A change of access to a folder is only "modified"**, like any other change to it.
+- **Names below a folder that the user cannot list are reported.**
+- **A new junction is "added" and then "modified"**; in between it is an empty folder.
+- **A folder cannot be renamed while anything below it is open**, even if opened with no access rights and all sharing. So an indexer that looks at files makes other programs' renames fail with "Access is denied" now and then: in 13 of 50 churn runs of 200 changes each, 32 refusals in all, each gone when tried again [`cargo xtask churn --seed N --ops 200`, N from 11 to 60; not asserted].
+- **Most of what arrives says only that something was modified.** In the recorded session that is 1,503 of 1,756 records, 1,229 of them for names two levels below the root, mostly folders made shortly before the watching began [`tests/golden/windows/feed.bin`; not asserted, cause not looked into].
+
 ## 6. Reusable MIT-licensed code
 
 | Source | Part | Use |
