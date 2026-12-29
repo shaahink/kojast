@@ -1,0 +1,139 @@
+# Kojast architecture
+
+What is built, as of the start of phase three (2026-12-29). Why it is so is in `docs/decisions.md`. The design of 2026-12-28, most of which is not built, is `reports/Design proposal 2026-12-28.md`; "the proposal" below means that file. Marks are those of `docs/knowledge.md`.
+
+## 1. What Kojast is
+
+Instant filename search for Windows, Linux and macOS: Everything, on every OS, with an index you can trust.
+
+The weight is on the last clause. The promise is a name search that is complete, current, and explicit about what it cannot see. People and AI agents need the same thing from it: an answer that states its own limits.
+
+Goals, in priority order. When two conflict, the higher one wins.
+
+1. **The index is complete and current, and says so when it is not**, down to the folder: denied, offline, excluded, not yet scanned.
+2. **It works well without admin rights.** Plain mode is the main product, not a fallback.
+3. **The same behaviour on all three systems**: one query syntax, one command line, one protocol.
+4. **People and programs are both first-class users.** Launchers, editors, scripts and AI agents get small, honest, scoped answers.
+5. **Speed and memory no worse than Everything.** Better is welcome and is not the point.
+
+These are goals. What an answer can say today is in section 6.
+
+## 2. Version one scope
+
+- **Version one is a command-line tool and library for Linux and Windows, without admin rights.** Its first users are the owner and the owner's agents.
+- **Deferred until there is evidence for them:** macOS, the privileged helper and the elevated session, the MCP server, the Everything-IPC bridge.
+- **Not in the first version:** content search, network mounts, in-process plugins, launcher features, fuzzy matching, and commands that change files.
+
+## 3. The parts
+
+Two crates. `kojast` is the product, a library and a program. `xtask` holds the checks (`docs/verification.md`) and does not depend on `kojast`: the oracle must share no code with what it judges.
+
+The program has three commands:
+
+- `kojast index` walks a folder once and saves the index to a file.
+- `kojast watch` indexes a folder in memory, follows its changes and answers questions. This is the engine.
+- `kojast search` asks a running engine, or searches a saved file.
+
+The modules of `crates/kojast/src`:
+
+| Module | Does |
+|---|---|
+| `main.rs` | The command line: reads arguments, calls the library, prints |
+| `index.rs` | The index: a sorted map from path to kind, size and modified time, with the folders that refused and the entries that failed |
+| `walk.rs` | The walk of `kojast index`: 8 threads, no links followed, no changes followed |
+| `store.rs`, `exact_path.rs` | The saved file; how a path is written in JSON without loss |
+| `watch.rs` | The engine: owns the index, does the input and output that `live.rs` asks for, reads requests, writes answers |
+| `live.rs` | The rules about what is newer than what. Data in, decisions out: no files, no threads |
+| `lister.rs` | The threads that list folders for the engine |
+| `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
+| `inbox.rs` | Whose turn it is: questions, or events and listings |
+| `answer.rs`, `view.rs` | Searching, how far the answer can be trusted, what a view hides |
+| `serve.rs`, `serve/` | What an engine does for other programs: a pipe on Windows, a socket on Linux, "not built" elsewhere |
+| `ask.rs` | The client's side of `serve.rs` |
+| `error.rs` | The library's one error type |
+
+`unsafe` is in two files, `feed/windows_calls.rs` and `serve/windows_calls.rs`, behind safe functions.
+
+## 4. The engine's threads
+
+**One thread owns the index.** It is the one that called `watch`. It alone applies changes and finds answers. Everything else sends it messages through one inbox:
+
+| Thread | How many | Does |
+|---|---|---|
+| Owner | 1 | Applies events and listings, answers questions, turns each answer into bytes. Never waits for whoever asked |
+| Feed reader | 1 | Waits for the system's next batch of changes and passes it on |
+| Listers | up to 8, fewer on a smaller machine | List folders. At most 64 finished listings wait to be taken |
+| Own input and output | 2; none with `--serve` at a terminal | Read commands from standard input, write answers to standard output |
+| Clients | 8 with `--serve` | Each serves one other program at a time, with deadlines |
+| Complaints | 1 with `--serve` | Says on standard error what broke, once |
+
+Questions have a queue of their own. After a question, events and listings get as much of the owner's time as the question took, so a question does not wait behind a burst and the index does not starve (`inbox.rs`).
+
+## 5. Events are hints
+
+An event is a reason to look at the disk, never a fact. What goes into the index is what is on the disk when the event is applied. The five ordering rules, among them that a folder is watched before it is listed and that a listing loses to any later event, name by name, are the opening comment of `crates/kojast/src/live.rs`, with the fact test for each platform behaviour they rely on. They are not copied here.
+
+- **Lost events:** if a feed says that it lost some, the whole root is listed again. Old entries stay until the listings correct them, and the state is `behind` meanwhile.
+- **Linux** needs one watch per folder. A folder that cannot be watched, as when the system's limit is reached, is named, and the state is `degraded`.
+- **Windows** has one recursive watch on the root. It also reports names in folders this user cannot list; `live.rs` drops them.
+- **A renamed or moved folder** is read again with all below it.
+- **If the root goes away,** the engine ends with an error.
+
+What "the index matches the disk" means exactly is in `docs/matches.md`.
+
+## 6. What an answer says
+
+Every answer, live or saved, for people or as JSON, says how far it can be trusted. The types are in `answer.rs`.
+
+| Field | Values |
+|---|---|
+| `status` | `complete`: no reason applies. `partial`: something may be missing |
+| `state` | `scanning`: the first scan is not over. `behind`: events or listings wait. `degraded`: some folders are not watched. `live`: all that the feed has delivered is in the index. `saved`: from a file, followed by nobody |
+| `reasons` | `scanning`, `behind`, `degraded`, `denied` (folders that could not be listed), `failed` (entries whose details could not be read). Empty exactly when the status is `complete` |
+| `pending` | Folders and batches of events that wait |
+| `refused_folders`, `failed_entries`, `unwatched_folders` | A count, and the first 10 paths with the system's reason; `--problems N` changes the 10 |
+| `taken_at`, `age_seconds` | The last moment at which the index is known to have been right |
+| `total`, `truncated`, `limit` | All matches; whether rows were left out; the limit, 100 unless the request names one, 0 for all |
+| `view`, `hidden` | The view applied and how many matches it hid. `all` hides nothing. `tidy` hides what tools make: `.git`, `node_modules`, build output, caches (the table is in `view.rs`) |
+
+A cut answer can be `complete`: the index has the other rows. `complete` does not cover a change that the system has not delivered yet (`docs/decisions.md`, K54). The order is by path or by size. What a query matches is in `docs/matches.md`.
+
+## 7. How another program asks
+
+- **Over standard input:** a program that starts `kojast watch --root DIR` writes a line and reads a line of JSON. The engine ends with its input.
+- **Over a channel:** with `kojast watch --root DIR --serve` other programs of the same user can ask, and the engine runs until it is stopped. `kojast search` is such a client.
+
+The channel is a named pipe on Windows and a Unix socket on Linux, which only the user who started the engine can open. There is no network port. One engine serves one root; a second for the same root is refused. Engines are found through a file per root in a folder of the user's own. One connection carries one question. The engine's first line has the root and the version of the protocol, 1.
+
+Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of `limit`, `view`, `sort` and `problems`; `{"status":true}` with `problems`. An unknown field is an error. The comment on `watch` in `watch.rs` is the reference; the reasons, the deadlines and the bounds are in `reports/Design note, asking the running engine.md`.
+
+## 8. The saved file
+
+`kojast index` writes one JSON file with a format number, all entries and all problems, and replaces the old one in one step. There is one per user, in the system's cache folder, unless `--index-file` names another; indexing a second root replaces the first. On Linux only the user can read it. A file of another format or one that cannot be read as JSON is an error. The engine neither reads nor writes it.
+
+## 9. What it costs today
+
+A plain walk of the system drive without admin rights takes a median of 21.5 s, five runs, none known to be cold; 105 folders refused [measured, `docs/knowledge.md` 5d]. The engine's figures are in `docs/knowledge.md` section 2.
+
+## 10. Next: the compact index
+
+Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). Task W24 writes the design note that will fill this section. Task W23 adds a crate, `kojast-core`, for the index, the search, the view and the live rules.
+
+## 11. Not built, kept as proposal
+
+Sketches, not commitments. The section is that of the proposal.
+
+- The privileged helper and the elevated session (3, 4)
+- The unprivileged change journal, for catching up after downtime (4)
+- The timed walk of folders that are not watched (4)
+- macOS: it compiles; the walk and the search of a saved file run on CI, the feed and the channel do not exist (4)
+- The seven crates (5)
+- The `Source` trait and its events, and a source chosen by volume (6)
+- Base, delta and merge: replaced, see section 10 (7)
+- Folder totals and search below a folder (7)
+- A log of changes, and `changes` (7, 9)
+- `why`, and the index checking itself against the disk (8)
+- An offline root that keeps its entries (6, 13)
+- The continuation token, scopes for clients, `aggregate`, `subscribe`, `health` (9)
+- The MCP server (9)
+- The Everything bridge (3, 12, 15)
