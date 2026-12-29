@@ -4,8 +4,9 @@
 //!
 //! A thread cannot wait for two channels at once. So everything it can wait for comes
 //! through one: a question goes into a channel of its own first, and then a bare wake-up
-//! into the other. The wake-ups say nothing else and can be thrown away, as long as the
-//! questions are looked at after that and before waiting.
+//! into the other. One may be met while looking for a message, for a question that came
+//! after the last look at the questions. It must not be lost, or the owner would sleep
+//! over that question: it makes the next waiting end at once.
 
 use std::sync::mpsc::{Receiver, RecvError, Sender, channel};
 
@@ -23,6 +24,8 @@ pub struct Inbox<M, Q> {
     questions: Receiver<Q>,
     /// Came in while waiting, and is the next message.
     held: Option<M>,
+    /// A wake-up was met, and its question perhaps not.
+    is_woken: bool,
     /// The last thing taken was a question.
     is_message_next: bool,
 }
@@ -66,6 +69,7 @@ impl<M, Q> Inbox<M, Q> {
             messages,
             questions,
             held: None,
+            is_woken: false,
             is_message_next: false,
         };
         (post, inbox)
@@ -88,21 +92,31 @@ impl<M, Q> Inbox<M, Q> {
     }
 
     fn message(&mut self) -> Option<M> {
-        let waiting = || self.messages.try_iter().flatten().next();
-        self.held.take().or_else(waiting)
+        if self.held.is_some() {
+            return self.held.take();
+        }
+        while let Ok(next) = self.messages.try_recv() {
+            if next.is_some() {
+                return next;
+            }
+            self.is_woken = true;
+        }
+        None
     }
 
     /// Waits until there may be something to take. To be called when [`Self::take`] gave
-    /// nothing. An error if nobody can send any more.
+    /// nothing. It may end for nothing. An error if nobody can send any more.
     pub fn wait(&mut self) -> Result<(), RecvError> {
-        self.held = self.messages.recv()?;
+        if !std::mem::take(&mut self.is_woken) {
+            self.held = self.messages.recv()?;
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Inbox, Next, Next::Message, Next::Question};
+    use super::{Inbox, Next, Next::Message, Next::Question, channel};
 
     fn all(inbox: &mut Inbox<i32, char>) -> Vec<Next<i32, char>> {
         std::iter::from_fn(|| inbox.take()).collect()
@@ -164,5 +178,22 @@ mod tests {
         }
         drop(post);
         assert!(inbox.wait().is_err());
+    }
+
+    /// [`Inbox::take`] looks for a question and then for a message. Here one comes between
+    /// the two looks, so its wake-up is thrown away by the second.
+    #[test]
+    fn a_question_between_two_looks_is_not_slept_over() {
+        let (post, mut inbox) = Inbox::new();
+        assert!(inbox.questions.try_recv().is_err());
+        assert!(post.ask('a'));
+        assert_eq!(inbox.message(), None::<i32>);
+        let (done, waited) = channel();
+        std::thread::spawn(move || {
+            let woken = inbox.wait().is_ok();
+            done.send((woken, inbox.take()))
+        });
+        let limit = std::time::Duration::from_secs(30);
+        assert_eq!(waited.recv_timeout(limit), Ok((true, Some(Question('a')))));
     }
 }
