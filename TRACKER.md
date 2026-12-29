@@ -33,6 +33,7 @@ The working list for the current phase. A session starts here, takes the first t
 - **Linux:** in Docker, image `ifs-bench:tools`. The repository is mounted read-only and the tests run as an ordinary user (uid 1000), because root can read every folder and the unreadable-folder tests then fail on purpose:
   `docker run --rm -v "C:/Code/kojast:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c 'install -d -o 1000 -g 1000 /build/kojast-user /tmp/kojast && cd /src && exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/build/kojast-user CARGO_HOME=/build/kojast-user/cargo RUSTUP_HOME=/build/kojast-user/rustup CARGO_TARGET_DIR=/build/kojast-user/target TMPDIR=/tmp/kojast cargo test --locked -p kojast'`
   From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. For the W3 compare, replace the last command with `cargo xtask compare /tmp/kojast/w3`, adding `--with-deliberate-fault` for the faulted one; for the W4 churn, with `cargo xtask churn --seed 1 --ops 200`. For lints, replace the last command with `cargo clippy --locked -p kojast --all-targets -- -D warnings`. Toolchain, crates and build output are kept in the `ifs-build` volume under `kojast-user`; the first run downloads them. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
+- **CI:** `.github/workflows/ci.yml` runs on every push and pull request: format, lints, tests, compare and churn seed 1 directly on hosted Linux and Windows runners (no Docker), compile and walk only on macOS.
 - **Trap:** file-change events do not arrive reliably for folders mounted from Windows. Linux fixture trees must live inside the container, under `/tmp`.
 - **Toolchain:** `rust-toolchain.toml` pins 1.101.0 on both systems; rustup installs it on first use. The copy built into the image is the same version but is named `stable`, so rustup does not use it for the pin.
 
@@ -787,10 +788,25 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - Everything's count: skipped. The installed copy has an exclusion list and `es.exe` 1.1.0.9 has no count switch, so there is no simple like-for-like count.
 
 ### W7. Continuous integration
-- **Status:** `blocked: owner`. Needs a GitHub repository and a decision on public or private.
+- **Status:** blocked: a decision on one fact test. Linux and macOS are green; Windows is red on that test alone. Red on purpose is not proven yet, since it was to start from green.
 - **Do:** on each push: format, lints, tests and one churn seed on Linux and Windows; compile and walk only on macOS.
 - **Done when:** a push to `week-1` shows all three green, and a deliberately broken commit shows red.
-- **Evidence:**
+- **Evidence:** 2026-12-29, branch `task/w7`, public repository https://github.com/shaahink/kojast.
+  - Run https://github.com/shaahink/kojast/actions/runs/52436928363. Linux green, 37 s. macOS green, 28 s after 10 min in the queue. Windows red, 78 s, and red again when the same commit was run a second time, 66 s.
+  - The one failure, the same in both attempts; the other 28 tests of that file and all other test programs passed:
+
+    ```text
+    test a_rename_in_a_folder_is_an_old_and_a_new_name ... FAILED
+    panicked at crates\kojast\tests\windows_facts.rs:312:5: assertion `left == right` failed
+      left: [(OldName, "f"), (NewName, "g"), (OldName, "d"), (NewName, "moved"), (Modified, "moved")]
+     right: [(OldName, "f"), (NewName, "g"), (OldName, "d"), (NewName, "moved")]
+    test result: FAILED. 28 passed; 1 failed
+    ```
+
+  - What it means: Windows Server 2025 (build 10.0.26100) also reports a renamed folder as modified. On the development machine the same test passed 190 times out of 190 (150 alone, 40 with the whole file). By reading the code the product is not harmed: "modified" only makes it look at that name again, and its live rename tests pass on the runner.
+  - Nothing outside `.github/`, this file and `docs/knowledge.md` was changed. No `allow`, no dependency, no time limit changed.
+  - macOS compiles with two warnings about parts of `Event` and `Change` that only a real feed makes. `kojast index` found the 6 entries the job made, and `kojast search report` its 2 matches, both with `status: complete`.
+  - Hosted runners against the local machines: `docs/knowledge.md` section 5i.
 
 ### W9. Baseline: Everything's real query time
 - **Status:** done, 2026-12-29. Measured through the SDK library already installed with EverythingToolbar (`C:\Program Files\EverythingToolbar\Everything64.dll`); nothing was downloaded, so the SDK download no longer needs approval for this task.
@@ -859,6 +875,7 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W7 half done: the workflow exists; Linux and macOS are green, Windows is red on `a_rename_in_a_folder_is_an_old_and_a_new_name`, because Windows Server 2025 adds a "modified" event for a renamed folder. To decide: may that test allow this one extra event? The code relies on both names being reported, not on nothing following them. Proposed, not done: drop `(Modified, "moved")` from what was seen before comparing, with a comment that says which system sends it, and keep the rest exact. Then: all green, and the deliberately broken commit on `ci-red-proof`. A cache for build output is not proposed: the longest job takes 78 s.
 - 2026-12-29: W9 done: Everything's query round trips over IPC, without any download. First 100 rows by name: `kernel32` 17.6 ms, `e` 13.9 ms, no match 15.8 ms; the slowest is a path term, 101.8 ms. For the owner, not edited: `docs/verification.md` 3.3 says of "Engine time, worst query, 1.1M" that the other tools' figure is "not separable from client time"; there is now an upper bound for Everything, the round trips above. The standard set in its 3.2 also asks for date order, which W9 did not measure.
 - 2026-12-29: W6(a) done: five plain walks of the system drive, median 21.5 s, 105 refused folders each time. (b) waits for the owner. No sign of a walker fault.
   Surprises: run 1 took twice as long as the others (44.3 s against 19.4 to 23.0 s), probably because less was in the file cache; not proven, and a walk after a restart was not measured. All five are far below the earlier single run of 149 s with another walker; the reason was not looked into. The refused folders are as many as then, with the same count per top-level folder.

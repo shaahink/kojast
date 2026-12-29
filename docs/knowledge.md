@@ -430,6 +430,22 @@ All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locke
 - **A rename over an existing file is seen as one step** by a program that reads it all the time, on both systems.
 - **A path below what is now a file** is "not a directory" on Linux and "not found" on Windows.
 
+## 5i. GitHub's hosted runners
+
+All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/runs/52436928363: two attempts on Windows, one on Linux and macOS.
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Image | `ubuntu-26.04`, 20261214.36.1, kernel 7.0.0-1024-azure | `windows-2025` (with VS 2026), 20261213.340.1, build 10.0.26100 | `macos-26` (arm64), 26.7.3 |
+| User | `runner`, uid 1001, not root | `runneradmin`, elevated (High Mandatory Level); the backup and restore rights are held but disabled | `runner`, uid 501, in group admin |
+| Temp folder | `/tmp` and `RUNNER_TEMP`, both ext4 | `TEMP` on C:, spelled with a short name (`RUNNER~1`); `RUNNER_TEMP` on D:; both NTFS | `RUNNER_TEMP`; the data volume is APFS |
+| Whole job | 37 s | 78 s and 66 s | 28 s, after 10 min in the queue |
+| Test step | 12 s | 36 s | none |
+
+- **Elevation does not get in the way of the unreadable-folder tests on Windows.** They deny listing to Everyone, and that refuses an elevated administrator too while the backup right is disabled.
+- **Windows Server 2025 reports one more event for a renamed folder**: old name, new name, and then "modified" for the new name. Both attempts showed it, for a folder with something in it; the renamed file in the same test had no such event. On Windows 11 build 10.0.26300 it did not come once in 190 runs of the same test. So "one pair" in 5g holds for that machine only. Cause not looked into.
+- Windows here has `LongPathsEnabled=1`, as the development machine has.
+
 ## 6. Reusable MIT-licensed code
 
 | Source | Part | Use |
