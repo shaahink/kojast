@@ -465,9 +465,9 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     | Entry that vanished | stays in the listing; its delete event follows | no entry, as before |
 
     An event still makes Kojast look at the one name by its path, on both systems.
-  - **Two things that go further than G3 says.** (1) Hard links: after a write through one name, the listing has the old size under the others, and a scan no longer puts that right. Decision 5 exempts those names. On this folder one of 553,090 files had a wrong time for this reason and none a wrong size, by one comparison of listing and path; earlier scans had asked for every file, so this may be too good. (2) The time of a folder can be older than by path; decision 2 leaves it out of the compare.
+  - **Two things that go further than G3 says.** (1) Hard links: after a write through one name, the listing has the old size under the others, and a scan no longer puts that right. Decision 5 exempts those names. On this folder one of 553,090 files, a hard-linked one, had a wrong time and none a wrong size, by one comparison of listing and path; earlier scans had asked for every file, so this may be too good. (2) The time of a folder can be older than by path; decision 2 leaves it out of the compare.
   - **An older fault, found and fixed here** (`feed/linux.rs`). At the start the root was watched, the first line was written, and then the root's watch was removed and made again, which drops the events that wait. The index was right, but a sync marker made in that moment never came through the feed. On `week-2` without W14 the test `a_folder_is_hidden_from_the_search_after_its_tag_appears` failed for this reason in 1 of 20 runs of `tests/watch.rs`; with the listers and one more test that asks so early, 8 of 20. Now a watch that is there is kept (`a_second_watch_of_a_folder_keeps_the_events_that_wait`), and `a_marker_made_as_soon_as_the_root_is_watched_is_not_missed` makes the moment certain.
-  - **Red**, trimmed. The first five against one lister that asks per entry and has no bound:
+  - **Red**, trimmed. The first three against one lister that asks per entry and has no bound:
 
     ```
     a_file_is_not_opened_when_its_folder_is_listed ... FAILED           left: Some(5000)  right: Some(0)
