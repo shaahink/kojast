@@ -102,6 +102,16 @@ mod on_a_real_tree {
         Ok(folder)
     }
 
+    /// Removed when dropped.
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            if let Err(e) = fs::remove_dir_all(&self.0) {
+                eprintln!("could not remove {:?}: {e}", self.0);
+            }
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn set_listable(folder: &Path, listable: bool) -> TestResult {
         use std::os::unix::fs::PermissionsExt;
@@ -241,6 +251,176 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// The commands of a program that asks one question before it lets the scan begin.
+    /// `watch` reads on only when the first line is in the queue of the index.
+    struct AskFirst<R> {
+        first: Option<&'static [u8]>,
+        queued: Option<std::sync::mpsc::Sender<()>>,
+        later: R,
+    }
+
+    impl<R: Read> Read for AskFirst<R> {
+        fn read(&mut self, room: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(mut first) = self.first.take() {
+                return first.read(room);
+            }
+            if let Some(queued) = self.queued.take() {
+                queued.send(()).map_err(std::io::Error::other)?;
+            }
+            self.later.read(room)
+        }
+    }
+
+    /// An output that takes nothing before the first question is in the queue.
+    struct HeldOutput<W> {
+        queued: Option<std::sync::mpsc::Receiver<()>>,
+        out: W,
+    }
+
+    impl<W: Write> Write for HeldOutput<W> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if let Some(queued) = self.queued.take() {
+                queued.recv().map_err(std::io::Error::other)?;
+            }
+            self.out.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.out.flush()
+        }
+    }
+
+    /// The first scan is held, not raced: `watch` writes its first line before it asks
+    /// for the first folder, and that line is not taken until the search is queued. So
+    /// the search comes before every listing, and finds nothing although `file` is there.
+    #[test]
+    fn a_search_during_the_first_scan_says_so_and_a_later_one_is_complete() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let root = folder.0.join("root");
+        let (send, queued) = std::sync::mpsc::channel();
+        let (later, mut commands) = std::io::pipe()?;
+        let (answers, out) = std::io::pipe()?;
+        let watch = std::thread::spawn(move || {
+            let commands = AskFirst {
+                first: Some(b"search file\n"),
+                queued: Some(send),
+                later,
+            };
+            let mut out = HeldOutput {
+                queued: Some(queued),
+                out,
+            };
+            let ended = kojast::watch(&root, None, BufReader::new(commands), &mut out);
+            ended.map_err(|e| e.to_string())
+        });
+        let mut answers = BufReader::new(answers).lines();
+        let mut answer = || -> Result<serde_json::Value, Box<dyn Error>> {
+            Ok(serde_json::from_str(&answers.next().ok_or("it ended")??)?)
+        };
+        assert!(answer()?["watching"].is_string());
+        assert_held(&answer()?);
+
+        let start = Instant::now();
+        loop {
+            writeln!(commands, "search file")?;
+            let later = answer()?;
+            if later["state"] == "live" {
+                assert_eq!(later["status"], "complete", "{later}");
+                assert_eq!(later["reasons"], serde_json::json!([]), "{later}");
+                assert_eq!(later["results"][0]["path"], "file", "{later}");
+                break;
+            }
+            assert_eq!(later["status"], "partial", "{later}");
+            assert!(start.elapsed() < Duration::from_secs(30), "{later}");
+        }
+        drop(commands);
+        watch.join().map_err(|_| "it panicked")??;
+        Ok(())
+    }
+
+    /// An answer given before any folder was listed.
+    #[track_caller]
+    fn assert_held(answer: &serde_json::Value) {
+        assert_eq!(answer["results"], serde_json::json!([]), "{answer}");
+        assert_eq!(answer["status"], "partial", "{answer}");
+        assert_eq!(answer["state"], "scanning", "{answer}");
+        let reasons = serde_json::json!(["scanning"]);
+        assert_eq!(answer["reasons"], reasons, "{answer}");
+        assert_eq!(answer["unwatched"], serde_json::json!([]), "{answer}");
+        assert!(answer["pending"].as_u64() >= Some(1), "{answer}");
+    }
+
+    /// The same with the program itself. Its output is a pipe that is full, so it cannot
+    /// write its first line, and does not ask for the first folder, until the pipe is
+    /// read. It is read only when the program has taken in a second line much longer
+    /// than all that can lie in between, and so has queued the first.
+    /// On Linux only: filling a pipe to the last byte needs writes that do not wait, and
+    /// on Windows those need `unsafe`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_program_says_that_its_first_scan_is_not_finished() -> TestResult {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        let folder = Folder(new_folder()?);
+        let (mut answers, mut out) = std::io::pipe()?;
+        let flags = fcntl_getfl(&out)?;
+        fcntl_setfl(&out, flags | OFlags::NONBLOCK)?;
+        let mut filled = 0;
+        let full = loop {
+            match out.write(b"-") {
+                Ok(written) => filled += written,
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(full.kind(), std::io::ErrorKind::WouldBlock);
+        fcntl_setfl(&out, flags)?;
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kojast"))
+            .args(["watch", "--root"])
+            .arg(folder.0.join("root"))
+            .stdin(Stdio::piped())
+            .stdout(out)
+            .spawn()?;
+        let mut commands = child.stdin.take().ok_or("no input")?;
+        writeln!(commands, "search file")?;
+        writeln!(commands, "search {}", "z".repeat(4 << 20))?;
+        drop(commands);
+
+        answers.read_exact(&mut vec![0; filled])?;
+        let mut answers = BufReader::new(answers).lines();
+        let hello = answers.next().ok_or("no first line")??;
+        assert!(hello.starts_with(r#"{"watching":"#), "{hello}");
+        let answer = answers.next().ok_or("no answer")??;
+        // Read to the end, so that the program can end.
+        let rest: Result<Vec<_>, _> = answers.collect();
+        assert_eq!(rest?.len(), 1);
+        assert!(child.wait()?.success());
+        assert_held(&serde_json::from_str(&answer)?);
+        Ok(())
+    }
+
+    /// An ordinary user can bring only the root into this state, on both systems: any
+    /// other folder that cannot be watched cannot be listed either, and is then refused
+    /// and no longer wanted. The status says when the state is reached; from then on the
+    /// root stays unwatched, so the search is certain to come after it.
+    #[test]
+    fn a_search_while_the_root_is_unwatched_says_so() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.wait_for_state("live")?;
+        set_listable(&watch.root(), false)?;
+        watch.wait_for_state("degraded")?;
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask("search file")?)?;
+        assert_eq!(answer["status"], "partial", "{answer}");
+        assert_eq!(answer["unwatched"][0]["path"], "", "{answer}");
+        let reasons = answer["reasons"].as_array().ok_or("no reasons")?;
+        for reason in ["degraded", "denied"] {
+            assert!(reasons.contains(&reason.into()), "{answer}");
+        }
+        // Not only `degraded`: what the change of access itself caused may still come in.
+        assert!(answer["state"] != "live" && answer["state"] != "scanning");
+        assert_eq!(answer["results"], serde_json::json!([]), "{answer}");
+        Ok(())
+    }
+
     /// Linux does not notice this, see `TRACKER.md`.
     #[cfg(windows)]
     #[test]
@@ -264,14 +444,6 @@ mod on_a_real_tree {
     #[cfg(windows)]
     #[test]
     fn after_an_overflow_the_index_is_read_again_and_right() -> TestResult {
-        struct Folder(PathBuf);
-        impl Drop for Folder {
-            fn drop(&mut self) {
-                if let Err(e) = fs::remove_dir_all(&self.0) {
-                    eprintln!("could not remove {:?}: {e}", self.0);
-                }
-            }
-        }
         let folder = Folder(new_folder()?);
         let root = folder.0.join("root");
         fs::create_dir_all(root.join(r"a\b"))?;
