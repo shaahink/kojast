@@ -51,7 +51,7 @@ New in phase two:
 
 ## How the phase is driven
 
-- **Branches.** `week-2` is cut from `week-1`. Each task is done on `task/wN`, cut from `week-2`, with as many commits as it needs, the red test first. The orchestrator squash-merges it into `week-2` as one commit and keeps the steps as the tag `history/week-2/wN`. Nobody but the owner touches `main`.
+- **Branches.** `week-2` is cut from `week-1`, which is now in `main`. Each task is done on `task/wN`, cut from `week-2`, with as many commits as it needs, the red test first. The orchestrator squash-merges it into `week-2` as one commit and keeps the steps as the tag `history/week-2/wN`. Nobody but the owner touches `main`.
 - **One worker per task, in series,** in the main checkout. The worker gets this file, the task, and nothing else by default.
 - **The orchestrator checks every task itself** before merging: the gate on Windows and in the container, the red output really red for the stated reason, the diff read for the rules above, and the task's "Done when". A worker's report is not evidence.
 - **Then the number.** After each merge that touches the engine, the orchestrator runs `bench/windows/kojast_vs_everything.py` on `C:\Code` and keeps the raw file as `bench/results/raw/engine-wN-windows-DATE.log`. One row per task goes into the table under "Figures by task".
@@ -64,7 +64,7 @@ Order and what depends on what:
 | Order | Task | Needs |
 |---|---|---|
 | 1 | W18 the gate as one command | |
-| 2 | W10 baseline on mains | mains power |
+| 2 | W10 baseline on mains (done first) | mains power |
 | 3 | W11 honest answers | W18 |
 | 4 | W12 limit, total, space as "and" | W11 |
 | 5 | W13 cheaper search | W12 |
@@ -88,12 +88,15 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 - **Evidence:**
 
 ### W10. Baseline on mains
-- **Status:** todo. Needs mains power.
+- **Status:** done, 2026-12-29.
 - **Read:** `reports/Engine comparison 2026-12-29/1 Brief.md` sections 2 and 3.
 - **Do:** by the orchestrator, no worker. Build release, run the corrected script on `C:\Code` with the laptop plugged in and nothing else running. Add the figures to `docs/knowledge.md` section 2, marked measured, with the raw file named. This is the first row of "Figures by task".
 - **Done when:** the raw file says mains, and the counts agree as in the brief: ten of twelve searches equal after exclusions, `package json` differing, the empty search differing only by hard-link names.
 - **If still on battery when its turn comes:** run it as `-battery`, mark the row provisional, go on, and repeat it in W20.
-- **Evidence:**
+- **Evidence:** 2026-12-29, mains, not elevated, commit `9458fa2` (`crates/` as in week one). `cargo build --locked --release -p kojast`, then `python bench/windows/kojast_vs_everything.py --root C:\Code --report bench/results/raw/engine-w10-windows-2026-12-29.log`. Raw file: that one. Figures: `docs/knowledge.md` section 2, "Kojast's week-one engine against Everything, on one folder".
+  - The raw file says `power mains Online`. Counts: ten of twelve searches equal after exclusions; `package json` 0 against 153; the empty search 20 more in Kojast, all 20 files with more than one name.
+  - Not quite idle at the start: a background download used 6.5 s of processor time in the 10 s sample before the run, none in the sample after it. The figures are close to those on battery, so the run was kept.
+  - It was run before W18, since it needs neither the gate nor a worker and the machine was idle.
 
 ### W11. Honest answers
 - **Status:** todo
@@ -171,6 +174,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | After | Power | No match, ms | `e` whole answer, ms | First scan in `watch`, s | One-shot search, s | Private MB after scan / after questions | Raw file |
 |---|---|---|---|---|---|---|---|
 | week one | battery | 296.5 | 1086.9 | 51.2 | 5.6 | 156 / 321 | `kojast-vs-everything-engine-windows-2026-12-29.log` |
+| W10, the same code | mains | 259.0 | 928.5 | 45.9 | 5.5 | 156 / 320 | `engine-w10-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
@@ -210,12 +214,12 @@ Open from week one; details in `tracker/week-1.md` under the task named.
 2. **Confirm the corrected fact test** (W7): `a_rename_in_a_folder_is_an_old_and_a_new_name` accepts one extra record that Windows Server 2025 sends.
 3. **Review the three `unsafe` blocks** in `crates/kojast/src/feed/windows_calls.rs`.
 4. **Review `.github/workflows/ci.yml`.** Delete the branch `ci-red-proof` when seen.
-5. **Merge `week-1` into `main`:** the pull request is open.
+5. ~~Merge `week-1` into `main`~~: merged by the owner on 2026-12-29 (pull request 1); the branch `week-1` is removed.
 6. **Kojast can make other programs' folder renames fail for a moment on Windows.** Accept for the skeleton, or design out. W14 opens far fewer files, which should make it rarer; not yet measured.
 7. **The target row in `docs/knowledge.md` section 5** (W9): keep or reword.
 8. **Stale figures in documents only you edit:** 149 s for a plain walk in `docs/architecture.md` and `docs/verification.md` (now a median of 21.5 s); `docs/verification.md` 3.3 on Everything's time.
 9. **W6(b):** needs a true standard Windows account. **W8:** five days of your own use.
-10. **The repository's description on GitHub and `README.md` on `main` still say "design stage".** True of `main` until item 5.
+10. **`README.md` on `main` still says "design stage"** until `week-2` is merged. The description on GitHub now says "early stage".
 
 Phase two adds to this list as it goes: see "Gates" above and W20.
 

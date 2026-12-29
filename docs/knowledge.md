@@ -111,6 +111,32 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - For every query and order the total equalled the number of rows `es.exe` printed, and the first 100 paths were the same in the same order.
 - Not measured: date order, the 2.7M-entry index without exclusions, Everything 1.5, and the first query after idle.
 
+### Kojast's week-one engine against Everything, on one folder
+
+[measured] on 2026-12-29 on mains with `bench/windows/kojast_vs_everything.py`, root `C:\Code`, one session, both programs alive; medians of 10 runs after one warm-up. Raw output: `bench/results/raw/engine-w10-windows-2026-12-29.log`. An earlier run on battery, with the script before its corrections, is `kojast-vs-everything-engine-windows-2026-12-29.log`. How it was measured, an independent review and the response: `reports/Engine comparison 2026-12-29/`.
+
+**This is the skeleton with its naive index, the starting line of phase two, not a figure for the product.** The two do not hold the same entries: Kojast 638,835 under the root, Everything 102,328 of them (its exclusion list leaves out the rest) and 1,193,242 in all.
+
+| | Kojast, week one | Everything 1.4 |
+|---|---|---|
+| A search with no match, whole answer | 259 ms | 14 ms over all it holds, 10 ms limited to the root |
+| A selective name (`cargo.toml`), first byte | 282 ms | first 100 rows: 15 ms, 14 ms in the root |
+| `e`, first byte and whole answer | 314 ms and 929 ms (478,287 rows) | first 100: 13 ms; all 788,721 rows: 511 ms |
+| The empty search, whole answer | 1,197 ms (638,835 rows) | all rows: 802 ms |
+| First scan of the root in `watch` | 45.9 s | not comparable: it reads the volume through its service |
+| The same folder by `kojast index` | 3.5 and 3.8 s, a 97 MB file | |
+| One command for one search | 5.3 to 5.5 s (`kojast search`, loads the file) | 0.26 to 0.38 s (`es.exe`) |
+| Private memory after the scan | 156 MB, 255 bytes per entry | 123 MB, 108 bytes per entry |
+| Private memory after the questions | 320 MB, 302 MB at the end | 119 MB |
+| A new file: until the index has it | 3.7 ms made, 1.5 ms removed | |
+| A new file: until a search returns it | 220 ms made, 230 ms removed | 201 ms made, 329 ms removed; single runs from 9 to 1,013 ms |
+
+- **Kojast's search time does not depend on what is typed:** 248 to 314 ms to the first byte for all twelve searches. It is one pass over every entry.
+- **Counts agree where both look.** After Everything's exclusions are applied to Kojast's answers, ten of twelve searches have equal counts. `package json` gives 0 against 153, because Kojast reads a space as a character. The empty search has 20 more in Kojast, all of them second names of hard-linked files, which Everything 1.4 does not hold.
+- **Everything looks at the disk about once a second:** its time to return a change is spread evenly from 9 to 1,013 ms. Kojast has a change in its index within 5 ms; its 220 ms is the time of one search.
+- **Mains against battery made little difference here:** no match 259 against 297 ms, first scan 45.9 against 51.2 s (and 40.5 s in an unsaved run before that).
+- The machine was not quite idle at the start: a background download used most of one core in the 10 s sample before the run.
+
 ### Linux: 1,146,499 entries recreated from the real Windows tree
 
 | Step | Cold cache | Warm cache | Notes |
