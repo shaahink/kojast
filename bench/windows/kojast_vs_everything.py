@@ -30,6 +30,7 @@ printed; of the exclusion list only its length is.
 """
 import argparse
 import ctypes
+import json
 import os
 import random
 import shutil
@@ -229,9 +230,9 @@ def measure(options):
 
     say()
     say("STARTING KOJAST")
-    say("`kojast watch` lists the root, then follows its changes. Clock: from starting the program. The system's")
+    say("`kojast watch --serve` lists the root, then follows its changes. Clock: from starting the program. The system's")
     say("file cache is as it happens to be; nothing was done to empty it.")
-    kojast = Kojast(options.kojast, root)
+    kojast = Kojast(options.kojast, root, serve=True)
     try:
         questions(options, root, library, excluded, pids, kojast)
     finally:
@@ -431,7 +432,8 @@ def questions(options, root, library, excluded, pids, kojast):
     say()
     say("ONE COMMAND AT A TIME")
     say("Wall time of a whole program run, milliseconds, 5 runs each (`kojast index`: 2 runs, in seconds). `kojast index` walks the root and saves a file;")
-    say("`kojast search` loads that file and searches it; `es.exe` asks the running Everything.")
+    say("`kojast search` asks the running engine, the one all the questions above went to, and `es.exe` the running")
+    say("Everything. With --index-file, `kojast search` asks no engine: it loads the saved file and searches that.")
     index_file = os.path.join("target", "bench-code.kojast-index")
     runs = []
     for _ in range(2):
@@ -441,12 +443,21 @@ def questions(options, root, library, excluded, pids, kojast):
     say(f"  kojast index: {' '.join(f'{t / 1000:.1f} s' for t in runs)}; the saved file is "
         f"{os.path.getsize(index_file) / 1e6:.0f} MB")
     for search in ONE_SHOT:
-        runs = []
-        for _ in range(5):
-            elapsed, done = wall([options.kojast, "search", search, "--index-file", index_file])
-            require(done.returncode == 0, f"kojast search gave exit code {done.returncode}")
-            runs.append(elapsed)
-        times_line(f"kojast search {search}", runs)
+        for label, source in (("engine", ["--root", root]), ("saved file", ["--index-file", index_file])):
+            command = [options.kojast, "search", search, *source]
+            runs = []
+            for _ in range(5):
+                elapsed, done = wall(command)
+                require(done.returncode == 0, f"kojast search, {label}, gave exit code {done.returncode}")
+                runs.append(elapsed)
+            times_line(f"kojast, {label}, {search}", runs)
+        # Untimed: the command and the engine's own pipe have to agree. A file can come or go between two questions,
+        # so the pipe is asked before and after.
+        before_it = kojast.search(search)[0]["total"]
+        answer = json.loads(wall([options.kojast, "search", search, "--root", root, "--json"])[1].stdout)
+        require("scanning" not in answer["reasons"], "the command had an answer from the first scan")
+        require(answer["total"] in (before_it, kojast.search(search)[0]["total"]),
+                "the command and the engine's own pipe differ in the count")
         for label, text in (("es.exe", [search]), ("es.exe, root", [scoped(root, search)])):
             runs = []
             for _ in range(5):
