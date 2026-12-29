@@ -1,6 +1,6 @@
 # Design note: asking the running engine
 
-For W16, gate G4. 2026-12-29, revised the same day after an independent review. A proposal: the owner has not approved it; it is built meanwhile. Marks: [measured], [documented] by the platform, [code] read in source, [estimate].
+For W16, gate G4. 2026-12-29, revised the same day after an independent review, and once more after one of the code. A proposal: the owner has not approved it; it is built meanwhile. Marks: [measured], [documented] by the platform, [code] read in source, [estimate].
 
 **In short.** You start the engine. `kojast search` finds it through a file in a folder of your own, asks one question over a pipe (Windows) or socket (Linux) that belongs to you, prints the answer and leaves. A client can waste its own connection for a few seconds, and nothing else.
 
@@ -15,6 +15,8 @@ For W16, gate G4. 2026-12-29, revised the same day after an independent review. 
 | No `--root`, one engine of yours runs | Asks it | 0 |
 | No `--root`, several run | Lists their roots: "say which with --root" | 2 |
 | None runs, or none for this `--root` | Says so, lists the roots that are served, names `watch --serve` and `--saved` | 3, new |
+| The folder given with `--root` does not exist | Says so, as `watch` does; starting an engine would not help | 1 |
+| The file of some engine is of no use: not to be opened, not understood, of another version, or empty for 2 s | Without `--root` it is passed over and named on standard error, and the others are used. If it is the one for this `--root`, that is the answer | as without it; 1 |
 | The engine is still scanning | Asks it; the answer says `partial`, `scanning` | 0 |
 | The engine answers `{"error": …}` | Prints the error | 1 |
 | The pipe or socket is there and may not be opened | Says so | 1 |
@@ -25,7 +27,7 @@ A script can act on 3 alone: "start one". The saved file is read only with `--sa
 
 ## 2. The channel
 
-**A file per root, in a folder of the user's own.** The file is named by a hash of the root as the system resolves it (`folder_on_disk`), so another case on Windows, a relative path, a link or a closing slash lead to the same file. It holds the resolved root and, on Windows, the name of the pipe. The engine holds it for its whole life, and the system lets go of it when the process ends, however it ends. **Held means that an engine runs; not held means that the file is left over.** Clients find engines by reading this folder.
+**A file per root, in a folder of the user's own.** The file is named by a hash of the root as the system resolves it (`folder_on_disk`), so another case on Windows, a relative path, a link or a closing slash lead to the same file. It holds the version of the protocol, the root as typed and as resolved, and, on Windows, the name of the pipe. The engine holds it for its whole life, and the system lets go of it when the process ends, however it ends. **Held means that an engine runs; not held means that the file is left over.** Clients find engines by reading this folder.
 
 | | Windows: named pipe | Linux: Unix socket |
 |---|---|---|
@@ -64,13 +66,15 @@ On Linux the socket file is replaced only by the holder of the lock, so there is
 | Client | Result |
 |---|---|
 | Sends nothing, or half a line | Cut off after 5 s for the whole line, however slowly it drips |
-| Sends 100 MB | Told that the line is too long after 64 kB; the rest is read and dropped until a deadline |
+| Sends 100 MB, or never stops sending | Told that the line is too long after 64 kB; the rest is read and dropped, and 10 s after the answer was ready it is cut off, even in the middle of sending |
 | Sends what is not UTF-8 | Gets an error line; the engine goes on, now also on standard input |
 | Does not read its answer, or drips | Cut off 10 s after the answer was ready |
-| Asks for too much | An answer over 32 MB (about 200,000 rows) becomes an error that says to lower the limit; it is never cut silently. Worst case: 8 answers, 256 MB |
+| Asks for too much | An answer over 32 MB (about 200,000 rows) becomes an error that says to lower the limit; it is never cut silently. Worst case: 8 answers that wait, 256 MB, and up to 32 MB more while one is being made and moves to a larger place. No more than the bound is reserved for one |
 | Is the ninth | On Linux it waits in the system's queue; on Windows it is told "busy" and tries again, so there it is not first come, first served |
 
-Eight stuck clients can delay a ninth by 5 to 10 s. They cannot delay the index. All of them are your own programs, so this guards against mistakes, not attacks. The owner still spends time on each question, about 60 ms at 640,000 entries.
+Eight stuck clients can delay a ninth by 5 to 10 s. They cannot delay the index. All of them are your own programs, so this guards against mistakes, not attacks. The owner still spends time on each question, about 60 ms at 640,000 entries. A long query cannot make that much longer: repeated words count once, and a name has only so many different parts.
+
+**What goes wrong is said.** If the engine's own input or output breaks, or no client can be taken (too many open files, for instance), the engine says so once on standard error and goes on.
 
 **The client** reads the whole line before it prints, so `| less` cannot make it late, and an answer without its final line end is an error: on both systems an engine that dies halfway looks like an ordinary end. It gives up after 30 s in all. It parses the JSON and makes the text itself; with `--json` it passes the bytes on unchanged. There is one protocol, and it is JSON.
 
@@ -80,11 +84,11 @@ After writing, the engine waits, within the deadline, for the client to close: o
 
 ## 5. A question behind a burst of events
 
-**Recommended and built: answer at once from what the index holds, and say so.** Before, the question waited its turn, 3 s after 20,000 new files. Now the owner takes in turn one question and one message (a batch of events or a folder listing), so a question waits for one batch, 0.1 to 0.2 s [estimate], and for the questions before it. Clients that never stop asking slow the index but cannot stop it.
+**Recommended and built: answer at once from what the index holds, and say so.** Before, the question waited its turn, 3 s after 20,000 new files. Now the owner takes a question, and then messages (batches of events, folder listings) until they have taken as long as that question did, or none is left. So a question that comes alone waits for one batch at most, 0.1 to 0.2 s [estimate]. **While questions wait, the index gets at least as much time as they do**: clients that never stop asking can halve its speed and no more. If changes come faster than half its speed can take, it still falls behind for as long as that lasts, and says so.
 
 - **How:** questions have a queue of their own, and a bare wake-up goes through the one that exists. A second lock and condition variable would have meant changing every sender.
 - **The price:** right after a burst a new file may be missing, and only `behind` says so (`scanning` during the first scan).
-- **A gap that exists today and stays:** a change that the system has not delivered yet, or that was delivered this very instant and not counted yet, is not known to the answer, which can say `complete`.
+- **A gap that exists today and stays:** a change that the system has not delivered yet, or that was delivered this very instant and not counted yet, is not known to the answer, which can say `complete`. It is counted as soon as it has been read, before it is recorded.
 - **`taken_at`** says how old an answer can be: now if the index is live; else the last moment at which it was live; and the start of the engine if it never was. Before, every answer that was `behind` claimed to be as old as the engine.
 
 *Rejected:* waiting, because a right answer after an unknown time looks like a hang. A field `wait` can be added if agents need it.
