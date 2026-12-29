@@ -192,6 +192,24 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// The program is stopped meanwhile, so it learns of the move only when there is
+    /// another folder in the place of the root.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_root_that_was_replaced_before_it_was_noticed_ends_it_with_an_error() -> TestResult {
+        let mut watch = Watch::start()?;
+        watch.wait_for_state("live")?;
+        let program = watch.child.id().to_string();
+        let signal = |name: &str| Command::new("kill").args([name, &program]).status();
+        assert!(signal("-STOP")?.success());
+        fs::rename(watch.root(), watch.folder.join("moved"))?;
+        fs::create_dir(watch.root())?;
+        assert!(signal("-CONT")?.success());
+        let said = watch.error_when_it_ends()?;
+        assert!(said.contains("cannot keep watching"), "{said}");
+        Ok(())
+    }
+
     /// Linux says nothing when a folder above the root is moved. Windows refuses such a
     /// move while the root is watched.
     #[cfg(target_os = "linux")]
