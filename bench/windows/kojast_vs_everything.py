@@ -269,13 +269,17 @@ def main():
         say()
         say(f"{label} | {search or '(empty)'}")
         reply, _, _ = kojast.ask("search " + search)  # warm-up, and the answer that is counted and compared
-        rows = ev.json.loads(reply)["results"]
+        answer = ev.json.loads(reply)
+        # A reason such as `denied` or `behind` may stand on a real disk; an unfinished scan would make every
+        # count below meaningless, and an answer without the field is not the shape this script reads.
+        require("scanning" not in answer["reasons"], "an answer was given during the first scan")
+        rows = answer["results"]
         kept = sum(1 for row in rows if not excluded(row))
         odd = sum(1 for row in rows if not isinstance(row["path"], str))
         size = len(reply)
         if search == "":
             ours = {full_path(root, row["path"]) for row in rows if isinstance(row["path"], str) and not excluded(row)}
-        del rows, reply
+        del rows, answer, reply
         firsts, fulls = [], []
         for _ in range(RUNS):
             reply, first, full = kojast.ask("search " + search)

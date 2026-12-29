@@ -23,6 +23,8 @@ pub struct Dump {
     pub listing: Listing,
     /// `complete` or `partial`.
     pub status: String,
+    /// Why it is partial.
+    pub reasons: Vec<String>,
     /// Entries the index admits it could not read. They are not in `listing`.
     pub failed: usize,
 }
@@ -106,11 +108,42 @@ pub fn parse(json: &[u8]) -> Result<Dump> {
         listing.unlisted.push(path);
     }
     let status = answer["status"].as_str();
+    let status = status.ok_or("the index dump has no status")?.to_string();
+    let mut reasons = Vec::new();
+    for reason in list("reasons")? {
+        let reason = reason.as_str();
+        reasons.push(reason.ok_or("a reason is not a word")?.to_string());
+    }
+    let failed = list("failed")?.len();
+    let state = answer["state"].as_str();
+    let state = state.ok_or("the index dump has no state")?;
+    if !is_honest(&status, state, &reasons, listing.unlisted.len(), failed) {
+        let said = format!("{status}, {state}, {reasons:?}");
+        return Err(format!("the index dump contradicts itself: {said}").into());
+    }
     Ok(Dump {
         listing,
-        status: status.ok_or("the index dump has no status")?.to_string(),
-        failed: list("failed")?.len(),
+        status,
+        reasons,
+        failed,
     })
+}
+
+/// Whether the parts of an answer that say how far it can be trusted agree: `complete`
+/// needs an index that is live or saved and nothing refused or failed, and whatever
+/// stands in its way is a reason.
+fn is_honest(status: &str, state: &str, reasons: &[String], refused: usize, failed: usize) -> bool {
+    let given = |reason: &str| reasons.iter().any(|given| given == reason);
+    let state_is_said = matches!(state, "live" | "saved") || given(state);
+    status
+        == if reasons.is_empty() {
+            "complete"
+        } else {
+            "partial"
+        }
+        && state_is_said
+        && given("denied") == (refused > 0)
+        && given("failed") == (failed > 0)
 }
 
 fn row(value: &Value) -> Option<Row> {
@@ -176,7 +209,8 @@ mod tests {
 
     fn answer(results: &str) -> String {
         format!(
-            r#"{{"status":"partial","root":"r","taken_at":1,"age_seconds":0,
+            r#"{{"status":"partial","state":"saved","reasons":["denied"],"pending":null,
+                "unwatched":null,"root":"r","taken_at":1,"age_seconds":0,
                 "refused":[{{"path":"shut","error":"no"}}],"failed":[],
                 "results":[{results}]}}"#
         )
@@ -206,6 +240,25 @@ mod tests {
         assert_eq!(dump.listing.rows, expected);
         assert_eq!(dump.listing.unlisted, ["shut"]);
         assert_eq!((dump.status.as_str(), dump.failed), ("partial", 0));
+        assert_eq!(dump.reasons, ["denied"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_dump_that_contradicts_itself_is_an_error() -> Result<()> {
+        let good = answer("");
+        parse(good.as_bytes())?;
+        for (part, wrong) in [
+            (r#""status":"partial""#, r#""status":"complete""#),
+            (r#"["denied"]"#, "[]"),
+            (r#"["denied"]"#, r#"["failed"]"#),
+            (r#""state":"saved""#, r#""state":"scanning""#),
+            (r#""failed":[]"#, r#""failed":[{"path":"a","error":"no"}]"#),
+        ] {
+            let bad = good.replace(part, wrong);
+            assert_ne!(bad, good);
+            assert!(parse(bad.as_bytes()).is_err(), "accepted: {bad}");
+        }
         Ok(())
     }
 

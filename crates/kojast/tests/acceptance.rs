@@ -312,9 +312,11 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
         said.contains("partial") && said.contains("secret"),
         "{said}"
     );
+    assert!(said.contains("denied"), "{said}");
     let output = kojast(&file, &["search", "open", "--json"], None)?;
     let answer: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(answer["status"], "partial");
+    assert_eq!(answer["reasons"], json!(["denied"]));
     assert_eq!(answer["refused"][0]["path"], "secret");
     assert_eq!(answer["results"][0]["path"], "open.txt");
     Ok(())
@@ -431,6 +433,33 @@ fn answer_states_its_status_and_age() {
     assert!(text.contains("0 matches"), "{text}");
     assert!(text.contains("complete"), "{text}");
     assert!(text.contains("1 minute ago"), "{text}");
+}
+
+/// A saved index is complete if the walk saw everything. It is followed by nobody, so
+/// it is not `live`, and says nothing of waiting changes or watched folders.
+#[test]
+fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
+    let mut index = index_of(&[("a", 1)]);
+    let answer = serde_json::to_value(search(&index, "none", Sort::Path, 1000))?;
+    assert_eq!(answer["status"], "complete");
+    assert_eq!(answer["state"], "saved");
+    assert_eq!(answer["reasons"], json!([]));
+    for field in ["pending", "unwatched"] {
+        assert_eq!(answer.get(field), Some(&Value::Null), "{field}");
+    }
+    let problem = |path: &str| Problem {
+        path: path.into(),
+        error: "no".into(),
+    };
+    index.refused.push(problem("shut"));
+    index.failed.push(problem("odd"));
+    let answer = search(&index, "none", Sort::Path, 1000);
+    let text = answer.to_text(Sort::Path);
+    assert!(text.contains("partial (denied, failed)"), "{text}");
+    let answer = serde_json::to_value(answer)?;
+    assert_eq!(answer["status"], "partial");
+    assert_eq!(answer["reasons"], json!(["denied", "failed"]));
+    Ok(())
 }
 
 #[test]

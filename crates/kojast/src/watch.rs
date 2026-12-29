@@ -19,31 +19,18 @@ use std::time::SystemTime;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::answer::{Following, Trust, search_trusting};
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
-use crate::{Error, Index, Problem, Sort, exact_path, search, unix_seconds};
-
-/// How far the index can be trusted at this moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum State {
-    /// The first scan is not finished.
-    Scanning,
-    /// Some folders wait to be listed again, or events wait to be applied.
-    Behind,
-    /// Some folders cannot be watched, so changes in them are not seen.
-    Degraded,
-    /// Every change the feed has delivered is in the index.
-    Live,
-}
+use crate::{Answer, Error, Index, Problem, Sort, State, exact_path, unix_seconds};
 
 /// The answer to `status`.
 #[derive(Serialize)]
 struct Report {
-    state: State,
-    /// Folders waiting to be listed, and batches of events waiting to be applied.
-    pending: usize,
+    /// The same fields as in the answer to a search.
+    #[serde(flatten)]
+    trust: Trust,
     /// The last sync marker whose creation came through the feed.
     marker: Option<String>,
     /// Events applied so far.
@@ -53,7 +40,6 @@ struct Report {
     entries: usize,
     refused: usize,
     failed: usize,
-    unwatched: Vec<Problem>,
 }
 
 enum Message {
@@ -76,8 +62,10 @@ struct Root {
 ///
 /// First writes `{"watching": ROOT}` to `out`, when no change can be missed any more
 /// and before the first folder is listed. Then answers each line of `commands` with
-/// one line of JSON: `status`, or `search QUERY` with the same answer as
-/// `kojast search --json` (`search` alone lists all).
+/// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
+/// that of `kojast search --json` (`search` alone lists all). Both say how far the index
+/// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
+/// `pending` and `unwatched`.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
 ///
@@ -230,12 +218,14 @@ impl Watcher {
 
     fn command(&self, line: &str, out: &mut impl Write) -> Result<(), Error> {
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let unapplied = self.unapplied.load(Ordering::SeqCst);
         match command {
-            "status" => answer(out, &self.report()),
+            "status" => answer(out, &report(&self.live, unapplied)),
             "search" => {
                 let now = unix_seconds(SystemTime::now())?;
-                let index = self.index(now);
-                answer(out, &search(&index, rest, Sort::Path, now))
+                let root = &self.root.shown;
+                let found = find(&self.live, unapplied, root, self.started_at, rest, now);
+                answer(out, &found)
             }
             _ => answer(
                 out,
@@ -244,48 +234,59 @@ impl Watcher {
         }
     }
 
-    fn report(&self) -> Report {
-        let live = &self.live;
-        let pending = live.waiting() + self.unapplied.load(Ordering::SeqCst);
-        let state = if !live.scanned {
-            State::Scanning
-        } else if pending > 0 {
-            State::Behind
-        } else if !live.unwatched.is_empty() {
-            State::Degraded
-        } else {
-            State::Live
-        };
-        let marker = live.marker.as_ref();
-        Report {
-            state,
-            pending,
-            marker: marker.map(|name| name.to_string_lossy().into_owned()),
-            events: live.events,
-            lost: live.lost,
-            entries: live.entries.len(),
-            refused: live.refused.len(),
-            failed: live.failed.len(),
-            unwatched: problems(&live.unwatched),
-        }
-    }
-
-    /// The index as `search` takes it. It is as old as the start of the scan, until
-    /// it is live.
-    fn index(&self, now: i64) -> Index {
-        let is_live = self.report().state == State::Live;
-        Index {
-            root: self.root.shown.clone(),
-            taken_at: if is_live { now } else { self.started_at },
-            refused: problems(&self.live.refused),
-            failed: problems(&self.live.failed),
-            entries: self.live.entries.clone(),
-        }
-    }
-
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
         Error::io(doing, &self.root.shown, error)
     }
+}
+
+/// How far the index can be trusted. `unapplied` batches of the feed wait to be applied.
+fn trust(live: &Live, unapplied: usize) -> Trust {
+    let following = Following {
+        scanned: live.scanned,
+        pending: live.waiting() + unapplied,
+        unwatched: problems(&live.unwatched),
+    };
+    let (refused, failed) = (&live.refused, &live.failed);
+    Trust::judge(Some(following), !refused.is_empty(), !failed.is_empty())
+}
+
+/// The answer to `status`.
+fn report(live: &Live, unapplied: usize) -> Report {
+    let marker = live.marker.as_ref();
+    Report {
+        trust: trust(live, unapplied),
+        marker: marker.map(|name| name.to_string_lossy().into_owned()),
+        events: live.events,
+        lost: live.lost,
+        entries: live.entries.len(),
+        refused: live.refused.len(),
+        failed: live.failed.len(),
+    }
+}
+
+/// The answer to `search`. The index is as old as the start of the scan, until it is
+/// live.
+fn find(
+    live: &Live,
+    unapplied: usize,
+    root: &Path,
+    started_at: i64,
+    query: &str,
+    now: i64,
+) -> Answer {
+    let trust = trust(live, unapplied);
+    let index = Index {
+        root: root.to_path_buf(),
+        taken_at: if trust.state == State::Live {
+            now
+        } else {
+            started_at
+        },
+        refused: problems(&live.refused),
+        failed: problems(&live.failed),
+        entries: live.entries.clone(),
+    };
+    search_trusting(&index, trust, query, Sort::Path, now)
 }
 
 #[derive(Serialize)]
@@ -434,5 +435,157 @@ mod fault {
             eprintln!("kojast: {what} event {}: {event:?}", self.events);
             ignored
         }
+    }
+}
+
+/// What answers admit. The states are made by hand, step by step, so each is certain.
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::path::{Path, PathBuf};
+
+    use serde_json::{Value, json};
+
+    use super::{find, report};
+    use crate::live::{Event, Listing, Live, Look, Work};
+    use crate::{Entry, Kind};
+
+    type TestResult = Result<(), Box<dyn Error>>;
+
+    fn seen(kind: Kind) -> Look {
+        Look::Entry(Entry {
+            kind,
+            size: None,
+            modified: 0,
+        })
+    }
+
+    /// Gives the listing of the folder that is next to be listed, which must be `folder`.
+    fn list(live: &mut Live, folder: &str, listing: Listing) -> TestResult {
+        let next = std::iter::from_fn(|| live.next_work()).find_map(|work| match work {
+            Work::List(folder, point) => Some((folder, point)),
+            Work::Forget(_) => None,
+        });
+        let (path, point) = next.ok_or("nothing is to be listed")?;
+        assert_eq!(path, PathBuf::from(folder));
+        live.listed(&path, point, listing);
+        Ok(())
+    }
+
+    /// The root holds the file `a` and these folders, which are not listed yet.
+    fn root_listed(folders: &[&str]) -> Result<Live, Box<dyn Error>> {
+        let mut live = Live::new();
+        let mut names = vec![("a".into(), seen(Kind::File))];
+        names.extend(folders.iter().map(|f| (f.into(), seen(Kind::Folder))));
+        list(&mut live, "", Listing::Names(names))?;
+        Ok(live)
+    }
+
+    /// Searches with `unapplied` batches waiting, and checks what the answer says of
+    /// itself. The `status` line must say the same.
+    #[track_caller]
+    fn assert_says(
+        (live, unapplied, query): (&Live, usize, &str),
+        state: &str,
+        reasons: &[&str],
+        found: usize,
+    ) -> Result<Value, Box<dyn Error>> {
+        let answer = serde_json::to_value(find(live, unapplied, Path::new("r"), 1, query, 9))?;
+        let is_complete = reasons.is_empty();
+        let expected = if is_complete { "complete" } else { "partial" };
+        assert_eq!(answer["status"], expected, "{answer}");
+        assert_eq!(answer["state"], state, "{answer}");
+        assert_eq!(answer["reasons"], json!(reasons), "{answer}");
+        assert_eq!(answer["results"].as_array().map(Vec::len), Some(found));
+        let status = serde_json::to_value(report(live, unapplied))?;
+        for field in ["status", "state", "reasons", "pending", "unwatched"] {
+            assert!(answer.get(field).is_some(), "no {field}");
+            assert_eq!(answer.get(field), status.get(field), "{field}");
+        }
+        Ok(answer)
+    }
+
+    #[test]
+    fn a_search_during_the_first_scan_is_partial_whatever_it_finds() -> TestResult {
+        let nothing_listed = Live::new();
+        assert_says((&nothing_listed, 0, ""), "scanning", &["scanning"], 0)?;
+
+        let live = root_listed(&["d"])?;
+        for (query, found) in [("a", 1), ("in d", 0)] {
+            let answer = assert_says((&live, 0, query), "scanning", &["scanning"], found)?;
+            assert_eq!(answer["pending"], 1);
+            assert_eq!(answer["unwatched"], json!([]));
+            assert_eq!(answer["taken_at"], 1, "as old as the scan");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_of_a_live_index_with_no_problem_is_complete() -> TestResult {
+        let mut live = root_listed(&["d"])?;
+        list(&mut live, "d", Listing::Names(Vec::new()))?;
+        for (query, found) in [("a", 1), ("in d", 0)] {
+            let answer = assert_says((&live, 0, query), "live", &[], found)?;
+            assert_eq!(answer["pending"], 0);
+            assert_eq!(answer["taken_at"], 9);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_with_changes_still_to_apply_is_behind() -> TestResult {
+        let mut live = root_listed(&[])?;
+        let answer = assert_says((&live, 2, "a"), "behind", &["behind"], 1)?;
+        assert_eq!(answer["pending"], 2);
+        live.apply(Event::Lost, |_| Look::Nothing);
+        assert_says((&live, 0, "a"), "behind", &["behind"], 1)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_while_a_folder_is_unwatched_is_degraded_and_names_it() -> TestResult {
+        let mut live = root_listed(&["d"])?;
+        live.not_watched(Path::new("d"), "no more watches".into());
+        list(&mut live, "d", Listing::Names(Vec::new()))?;
+        for (query, found) in [("a", 1), ("in d", 0)] {
+            let answer = assert_says((&live, 0, query), "degraded", &["degraded"], found)?;
+            let unwatched = json!([{"path": "d", "error": "no more watches"}]);
+            assert_eq!(answer["unwatched"], unwatched);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_folder_and_an_unreadable_entry_are_reasons_of_their_own() -> TestResult {
+        let mut live = root_listed(&["d"])?;
+        list(&mut live, "d", Listing::Refused("no".into()))?;
+        assert_says((&live, 0, "a"), "live", &["denied"], 1)?;
+
+        let mut live = Live::new();
+        let unreadable = Look::Unreadable("no".into());
+        list(
+            &mut live,
+            "",
+            Listing::Names(vec![("a".into(), unreadable)]),
+        )?;
+        assert_says((&live, 0, "a"), "live", &["failed"], 0)?;
+        Ok(())
+    }
+
+    #[test]
+    fn every_reason_that_applies_is_given() -> TestResult {
+        let mut live = root_listed(&["refused", "unseen"])?;
+        list(&mut live, "refused", Listing::Refused("no".into()))?;
+        live.not_watched(Path::new("unseen"), "no".into());
+        live.failed.insert("b".into(), "no".into());
+        let reasons = ["scanning", "degraded", "denied", "failed"];
+        assert_says((&live, 3, "a"), "scanning", &reasons, 1)?;
+
+        list(&mut live, "unseen", Listing::Names(Vec::new()))?;
+        let reasons = ["behind", "degraded", "denied", "failed"];
+        assert_says((&live, 3, "a"), "behind", &reasons, 1)?;
+        let reasons = ["degraded", "denied", "failed"];
+        assert_says((&live, 0, "a"), "degraded", &reasons, 1)?;
+        Ok(())
     }
 }
