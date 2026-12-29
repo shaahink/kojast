@@ -104,17 +104,28 @@ mod windows {
         let (name, me) = (new_name()?, this_user()?);
         let _pipe = create(&name, &me, &me, true, 1)?;
         let short = name.trim_start_matches(r"\\.\pipe\");
+        // Every user as a SID in full: the short text form of a descriptor writes some
+        // well-known users as two letters (the built-in administrator of a hosted
+        // runner is `LA`), and then says the same thing in other words.
         let script = format!(
             "$c = New-Object IO.Pipes.NamedPipeClientStream('.', '{short}', 'InOut'); \
-             $c.Connect(20000); [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
-             $c.GetAccessControl().GetSecurityDescriptorSddlForm('Owner,Access')"
+             $c.Connect(20000); $sid = [Security.Principal.SecurityIdentifier]; \
+             $s = $c.GetAccessControl(); \
+             [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
+             'owner ' + $s.GetOwner($sid).Value; \
+             'protected ' + $s.AreAccessRulesProtected; \
+             foreach ($r in $s.GetAccessRules($true, $true, $sid)) {{ \
+             '{{0}} {{1}} 0x{{2:x}} inherited {{3}}' -f $r.IdentityReference.Value, \
+             $r.AccessControlType, [int]$r.PipeAccessRights, $r.IsInherited }}"
         );
         let output = Command::new("powershell.exe")
             .args(["-NoProfile", "-Command", &script])
             .output()?;
         let said = String::from_utf8(output.stdout)?;
         // 0x12019f: read, write, and what belongs to them. Nothing after the one entry.
-        let expected = format!("{me}\r\nO:{me}D:P(A;;0x12019f;;;{me})\r\n");
+        let expected = format!(
+            "{me}\r\nowner {me}\r\nprotected True\r\n{me} Allow 0x12019f inherited False\r\n"
+        );
         assert_eq!(
             said,
             expected,
