@@ -2,6 +2,10 @@
 //! deadlines are parameters here. Where a client is stuck, the engine's deadline is an
 //! hour, so whatever the client holds up stays held up, and the outer limit of the test
 //! fails it. The program itself is tested in `tests/serve.rs`.
+#![allow(
+    clippy::incompatible_msrv,
+    reason = "pipes of the standard library are newer, and only the tests use them"
+)]
 
 use std::error::Error;
 use std::fs;
@@ -14,8 +18,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Bounds, PROTOCOL, Place, Service, claim, hello, system, watch_and_serve};
-use crate::ask::{NotAnswered, ask, exchange, reach};
+use super::{Bounds, PROTOCOL, Place, Service, claim, hello, system};
+use crate::ask::{NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
+use crate::watch_and_serve;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -378,7 +383,13 @@ struct StandIn {
 impl StandIn {
     fn new(user: &system::User) -> Fallible<Self> {
         let folder = new_folder()?;
-        let place = claim(&folder.join("run/kojast"), &folder.join("root"), 1, user)?;
+        let place = claim(
+            &folder.join("run/kojast"),
+            Path::new("as typed"),
+            &folder.join("root"),
+            1,
+            user,
+        )?;
         Ok(StandIn { folder, place })
     }
 
@@ -456,24 +467,47 @@ fn a_client_sends_nothing_to_an_engine_of_another_user() -> Result<(), String> {
         assert_eq!(joined(ours.talk(lines, false))??, "status\n");
         assert_eq!(joined(client)??, b"{}\n");
 
+        // The folder is not that user's either, which on Linux is noticed first. So the
+        // look at the other end is tried by itself.
         let theirs = StandIn::new(&system::this_user()?)?;
-        let client = theirs.asked_by(somebody_else()?);
+        let root = theirs.folder.join("root");
+        let file = engine_file(&theirs.folder.join("run/kojast"), &root);
+        let engine = read_engine_file(&file).ok_or("no file")?;
+        let expected = somebody_else()?;
         let lines = vec![theirs.hello(PROTOCOL)?];
-        // On Linux it does not even get as far as a connection: the folder is not that
-        // user's either. So the check of the other end is tested by itself below.
-        #[cfg(windows)]
-        {
-            // Whether the client leaves before or while it is told the first line.
-            let said = joined(theirs.talk(lines, false))?;
-            assert_eq!(said.unwrap_or_default(), "");
-        }
-        #[cfg(target_os = "linux")]
-        drop((theirs, lines));
-        let refused = joined(client)?;
+        let client = system::open(&file, engine.pipe.as_deref())?;
+        let said = theirs.talk(lines, false);
+        let refused = greet(client, &engine, &expected).map(drop);
+        // The client may leave before it is told the first line.
+        assert_eq!(joined(said)?.unwrap_or_default(), "");
         let Err(NotAnswered::Failed(why)) = refused else {
             return Err(format!("{refused:?}").into());
         };
         assert!(why.contains("user"), "{why}");
+        Ok(())
+    })
+}
+
+/// Between two clients a pipe is busy until the engine waits again, so only the very
+/// first can come and go before that.
+#[cfg(windows)]
+#[test]
+fn a_client_that_left_before_the_engine_waited_costs_no_place() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let (mut listeners, pipe) = system::listen(Path::new(""), &me, 1)?;
+        drop(system::open(Path::new(""), pipe.as_deref())?);
+        let next = thread::spawn(move || -> std::io::Result<usize> {
+            listeners[0].accept()?.write(b"hello", soon())
+        });
+        let mut client = loop {
+            match system::open(Path::new(""), pipe.as_deref()) {
+                Err(e) if e.kind() == std::io::ErrorKind::ResourceBusy => {}
+                other => break other?,
+            }
+        };
+        client.read_exact(&mut [0; 1])?;
+        assert_eq!(joined(next)??, 5);
         Ok(())
     })
 }
@@ -542,10 +576,10 @@ fn a_root_has_one_file_and_other_roots_have_others() -> Result<(), String> {
         let me = system::this_user()?;
         let folder = new_folder()?;
         let run = folder.join("run/kojast");
-        let first = claim(&run, &folder.join("root"), 1, &me)?;
-        let second = claim(&run, &folder.join("Root 2"), 1, &me)?;
+        let first = claim(&run, Path::new("root"), &folder.join("root"), 1, &me)?;
+        let second = claim(&run, Path::new("Root 2"), &folder.join("Root 2"), 1, &me)?;
         // Nobody answers there, so it takes a few seconds to be sure.
-        let refused = claim(&run, &folder.join("root"), 1, &me).map(drop);
+        let refused = claim(&run, Path::new("root"), &folder.join("root"), 1, &me).map(drop);
         let why = refused.map_err(|e| e.to_string());
         assert!(
             why.as_ref().is_err_and(|why| why.contains("root")),

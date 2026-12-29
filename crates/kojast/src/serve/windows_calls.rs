@@ -239,7 +239,7 @@ pub fn owner_of(file: &File) -> io::Result<String> {
     };
     let _free = FromSystem(descriptor);
     if error != 0 {
-        return Err(io::Error::from_raw_os_error(error.cast_signed()));
+        return Err(io::Error::from_raw_os_error(error.try_into().unwrap_or(-1)));
     }
     if owner.is_null() {
         return Err(io::Error::other("it has no owner"));
@@ -381,6 +381,7 @@ pub fn disconnect(pipe: &mut File) -> io::Result<()> {
     Ok(())
 }
 
-fn is(error: &io::Error, code: u32) -> bool {
-    error.raw_os_error() == Some(code.cast_signed())
+/// Whether it is this error of the system.
+pub fn is(error: &io::Error, code: u32) -> bool {
+    error.raw_os_error() == i32::try_from(code).ok()
 }

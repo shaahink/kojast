@@ -111,9 +111,8 @@ impl Engine {
 
     #[track_caller]
     fn assert_serves(&mut self) {
-        if self.hello.is_empty() {
-            panic!("it does not serve: {:?}", self.end());
-        }
+        let why = self.hello.is_empty().then(|| self.end());
+        assert!(why.is_none(), "it does not serve: {why:?}");
     }
 
     fn tell(&mut self, line: &str) -> Fallible<Value> {
@@ -455,10 +454,11 @@ fn a_folder_that_others_can_enter_is_not_used() -> TestResult {
         Ok(())
     };
     refused(&home.path("missing"), PLACE)?;
+    fs::create_dir(&ours)?;
+    set_mode(&ours, 0o700)?;
     set_mode(&run, 0o755)?;
     refused(&run, "0700")?;
     set_mode(&run, 0o700)?;
-    fs::create_dir(&ours)?;
     set_mode(&ours, 0o750)?;
     refused(&run, "0700")?;
     fs::remove_dir(&ours)?;

@@ -8,7 +8,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{ERROR_NO_DATA, ERROR_SHARING_VIOLATION};
+use windows_sys::Win32::Foundation::{ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, SECURITY_IDENTIFICATION};
 
 use super::windows_calls as calls;
@@ -74,7 +74,7 @@ pub fn is_held(path: &Path) -> io::Result<bool> {
 
 fn unless_held(opened: io::Result<File>) -> io::Result<Option<File>> {
     match opened {
-        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.cast_signed()) => Ok(None),
+        Err(e) if calls::is(&e, ERROR_SHARING_VIOLATION) => Ok(None),
         other => other.map(Some),
     }
 }
@@ -103,7 +103,7 @@ impl Listener {
         while let Err(e) = calls::connect(&mut self.0) {
             // `a_client_that_came_and_went_does_not_spoil_the_pipe`
             calls::disconnect(&mut self.0)?;
-            if e.raw_os_error() != Some(ERROR_NO_DATA.cast_signed()) {
+            if !calls::is(&e, ERROR_NO_DATA) {
                 return Err(e);
             }
         }
@@ -141,9 +141,9 @@ pub fn open(_file: &Path, pipe: Option<&str>) -> io::Result<Client> {
         .security_qos_flags(SECURITY_IDENTIFICATION)
         .open(pipe);
     opened.map_err(|e| {
-        // ERROR_PIPE_BUSY: every place is taken, or its last client has just left
+        // Every place is taken, or its last client has just left
         // (`what_a_client_has_not_read_is_lost_when_it_is_disconnected`).
-        if e.raw_os_error() == Some(231) {
+        if calls::is(&e, ERROR_PIPE_BUSY) {
             io::ErrorKind::ResourceBusy.into()
         } else {
             e

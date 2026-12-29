@@ -29,6 +29,8 @@ pub enum Error {
     Time,
     /// This program cannot do that on this system.
     Unsupported(&'static str),
+    /// This root cannot be served to other programs, and this is why.
+    Service(String),
     /// A walker thread could not be started or did not finish.
     Worker(String),
 }
@@ -54,6 +56,7 @@ impl fmt::Display for Error {
             Error::Format { path, why } => write!(f, "index file {path:?}: {why}"),
             Error::Time => write!(f, "a time is out of range"),
             Error::Unsupported(what) => write!(f, "{what}"),
+            Error::Service(why) => write!(f, "{why}"),
             Error::Worker(why) => write!(f, "a walker thread failed: {why}"),
         }
     }
@@ -63,7 +66,11 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io { source, .. } => Some(source),
-            Error::Format { .. } | Error::Time | Error::Unsupported(_) | Error::Worker(_) => None,
+            Error::Format { .. }
+            | Error::Time
+            | Error::Unsupported(_)
+            | Error::Service(_)
+            | Error::Worker(_) => None,
         }
     }
 }
