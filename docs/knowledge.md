@@ -175,6 +175,42 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - **The raw files hold a second run of each, by the orchestrator; the table above is the worker's first.** The second gave: `C:\Code` scan 5.7 s, no match 61.7 ms, right 3.30 s after the making and 0.06 s after the removal (Everything 1.20 and 0.90 s), 162 MB and 171 after the burst; Linux scan 10.7 s, no match 113.6 ms, 0.13 and 0.11 s, 363 and 367 MB; whole drive scan **29.8 s** for 2,708,025 entries against 49.2 s in the first run, when a browser was busy, 725 MB, no match 325 ms. So only the whole-drive scan time differs by more than a few percent, and a scan of a whole drive of 2.7 million entries without admin takes half a minute to under a minute with a warm cache.
 - Not measured: a cold file cache, a search while a burst is being made, and a burst large enough to make the feed lose events (Linux keeps 16,384 waiting events here).
 
+### The engine at the close of phase two: asked by a second process, three bursts, a forced loss (W16, W20)
+
+[measured] on 2026-12-29 after 22:00, Windows, on mains, not elevated, the machine left alone, one run each. Raw files: `bench/results/raw/engine-w16-windows-2026-12-29.log`, `recovery-w20-windows-2026-12-29.log`, `engine-w20-whole-drive-2026-12-29.log` and `engine-w20-whole-drive-second-2026-12-29.log`. `C:\Code` had 649,565 entries.
+
+- **One command that asks the running engine takes 72 ms** (`kojast search cargo.toml`, the whole program run, median of 5; `readme` 83 ms). Loading the saved file for the same question takes 5.5 s, and `es.exe` asking Everything 230 ms.
+- **From a client that stays connected nothing changed:** no match 60.6 ms, `e` 65.8 ms, first scan 5.8 s, 163 MB after the scan.
+- **Memory after a burst grows once.** 163.4 MB after the scan, then 172.3, 173.0 and 173.5 MB after three bursts of 20,000 files made and removed.
+- **Since W16 the engine is right later after a burst if it is asked all the time: 6.6, 6.9 and 7.2 s after the last file, where it was 3.3 s.** Then the first question waited 3 s; now each is answered at once and says `behind` (55 answers a burst, none wrong). A question earns the feed as much of the index's time as the question took [read in the code, `inbox.rs`], so questions without pause halve the speed of catching up. [estimate] 55 searches of 65 ms are 3.6 s, which is the difference; no run without the questions was made.
+- **Peak working set 326 MB, where it was 188 MB,** during the questions for all rows. Since W16 an answer is made whole in memory before it is written [read in the code, `to_line` in `watch.rs`]; a client on the pipe is bounded at 32 MB, the engine's own input is not.
+- **A loss of events, forced:** the engine was held for 7.1 s while 20,000 files were made, and the feed lost events once. It said so 0.34 s after it went on, and was right and said so after 7.8 s; the first scan of that tree took 5.65 s. No answer claimed to be up to date while the index was wrong. Peak working set 239 MB against 165 MB. On Linux the same was tried on a small tree only (8,000 files overflow a queue of 16,384 events; 5,000 do not); there the first status after the engine went on said `live` with nothing pending while the queue was unread, which the engine cannot know.
+- **The whole drive: 58.9 s for the first scan, and 29.3 s two minutes later** (2,718,390 entries, 104 folders refused, 730 MB, no match 320 and 309 ms). The difference is the file cache. An answer without a match is 1.4 kB now, 9.8 kB before the lists were bounded.
+
+### The compact index prototype, repeated on a quiet machine (W17)
+
+[measured] on 2026-12-29 after 22:30, `spikes/live-index`, the variant with blocks changed in place; medians of 21 in one process, the total and the first 100 rows. Raw files: `bench/results/raw/compact-index-w17-repeat-2026-12-29.log` and `compact-index-w17-repeat-whole-drive-2026-12-29.log`. The first run, with another build going on, is `compact-index-w17-2026-12-29.log`; the report is `reports/Compact index experiment.md`.
+
+| | `C:\Code`, 649,569 entries: blocks / the product's map | Whole `C:\`, 2,718,395 entries: blocks / map |
+|---|---|---|
+| Private bytes per entry, built | 40.9 / 235 | 45.2 / 254 |
+| after 100,000 scattered changes | 72.0 / 241 | 67.4 / 255 |
+| after 500,000 | 78.5 / 263 | 68.8 / 263 |
+| after packing all blocks anew | 59.2 | 63.5 |
+| No match, ms | 0.21 / 73 | 1.78 / 353 |
+| `e`, ms | 1.08 / 70 | 4.63 / 375 |
+| `package json`, ms | 0.52 / 74 | 2.11 / 356 |
+| The 100 largest, ms | 1.09 / 161 | 3.63 / 1,413 |
+| `e`, the 100 largest, with 100,000 changes in, ms | 2.22 / 250 | 8.85 / 936 |
+| `e` on one thread, ms | 4.37 | 21.9 |
+| A folder moved as one change, ms | 0.22 / 989 | 0.16 / 608 |
+| Build from the walk's result, one thread, ms | 210 | 966 |
+
+- **Every question is under 20 ms on all threads, on both trees,** also the one that missed it in the first run (`e` by size on the whole drive after changes: 8.9 ms now, 23 to 25 then). On one thread `e` on the whole drive is over (21.9 ms, by size 28.6).
+- **What the engine holds beside the entries, on Windows:** the engine has 163.3 MB where the map alone has 152.8 MB (`C:\Code`, 83,560 folders), and 729.9 against 690.6 MB (whole drive, 363,033 folders): 10.5 and 39.3 MB, so 16 and 14.5 bytes per entry, or 126 and 108 bytes per folder if all of it is counted to the folders.
+- **[estimate] So a whole engine on blocks would hold about 57 to 60 bytes per entry at first and 83 to 95 after 500,000 scattered changes,** or 75 to 78 after packing anew. The target of 80 holds only with packing now and then. The growth is room the Windows heap keeps, not the structures (34 to 46 bytes per entry throughout).
+- **Linux was not run.** There the engine holds 332 bytes per entry (W15) with a watch for each of 144,743 folders; the map alone was not measured there, so what a folder costs is not known.
+
 ### Linux: 1,146,499 entries recreated from the real Windows tree
 
 | Step | Cold cache | Warm cache | Notes |
