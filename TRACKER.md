@@ -768,10 +768,23 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     ```
 
 ### W6. Measurements to repeat
-- **Status:** todo. Second part `blocked: owner` (needs a standard Windows account, which needs admin to create).
+- **Status:** (a) done; (b) blocked: owner (needs a standard Windows account, which needs admin to create)
 - **Do:** (a) walk the whole system drive without admin five times with the W2 walker; record time, entries, refused folders, with machine state. (b) Under a true standard account, test whether catch-up from the unprivileged change-journal call works and compare with a fresh walk.
 - **Done when:** raw outputs are in `bench/results/raw/`, and `docs/knowledge.md` section 5d is corrected with run counts and spread.
-- **Evidence:**
+- **Evidence:** (a), 2026-12-29, system drive, not elevated, on mains. Raw file with machine state: `bench/results/raw/w6a-plain-walk-windows-2026-12-29.log`. The full output, with paths, is only in `private/w6a/`.
+  - Commands: `cargo build --locked --release -p kojast`, then `pwsh -File bench/windows/plain_walk.ps1 -Private private/w6a -Report bench/results/raw/w6a-plain-walk-windows-2026-12-29.log`. It runs `target\release\kojast.exe index --root C:\ --index-file FILE` five times and deletes each index file after its run.
+
+    | Run | Wall time | of which until saving began | Entries | Refused folders | Failed entries | Status | Index file, bytes |
+    |---|---|---|---|---|---|---|---|
+    | 1 (first; cache state unknown) | 44.3 s | 41.7 s | 2,681,476 | 105 | 0 | partial | 471,956,767 |
+    | 2 | 23.0 s | 19.1 s | 2,681,480 | 105 | 0 | partial | 471,957,314 |
+    | 3 | 21.5 s | 19.7 s | 2,681,482 | 105 | 0 | partial | 471,957,519 |
+    | 4 | 19.4 s | 17.7 s | 2,681,484 | 105 | 0 | partial | 471,957,721 |
+    | 5 | 20.2 s | 18.4 s | 2,681,487 | 105 | 0 | partial | 471,958,120 |
+
+  - Summary: wall time median 21.5 s, min 19.4, max 44.3, spread (max less min) 24.9 s; entries median 2,681,482, spread 11; refused 105 in every run.
+  - "Until saving began" is taken from the creation time of the index file; the program does not print it.
+  - Everything's count: skipped. The installed copy has an exclusion list and `es.exe` 1.1.0.9 has no count switch, so there is no simple like-for-like count.
 
 ### W7. Continuous integration
 - **Status:** `blocked: owner`. Needs a GitHub repository and a decision on public or private.
@@ -810,6 +823,9 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W6(a) done: five plain walks of the system drive, median 21.5 s, 105 refused folders each time. (b) waits for the owner. No sign of a walker fault.
+  Surprises: run 1 took twice as long as the others (44.3 s against 19.4 to 23.0 s), probably because less was in the file cache; not proven, and a walk after a restart was not measured. All five are far below the earlier single run of 149 s with another walker; the reason was not looked into. The refused folders are as many as then, with the same count per top-level folder.
+  For the owner, not edited: `docs/architecture.md` ("Windows", plain mode) and `docs/verification.md` (budget "First index, Windows plain, 2.7M") still give 149 s as the evidence. The 60 s budget was met in all five runs, but none is known to be cold and the naive index was saved, not the final format, so this does not settle the budget. The reports and the cold review also argue from 149 s.
 - 2026-12-29: W5 done: fact tests for everything the code and `docs/matches.md` rely on, code that names them, and a check that the names exist. Nothing half-done. What cannot be tested here is listed under W5.
   Product changes, both for Linux and each with its test: `watch` now ends with an error when a folder above its root is moved, and when another folder has taken the root's place. Before, it said `live` in the first case and followed the wrong folder in the second. `check_root` compares device and inode number before each answer, and `watch.rs` asks it at every event about the root itself. Between two questions a move of a folder above the root still goes unnoticed, as a moved root does on Windows.
   No contradiction with a rule of `docs/matches.md` or the design. One reason in it is worded too strongly (decision 6, see the table under W5). Two comments of ours were wrong and are corrected: a deleted name can be used again at once on Windows even if the file is still open, and `dir` answers an empty folder with exit code 0, not 1 (so the W3 note below is wrong on that).

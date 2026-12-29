@@ -1,0 +1,132 @@
+Plain walk of C:\ with kojast, 5 runs
+
+HOW THIS FILE WAS REDUCED
+Written by bench/windows/plain_walk.ps1. The program also prints the full path of every folder
+it was refused and every entry that failed. Here those lines are replaced by counts per top-level
+folder and per error (function Get-Reduced), top-level names that are not standard on Windows are
+withheld, and the temp folder is written %TEMP%. Every other line is as printed. The full output
+is kept privately on the machine where it was measured.
+
+MACHINE
+started         2026-12-29 02:22:17 +00:00
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB
+drive           Phison 512GB SM280512GKBB4S-E162, NVMe SSD, NTFS, 455.0 GiB, 49.5 GiB free
+power           mains Online, plan "My Custom Plan 1"
+defender        real-time protection True, mode Normal
+elevated        False
+up since        2026-12-25 14:52
+kojast          commit 6623d10b762977e1362def94b4a648e987ec2d85, cargo build --locked --release -p kojast
+changed sources 0 files
+toolchain       rustc 1.101.0 (4fe83d837 2026-12-22)
+file cache      state unknown before run 1; it cannot be dropped without admin, so no run is called cold
+busiest         in the 10 s before run 1, processor time: Code 0.3 s, claude 0.1 s, pwsh 0.1 s, WindowsTerminal 0.1 s, brave 0.1 s
+
+RUN 1
+command: target\release\kojast.exe index --root C:\ --index-file %TEMP%\kojast-w6a-1-a80a48434fcb40e3a6794b0d49277fb3.kojast-index
+started 02:22:28, 3.0 GiB RAM free
+wall time 44.3 s, exit code 0, 0 lines on stderr
+index file 471956767 bytes; created 41.7 s after the start, which is when the walk was over and saving began
+printed:
+  2681476 entries saved to "%TEMP%\\kojast-w6a-1-a80a48434fcb40e3a6794b0d49277fb3.kojast-index"
+  status: partial, folders refused: 105, entries failed: 0
+  index of C:\, taken 44 seconds ago
+  refused in C:\Windows: 48
+  refused in C:\ProgramData: 39
+  refused in C:\$Recycle.Bin: 5
+  refused in C:\Program Files: 5
+  refused in C:\Users: 3
+  refused in C:\Program Files (x86): 2
+  refused in C:\Config.Msi: 1
+  refused in C:\Recovery: 1
+  refused in C:\System Volume Information: 1
+  refused with "Access is denied. (os error 5)": 105
+
+RUN 2
+command: target\release\kojast.exe index --root C:\ --index-file %TEMP%\kojast-w6a-2-c2defa55f10842798da1383fc47a37bf.kojast-index
+started 02:23:13, 3.2 GiB RAM free
+wall time 23.0 s, exit code 0, 0 lines on stderr
+index file 471957314 bytes; created 19.1 s after the start, which is when the walk was over and saving began
+printed:
+  2681480 entries saved to "%TEMP%\\kojast-w6a-2-c2defa55f10842798da1383fc47a37bf.kojast-index"
+  status: partial, folders refused: 105, entries failed: 0
+  index of C:\, taken 23 seconds ago
+  refused in C:\Windows: 48
+  refused in C:\ProgramData: 39
+  refused in C:\$Recycle.Bin: 5
+  refused in C:\Program Files: 5
+  refused in C:\Users: 3
+  refused in C:\Program Files (x86): 2
+  refused in C:\Config.Msi: 1
+  refused in C:\Recovery: 1
+  refused in C:\System Volume Information: 1
+  refused with "Access is denied. (os error 5)": 105
+
+RUN 3
+command: target\release\kojast.exe index --root C:\ --index-file %TEMP%\kojast-w6a-3-60a1fb81298646478fe2306461ddd39e.kojast-index
+started 02:23:36, 3.0 GiB RAM free
+wall time 21.5 s, exit code 0, 0 lines on stderr
+index file 471957519 bytes; created 19.7 s after the start, which is when the walk was over and saving began
+printed:
+  2681482 entries saved to "%TEMP%\\kojast-w6a-3-60a1fb81298646478fe2306461ddd39e.kojast-index"
+  status: partial, folders refused: 105, entries failed: 0
+  index of C:\, taken 22 seconds ago
+  refused in C:\Windows: 48
+  refused in C:\ProgramData: 39
+  refused in C:\$Recycle.Bin: 5
+  refused in C:\Program Files: 5
+  refused in C:\Users: 3
+  refused in C:\Program Files (x86): 2
+  refused in C:\Config.Msi: 1
+  refused in C:\Recovery: 1
+  refused in C:\System Volume Information: 1
+  refused with "Access is denied. (os error 5)": 105
+
+RUN 4
+command: target\release\kojast.exe index --root C:\ --index-file %TEMP%\kojast-w6a-4-1cf10f56832241248366dc4ef37aa7a6.kojast-index
+started 02:23:58, 2.7 GiB RAM free
+wall time 19.4 s, exit code 0, 0 lines on stderr
+index file 471957721 bytes; created 17.7 s after the start, which is when the walk was over and saving began
+printed:
+  2681484 entries saved to "%TEMP%\\kojast-w6a-4-1cf10f56832241248366dc4ef37aa7a6.kojast-index"
+  status: partial, folders refused: 105, entries failed: 0
+  index of C:\, taken 19 seconds ago
+  refused in C:\Windows: 48
+  refused in C:\ProgramData: 39
+  refused in C:\$Recycle.Bin: 5
+  refused in C:\Program Files: 5
+  refused in C:\Users: 3
+  refused in C:\Program Files (x86): 2
+  refused in C:\Config.Msi: 1
+  refused in C:\Recovery: 1
+  refused in C:\System Volume Information: 1
+  refused with "Access is denied. (os error 5)": 105
+
+RUN 5
+command: target\release\kojast.exe index --root C:\ --index-file %TEMP%\kojast-w6a-5-fb382df9f7e0416e95c19e36895666d3.kojast-index
+started 02:24:18, 2.7 GiB RAM free
+wall time 20.2 s, exit code 0, 0 lines on stderr
+index file 471958120 bytes; created 18.4 s after the start, which is when the walk was over and saving began
+printed:
+  2681487 entries saved to "%TEMP%\\kojast-w6a-5-fb382df9f7e0416e95c19e36895666d3.kojast-index"
+  status: partial, folders refused: 105, entries failed: 0
+  index of C:\, taken 20 seconds ago
+  refused in C:\Windows: 48
+  refused in C:\ProgramData: 39
+  refused in C:\$Recycle.Bin: 5
+  refused in C:\Program Files: 5
+  refused in C:\Users: 3
+  refused in C:\Program Files (x86): 2
+  refused in C:\Config.Msi: 1
+  refused in C:\Recovery: 1
+  refused in C:\System Volume Information: 1
+  refused with "Access is denied. (os error 5)": 105
+
+SUMMARY
+wall time, s          median 21.5, min 19.4, max 44.3, spread 113.4% of the median, 5 runs
+walk until saving, s  median 19.1, min 17.7, max 41.7, spread 126.4% of the median, 5 runs
+entries               median 2681482, min 2681476, max 2681487, spread 0.0% of the median, 5 runs
+refused folders       median 105, min 105, max 105, spread 0.0% of the median, 5 runs
+failed entries        median 0, min 0, max 0, spread 0.0% of the median, 5 runs
+ended 2026-12-29 02:24:38 +00:00, mains Online
