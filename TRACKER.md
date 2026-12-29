@@ -44,7 +44,7 @@ New in phase two:
 - **Linux:** in Docker, image `ifs-bench:tools`. The repository is mounted read-only and the tests run as an ordinary user (uid 1000), because root can read every folder and the unreadable-folder tests then fail on purpose:
   `docker run --rm -v "C:/Code/kojast:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c 'install -d -o 1000 -g 1000 /build/kojast-user /tmp/kojast && cd /src && exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/build/kojast-user CARGO_HOME=/build/kojast-user/cargo RUSTUP_HOME=/build/kojast-user/rustup CARGO_TARGET_DIR=/build/kojast-user/target TMPDIR=/tmp/kojast cargo test --locked -p kojast'`
   From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
-- **The gate** (after W18): `pwsh tools/gate.ps1` runs `cargo xtask check` on Windows and in the container: format, lints, tests, compare, compare faulted, churn seeds 1 to 10 and churn faulted. Until then, the commands are those of week one (`tracker/week-1.md`, W3 to W5).
+- **The gate:** `pwsh tools/gate.ps1 [-System windows|linux|both] [-Quick]` runs `cargo xtask check` on Windows and in the container: format, lints, tests, compare, compare faulted, churn seeds 1 to 10 and churn faulted. About 4 minutes on Windows and 45 seconds in the container. For one system, from inside it: `cargo xtask check [--quick]`.
 - **CI:** `.github/workflows/ci.yml` on every push: format, lints, tests, compare and churn seed 1 on hosted Linux and Windows; compile and walk only on macOS.
 - **Trap:** file-change events do not arrive reliably for folders mounted from Windows. Linux fixture trees must live inside the container, under `/tmp`.
 - **Toolchain:** `rust-toolchain.toml` pins 1.101.0 on both systems.
@@ -80,12 +80,76 @@ Order and what depends on what:
 Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 
 ### W18. The gate as one command
-- **Status:** todo
+- **Status:** done, 2026-12-29, except that CI has not run on it yet (the branch is not pushed).
 - **Why:** eleven tasks are checked on two systems by a worker and again by the orchestrator. The week-one commands are long, were pasted by hand, and the Docker line is easy to get wrong.
 - **Read:** "Running on both systems" above; `docs/engineering.md` section 2, which names `cargo xtask check` as the single gate; `tracker/week-1.md`, Evidence of W3 and W4, for the commands.
 - **Do:** `cargo xtask check`, for the system it runs on. Steps, each printed with its exit code and time: format check, lints, tests with `--no-fail-fast`, compare, compare with the deliberate fault (must exit 1), churn seeds 1 to 10 (all exit 0), churn with the deliberate fault for seeds 1 to 10 (at least 7 red). `--quick` leaves out the two faulted steps and runs churn seed 1 only. It goes on after a red step, ends with one line per step, and exits non-zero if any step was red. Then `tools/gate.ps1` (PowerShell 7), a thin wrapper: `-System windows|linux|both`, default `both`, the Linux half being the Docker command above with `cargo xtask check` at its end. The Linux and Windows jobs of CI call `cargo xtask check --quick` in place of their five steps, so the local gate and CI cannot drift; the macOS job is left as it is. No new dependency. Of the other rows in the table of `docs/engineering.md` section 2, none is added here.
 - **Done when:** the gate is green on `week-2` on both systems and in CI; with one test made to fail by hand it is red and names the step; a faulted step that wrongly passes (tried by making the fault do nothing) turns the gate red. Outputs pasted, trimmed.
-- **Evidence:**
+- **Evidence:** 2026-12-29. The gate is `xtask/src/check.rs`; `tools/gate.ps1` starts it on both systems.
+  - **Red first** (commit "tests for the gate's verdict, red", with stubs that say yes to everything): `cargo test --locked -p xtask --bin xtask check::`
+
+    ```
+    a_clean_step_passes_only_if_every_run_exits_0 ... FAILED               Some(1)
+    a_faulted_compare_passes_only_if_it_exits_1 ... FAILED                 Some(0)
+    a_faulted_churn_passes_if_at_least_7_of_10_seeds_exit_1 ... FAILED     0 red: left: true, right: false
+    a_faulted_churn_that_could_not_judge_one_seed_is_red ... FAILED        Some(2)
+    a_step_that_ran_nothing_is_red ... FAILED                              Clean
+    one_red_step_makes_the_gate_red ... FAILED                             [false, true, true]
+    the_full_gate_has_seven_steps_and_the_quick_one_five ... FAILED        left: []
+    test result: FAILED. 0 passed; 7 failed
+    ```
+
+  - **Green, both systems:** `pwsh tools/gate.ps1`, exit 0. 138 tests on Windows, 119 on Linux.
+
+    ```
+    full gate on windows:
+      format            passed     0.3 s  exit 0
+      lints             passed     1.0 s  exit 0
+      tests             passed    35.0 s  exit 0
+      compare           passed     3.0 s  exit 0
+      compare, faulted  passed     3.5 s  exit 1  (wanted: exit 1, 1 or more times)
+      churn             passed    87.9 s  exit 0 0 0 0 0 0 0 0 0 0
+      churn, faulted    passed    97.3 s  exit 1 1 1 0 1 1 1 0 1 1  (wanted: exit 1, 7 or more times)
+    the gate is GREEN
+    full gate on linux:
+      format            passed     0.6 s  exit 0
+      lints             passed     1.0 s  exit 0
+      tests             passed    14.4 s  exit 0
+      compare           passed     0.2 s  exit 0
+      compare, faulted  passed     0.9 s  exit 1  (wanted: exit 1, 1 or more times)
+      churn             passed    11.0 s  exit 0 0 0 0 0 0 0 0 0 0
+      churn, faulted    passed    11.8 s  exit 1 1 1 1 0 1 1 1 1 1  (wanted: exit 1, 7 or more times)
+    the gate is GREEN
+    gate on windows: exit code 0
+    gate on linux: exit code 0
+    ```
+
+  - **A test made to fail by hand** (`red >= 7` turned into `red >= 8` in a test of `check.rs`; not committed): `pwsh tools/gate.ps1 -Quick`, exit 1. The container said the same, tests 9.7 s.
+
+    ```
+    quick gate on windows:
+      format            passed     0.3 s  exit 0
+      lints             passed     0.7 s  exit 0
+      tests             FAILED    31.5 s  exit 101
+      compare           passed     2.7 s  exit 0
+      churn             passed     9.6 s  exit 0
+    the gate is RED
+    ```
+
+  - **Faults that do nothing** (`count % 100 != 0` turned into `count > 0` in `walk.rs`, `events % 50 == 0` into `events == 0` in `watch.rs`; not committed): `pwsh tools/gate.ps1`, exit 1. The other five steps passed on both systems. The wording in brackets was made clearer after this run.
+
+    ```
+    full gate on windows:
+      compare, faulted  FAILED     3.3 s  exit 0  (wanted: 1 or more of 1)
+      churn, faulted    FAILED   101.9 s  exit 0 0 0 0 0 0 0 0 0 0  (wanted: 7 or more of 1)
+    the gate is RED
+    full gate on linux:
+      compare, faulted  FAILED     0.8 s  exit 0  (wanted: 1 or more of 1)
+      churn, faulted    FAILED    11.9 s  exit 0 0 0 0 0 0 0 0 0 0  (wanted: 7 or more of 1)
+    the gate is RED
+    ```
+
+  - **A running `xtask.exe` cannot be replaced.** Tried: with `xtask` changed while its old program ran, `cargo test -p kojast -p xtask --no-run` said `failed to remove file ...\xtask.exe`, `Access is denied. (os error 5)`. So the tests step builds in a target folder of its own, `gate-tests` beside the running program, on both systems; the price is a second build of two small crates. Lints build no program and use the usual folder. Compare and churn are run as child processes of the current program, so that each has a real exit code and a crash in one cannot end the gate.
 
 ### W10. Baseline on mains
 - **Status:** done, 2026-12-29.
@@ -227,4 +291,5 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W18 done: `cargo xtask check [--quick]`, `tools/gate.ps1`, and CI's Linux and Windows jobs through the same program. Half-done: CI has not run on it. Two things to know. In CI the compare now builds its tree in the system's temp folder, where churn already did, not in `RUNNER_TEMP`. And which seeds find the churn fault changes from run to run: 9 then 8 of 10 on Windows, 9 and 9 on Linux, against a limit of 7, so a red faulted churn with 6 may be chance and not a broken detector.
 - 2026-12-29: phase two opened. `week-2` cut from `week-1`. The engine comparison (reports, scripts, the raw file measured on battery) and the try-out window `spikes/ui` are committed. The week-one task branches are now the tags `history/week-1/wN`. The week-one tracker moved to `tracker/week-1.md`, unchanged but for a line at its top. `spikes/layout` was formatted, so plain `cargo fmt --check` passes. No task started.
