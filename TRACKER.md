@@ -676,7 +676,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **To weigh with G5,** from an outside reading of the code the owner had made the same evening: `answer.rs`, `view.rs` and `watch.rs` use the map directly, and `tidy` relies on its order, so an interface in front of the index comes before any change of layout; and a rename stays "removed, then listed again" until `live.rs` learns of moves.
 
 ### W20. Close
-- **Status:** todo
+- **Status:** done, 2026-12-29. The pull request from `week-2` is open; only the owner merges it.
 - **Do:** by the orchestrator. Every provisional figure is measured again on mains. One reviewer who has seen none of the run reads the whole diff of `week-2` against `week-1` for faults; what is confirmed is fixed as its own commit or listed for the owner. The section "For the owner" below is brought up to date: gates with what was built, new `unsafe`, reliances without a fact test, what stopped. A pull request from `week-2` is opened.
 - **Done when:** the gate and CI are green on the last commit of `week-2`, and the list for the owner is complete.
 - **Evidence:**
@@ -732,7 +732,7 @@ Read from the W16 row's file, and not in the columns:
 | G2 (W12) | A space as "and" changes what matches, so `docs/matches.md` gains a line; the page is still unapproved | Built as `docs/architecture.md` section 7 says; the line for the page is proposed under Notes, the page is not edited | The owner edits the page |
 | G3 (W14) | A file open during the scan may show an old size until its next event | Built so; decision 6 allows it | Ask per entry again, at the old scan time |
 | G4 (W16) | The design note | Built on the note after an independent review of it; marked as built on an unapproved note | Depends on what the owner changes |
-| G5 (W17) | Go or stop for the compact index. The report says go, with blocks changed in place; that would replace "base plus delta" in `docs/architecture.md` section 7 | Nothing in `crates/` | |
+| G5 (W17) | Go or stop for the compact index. The report says go, with blocks changed in place; that would replace "base plus delta" in `docs/architecture.md` section 7. *The owner, 2026-12-29: "I wonder if we can try with prototype into kojast for next round"; the next phase is planned on that.* | Nothing in `crates/` | |
 | G6 (W19) | Which view is the default; whether the `ignore` crate may be added to read `.gitignore` | Default `all`; no crate, no `.gitignore` | `DEFAULT_VIEW` in `answer.rs`; a later task |
 
 ## Left for later, on purpose
@@ -779,15 +779,17 @@ From phase two (branch `week-2`; only the owner merges it). Details under the ta
 15. **Relied on, not tested** (W16): a real second user is refused; remote clients are refused; your folder under `%LOCALAPPDATA%` is closed to others; `--serve` refuses when elevated beside ordinary programs. The first needs a second account (as point 9). macOS compiles and was never run.
 16. **W16 came to about 1,660 lines of product code,** where 700 to 900 were estimated. Two independent reviews (the note, then the code) found 7 and 7 faults, all fixed with a test first.
 17. **W17 says go, with a layout the architecture does not have:** blocks changed in place, not base, delta and merge. If you say go, `docs/architecture.md` section 7 is yours to change. Its figures are for the index alone; what the engine holds per folder comes on top (W17, "Still to come").
-18. **The raw files under `bench/results/raw/` are public and name the busiest programs on the machine at each run,** and its start time. No path under a home folder, no user name. Keep, or take the names out of the scripts and the files; out of the history too means rewriting it.
+18. **The raw files under `bench/results/raw/` are public and name the busiest programs on the machine at each run,** and its start time. No path under a home folder, no user name. Keep, or take the names out of the scripts and the files; out of the history too means rewriting it. *Decided by the owner, 2026-12-29: "As long as it's not personal let it go." They stay.*
 19. **Confirmed and left as they are** (W20, cold review): the one-shot walk calls a folder that vanished "refused"; churn ends with an error when the first scan is over before its first question; the citation check accepts a test of the other system.
 20. **For the next phase, from the outside reading of 2026-12-29** (first entry under "Notes and handoff"): an interface in front of the index before any change of layout; what recovery after lost events costs (W20 measures it); repeated events for one path on Windows; folders on another file system or a network inside the root; a search limited to a folder, with completeness judged for that folder. And its warning about the process: six gates and `docs/matches.md` are unapproved, and each task builds on them.
-21. **Two figures got worse with W16, and nothing was done about them** ("Figures by task", below the table): the engine is right 6.6 to 7.2 s after a burst when it is asked all the time, where it was 3.3 s; and the peak of memory is 326 MB where it was 188 MB, when all rows are asked for on the engine's own input. Both follow from point 12: answering at once, and an answer made whole before it is written. Fix before merging, or with the next phase.
+21. **Two figures got worse with W16, and nothing was done about them** ("Figures by task", below the table): the engine is right 6.6 to 7.2 s after a burst when it is asked all the time, where it was 3.3 s; and the peak of memory is 326 MB where it was 188 MB, when all rows are asked for on the engine's own input. Both follow from point 12: answering at once, and an answer made whole before it is written. Fix before merging, or with the next phase. *The owner, 2026-12-29: with the next phase.*
 22. **Measured for the first time at the close** (W20): after a loss of events on `C:\Code` the index is right again after 7.8 s, 1.4 first scans, with 74 MB more at the peak; and a first scan of the whole drive takes 59 s when the file cache is not warm, 29 s when it is.
 
 ## Notes and handoff
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
+
+- 2026-12-29, late: **phase two is closed.** Every task is done and on `week-2`; the figures of the close are under "Figures by task", W20 and in `docs/knowledge.md`; the pull request is open for the owner. Nothing is half-done. The owner asked for a plan of a third phase: the compact index of W17 built into the product, the two figures that got worse with W16, the findings of the reviews, and what the two phases taught about the way of working and measuring. That plan is drafted apart from this file and waits for him.
 
 - 2026-12-29, night: W16 and W17 are merged into `week-2`; W16 is pushed. Half-done, all of it waiting for a quiet machine (the owner was using it): W16's official figure and its row in "Figures by task"; W17's timings again, with what the engine holds per folder; then W20.
   - *For W20, from an outside reading of the code the owner had made:* recovery after lost events has never been measured on a real tree. `reconcile` in `live.rs` copies every path below a folder to find its direct children, and folders already asked for are not cancelled when the scan starts again from the root. W20 measures it on `C:\Code` (a loss forced by holding the engine during a burst) and changes nothing.
