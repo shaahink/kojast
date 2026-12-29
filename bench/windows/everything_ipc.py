@@ -22,6 +22,9 @@ import sys
 import time
 from ctypes import c_int32, c_int64, c_uint32, c_wchar_p
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common import lines, require, say  # noqa: E402
+
 DLL = r"C:\Program Files\EverythingToolbar\Everything64.dll"
 RUNS = 10
 ALL = 0xFFFFFFFF
@@ -48,19 +51,6 @@ ORDERS = [
     ("name", NAME_ASCENDING, ["-sort", "name-ascending"]),
     ("size desc", SIZE_DESCENDING, ["-sort", "size-descending"]),
 ]
-
-lines = []
-
-
-def say(text=""):
-    lines.append(text)
-    print(text, flush=True)
-
-
-def require(condition, message):
-    if not condition:
-        raise SystemExit(f"FAILED: {message}. No report was written.")
-
 
 class Everything:
     """The exports used. A missing one stops the program when its name is resolved."""
