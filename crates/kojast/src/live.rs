@@ -489,6 +489,46 @@ mod tests {
         assert_eq!((live.waiting(), live.next_work()), (0, None));
     }
 
+    /// Windows reports a change of access as an edit of the folder. A listing that was
+    /// refused before that edit and comes after it says nothing about the folder now.
+    #[test]
+    fn a_refusal_loses_to_a_later_edit_of_the_folder() {
+        let mut live = live_with(&[("d", folder())]);
+        let old = point(&mut live, "d");
+        event(&mut live, "d", Change::Edited, folder());
+        live.listed(Path::new("d"), old, Listing::Refused("no".into()));
+        assert!(live.refused.is_empty(), "it may be listable now");
+        let new = point(&mut live, "d");
+        assert!(new > old, "it is asked for again");
+        assert_eq!(live.waiting(), 1);
+        // With no event since it was asked for, a refusal stands.
+        live.listed(Path::new("d"), new, Listing::Refused("no".into()));
+        assert_eq!(live.refused.keys().collect::<Vec<_>>(), [Path::new("d")]);
+        assert_eq!(live.waiting(), 0);
+    }
+
+    /// The only folder the first scan still waits for can go before its listing comes.
+    /// No other listing may follow, so the scan has to be over at that moment.
+    #[test]
+    fn the_first_scan_is_over_when_the_last_folder_it_waits_for_goes() {
+        let mut live = live_with(&[("d", folder())]);
+        let d = point(&mut live, "d");
+        assert!(!live.scanned);
+        event(&mut live, "d", Change::Vanished, Look::Nothing);
+        assert_eq!(live.waiting(), 0);
+        assert!(live.scanned, "nothing waits to be listed");
+        live.listed(Path::new("d"), d, Listing::Gone);
+        assert!(live.scanned);
+    }
+
+    /// Events that the feed lost during the first scan do not end it.
+    #[test]
+    fn a_loss_during_the_first_scan_does_not_end_it() {
+        let mut live = Live::new();
+        live.apply(Event::Lost, |_| Look::Nothing);
+        assert_eq!((live.scanned, live.waiting()), (false, 1));
+    }
+
     #[test]
     fn a_folder_that_becomes_something_else_is_emptied() {
         let mut live = live_with(&[("d", folder())]);
