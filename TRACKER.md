@@ -45,7 +45,7 @@ New in phase two:
   `docker run --rm -v "C:/Code/kojast:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c 'install -d -o 1000 -g 1000 /build/kojast-user /tmp/kojast && cd /src && exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/build/kojast-user CARGO_HOME=/build/kojast-user/cargo RUSTUP_HOME=/build/kojast-user/rustup CARGO_TARGET_DIR=/build/kojast-user/target TMPDIR=/tmp/kojast cargo test --locked -p kojast'`
   From Git Bash, prefix with `MSYS_NO_PATHCONV=1`. `-v /tmp/kojast` gives the fixtures an ext4 volume (`docs/matches.md`, decision 10).
 - **The gate:** `pwsh tools/gate.ps1 [-System windows|linux|both] [-Quick]` runs `cargo xtask check` on Windows and in the container: format, lints, tests, compare, compare faulted, churn seeds 1 to 10 and churn faulted. About 4 minutes on Windows and 45 seconds in the container. For one system, from inside it: `cargo xtask check [--quick]`.
-- **CI:** `.github/workflows/ci.yml` on every push: format, lints, tests, compare and churn seed 1 on hosted Linux and Windows; compile and walk only on macOS.
+- **CI:** `.github/workflows/ci.yml` on every push: `cargo xtask check --quick` on hosted Linux and Windows, and a check on the Linux runner that the code compiles for macOS. The job on a real Mac (compile, walk a tree) runs weekly and by hand, not on a push: decided with the owner on 2026-12-29, since macOS is not in version one and its runners are often short.
 - **Trap:** file-change events do not arrive reliably for folders mounted from Windows. Linux fixture trees must live inside the container, under `/tmp`.
 - **Toolchain:** `rust-toolchain.toml` pins 1.101.0 on both systems.
 
@@ -55,7 +55,7 @@ New in phase two:
 - **One worker per task, in series,** in the main checkout. The worker gets this file, the task, and nothing else by default.
 - **The orchestrator checks every task itself** before merging: the gate on Windows and in the container, the red output really red for the stated reason, the diff read for the rules above, and the task's "Done when". A worker's report is not evidence.
 - **Then the number.** After each merge that touches the engine, the orchestrator runs `bench/windows/kojast_vs_everything.py` on `C:\Code` and keeps the raw file as `bench/results/raw/engine-wN-windows-DATE.log`. One row per task goes into the table under "Figures by task".
-- **Then the push.** `week-2` is pushed after each merge, after the search for private paths. CI must be green on all three systems before the next merge is pushed; a macOS run cancelled for want of a runner is run again once.
+- **Then the push.** `week-2` is pushed after each merge, after the search for private paths. CI must be green on Linux and Windows before the next merge is pushed. CI does not hold up the next worker, only the next push.
 - **Owner gates do not stop the run.** Each gate below has a default that is built, marked as built on an unapproved choice, and can be turned by changing one named place.
 - **When a task stops** (red three times, twice the effort, a contradiction): it is marked `blocked` with the reason, its branch is kept, and the run goes on with the next task that does not depend on it.
 
@@ -80,7 +80,7 @@ Order and what depends on what:
 Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 
 ### W18. The gate as one command
-- **Status:** done, 2026-12-29. CI: see the last line of the Evidence.
+- **Status:** done, 2026-12-29.
 - **Why:** eleven tasks are checked on two systems by a worker and again by the orchestrator. The week-one commands are long, were pasted by hand, and the Docker line is easy to get wrong.
 - **Read:** "Running on both systems" above; `docs/engineering.md` section 2, which names `cargo xtask check` as the single gate; `tracker/week-1.md`, Evidence of W3 and W4, for the commands.
 - **Do:** `cargo xtask check`, for the system it runs on. Steps, each printed with its exit code and time: format check, lints, tests with `--no-fail-fast`, compare, compare with the deliberate fault (must exit 1), churn seeds 1 to 10 (all exit 0), churn with the deliberate fault for seeds 1 to 10 (at least 5 red; it was 7 when the task was written, see the Evidence). `--quick` leaves out the two faulted steps and runs churn seed 1 only. It goes on after a red step, ends with one line per step, and exits non-zero if any step was red. Then `tools/gate.ps1` (PowerShell 7), a thin wrapper: `-System windows|linux|both`, default `both`, the Linux half being the Docker command above with `cargo xtask check` at its end. The Linux and Windows jobs of CI call `cargo xtask check --quick` in place of their five steps, so the local gate and CI cannot drift; the macOS job is left as it is. No new dependency. Of the other rows in the table of `docs/engineering.md` section 2, none is added here.
@@ -149,6 +149,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
     the gate is RED
     ```
 
+  - **CI on the merged commit `ed1546b`:** green on all three systems at once, https://github.com/shaahink/kojast/actions/runs/52536367773: Linux 34 s, Windows 74 s, macOS 28 s. The second build of the tests in a folder of their own did not make the jobs slower than in week one.
   - **Checked by the orchestrator, and one change:** the tests were run at the red commit and failed, all seven. The faulted churn now has to be red for 5 of 10 seeds, not 7. Which events the fault ignores depends on how the scan and the changes fall together: on Windows 33 of 40 faulted runs were red (7 and 9 of 10 in week one, 9 and 8 here), so asking for 7 would fail about one honest gate in fourteen. A churn that has stopped seeing the fault is red for none, as the run above shows. The full gate on that commit, both systems, exit 0: faulted churn red for 8 of 10 on Windows and 9 of 10 on Linux; 230 s and 35 s.
   - **A running `xtask.exe` cannot be replaced.** Tried: with `xtask` changed while its old program ran, `cargo test -p kojast -p xtask --no-run` said `failed to remove file ...\xtask.exe`, `Access is denied. (os error 5)`. So the tests step builds in a target folder of its own, `gate-tests` beside the running program, on both systems; the price is a second build of two small crates. Lints build no program and use the usual folder. Compare and churn are run as child processes of the current program, so that each has a real exit code and a crash in one cannot end the gate.
 
