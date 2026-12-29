@@ -236,6 +236,8 @@ pub(crate) fn search_trusting(
     }
 }
 
+/// Whether the last part of `path`, in lower case, contains each fragment. Makes no new
+/// string, except for a name that is not valid Unicode: this runs for every entry.
 fn name_contains(path: &Path, lower_fragments: &[String]) -> bool {
     path.file_name().is_some_and(|name| {
         let name = name.to_string_lossy();
@@ -243,12 +245,26 @@ fn name_contains(path: &Path, lower_fragments: &[String]) -> bool {
     })
 }
 
-/// Deliberately wrong: takes only the first letter of a lower case that has several.
+/// The same as `lower(name).contains(lower_part)`.
 fn contains(name: &str, lower_part: &str) -> bool {
-    let mut rest = name.chars().filter_map(|c| c.to_lowercase().next());
+    if name.is_ascii() {
+        // Then its lower case is ASCII too, byte for byte, and a part that is not
+        // ASCII is equal to nothing in it.
+        let (name, part) = (name.as_bytes(), lower_part.as_bytes());
+        let Some(first) = part.first() else {
+            return true;
+        };
+        let starts = name.len().saturating_sub(part.len() - 1);
+        return (0..starts).any(|at| {
+            name[at].to_ascii_lowercase() == *first
+                && name[at..at + part.len()].eq_ignore_ascii_case(part)
+        });
+    }
+    // One letter can be several in lower case, and a match may begin at any of them.
+    let mut rest = lower_letters(name);
     loop {
         let mut here = rest.clone();
-        if lower_part.chars().all(|c| here.next() == Some(c)) {
+        if lower_part.chars().all(|letter| here.next() == Some(letter)) {
             return true;
         }
         if rest.next().is_none() {
@@ -294,7 +310,11 @@ fn quoted(mut rest: &str) -> (String, &str) {
 /// Letter by letter, because `str::to_lowercase` treats a final sigma differently
 /// in a whole name than in the part of it that was typed.
 fn lower(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+    lower_letters(text).collect()
+}
+
+fn lower_letters(text: &str) -> impl Iterator<Item = char> + Clone {
+    text.chars().flat_map(char::to_lowercase)
 }
 
 impl Index {
