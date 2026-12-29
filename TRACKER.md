@@ -788,26 +788,29 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - Everything's count: skipped. The installed copy has an exclusion list and `es.exe` 1.1.0.9 has no count switch, so there is no simple like-for-like count.
 
 ### W7. Continuous integration
-- **Status:** blocked: a decision on one fact test. Linux and macOS are green; Windows is red on that test alone. Red on purpose is not proven yet, since it was to start from green.
+- **Status:** done on `task/w7`: green on all three systems, red proven. Still to be confirmed: a push to `week-1` after merging. Two tests depend on timing, and one of them turned Linux red once (below).
 - **Do:** on each push: format, lints, tests and one churn seed on Linux and Windows; compile and walk only on macOS.
 - **Done when:** a push to `week-1` shows all three green, and a deliberately broken commit shows red.
-- **Evidence:** 2026-12-29, branch `task/w7`, public repository https://github.com/shaahink/kojast.
-  - Run https://github.com/shaahink/kojast/actions/runs/52436928363. Linux green, 37 s. macOS green, 28 s after 10 min in the queue. Windows red, 78 s, and red again when the same commit was run a second time, 66 s.
-  - The one failure, the same in both attempts; the other 28 tests of that file and all other test programs passed:
+- **Evidence:** 2026-12-29, public repository https://github.com/shaahink/kojast.
+  - Green: https://github.com/shaahink/kojast/actions/runs/52439734439, commit `fb5d7d6`. Windows 86 s, macOS 24 s after 10 min in the queue, Linux 33 s **on its second attempt**; the first was red on a test that depends on timing (below).
+  - Red on purpose: https://github.com/shaahink/kojast/actions/runs/52441261183, branch `ci-red-proof`, one commit on top of `fb5d7d6` that makes search case-sensitive. Never to be merged. Linux (34 s) and Windows (71 s) are red in the test step, both on `search_matches_part_of_the_name_in_any_case`, `name_that_is_not_unicode_survives_the_round_trip` and `it_answers_a_line_with_a_line_and_ends_with_its_input`. macOS (28 s) is red in "Search it".
+  - **FOR THE OWNER TO CONFIRM: fact test corrected after CI: Server 2025 adds a Modified record after a folder rename; approved overnight by the orchestrator; owner to confirm.** The test is `a_rename_in_a_folder_is_an_old_and_a_new_name`; Windows was red on it alone in https://github.com/shaahink/kojast/actions/runs/52436928363 (two attempts) and https://github.com/shaahink/kojast/actions/runs/52438645664.
 
     ```text
-    test a_rename_in_a_folder_is_an_old_and_a_new_name ... FAILED
-    panicked at crates\kojast\tests\windows_facts.rs:312:5: assertion `left == right` failed
+    SEEN ON THE RUNNER, 3 of 3
       left: [(OldName, "f"), (NewName, "g"), (OldName, "d"), (NewName, "moved"), (Modified, "moved")]
      right: [(OldName, "f"), (NewName, "g"), (OldName, "d"), (NewName, "moved")]
-    test result: FAILED. 28 passed; 1 failed
+    BEFORE  seen == [Old f, New g, Old d, New moved]
+    AFTER   seen == [Old f, New g, Old d, New moved], or the same with exactly one (Modified, "moved") at the end
     ```
 
-  - Then compare and churn were made to run even after a failed test. Run https://github.com/shaahink/kojast/actions/runs/52438645664: Linux green, 27 s; macOS green, 31 s; Windows red on the same test alone, 105 s, with compare and churn seed 1 both MATCH (1,733 events, none lost). That is the third red for one reason, so work stopped there. Two pushes used.
-  - What it means: Windows Server 2025 (build 10.0.26100) also reports a renamed folder as modified. On the development machine the same test passed 190 times out of 190 (150 alone, 40 with the whole file). By reading the code the product is not harmed: "modified" only makes it look at that name again, and its live rename tests pass on the runner.
-  - Nothing outside `.github/`, this file and `docs/knowledge.md` was changed. No `allow`, no dependency, no time limit changed.
-  - macOS compiles with two warnings about parts of `Event` and `Change` that only a real feed makes. `kojast index` found the 6 entries the job made, and `kojast search report` its 2 matches, both with `status: complete`.
-  - Hosted runners against the local machines: `docs/knowledge.md` section 5i.
+  - The product does not depend on that record being absent: `feed/windows.rs` looks at each record by itself (its comment there now mentions the record). No test covered this, so `an_edit_after_a_folder_rename_changes_nothing` was added in `live.rs`. It was seen red with an edit made to read a known folder again: `left: (1, Some(Forget("moved")))  right: (0, None)`.
+  - **Two Linux tests depend on timing. Both are older than W7 and were not changed:**
+    1. `after_an_overflow_the_index_is_read_again_and_right`: red once on the runner and once in Docker, "nothing was lost", 16,392 events. It makes 16,384 events while the program is stopped, which is exactly the limit of the queue; if the program reads a few before the stop takes hold, nothing overflows. The index was right. Proposed, not tried: make twice as many (`0..limit` for `0..limit / 2`).
+    2. `a_folder_that_left_the_root_is_no_longer_watched`: in Docker red in 3 of 25 rounds of all `xtask` tests, and in 1 of 40 on `week-1` without W7. It expects every marker file to cause the same number of events (5 seen for 6). Not seen on the runner.
+  - Compare and churn also run when the tests failed, and the job stays red. `cargo test` has `--no-fail-fast`, so one run shows every failure.
+  - macOS compiles unchanged, with two warnings about parts of `Event` and `Change` that only a real feed makes.
+  - No `allow`, no dependency and no time limit changed. Hosted runners against the local machines: `docs/knowledge.md` section 5i.
 
 ### W9. Baseline: Everything's real query time
 - **Status:** done, 2026-12-29. Measured through the SDK library already installed with EverythingToolbar (`C:\Program Files\EverythingToolbar\Everything64.dll`); nothing was downloaded, so the SDK download no longer needs approval for this task.
@@ -876,7 +879,8 @@ Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the ow
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
-- 2026-12-29: W7 half done: the workflow exists; Linux and macOS are green, Windows is red on `a_rename_in_a_folder_is_an_old_and_a_new_name`, because Windows Server 2025 adds a "modified" event for a renamed folder. To decide: may that test allow this one extra event? The code relies on both names being reported, not on nothing following them. Proposed, not done: drop `(Modified, "moved")` from what was seen before comparing, with a comment that says which system sends it, and keep the rest exact. Then: all green, and the deliberately broken commit on `ci-red-proof`. A cache for build output is not proposed: the longest job takes 78 s.
+- 2026-12-29: W7 done on `task/w7`: CI green on Linux, Windows and macOS, and red on the broken commit in `ci-red-proof`. **For the owner to confirm: fact test corrected after CI: Server 2025 adds a Modified record after a folder rename; approved overnight by the orchestrator; owner to confirm.** Before and after are under W7.
+  Half-done: two Linux tests that depend on timing will turn CI red now and then until they are corrected; causes and a proposal are under W7. No cache is proposed, since the longest job took 105 s.
 - 2026-12-29: W9 done: Everything's query round trips over IPC, without any download. First 100 rows by name: `kernel32` 17.6 ms, `e` 13.9 ms, no match 15.8 ms; the slowest is a path term, 101.8 ms. For the owner, not edited: `docs/verification.md` 3.3 says of "Engine time, worst query, 1.1M" that the other tools' figure is "not separable from client time"; there is now an upper bound for Everything, the round trips above. The standard set in its 3.2 also asks for date order, which W9 did not measure.
 - 2026-12-29: W6(a) done: five plain walks of the system drive, median 21.5 s, 105 refused folders each time. (b) waits for the owner. No sign of a walker fault.
   Surprises: run 1 took twice as long as the others (44.3 s against 19.4 to 23.0 s), probably because less was in the file cache; not proven, and a walk after a restart was not measured. All five are far below the earlier single run of 149 s with another walker; the reason was not looked into. The refused folders are as many as then, with the same count per top-level folder.

@@ -408,6 +408,7 @@ All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not ad
 - **Names come as the program that made the change spelled them, if that was the short 8.3 form**, and this holds for every folder on the way: `ALONGF~1\ALONGF~1.TEX`, never the long names. Another case is put right by the system.
 - **After a rename from `a` to `A`, the old name still finds the file.** To know whether an entry is gone, its exact name must be asked for: `GetFinalPathNameByHandleW` gives it, also for a link itself and for the one hard link that was opened.
 - **A rename within a folder is an old and a new name in one read; a move to another folder is a removal and an addition.** Either is one event (or pair) for a whole tree.
+- **After the pair of a renamed folder, Windows Server 2025 also reports the new name as "modified"** (build 10.0.26100, hosted runner, 3 of 3 runs, https://github.com/shaahink/kojast/actions/runs/52436928363 and https://github.com/shaahink/kojast/actions/runs/52438645664). Windows 11 build 10.0.26300 does not (190 of 190 runs). A renamed file had no such event on either. Cause not looked into.
 - **Nothing is said about the root itself**: not that it was moved, nor that its access changed. The feed of a moved root goes on. A deleted root ends the read with "Access is denied".
 - **A change of access to a folder is only "modified"**, like any other change to it.
 - **Names below a folder that the user cannot list are reported.**
@@ -443,7 +444,8 @@ All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/r
 | Test step | 12 s | 36 s | none |
 
 - **Elevation does not get in the way of the unreadable-folder tests on Windows.** They deny listing to Everyone, and that refuses an elevated administrator too while the backup right is disabled.
-- **Windows Server 2025 reports one more event for a renamed folder**: old name, new name, and then "modified" for the new name. Both attempts showed it, for a folder with something in it; the renamed file in the same test had no such event. On Windows 11 build 10.0.26300 it did not come once in 190 runs of the same test. So "one pair" in 5g holds for that machine only. Cause not looked into.
+- **Windows Server 2025 reports one more event for a renamed folder** than Windows 11 does: see 5g.
+- **Waiting for a macOS runner** took about 10 minutes in two of four runs and seconds in the other two.
 - Windows here has `LongPathsEnabled=1`, as the development machine has.
 
 ## 6. Reusable MIT-licensed code
