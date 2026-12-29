@@ -2,7 +2,7 @@
 
 Everything learned so far, kept in one place so each later step can reuse it. Add to this file after every research or build step; correct entries that turn out wrong instead of appending contradictions.
 
-Last updated 2026-12-28. Each fact is marked by how it was obtained:
+Last updated 2026-12-29. Each fact is marked by how it was obtained:
 
 - **[measured]** run on this machine on 2026-12-28, single run unless stated, so treat differences under about 20% as noise
 - **[code]** read from a tool's source, not run
@@ -63,7 +63,53 @@ Raw `$MFT` reading: the table is 3.28 GB (1 KB records, about 3.44M records, 78%
 | regex `^test.*\.py$` | 229 ms | 74 ms | 181 ms |
 | no match | 105 ms | 40 ms | 123 ms |
 
-All [measured], but **these columns are not comparable with each other.** Everything's figure is a whole `es.exe` process run, where about 80 to 100 ms is process start and IPC whatever the query. goz's in-process engine answered `kernel32` in 3.9 ms; the same query through its CLI took 59 ms to the first page and 176 ms wall. The machine was also visibly loaded during the goz daemon run. The only safe conclusions: all three engines answer well inside a keystroke interval at 2.7M entries, and client overhead dominates what a user of the CLI sees.
+All [measured], but **these columns are not comparable with each other.** Everything's figure is a whole `es.exe` process run, most of it process start: from a client that stays open, the installed 1.4 answers most of these queries in 6 to 35 ms, IPC included, on a smaller index (next heading). goz's in-process engine answered `kernel32` in 3.9 ms; the same query through its CLI took 59 ms to the first page and 176 ms wall. The machine was also visibly loaded during the goz daemon run. The only safe conclusions: all three engines answer well inside a keystroke interval at 2.7M entries, and client overhead dominates what a user of the CLI sees.
+
+### Everything's query round trip: the numbers to match
+
+[measured] on 2026-12-29 with `bench/windows/everything_ipc.py`; median of 10 runs after one warm-up, milliseconds of wall time. Installed Everything 1.4.1.1032 with its exclusion list, 1,169,850 entries, all on C:. Raw output with every timing: `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log`.
+
+**These are query round trips over IPC from a long-lived client, not engine times.** Each covers the request, the search and sort, and copying the reply, with names and paths, into the client. No process start is in them. Compare Kojast with them the same way: a client that stays open, the same tree.
+
+| Query | Results | Order | First 100, median | Full reply, median |
+|---|---|---|---|---|
+| `kernel32` | 55 | default | 19.4 ms | 20.1 ms |
+| `kernel32` | 55 | name | 17.6 ms | 16.6 ms |
+| `kernel32` | 55 | size, descending | 22.9 ms | 23.0 ms |
+| `e` | 774,627 | default | 13.5 ms | 510.5 ms |
+| `e` | 774,627 | name | 13.9 ms | 511.7 ms |
+| `e` | 774,627 | size, descending | 21.3 ms | 747.5 ms |
+| `test` | 32,011 | default | 24.8 ms | 43.7 ms |
+| `test` | 32,011 | name | 20.8 ms | 41.7 ms |
+| `test` | 32,011 | size, descending | 27.4 ms | 52.4 ms |
+| `ext:dll` | 91,900 | default | 5.9 ms | 62.1 ms |
+| `ext:dll` | 91,900 | name | 5.9 ms | 58.8 ms |
+| `ext:dll` | 91,900 | size, descending | 11.5 ms | 83.5 ms |
+| `startwith:readme` | 2,508 | default | 7.1 ms | 7.3 ms |
+| `startwith:readme` | 2,508 | name | 6.0 ms | 7.2 ms |
+| `startwith:readme` | 2,508 | size, descending | 10.2 ms | 11.5 ms |
+| `*.dll` | 91,900 | default | 6.9 ms | 61.3 ms |
+| `*.dll` | 91,900 | name | 6.7 ms | 65.7 ms |
+| `*.dll` | 91,900 | size, descending | 12.1 ms | 83.0 ms |
+| `regex:^test.*\.py$` | 7,077 | default | 31.4 ms | 34.4 ms |
+| `regex:^test.*\.py$` | 7,077 | name | 35.1 ms | 35.9 ms |
+| `regex:^test.*\.py$` | 7,077 | size, descending | 41.5 ms | 54.8 ms |
+| `windows\system32` | 30,369 | default | 100.7 ms | 117.8 ms |
+| `windows\system32` | 30,369 | name | 101.8 ms | 117.1 ms |
+| `windows\system32` | 30,369 | size, descending | 123.8 ms | 144.7 ms |
+| `zzqqxxyyzz` | 0 | default | 15.8 ms | 15.8 ms |
+| `zzqqxxyyzz` | 0 | name | 15.8 ms | 16.2 ms |
+| `zzqqxxyyzz` | 0 | size, descending | 21.9 ms | 21.6 ms |
+
+- "First 100" asks for 100 rows and also gets the total count. "Full reply" asks for every row. No limit was hit, even at 774,627 rows.
+- **"Default" and "name" are the same request.** The library's default order is name, ascending, so the two rows show the noise between two sets of ten. Everything reports fast sort for name and for size.
+- How far to trust them: an earlier run of the same script the same night, with a light polling loop of ours probably still running, gave medians mostly within 15%, but up to 40% higher in single cases (`bench/results/raw/w9-everything-ipc-windows-2026-12-29-earlier-run.log`). Do not read a small difference as real.
+- An empty search, which matches everything, took about 6 ms for the first 100, so fixed costs (request, reply, thread start) are at most that.
+- The slowest first page is the path term, at about 101 ms, not the single letter (about 14 ms). Size order added 4 to 8 ms to most first pages and about 22 ms to the path term.
+- The size of the reply dominates the full times: about half a second for `e` by name, three quarters by size.
+- Repeating one query was no faster than alternating it with others, so these are not answers from a cache [measured, informal check, not in the raw file].
+- For every query and order the total equalled the number of rows `es.exe` printed, and the first 100 paths were the same in the same order.
+- Not measured: date order, the 2.7M-entry index without exclusions, Everything 1.5, and the first query after idle.
 
 ### Linux: 1,146,499 entries recreated from the real Windows tree
 
@@ -252,10 +298,10 @@ The prototype has since measured 35.4 bytes per entry for a static index (sectio
 ### Benchmarking method
 
 - Compare bytes per entry using private bytes, on the same volume, with entry counts stated.
-- Time the engine separately from the client. A CLI round trip costs 80 to 100 ms on this machine before any searching.
+- Time the engine separately from the client. A whole `es.exe` run takes 80 ms or more on this machine, most of it process start; the same kind of query from a client that stays open takes 6 to 35 ms, search included (section 2). `anything-cli` runs took 15 to 20 ms, so the cost belongs to `es.exe`, not to the machine.
 - Output is slow: streaming 1.0M paths to a console took 112 s, exporting them to a file 8 s [measured].
 - Build a `stats --json` and `--timing` switch into our own tool from the first version.
-- `es.exe` 1.1.0.9 has no result-count switch and prints its whole help text on an unknown switch.
+- `es.exe` 1.1.0.9 has no result-count switch and prints its whole help text on an unknown switch. The SDK library gives the total with any query, even one that asks for no rows.
 - Raw-volume tools need admin, and `sudo` is disabled on this machine: batch elevated work into one prompt.
 - Heavy builds churn the disk and wrap the change journal; pause them during timed runs.
 
@@ -270,6 +316,7 @@ The prototype has since measured 35.4 bytes per entry for a static index (sectio
 | Restart from saved index | 1.2 s (Everything 1.5) | under 1 s |
 | First index, Linux, 1.1M entries | 36.9 s cold, 2.9 s warm (plocate) | under 10 s cold, under 2 s warm |
 | Engine time, selective query | 3.9 ms (goz) | under 10 ms at 2.7M entries |
+| Query round trip from a client that stays open, 1.17M entries, first 100 rows by name | Everything 1.4: 17.6 ms `kernel32`, 13.9 ms `e`, 15.8 ms no match (section 2, all queries) | no slower on any standard query |
 | Live update visible | not timed on Windows (goz polls the journal every 50 ms [code]); 4.6 s on Linux (EverythingX) | under 1 s on all three |
 
 ## 5a. Product direction
@@ -396,7 +443,7 @@ All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locke
 
 - Lertaro and Kerything were not run. Nothing was run on macOS.
 - FSearch's query latency was not captured.
-- Everything's engine time was not separated from `es.exe` round-trip time.
+- Everything's engine time alone. Its round trip without process start is measured (section 2), but that still includes the IPC.
 - Why anything indexes 5.2% fewer entries than Everything.
 - Cold-boot timings, GUI idle memory for any toolkit, and behaviour at 10M entries.
 - Whether Everything's main source will be published (announced May 2025, not done as of December 2026).
@@ -410,6 +457,7 @@ All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locke
 | Source-reading notes per tool | `research_notes/Hands-on tool trials/` |
 | Windows results log | `bench/results/windows-2026-12-28.log` |
 | Linux results log | `bench/results/linux-2026-12-28.log` |
+| Everything's query round trips: script and raw output | `bench/windows/everything_ipc.py`, `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log` |
 | Windows elevated benchmark script | `bench/windows/elevated_bench.ps1` |
 | Linux scripts and image | `bench/linux/` (`Dockerfile`, `make_corpus.py`, `baseline.sh`, `tools.sh`, `followup.sh`) |
 | Name statistics script | `bench/corpus_stats.py` |
