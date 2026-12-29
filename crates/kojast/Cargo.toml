@@ -1,7 +1,7 @@
 [package]
 name = "kojast"
 version = "0.0.0"
-description = "Instant filename search: walker, naive index and one-shot search"
+description = "Instant filename search: walker, naive index, one-shot search and live updates"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,10 @@ workspace = true
 # program built this way says so on stderr each time it runs.
 [features]
 deliberate-fault-drops-every-hundredth-entry = []
+# The same, for `cargo xtask churn --with-deliberate-fault`: `kojast watch` silently
+# ignores every fiftieth event of the change feed. It says which ones on stderr, so
+# that a run it does not spoil can be explained.
+deliberate-fault-ignores-every-fiftieth-event = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

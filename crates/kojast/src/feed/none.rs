@@ -1,4 +1,5 @@
-//! Systems without a feed yet: opening one is an error that says so.
+//! Systems without a feed yet: opening one is an error that says so, and nothing
+//! else here is reached.
 
 use std::io;
 use std::path::Path;
@@ -6,38 +7,40 @@ use std::path::Path;
 use crate::Error;
 use crate::live::Event;
 
-/// Cannot be made on this system.
-pub enum Feed {}
+const NOT_BUILT: &str = "watching for changes is not built for this system yet";
 
-/// Cannot be made on this system.
-pub enum Reader {}
+pub struct Feed(());
+
+pub struct Reader(());
 
 impl Feed {
     pub fn open(_root: &Path) -> Result<Self, Error> {
-        Err(Error::Unsupported(
-            "watching for changes is not built for this system yet",
-        ))
+        Err(Error::Unsupported(NOT_BUILT))
     }
 
     pub fn reader(&self) -> Reader {
-        match *self {}
+        Reader(())
     }
 
     pub fn watch(&mut self, _folder: &Path) -> io::Result<()> {
-        match *self {}
+        not_built()
     }
 
     pub fn forget(&mut self, _folder: &Path) -> io::Result<()> {
-        match *self {}
+        not_built()
     }
 
     pub fn next_events(&mut self, _batch: &mut &[u8]) -> io::Result<Vec<Event>> {
-        match *self {}
+        not_built()
     }
 }
 
 impl Reader {
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
-        match *self {}
+        not_built()
     }
+}
+
+fn not_built<T>() -> io::Result<T> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, NOT_BUILT))
 }

@@ -63,9 +63,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io { source, .. } => Some(source),
-            Error::Format { .. } | Error::Time | Error::Unsupported(_) | Error::Worker(_) => {
-                None
-            },
+            Error::Format { .. } | Error::Time | Error::Unsupported(_) | Error::Worker(_) => None,
         }
     }
 }

@@ -126,8 +126,8 @@ impl Feed {
             // About the watched folder itself. Its parent reports that too, except for
             // the root (`a_change_of_access_is_reported_by_the_parent_and_by_the_folder`,
             // `a_moved_folder_says_so_itself`).
-            let root = folders.contains(Path::new(""))
-                && has(ReadFlags::MOVE_SELF | ReadFlags::ATTRIB);
+            let root =
+                folders.contains(Path::new("")) && has(ReadFlags::MOVE_SELF | ReadFlags::ATTRIB);
             let event = root.then(|| Event::Name(PathBuf::new(), Change::Unsure));
             return Ok(event.into_iter().collect());
         }
@@ -180,18 +180,17 @@ impl<'a> Record<'a> {
     }
 
     fn split(batch: &mut &'a [u8]) -> Option<Self> {
-        let (head, rest) = batch.split_first_chunk::<HEAD>()?;
-        let (fields, _) = head.as_chunks::<4>();
-        let [watch, mask, _cookie, length] = fields else {
-            return None;
-        };
-        let length = usize::try_from(u32::from_ne_bytes(*length)).ok()?;
+        let (head, rest) = batch.split_at_checked(HEAD)?;
+        let number = |at: usize| head.get(at..at + 4)?.try_into().ok();
+        let watch = i32::from_ne_bytes(number(0)?);
+        let mask = u32::from_ne_bytes(number(4)?);
+        let length = usize::try_from(u32::from_ne_bytes(number(12)?)).ok()?;
         let (name, rest) = rest.split_at_checked(length)?;
         let end = name.iter().position(|b| *b == 0).unwrap_or(length);
         *batch = rest;
         Some(Record {
-            watch: i32::from_ne_bytes(*watch),
-            mask: ReadFlags::from_bits_retain(u32::from_ne_bytes(*mask)),
+            watch,
+            mask: ReadFlags::from_bits_retain(mask),
             name: OsStr::from_bytes(&name[..end]),
         })
     }

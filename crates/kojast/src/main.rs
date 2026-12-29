@@ -10,15 +10,19 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use kojast::{Index, Sort, search, unix_seconds, walk};
+use kojast::{Index, Sort, search, unix_seconds, walk, watch};
 
 const USAGE: &str = "\
 usage: kojast index --root DIR [--index-file FILE]
        kojast search QUERY [--json] [--sort path|size] [--index-file FILE]
+       kojast watch --root DIR [--record-feed FILE]
 
 index   walks DIR and saves what it finds, replacing the previous index
 search  lists entries whose name contains QUERY, in any case; \"\" lists all
         put -- before a QUERY that starts with a dash
+watch   indexes DIR in memory and keeps up with its changes until its input ends;
+        answers each input line, status or search QUERY, with one line of JSON
+        --record-feed also writes the raw bytes of the change feed to a new FILE
 ";
 
 enum Command {
@@ -31,6 +35,10 @@ enum Command {
         json: bool,
         sort: Sort,
         file: Option<PathBuf>,
+    },
+    Watch {
+        root: PathBuf,
+        record: Option<PathBuf>,
     },
 }
 
@@ -54,7 +62,7 @@ fn main() -> ExitCode {
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
     let (mut root, mut file, mut query) = (None, None, None);
-    let (mut json, mut sort) = (false, None);
+    let (mut json, mut sort, mut record) = (false, None, None);
     let mut options_ended = false;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
@@ -62,6 +70,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             Some("--") if !options_ended => options_ended = true,
             Some("--root") if !options_ended => root = Some(PathBuf::from(value()?)),
             Some("--index-file") if !options_ended => file = Some(PathBuf::from(value()?)),
+            Some("--record-feed") if !options_ended => record = Some(PathBuf::from(value()?)),
             Some("--json") if !options_ended => json = true,
             Some("--sort") if !options_ended => {
                 sort = Some(match value()?.to_str() {
@@ -78,6 +87,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             None => return Err(format!("{arg:?} is not valid Unicode")),
         }
     }
+    if record.is_some() && command != "watch" {
+        return Err("only watch takes --record-feed".into());
+    }
     match (command.to_str(), root, query) {
         (Some("index"), Some(root), None) if !json && sort.is_none() => {
             Ok(Command::Index { root, file })
@@ -90,6 +102,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             file,
         }),
         (Some("search"), ..) => Err("search takes one QUERY and no --root".into()),
+        (Some("watch"), Some(root), None) if !json && sort.is_none() && file.is_none() => {
+            Ok(Command::Watch { root, record })
+        }
+        (Some("watch"), ..) => Err("watch takes --root DIR and --record-feed only".into()),
         _ => Err(format!("unknown command {command:?}")),
     }
 }
@@ -129,6 +145,10 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             } else {
                 write!(out, "{}", answer.to_text(sort))?;
             }
+        }
+        Command::Watch { root, record } => {
+            let record = record.map(fs::File::create_new).transpose()?;
+            watch(&root, record, io::BufReader::new(io::stdin()), &mut out)?;
         }
     }
     out.flush()?;
