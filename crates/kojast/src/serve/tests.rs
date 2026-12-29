@@ -476,10 +476,14 @@ fn a_client_sends_nothing_to_an_engine_of_another_user() -> Result<(), String> {
         let expected = somebody_else()?;
         let lines = vec![theirs.hello(PROTOCOL)?];
         let client = system::open(&file, engine.pipe.as_deref())?;
+        // A second handle keeps the connection until the first line has come, so that the
+        // stand-in has taken this client and would have seen what it sent.
+        let mut kept = client.try_clone()?;
         let said = theirs.talk(lines, false);
         let refused = greet(client, &engine, &expected).map(drop);
-        // The client may leave before it is told the first line.
-        assert_eq!(joined(said)?.unwrap_or_default(), "");
+        kept.read_exact(&mut [0])?;
+        drop(kept);
+        assert_eq!(joined(said)??, "");
         let Err(NotAnswered::Failed(why)) = refused else {
             return Err(format!("{refused:?}").into());
         };
