@@ -1,15 +1,24 @@
 # Kojast
 
-An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Early stage: a walking skeleton in `crates/kojast` (walk, naive index, live changes on Linux and Windows, search) with its checks in `xtask`, beside the research, the benchmarks, throwaway prototypes in `spikes/`, and the design documents. The index layout of the design is not built yet.
+An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Early stage: a command-line tool and library in `crates/kojast` (walk, naive index, live changes on Linux and Windows, search, an engine other programs can ask) with its checks in `xtask`, beside the research, the benchmarks, throwaway prototypes in `spikes/`, and the documents. The compact index is the work of phase three.
 
 - **Branches:** `main` is the owner's and only the owner merges into it. Work lands on the phase branch named in `TRACKER.md`. The repository is public: nothing from the owner's disk (file names, paths under the home folder) goes into a tracked file.
 
-- **Start from `TRACKER.md`.** It lists the current tasks, the rules for doing them, and what to read for each.
-- Version one scope and the open design faults are in `docs/architecture.md` section 0; read that first. An independent critique is in `reports/Cold review 2026-12-28.md`.
+**What to read, in this order:**
+
+1. `TRACKER.md`: the state, what is decided for this phase, the rules for every task, the task table.
+2. Your task in the phase's plan, which `TRACKER.md` names, and the findings it names.
+3. What the task's own "Read" line says. Not the rest of `docs/` or `reports/`.
+
+**The documents say what is built**, not what is proposed:
+
+- `docs/architecture.md`: what is built, and what is not. `docs/decisions.md`: what is decided, by whom and why; every new decision gets a row there. `docs/matches.md`: what "the index matches the disk" means. `docs/engineering.md`: the code rules and the glossary. `docs/verification.md`: the checks and how to run them. `reports/README.md`: which report still holds.
+- The run edits them to keep them true, in the pull request of the task that changes the code; the owner approves by merging the phase (decision 10 in `TRACKER.md`).
+- `docs/knowledge.md` holds every measured result and lesson so far. After each research or build step, add what was learned, marked as measured, code, claimed or estimate. Correct wrong entries in place.
+
+**Warnings:**
+
 - `private/` holds owner-only notes and is never committed. Do not copy its contents into tracked files.
-- `docs/knowledge.md` holds every measured result and lesson so far. Read the parts your task names, not all of it; `TRACKER.md` and the task's own "Read" line give the order.
-- Read the relevant part of `docs/architecture.md` before writing code, and follow `docs/engineering.md` and `docs/verification.md`. All three are proposals until the owner confirms them.
-- After each research or build step, add what was learned to `docs/knowledge.md`, marked as measured, code, claimed or estimate. Correct wrong entries in place.
 - `bench/` has the scripts used to measure other tools; reuse them to measure this one against the same file tree (Docker volume `ifs-corpus`; the `ifs-` prefix is from the folder's old name).
 - Raw-volume benchmarks on Windows need admin and `sudo` is disabled: put all elevated steps in one script and warn before the UAC prompt.
 - Several studied tools are GPL (anything, FSearch, Kerything). Use their ideas, never their code.

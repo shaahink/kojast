@@ -1,0 +1,15 @@
+# Reports
+
+Every file under `reports/`. **Current** means that it still holds; **historical** means that it was true or proposed on its date and is kept unchanged. What is built is in `docs/architecture.md`, what is decided in `docs/decisions.md`.
+
+| Report | Date | Status | What it is |
+|---|---|---|---|
+| [Everything search open source alternative](<Everything search open source alternative.md>) | 2026-12-28 | Historical | Desk research on the existing tools and whether to build one |
+| [Kojast user needs and scale](<Kojast user needs and scale.md>) | 2026-12-28 | Historical | Research on users, agents and sizes. Its 149 s for a plain walk is superseded: a median of 21.5 s (`docs/knowledge.md` 5d) |
+| [Design proposal 2026-12-28](<Design proposal 2026-12-28.md>) | 2026-12-28 | Superseded by `docs/architecture.md` and `docs/decisions.md` | The first design, with the parts that are not built |
+| [Verification proposal 2026-12-28](<Verification proposal 2026-12-28.md>) | 2026-12-28 | Superseded by `docs/verification.md` | The first plan for tests, measurements and budgets |
+| [Cold review 2026-12-28](<Cold review 2026-12-28.md>) | 2026-12-28 | Historical | An independent critique of that design. It led to the scope of version one |
+| [Engine comparison 2026-12-29](<Engine comparison 2026-12-29/>) | 2026-12-29 | Historical | The first engine beside Everything: `1 Brief.md`, `2 Review.md` (independent), `3 Response.md`. Its proposals became phase two; its figures are superseded by `docs/knowledge.md` section 2 |
+| [Design note, asking the running engine](<Design note, asking the running engine.md>) | 2026-12-29 | Current | The pipe, the socket and the protocol, as built (W16). Its first lines still say that it is not approved; the owner accepted it on 2026-12-29 (`docs/decisions.md`, K28) |
+| [Compact index experiment](<Compact index experiment.md>) | 2026-12-29 | Current; its times superseded by the repeat in `docs/knowledge.md` section 2 | Blocks against base and delta (W17). The section 7 it cites is that of the design proposal |
+| [Security review 2026-12-30](<Security review 2026-12-30.md>) | 2026-12-30 | Current | An independent reading of the 25 `unsafe` blocks and of the pipe and socket (W37). None unsound; its findings are S1 to S11 in `tracker/phase-3/findings.md` |

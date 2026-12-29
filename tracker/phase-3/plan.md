@@ -90,10 +90,16 @@ Proposed by the review; W24a's measurements may tighten them, never loosen a "mu
 - **Do:** an independent reader, who changes nothing, reads `crates/kojast/src/feed/windows_calls.rs` and `crates/kojast/src/serve/windows_calls.rs` with their callers: each block's `SAFETY` claim against the documented contract of the call (lifetimes of buffers across overlapped reads, handle ownership and double close, lengths and alignment of what the system writes, the access list of the pipe and who can connect, what a hostile local client can send). Also the Linux socket: its folder, its mode, the check of the peer. The report is `reports/Security review 2026-12-30.md`: a summary of at most fifteen lines for the owner, then each block with a verdict.
 - **Done when:** every block has a verdict. Anything unsound or exploitable becomes a task that is done before the close.
 
+### W41. Names in output cannot mislead
+- **Findings:** S1, S2. From the security review (`reports/Security review 2026-12-30.md`).
+- **Do:** the text output quotes a path that holds a direction-changing or invisible character or a line separator, as it does for control characters. JSON output writes DEL, U+0080 to U+009F and the direction-changing characters as `\uXXXX`; the value stays the same. One list of such characters, used by both.
+- **Done when:** tests red first, among them a name with U+202E; a JSON answer with such names reads back to the same bytes.
+- **Expected:** under 80 lines.
+
 ### W22. What the cold review left
-- **Findings:** C19, R12.
+- **Findings:** C19, R12, X1.
 - **Read:** `tracker/week-2.md`, W20, "Confirmed and not fixed"; its "Notes and handoff", the surprise under W16.
-- **Do:** (1) the one-shot walk treats a folder or entry that vanished during the walk as gone, as the engine does. (2) Churn holds the first scan open until its first question is answered. (3) `xtask/tests/citations.rs` asks for a cited test on the system the citing file is built for, and checks short names too. (4) Every read of an answer in `tests/watch.rs` has a limit that names the test. (5) Of the faults made by hand in W4, W14 and W16, those that guard a rule of `live.rs` become variants the gate builds; the others are listed. (6) One helper for "a folder that cannot be listed", in place of six.
+- **Do:** (1) the one-shot walk treats a folder or entry that vanished during the walk as gone, as the engine does. (2) Churn holds the first scan open until its first question is answered. (3) `xtask/tests/citations.rs` asks for a cited test on the system the citing file is built for, and checks short names too. (4) Every read of an answer in `tests/watch.rs` has a limit that names the test. (5) Of the faults made by hand in W4, W14 and W16, those that guard a rule of `live.rs` become variants the gate builds; the others are listed. (6) One helper for "a folder that cannot be listed", in place of six. (7) The stale comments of finding X1 say what holds now.
 - **Done when:** each has its test, red first; for (3) a citation of a test of the other system, made by hand, is red.
 - **Expected:** under 150 lines of product code, and tests.
 
@@ -203,6 +209,12 @@ Proposed by the review; W24a's measurements may tighten them, never loosen a "mu
 - **Findings:** C15, P15. (1) Several events for one path in one batch become one look at the disk; the 80,000 events of the measured burst are 20,000 files made and removed, so the gain is to be measured, not assumed. (2) When the root is listed again after a loss, folders already asked for are not listed twice, and requests that were voided leave the listers' queue. (3) The Linux forced loss on the corpus: how long the first status says `live` with the queue unread is measured and reported.
 - **Done when:** the burst both ways and the forced loss, old against new.
 - **Expected:** about 300 lines. Second reader: yes.
+
+### W42. What the security review found in the service
+- **Findings:** S6 to S11. Second reader: yes; it touches the two `windows_calls.rs` files.
+- **Do:** (1) each overlapped operation waits on an event of its own, and the pipe is a type of its own that cannot be cloned or used for two operations at once. (2) Linux: the runtime folder is opened once, the open folder is checked, and what is in it is opened relative to it, following no link; or a link above is refused. (3) Windows: only a pipe named `\\.\pipe\kojast-` and 32 hexadecimal digits is opened, and the folder of the engine files must belong to this user. (4) The refusal when elevated is asked for where a service is claimed, not only where it is made. (5) The four comments of S10. (6) S11 as a fact test if it can be made without admin.
+- **Done when:** each has its test red first where a test can make the case; the fact tests of `serve_facts` pass 20 times on each system.
+- **Expected:** about 250 lines.
 
 ### W39. A typed client for the library
 - **Findings:** C5 (second half). `Client::connect` and `Client::search` over the pipe or socket, returning the reply as a type; `kojast search` uses it.

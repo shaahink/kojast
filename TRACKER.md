@@ -112,8 +112,9 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W33 the flaky socket test; every red run recorded | | todo |
 | Ground | W21 measuring as one command, with records and one file of targets | | todo |
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | todo |
-| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | todo |
-| Ground | W37 a security review of the `unsafe` blocks | | todo |
+| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
+| Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
+| Ground | W41 names in output cannot mislead | | todo |
 | Ground | W22 what the cold review left | W34 | todo |
 | Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | todo |
 | Ground | W24a a second experiment in the prototype | W21 | todo |
@@ -128,6 +129,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Harden | W26d answers written as they are made; the map leaves the product | W26c | todo |
 | Harden | W27 what the engine holds beside the entries | W26b | todo |
 | Harden | W28 catching up after a burst, and after a loss | W26b | todo |
+| Harden | W42 what the security review found in the service | W38 | todo |
 | Harden | W39 a typed client for the library | W38 | todo |
 | Harden | W40 a soak, and ten million entries | W27 | todo |
 | Close | W32 figures, a second cold review, the list for the owner, a draft pull request | | todo |
@@ -141,7 +143,9 @@ Generated into `bench/RESULTS.md` from the records, from W21 on. Until then: `do
 Filled as the run goes; first what missed a "must", then what the run decided by rule, then what only the owner can do.
 
 1. Merge the draft pull request of `phase-3`, or say what must change.
-2. Carried from phases one and two and still only yours: a true standard Windows account and a second user for the tests that need them (points 9 and 15 of `tracker/week-2.md`); five days of your own use (W8); the run through the windows of `spikes/ui`.
+2. Switch on GitHub's private vulnerability reporting for the repository (Settings, Security); `SECURITY.md` points to it.
+3. Read the summary of `reports/Security review 2026-12-30.md`: fifteen lines. No `unsafe` block is unsound.
+4. Carried from phases one and two and still only yours: a true standard Windows account and a second user for the tests that need them (points 9 and 15 of `tracker/week-2.md`); five days of your own use (W8); the run through the windows of `spikes/ui`.
 
 ## Notes and handoff
 

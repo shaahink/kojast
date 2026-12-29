@@ -1,6 +1,6 @@
 # What "the index matches the disk" means
 
-Status: proposed on 2026-12-28, awaiting the owner. W3 and W4 implement this page; changing what counts as a difference means changing this page first. Marks: **[measured]** on the owner's Windows 11 machine (NTFS, no admin) or in the Docker image (ext4), output in `TRACKER.md` under W1; **[to verify]** needs the named fact test (F1 to F8, last section) in W5.
+Status: approved by the owner on 2026-12-29. W3 and W4 implement this page; changing what counts as a difference means changing this page first. Marks: **[measured]** on the owner's Windows 11 machine (NTFS, no admin) or in the Docker image (ext4), output in `tracker/week-1.md` under W1. The fact tests F1 to F8 are in the last section.
 
 ## The claim
 
@@ -45,11 +45,11 @@ Without `/u`, `dir` turns names it cannot print into `?`; with it, even an unpai
 
 ## Hard links
 
-**Decision 5: every hard-linked name is its own entry, and all must be present. After a write to the file, size and time must match only for the name last written through; the other names are exempt from both, even if the written name is later deleted.** Both systems report the write under that one name (inotify [measured]; Windows [to verify], F2), and NTFS folder listings show the old size under the other names [measured]. The driver supplies the list of exempt names. Alternative: require all names to match, which needs file ids in the week-one index and a lookup from id to names.
+**Decision 5: every hard-linked name is its own entry, and all must be present. After a write to the file, size and time must match only for the name last written through; the other names are exempt from both, even if the written name is later deleted.** Both systems report the write under that one name (inotify, `every_kind_of_edit_is_reported_under_the_name_used`; Windows, `a_write_through_one_hard_link_is_reported_under_that_name_only`; F2), and NTFS folder listings show the old size under the other names [measured]. The driver supplies the list of exempt names. Alternative: require all names to match, which needs file ids in the week-one index and a lookup from id to names.
 
 ## Files open for writing
 
-**Decision 6: a file the driver holds open for writing must match on path and kind, but is exempt from size and time.** On NTFS the folder listing can lag the real size, and the change event came only at close [measured]. Alternative: require the current size, which Windows does not reliably offer without opening each file.
+**Decision 6: a file the driver holds open for writing must match on path and kind, but is exempt from size and time.** On NTFS the folder listing can lag the real size (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`), and a plain write that nobody looks at can go unreported until the file is closed (`a_write_to_an_open_file_can_go_unreported_until_it_is_closed`). Setting the length or time, or anyone asking about the file, gets it reported while it is open, and then the closing can be silent. Alternative: require the current size, which Windows does not reliably offer without opening each file.
 
 The exemption ends at close: after the next marker the file must match fully. The final compare of a churn run is made with every handle closed, so it has no open-file exemptions.
 
@@ -69,7 +69,7 @@ All of these hold, in this order:
 3. The index has applied the marker's create event **from the feed**. Finding it in a folder listing does not count, since older events may still be queued.
 4. After that, the index reports status `live` and zero pending work: no unapplied events, and no folder waiting to be listed or re-listed.
 
-**Decision 8: "quiet" is proven by the marker plus zero pending work, never by waiting for silence.** If a feed overflows, the marker may be lost (F5); once the index is live again, the driver writes a new one. No quiet state within 30 seconds is a failure, and no compare is run. Alternative: wait until nothing has happened for a while, which is simpler but passes or fails by luck. This relies on each feed delivering events in order across folders [to verify], F1.
+**Decision 8: "quiet" is proven by the marker plus zero pending work, never by waiting for silence.** If a feed overflows, the marker may be lost (F5); once the index is live again, the driver writes a new one. No quiet state within 30 seconds is a failure, and no compare is run. Alternative: wait until nothing has happened for a while, which is simpler but passes or fails by luck. This relies on each feed delivering events in order across folders, F1 (`events_arrive_in_order_across_folders` on Linux, `changes_between_two_reads_are_kept_in_order_across_folders` on Windows, `changes_by_several_threads_at_once_come_in_order_before_a_later_one` on both).
 
 **Decision 9: markers are ordinary entries.** They stay on disk, and driver, OS tool and index must all list them. Alternative: hide them, which puts a test-only exception in the product.
 
@@ -78,6 +78,10 @@ All of these hold, in this order:
 **Decision 10: Linux fixtures live on an anonymous Docker volume mounted under `/tmp`** (`docker run -v /tmp/kojast ...`), which is ext4. Plain `/tmp` in the image is overlayfs [measured]. Alternative: plain `/tmp`, which needs no option but does not test ext4.
 
 **Out of scope for week one:** live drives that other programs are changing, network and mounted file systems inside the root, cloud placeholder files, folders that can be listed but not entered, alternate data streams, short (8.3) names, and created or accessed times.
+
+## What a search matches
+
+A query is split at spaces; an entry matches if its name, not its folder, contains every part, in any order, ignoring case. A part in double quotes keeps its spaces; a quote that is not closed runs to the end; a quote inside a word is an ordinary letter, and between quotes it is written twice.
 
 ## Fact tests for W5
 
