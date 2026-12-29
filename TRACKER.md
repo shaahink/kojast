@@ -788,7 +788,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - Everything's count: skipped. The installed copy has an exclusion list and `es.exe` 1.1.0.9 has no count switch, so there is no simple like-for-like count.
 
 ### W7. Continuous integration
-- **Status:** done on `task/w7`: green on all three systems, red proven. Still to be confirmed: a push to `week-1` after merging. Two older Linux tests that depended on timing are corrected (below).
+- **Status:** done: green on all three systems, red proven. Confirmed after merging: the push of `week-1` at `20b1ec7` was green on Linux, Windows and macOS on its first attempt, https://github.com/shaahink/kojast/actions/runs/52445841400. Two older Linux tests that depended on timing are corrected (below).
 - **Do:** on each push: format, lints, tests and one churn seed on Linux and Windows; compile and walk only on macOS.
 - **Done when:** a push to `week-1` shows all three green, and a deliberately broken commit shows red.
 - **Evidence:** 2026-12-29, public repository https://github.com/shaahink/kojast.
@@ -886,6 +886,37 @@ Stated by the owner on 2026-12-28. Week one does not deliver these; later phases
 ## End of phase
 
 Week one is complete when W1 to W5 are `done` and W6(a) is recorded. Then the owner decides whether to go on to week two (agent test, measured delta and merge, the first deliberate-breakage suite), using the stop rules in the cold review.
+
+## For the owner after the overnight run of 2026-12-29
+
+W1 to W7 and W9 were run in series overnight by an orchestrating session, one worker per task, each re-verified on Windows and in the Linux container before a squash merge into `week-1`. `main` is untouched. The task branches (`task/w1` to `task/w9`) keep the step-by-step history, including each test committed red before the code. Details are under each task; this is the list of what needs you.
+
+**Decisions**
+
+1. **Approve or change `docs/matches.md`** (W1): ten numbered decisions. W3, W4 and W5 were built on the draft; each decision is one item in `xtask/src/decisions.rs`. Decision 6's reason is worded too strongly (table under W5).
+2. **Confirm the corrected fact test** (W7): Windows Server 2025 on GitHub's runner reports a renamed folder as modified as well; Windows 11 here does not. `a_rename_in_a_folder_is_an_old_and_a_new_name` now accepts exactly that one extra record. Approved overnight by the orchestrator after reading that the product looks at each record alone.
+3. **Review the three `unsafe` blocks**, all in `crates/kojast/src/feed/windows_calls.rs`: `ReadDirectoryChangesW`, `GetOverlappedResult`, `GetFinalPathNameByHandleW`.
+4. **Review `.github/workflows/ci.yml`** and the public repository, https://github.com/shaahink/kojast. The branch `ci-red-proof` holds a deliberately broken commit as the proof of red; delete it when seen.
+5. **Merge `week-1` into `main`** when content with the above.
+6. **Kojast can make other programs' folder renames fail for a moment on Windows**, because Windows does not rename a folder while something below it is open. The churn driver retries what Windows denies and prints the count, so churn does not show it. Decide whether this is acceptable for the skeleton or the first thing to design out.
+7. **The target row added to `docs/knowledge.md` section 5** (W9), "no slower on any standard query" than Everything's round trip: keep or reword.
+8. **Stale figures in documents only you edit:** `docs/architecture.md` and `docs/verification.md` still give 149 s for a plain walk of the drive (now a median of 21.5 s, no cold figure), and `docs/verification.md` 3.3 says Everything's time is not separable from client time (W9 gives an upper bound).
+
+**Gotchas**
+
+- **Churn alone is a weak detector of ordering faults.** With the ordering rule broken on purpose it went red in 12 of 30 runs, and almost never for two other deliberate breaks; the unit tests catch all three. The deliberate one-event-in-fifty fault turns 8 to 10 of 10 seeds red.
+- **Everything here indexes 1.17 million entries, not the drive's 2.68 million** (exclusion list). Compare on the same tree.
+- **A short (8.3) name set by hand could leave the index wrong while it says `live`.** The one untested reliance of that kind; a fallback is proposed under W5, not built.
+- **The saved index of the whole drive is 472 MB**: the week-one format is plain JSON.
+- **One saved index per user:** indexing a second root replaces the first unless `--index-file` is given. Worth knowing for W8.
+- **macOS runners can be short:** one run was cancelled by GitHub after 15 minutes without a runner and passed when run again.
+- **Plain `cargo fmt --check` fails**, on `spikes/layout` only; CI and the checks format the two real crates.
+
+**Still open**
+
+- W6(b): needs a true standard Windows account, which needs admin to create.
+- W8: five days of your own use; `kojast search` is ready.
+- Ten reliances with no fact test, listed under W5.
 
 ## Notes and handoff
 
