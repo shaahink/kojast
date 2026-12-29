@@ -4,8 +4,10 @@ are mounted. The searches, the burst and the checks are those of the Windows scr
 Counts and timings only: no name or path from the corpus is printed.
 """
 import argparse
+import contextlib
 import os
 import platform
+import signal
 import subprocess
 import sys
 import time
@@ -159,6 +161,35 @@ def too_few_watches(options):
         kojast.close()
 
 
+def state_of(pid):
+    with open(f"/proc/{pid}/status", encoding="ascii") as file:
+        return next(line.split()[1] for line in file if line.startswith("State:"))
+
+
+@contextlib.contextmanager
+def held(pid):
+    """The engine does not run in here: SIGSTOP, and SIGCONT at the end, whatever happens."""
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        began = time.perf_counter()
+        while state_of(pid) != "T":
+            require(time.perf_counter() - began < 10, "the engine did not stop")
+        yield
+        require(state_of(pid) == "T", "the engine was not stopped all the time")
+    finally:
+        os.kill(pid, signal.SIGCONT)
+
+
+def recovery(options):
+    common.say_recovery("the writable volume beside the corpus", options.burst)
+    with Kojast(options.kojast, ROOT) as kojast:
+        status, seconds = kojast.wait_until_scanned(every=common.LOOK_EVERY)
+        say_scan(kojast, status, seconds)
+        common.recovery(kojast, os.path.join(ROOT, "burst", "recovery-bench"), options.burst, held,
+                        lambda label, entries: memory_line(label, kojast, entries))
+        kojast.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--kojast", required=True)
@@ -166,6 +197,7 @@ def main():
     parser.add_argument("--rest", type=int, default=0)
     parser.add_argument("--burst", type=int, default=BURST)
     parser.add_argument("--low-limit", type=int, help="only the scan with this many watches allowed")
+    parser.add_argument("--recovery", action="store_true", help="only the recovery after lost events")
     options = parser.parse_args()
     say("Kojast's engine on Linux" + (", WITH TOO FEW WATCHES ALLOWED" if options.low_limit else ""))
     say("Counts and timings only. No name or path from the corpus is in this file.")
@@ -177,6 +209,9 @@ def main():
         f"{number(INOTIFY + 'max_queued_events')}; of this user namespace, watches {number(NAMESPACE_LIMIT)}")
     if options.low_limit:
         section("TOO FEW WATCHES", lambda: too_few_watches(options))
+    elif options.recovery:
+        section("WARM-UP", lambda: warm_up(options))
+        section("RECOVERY AFTER LOST EVENTS", lambda: recovery(options))
     else:
         section("THE WHOLE RUN", lambda: whole(options))
     say(f"ended           {time.strftime('%Y-%m-%d %H:%M:%S %z')}")

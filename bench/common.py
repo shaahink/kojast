@@ -1,7 +1,8 @@
 """
 What the scripts that measure Kojast share: the report, the client of `kojast watch`, the burst of
-files, the questions during the first scan, and the checks of their answers. Standard library only,
-for Windows and Linux. No function here says a path or a name from the measured folder.
+files, the recovery after lost events, the questions during the first scan, and the checks of their
+answers. Standard library only, for Windows and Linux. No function here says a path or a name from
+the measured folder.
 """
 import json
 import os
@@ -30,6 +31,7 @@ QUERIES = [
 ]
 BURST = 20_000
 QUIET = 2  # seconds to look on after a burst was found right
+LOOK_EVERY = 0.2  # seconds between two questions for the status, during a recovery and the scan beside it
 
 lines = []
 failures = []
@@ -89,6 +91,7 @@ class Kojast:
 
     def __init__(self, program, root, limit_seconds=1800, serve=False):
         self.serve = serve
+        self.root = root
         self.errors = tempfile.TemporaryFile()
         self.began = time.perf_counter()
         # A reader with a large buffer: read in small pieces, a large answer takes several times as long to
@@ -264,6 +267,11 @@ def ask_during_scan(program, root, every=1.0):
     say("  Every answer during the scan said `partial` with the reason `scanning`.")
 
 
+def make_file(path):
+    with open(path, "xb") as file:
+        file.write(b"x")
+
+
 def remove_file(path):
     """Removes a file; returns how often Windows refused because another program had it open."""
     for attempt in range(200):
@@ -286,8 +294,7 @@ def burst(label, folder, count, look):
     after_making, after_removing = stem + "end-made.tmp", stem + "end-removed.tmp"
 
     def make(name):
-        with open(os.path.join(folder, name), "xb") as file:
-            file.write(b"x")
+        make_file(os.path.join(folder, name))
 
     def wait(what, began, changed, wanted, only):
         looks = too_sure = 0
@@ -352,6 +359,112 @@ def look_in(kojast):
         return answer["total"], os.path.basename(path) if path else None, settled, claims(answer)
 
     return look
+
+
+def recovery(kojast, folder, count, held, memory, limit_seconds=600):
+    """Forces the feed to lose events and times until the index is right again and says so.
+
+    `held(pid)` is a context in which the engine does not run; `memory(label, entries)` says what it holds. Below the
+    new folder `folder`, `count` files are made while the engine is held, and after them a few known changes, so that
+    their events come after the feed is full. Every name has the same beginning, so one search counts them all, and
+    another gives the paths of the known ones. If the feed lost nothing there is no result."""
+    require(not os.path.lexists(folder), "the folder for the burst is there already")
+    stem = f"kojast-recovery-{os.getpid()}-"
+    removed, old_name, new_name, subfolder = (
+        os.path.join(folder, f"{stem}known-{what}") for what in ("removed.tmp", "old-name.tmp", "new-name.tmp", "folder"))
+    made = os.path.join(subfolder, f"{stem}known-made.tmp")
+
+    def wrong(burst_files, *known):
+        """What the index has wrong below the folder, or None."""
+        total, wanted = kojast.search(stem, 1, "all")[0]["total"], burst_files + len(known)
+        if total != wanted:
+            return f"{total} matches, not {wanted}"
+        rows = kojast.search_all(stem + "known-")[0]["results"]
+        listed = sorted(os.path.normcase(row["path"]) for row in rows)
+        if listed != sorted(os.path.normcase(os.path.relpath(path, kojast.root)) for path in known):
+            return f"the count is right, but the {len(known)} known names are not the ones on the disk"
+        return None
+
+    def is_settled(status):
+        return status["state"] == "live" and status["pending"] == 0
+
+    def wait_for(what, *state):
+        began = time.perf_counter()
+        while wrong(*state):
+            require(time.perf_counter() - began < 60, f"{what} not seen within 60 s")
+            time.sleep(0.05)
+
+    os.makedirs(subfolder)
+    try:
+        make_file(removed)
+        make_file(old_name)
+        wait_for("the known files were", 0, removed, old_name, subfolder)
+        before = say_feed("before", kojast.status())
+        require(is_settled(before), f"the index was not live before the engine was held: {claims(before)}")
+        memory("before", before["entries"])
+
+        began = time.perf_counter()
+        with held(kojast.pid):
+            for number in range(count):
+                make_file(os.path.join(folder, f"{stem}{number:06d}.tmp"))
+            remove_file(removed)
+            os.rename(old_name, new_name)
+            make_file(made)
+        resumed = time.perf_counter()
+        say(f"  engine held            {resumed - began:.2f} s; meanwhile {count} files made, then 1 removed, 1 renamed, "
+            "1 made in a subfolder")
+
+        now_there = (count, new_name, subfolder, made)
+        questions = unaware = too_sure = 0
+        noticed = None
+        while True:
+            status = kojast.status()
+            questions += 1
+            has_lost = status["lost"] > before["lost"]
+            if has_lost and noticed is None:
+                noticed = time.perf_counter() - resumed
+            fault = claims(status)
+            if is_settled(status):
+                unaware += not has_lost
+                fault = wrong(*now_there)
+                if fault is None:
+                    right = time.perf_counter() - resumed
+                    break
+                too_sure += has_lost
+            require(time.perf_counter() - resumed < limit_seconds,
+                    f"not right {limit_seconds} s after the engine went on: {fault}; times the feed lost events "
+                    f"{status['lost'] - before['lost']}")
+            time.sleep(LOOK_EVERY)
+        after = kojast.status()
+        # The known changes came last. Were they delivered, so was all before them, and no loss is still to come.
+        require(after["lost"] > before["lost"], "no loss of events was forced: the index is right, but the feed lost "
+                "nothing, so this was no recovery and has no time. More files are needed")
+        noticed = "between two questions" if noticed is None else f"{noticed:.2f} s"
+        say(f"  right and says so      {right:.2f} s after the engine went on; the loss was first seen in a status: "
+            f"{noticed} ({questions} status questions)")
+        say(f"  said to be live with nothing pending while the index was wrong: {unaware} answers before the engine had "
+            f"noticed the loss, {too_sure} after")
+        say_feed("after", after, before)
+        memory("after", after["entries"])
+        time.sleep(QUIET)
+        fault = wrong(*now_there)
+        require(fault is None, f"right at first, but {QUIET} s later: {fault}")
+        require(not too_sure, "the engine knew of the loss and said it was up to date while the index was wrong")
+    finally:
+        shutil.rmtree(folder)
+    wait_for("the end of the burst's files was", 0)
+
+
+def say_recovery(folder, count):
+    """What `recovery` does, for the report."""
+    say(f"The engine is held, so that nothing reads the feed, while {count} files are made in a new folder under")
+    say(f"{folder}, and after them a few known changes. The feed runs over, and the engine")
+    say("has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every")
+    say(f"{LOOK_EVERY} s; when that says `live` with nothing pending, one search has to give the exact count below the folder")
+    say(f"and one the exact paths of the known changes. Then the clock stops, and {QUIET} s later both must be the same. If the")
+    say("feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are")
+    say("counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot")
+    say("know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.")
 
 
 def classify(paths):
