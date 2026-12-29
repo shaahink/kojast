@@ -21,7 +21,8 @@ files' "whole answer" is another figure.) For counts and paths it is asked once 
 rows, untimed.
 
 After the questions come one change at a time, a burst of 20,000 files made and removed, and the
-one-shot commands. Last, a second `watch` is asked during its first scan. A section that fails says
+one-shot commands. With --bursts N Kojast's burst is run N times in a row, with its memory after each;
+without it the report is as it always was. Last, a second `watch` is asked during its first scan. A section that fails says
 so in the report, and the exit code is then 1. The client, the burst and the checks are in
 ../common.py, shared with bench/linux/kojast_engine.py and kojast_whole_drive.py.
 
@@ -186,7 +187,10 @@ def main():
     parser.add_argument("--differences", help="also write the paths that only one of the two has to this file; "
                         "they are private, so keep it out of the repository")
     parser.add_argument("--burst", type=int, default=BURST, help="files in the burst; another number is for trying out")
+    parser.add_argument("--bursts", type=int, default=1, help="how many times in a row Kojast's burst is run")
     options = parser.parse_args()
+    if options.bursts < 1:
+        parser.error("--bursts must be at least 1")
     try:
         measure(options)
     except (Failed, OSError, subprocess.TimeoutExpired) as error:
@@ -215,7 +219,7 @@ def measure(options):
     say()
     say("Counts and timings only. No result name or path is in this file.")
     say(f"command         python bench/windows/kojast_vs_everything.py --root {root} --report "
-        f"{options.report.replace(chr(92), '/')}")
+        f"{options.report.replace(chr(92), '/')}{f' --bursts {options.bursts}' if options.bursts > 1 else ''}")
     say()
     say("MACHINE")
     say(f"started         {time.strftime('%Y-%m-%d %H:%M:%S %z')}")
@@ -403,17 +407,23 @@ def questions(options, root, library, excluded, pids, kojast):
     finally:
         shutil.rmtree(folder)
 
-    in_burst = {}
+    after_bursts = []  # (label, memory, entries)
 
     def kojast_burst():
         say(f"{options.burst} files are made one after another in a new folder under {LOCAL}, then removed. The")
         say("clock stops when one search answers with the exact count and does not say `behind`. A marker file is made")
         say("last in each half and has to be in that count: changes are reported in order, so nothing before it is still")
         say(f"to come. {common.QUIET} s later the count is asked again and must be the same. The precision is that of one search.")
+        if options.bursts > 1:
+            say(f"All of this {options.bursts} times in a row, with the same names, to see whether memory grows each time.")
         before = say_feed("before the burst", kojast.status())
-        common.burst("kojast", os.path.join(LOCAL, "burst-bench"), options.burst, common.look_in(kojast))
-        in_burst["status"] = say_feed("after the burst", kojast.status(), before)
-        in_burst["memory"] = memory_line("kojast watch", [kojast.pid])
+        for number in range(1, options.bursts + 1):
+            label = "after the burst" if number == 1 else f"after burst {number}"
+            common.burst("kojast", os.path.join(LOCAL, "burst-bench"), options.burst, common.look_in(kojast))
+            before = say_feed(label, kojast.status(), before)
+            after_bursts.append((label, memory_line("kojast watch", [kojast.pid]), before["entries"]))
+            if options.bursts > 1:
+                say(f"  {label:<22} entries {before['entries']}, private memory {after_bursts[-1][1]['private']:.1f} MB")
 
     def everything_burst():
         say("The same, with the finishing line of the section on one change: a search that returns the exact count, the")
@@ -493,9 +503,7 @@ def questions(options, root, library, excluded, pids, kojast):
     say(f"Per entry held: kojast {before['kojast']['private'] * 1048576 / entries:.0f} bytes, "
         f"Everything {before['everything']['private'] * 1048576 / all_everything:.0f} bytes.")
     moments = [("after the scan", before["kojast"], entries),
-               ("after the questions", after["kojast"], questioned["entries"])]
-    if "memory" in in_burst:
-        moments.append(("after the burst", in_burst["memory"], in_burst["status"]["entries"]))
+               ("after the questions", after["kojast"], questioned["entries"]), *after_bursts]
     say("Kojast per entry held, private bytes: " + ", ".join(
         f"{memory['private'] * 1048576 / held:.0f} {label} ({held} entries)" for label, memory, held in moments) + ".")
 
