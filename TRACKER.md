@@ -95,7 +95,7 @@ As in `tracker/week-2.md`, "Running on both systems": Windows natively, Linux in
 
 ## How the phase is driven
 
-- **Branches.** `week-3` is cut from `week-2`. If the owner asks for changes to `week-2` before merging it, `week-3` is rebased onto it. Each task is done on `task/wN` cut from `week-3`, the red test first. The orchestrator squash-merges it and keeps the steps as the tag `history/week-3/wN`. Nobody but the owner touches `main`.
+- **Branches.** `week-3` is cut from `week-2`, which the owner merged into `main` on 2026-12-29 (pull request 2). Each task is done on `task/wN` cut from `week-3`, the red test first. The orchestrator squash-merges it and keeps the steps as the tag `history/week-3/wN`. Nobody but the owner touches `main`.
 - **One worker at a time in the main checkout,** on Opus. A second may run only in a worktree of its own on files the first does not touch (a measuring script, a design note's review), and no timing taken meanwhile is quoted.
 - **The orchestrator checks every task itself** before merging: the red commit red for the stated reason and for no other test, the core of the change read, the full gate on both systems, the second reader's findings verified one by one, the task's "Done when", the figure. A worker's report is not evidence.
 - **CI before the merge.** The task branch is pushed and seen green on hosted Linux and Windows before it is squashed into `week-3`. Every red run on CI so far was a test that knew only this machine; phase two met one after the merge.
@@ -246,7 +246,7 @@ Stated by the owner on 2026-12-28; the full wording is in `tracker/week-2.md`.
 
 ## For the owner
 
-Open from phases one and two: points 1 to 4 and 6 to 10 in `tracker/week-1.md` as carried in `tracker/week-2.md`, and points 11 to 22 there. Of those, this phase takes up 19 (W22), 20 (W23, W28, W29, W30) and 21 (W24, W26); "Before the run" above asks for 11, 12 and 17. Still only the owner's: the review of the `unsafe` blocks (3 and 14), `docs/matches.md` (1), what is relied on and not tested (15), and the merge of `week-2` (pull request 2).
+Open from phases one and two: points 1 to 4 and 6 to 10 in `tracker/week-1.md` as carried in `tracker/week-2.md`, and points 11 to 22 there. Of those, this phase takes up 19 (W22), 20 (W23, W28, W29, W30) and 21 (W24, W26); "Before the run" above asks for 11, 12 and 17. Still only the owner's: the review of the `unsafe` blocks (3 and 14), `docs/matches.md` (1), what is relied on and not tested (15). Pull request 2 (`week-2` into `main`) was merged by the owner on 2026-12-29.
 
 Phase three adds to this list as it goes.
 
