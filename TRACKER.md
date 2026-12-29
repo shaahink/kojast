@@ -235,7 +235,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The figure, and a lesson about measuring.** `bench/results/raw/engine-w11-windows-2026-12-29.log`, mains: no match 308.5 ms, first scan 46.4 s, one-shot 5.4 s, 156 and 324 MB. The searches are 19% slower than in W10's run (259.0 ms) with no change in the code they run; the same code gave 296.5 ms on battery, so this is the spread between runs of this machine, not an effect of W11. A first run, started the moment the gate had ended, gave 86.8 s for the first scan and 323.1 ms: kept as `engine-w11-windows-2026-12-29-right-after-the-gate.log`. The gate's builds and the container had pushed the folder's details out of the system's file cache. The rule for measuring is changed accordingly.
 
 ### W12. Limit, total, and a space as "and"
-- **Status:** done, 2026-12-29; the two measured parts of "Done when" are the orchestrator's and still to come.
+- **Status:** done, 2026-12-29, on G1 and G2 unapproved. The measured parts are at the end of the Evidence.
 - **Read:** `docs/architecture.md` sections 7 ("Search", the default query) and 9 (rows "Size", "Summary first"); `3 Response.md` part B, "Where we do not simply follow the review".
 - **Do:** an answer always gives `total`, the number of matches, and `truncated` when rows were left out. Rows are cut to a limit; a request may give its own, and 0 means all. Matches are counted without building rows that will not be sent. A query is split at spaces into fragments, all required, in any order, each matched against the name as before; a fragment in double quotes keeps its spaces. The bench script asks for all rows where it compares counts and for the default where it times.
 - **Gate G1 and G2** below. Built as: default limit 100, one constant, `DEFAULT_LIMIT` in `answer.rs`.
@@ -307,7 +307,7 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The measured half of "Done when"**, `bench/results/raw/engine-w12-windows-2026-12-29.log`, mains, after two plain walks and two minutes of rest. The default request for `e`: first byte 299.8 ms, whole answer 299.9 ms; for the empty search 259.5 and 259.6 ms. Before, with every row sent, they were 314 and 929, and 348 and 1,197. `package json`: 11,849 matches, 153 after exclusions, Everything 153. All twelve searches now have equal counts but the empty one, which keeps its 20 second names of hard-linked files. First scan 38.6 s; no match 301.3 ms; one-shot 5.2 s; memory 156 MB after the scan and 303 MB after the questions, the latter because the script still asks once per search for every row, to count and compare them.
 
 ### W13. Cheaper search
-- **Status:** done, figures to be taken by the orchestrator
+- **Status:** done, 2026-12-29
 - **Read:** `3 Response.md` section A1; `2 Review.md` section 2, first two rows.
 - **Do:** no copy of the map per search; names compared without a new string per name; output through one large buffer. Measure before and after with the script. **Then stop:** no further tuning of the map in this phase, whatever the figure.
 - **Done when:** results are equal to before for every query of the script (counts, and paths for the empty search); the gate is green; on mains the no-match row is under 150 ms and private memory after the questions is under 200 MB. If a figure is missed after these three changes, record it and close the task as done with the miss stated: the cure is W17, not more tuning.
@@ -345,6 +345,8 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
 
     After eight more requests for all rows: 158 MiB.
   - **Different in meaning:** nothing found. In the library, `Answer` now borrows from the index, and its rows are `Found` where they were `Row`; the helper `result_paths` in `acceptance.rs` was changed to that type, and no check was altered.
+  - **Checked by the orchestrator:** at the red commit `c289e7e` the two model tests and the one-write test failed, and no other. The matching was read: for a name that is all ASCII it compares bytes without regard to case, which is what lower-casing letter by letter gives for such a name; for any other it walks the same lower-case letters as before, and a match may begin at any of them. The full gate at the last code commit, both systems, exit 0 (faulted churn red for 9 of 10 seeds on Windows, 8 of 10 on Linux).
+  - **The figures**, `bench/results/raw/engine-w13-windows-2026-12-29.log`, mains, after the Linux machine had dropped its cache, two plain walks and two minutes of rest. No match: 62.0 ms (target under 150; 301.3 before). All twelve searches: 46.6 to 72.5 ms. Private memory: 157 MB after the scan, 158 MB after the questions (target under 200; 303 before), peak working set 183 MB (404 before). Counts as in W12: equal for all but the empty search, which keeps its 20 second names of hard-linked files. A new file is returned by a search 52 ms after it is made (220 ms before), against a median of about 200 to 330 ms for Everything. First scan 42.9 s and one-shot search 4.9 s, which this task did not touch. **Both targets met; the map is not tuned further in this phase.**
 
 ### W19. Ignore view, first slice
 - **Status:** todo. Added by the orchestrator when hardening the plan; the owner may cut it.
@@ -402,6 +404,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | W10, the same code | mains | 259.0 | 928.5 | 45.9 | 5.5 | 156 / 320 | `engine-w10-windows-2026-12-29.log` |
 | W11 honest answers | mains | 308.5 | 986.6 | 46.4 | 5.4 | 156 / 324 | `engine-w11-windows-2026-12-29.log` |
 | W12 limit, total, "and" | mains | 301.3 | 299.9 (the first 100 rows, from here on) | 38.6 | 5.2 | 156 / 303 | `engine-w12-windows-2026-12-29.log` |
+| W13 cheaper search | mains | 62.0 | 64.0 | 42.9 | 4.9 | 157 / 158 | `engine-w13-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
