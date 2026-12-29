@@ -25,6 +25,9 @@ usage: cargo xtask check [--quick]
        cargo xtask compare ROOT [--with-deliberate-fault]
        cargo xtask churn --seed N [--ops 200] [--with-deliberate-fault]
                          [--record DIR --note TEXT]
+       cargo xtask bench-report [--check]
+       cargo xtask bench-compare OLD NEW
+       cargo xtask bench-compare RUN
 
 check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
 last two again with the deliberate fault, which must be found: by compare, and by
@@ -46,6 +49,13 @@ every system. It prints the changes if anything goes wrong.
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
 
+bench-report writes the tables in bench/RESULTS.md from the records that
+tools/measure.ps1 wrote; with --check it writes nothing and exits with 1 if they are
+out of date. bench-compare takes two records, each a file or a run id, and exits with 1
+if a ratio of new to old passes its limit in bench/targets.toml or was not measured;
+with one record it compares the two builds measured in it, old and new. A missed target
+is said and does not change the exit code. Both exit with 3 if they could not judge.
+
 exit codes of compare and churn:
           0  the index matches the disk
           1  product fault: the index does not match the disk, or never came to rest
@@ -56,9 +66,21 @@ exit codes of compare and churn:
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 enum Command {
-    Check { quick: bool },
-    Compare { root: PathBuf, with_fault: bool },
+    Check {
+        quick: bool,
+    },
+    Compare {
+        root: PathBuf,
+        with_fault: bool,
+    },
     Churn(churn::Options),
+    BenchReport {
+        check: bool,
+    },
+    BenchCompare {
+        first: String,
+        second: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -73,6 +95,10 @@ fn main() -> ExitCode {
         Command::Check { quick } => return ExitCode::from(u8::from(!check::run(quick))),
         Command::Compare { root, with_fault } => {
             ("all fixtures".to_string(), compare_in(&root, with_fault))
+        }
+        Command::BenchReport { check } => return bench_exit(bench::report(check)),
+        Command::BenchCompare { first, second } => {
+            return bench_exit(bench::compare(&first, second.as_deref()));
         }
         Command::Churn(options) => (format!("churn seed {}", options.seed), churn::run(&options)),
     };
@@ -93,6 +119,17 @@ fn main() -> ExitCode {
     }
 }
 
+/// 0 or 1 for a judgement, 3 for none.
+fn bench_exit(outcome: Result<bool>) -> ExitCode {
+    match outcome {
+        Ok(is_good) => ExitCode::from(u8::from(!is_good)),
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            ExitCode::from(3)
+        }
+    }
+}
+
 fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
     if command == "check" {
@@ -100,6 +137,20 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
             (None, _) => Ok(Command::Check { quick: false }),
             (Some(only), None) if only == "--quick" => Ok(Command::Check { quick: true }),
             _ => Err("check takes nothing but --quick".into()),
+        };
+    }
+    if command == "bench-report" || command == "bench-compare" {
+        let words: Option<Vec<String>> = args.map(|arg| arg.into_string().ok()).collect();
+        let words = words.ok_or("a name that is not Unicode")?;
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        return match (command == "bench-report", words.as_slice()) {
+            (true, []) => Ok(Command::BenchReport { check: false }),
+            (true, ["--check"]) => Ok(Command::BenchReport { check: true }),
+            (false, [first, rest @ ..]) if rest.len() < 2 => Ok(Command::BenchCompare {
+                first: first.to_string(),
+                second: rest.first().map(ToString::to_string),
+            }),
+            _ => Err("bench-report takes --check, bench-compare one or two records".into()),
         };
     }
     let (mut root, mut with_fault) = (None, false);

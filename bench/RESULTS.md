@@ -1,0 +1,11 @@
+# Figures of Kojast, from the records
+
+Medians. The reference is Everything 1.4 in its own latest session, over all it holds, and in brackets limited to the
+root; the counts beside each run say how many entries that is. Memory is private memory on Windows and anonymous
+memory on Linux. MiB is 1024 times 1024 bytes. The targets are in `targets.toml`, the records in `results/raw/`, how
+they are made in `../tools/measure.ps1`. Records marked in use, or with a section that failed, are left out.
+
+<!-- bench-report: begin. Written by `cargo xtask bench-report`. -->
+
+No record yet.
+<!-- bench-report: end -->
