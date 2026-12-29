@@ -4,29 +4,35 @@
 #![cfg(target_os = "linux")]
 
 use std::error::Error;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
 use rustix::io::Errno;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const ALL: WatchFlags = WatchFlags::CREATE
+/// How long to wait for something the system is expected to say at once.
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// The same as `MASK` in `feed/linux.rs`: with others, other events come.
+const MASK: WatchFlags = WatchFlags::CREATE
     .union(WatchFlags::DELETE)
-    .union(WatchFlags::MOVE)
+    .union(WatchFlags::MOVED_FROM)
+    .union(WatchFlags::MOVED_TO)
     .union(WatchFlags::ATTRIB)
     .union(WatchFlags::MODIFY)
     .union(WatchFlags::CLOSE_WRITE)
     .union(WatchFlags::MOVE_SELF)
-    .union(WatchFlags::DELETE_SELF)
     .union(WatchFlags::ONLYDIR)
     .union(WatchFlags::DONT_FOLLOW);
 
@@ -61,7 +67,7 @@ impl Probe {
     }
 
     fn watch(&self, path: &Path) -> Result<i32, Errno> {
-        inotify::add_watch(&self.fd, path, ALL)
+        inotify::add_watch(&self.fd, path, MASK)
     }
 
     /// Everything the feed holds now.
@@ -245,15 +251,21 @@ fn a_removed_watch_says_so_last_and_its_number_is_not_used_again() -> TestResult
     Ok(())
 }
 
+/// Its own watch says only that it ended; that the folder was deleted, its parent says.
 #[test]
 fn a_deleted_folder_loses_its_watch() -> TestResult {
     let probe = Probe::new()?;
-    let wd = probe.watch(&probe.folder("d")?)?;
+    let parent = probe.watch(&probe.root)?;
+    let own = probe.watch(&probe.folder("d")?)?;
+    probe.read()?;
     fs::remove_dir(probe.at("d"))?;
-    let removed = inotify::remove_watch(&probe.fd, wd);
+    let removed = inotify::remove_watch(&probe.fd, own);
     assert_eq!(removed, Err(Errno::INVAL));
-    let seen = probe.short()?;
-    assert_eq!(seen.last(), Some(&row(wd, ReadFlags::IGNORED, "")));
+    let mut seen = probe.short()?;
+    seen.sort_by_key(|(wd, ..)| *wd);
+    let deleted = ReadFlags::DELETE | ReadFlags::ISDIR;
+    let expected = [row(parent, deleted, "d"), row(own, ReadFlags::IGNORED, "")];
+    assert_eq!(seen, expected);
     Ok(())
 }
 
@@ -266,6 +278,22 @@ fn a_moved_folder_says_so_itself() -> TestResult {
     let seen = probe.short()?;
     assert!(matches!(&seen[..], [(w, mask, name)]
         if *w == wd && mask.contains(ReadFlags::MOVE_SELF) && name.is_empty()));
+    Ok(())
+}
+
+/// So a root has to be asked for: a watch on it is not enough to know that its path
+/// leads somewhere else now.
+#[test]
+fn a_folder_whose_parent_was_moved_says_nothing() -> TestResult {
+    let probe = Probe::new()?;
+    probe.folder("above")?;
+    let wd = probe.watch(&probe.folder("above/d")?)?;
+    fs::rename(probe.at("above"), probe.at("moved"))?;
+    assert_eq!(probe.short()?, []);
+    // The watch is still that of the same folder.
+    probe.folder("moved/d/x")?;
+    let created = ReadFlags::CREATE | ReadFlags::ISDIR;
+    assert_eq!(probe.short()?, [row(wd, created, "x")]);
     Ok(())
 }
 
@@ -298,7 +326,8 @@ fn a_folder_that_cannot_be_read_or_is_a_link_cannot_be_watched() -> TestResult {
     Ok(())
 }
 
-/// F2 and F3, the Linux halves. The size and time are read when the event arrives.
+/// F2 and F3 of `docs/matches.md`, the Linux halves. The size and time are read when
+/// the event arrives, also for a file that was open meanwhile.
 #[test]
 fn every_kind_of_edit_is_reported_under_the_name_used() -> TestResult {
     let probe = Probe::new()?;
@@ -309,13 +338,12 @@ fn every_kind_of_edit_is_reported_under_the_name_used() -> TestResult {
 
     let mut file = OpenOptions::new().append(true).open(probe.at("b"))?;
     file.write_all(b"678")?;
+    assert_eq!(probe.short()?, [row(wd, ReadFlags::MODIFY, "b")]);
+    let look = || fs::symlink_metadata(probe.at("b")).and_then(|m| Ok((m.len(), m.modified()?)));
+    let open = look()?;
     drop(file);
-    let expected = [
-        row(wd, ReadFlags::MODIFY, "b"),
-        row(wd, ReadFlags::CLOSE_WRITE, "b"),
-    ];
-    assert_eq!(probe.short()?, expected);
-    assert_eq!(fs::symlink_metadata(probe.at("b"))?.len(), 8);
+    assert_eq!(probe.short()?, [row(wd, ReadFlags::CLOSE_WRITE, "b")]);
+    assert_eq!((open.0, look()?), (8, open));
 
     // Without writing: the modified time alone is a MODIFY, together with the access
     // time it is an ATTRIB, and a new size is reported while the file stays open.
@@ -323,11 +351,13 @@ fn every_kind_of_edit_is_reported_under_the_name_used() -> TestResult {
     let time = std::time::UNIX_EPOCH;
     file.set_modified(time)?;
     assert_eq!(probe.short()?, [row(wd, ReadFlags::MODIFY, "b")]);
+    assert_eq!(look()?, (8, time));
     file.set_times(fs::FileTimes::new().set_modified(time).set_accessed(time))?;
     assert_eq!(probe.short()?, [row(wd, ReadFlags::ATTRIB, "b")]);
     let file = OpenOptions::new().write(true).open(probe.at("b"))?;
     file.set_len(2)?;
     assert_eq!(probe.short()?, [row(wd, ReadFlags::MODIFY, "b")]);
+    assert_eq!(look()?.0, 2);
     drop(file);
     Ok(())
 }
@@ -348,5 +378,154 @@ fn a_read_gives_whole_events_or_none() -> TestResult {
         assert_eq!(&buffer[16..19], name.as_bytes());
         assert_eq!(buffer[19..32], [0; 13]);
     }
+    Ok(())
+}
+
+/// An event is left out only if the last one in the queue is the same and nobody has
+/// read it, so whoever reads it later looks at the disk after both changes.
+#[test]
+fn equal_events_in_a_row_are_joined_until_they_are_read() -> TestResult {
+    let probe = Probe::new()?;
+    let wd = probe.watch(&probe.root)?;
+    let mut file = File::create(probe.at("a"))?;
+    probe.read()?;
+    let modified = [row(wd, ReadFlags::MODIFY, "a")];
+    for _ in 0..3 {
+        file.write_all(b"x")?;
+        file.write_all(b"x")?;
+        assert_eq!(probe.short()?, modified);
+    }
+    Ok(())
+}
+
+/// What F1 needs, with eight threads that change the same folders at once: the changes
+/// of each are in their order, none is missing, and all come before a later marker.
+#[test]
+fn changes_by_several_threads_at_once_come_in_order_before_a_later_one() -> TestResult {
+    let probe = Probe::new()?;
+    let root = probe.watch(&probe.root)?;
+    let mut watches = Vec::new();
+    for t in 0..8 {
+        watches.push(probe.watch(&probe.folder(&t.to_string())?)?);
+    }
+    probe.read()?;
+    let change = |t: usize| -> std::io::Result<()> {
+        for n in 0..200 {
+            let [from, to] = [t, (t + 1) % 8].map(|d| probe.at(&format!("{d}/{t}-{n}")));
+            fs::create_dir(&from)?;
+            fs::rename(&from, &to)?;
+            fs::remove_dir(&to)?;
+        }
+        Ok(())
+    };
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..8).map(|t| scope.spawn(move || change(t))).collect();
+        threads
+            .into_iter()
+            .try_for_each(|t| t.join().map_err(|_| std::io::Error::other("it panicked"))?)
+    })?;
+    probe.folder("marker")?;
+    let mut seen = probe.short()?;
+    let dir = ReadFlags::ISDIR;
+    assert_eq!(
+        seen.pop(),
+        Some(row(root, ReadFlags::CREATE | dir, "marker"))
+    );
+    for t in 0..8 {
+        let of_this = |(_, _, name): &&(_, _, String)| name.starts_with(&format!("{t}-"));
+        let (from, to) = (watches[t], watches[(t + 1) % 8]);
+        let expected = (0..200).flat_map(|n| {
+            let name = format!("{t}-{n}");
+            [
+                row(from, ReadFlags::CREATE | dir, &name),
+                row(from, ReadFlags::MOVED_FROM | dir, &name),
+                row(to, ReadFlags::MOVED_TO | dir, &name),
+                row(to, ReadFlags::DELETE | dir, &name),
+            ]
+        });
+        assert!(seen.iter().filter(of_this).cloned().eq(expected), "{t}");
+    }
+    assert_eq!(seen.len(), 8 * 200 * 4);
+    Ok(())
+}
+
+/// Whoever looks at a name as soon as its event is there sees what the event is about,
+/// and not what was there before.
+#[test]
+fn what_an_event_says_is_already_so_on_the_disk() -> TestResult {
+    let probe = Probe::new()?;
+    probe.watch(&probe.root)?;
+    let (a, b) = (probe.at("a"), probe.at("b"));
+    let make = || File::create_new(&a).map(drop);
+    let rename = || fs::rename(&a, &b);
+    let delete = || fs::remove_file(&b);
+    type Step<'a> = (
+        &'a (dyn Fn() -> std::io::Result<()> + Sync),
+        ReadFlags,
+        [bool; 2],
+    );
+    let steps: [Step; 3] = [
+        (&make, ReadFlags::CREATE, [true, false]),
+        (&rename, ReadFlags::MOVED_TO, [false, true]),
+        (&delete, ReadFlags::DELETE, [false, false]),
+    ];
+    for _ in 0..2000 {
+        for (change, expected, on_disk) in &steps {
+            let found = thread::scope(|scope| -> Result<_, Box<dyn Error>> {
+                let changing = scope.spawn(change);
+                let start = Instant::now();
+                while !probe.read()?.iter().any(|e| e.mask.contains(*expected)) {
+                    if start.elapsed() > LIMIT {
+                        return Err(format!("no {expected:?}").into());
+                    }
+                    thread::yield_now();
+                }
+                let found = [fs::exists(&a)?, fs::exists(&b)?];
+                changing.join().map_err(|_| "it panicked")??;
+                Ok(found)
+            })?;
+            assert_eq!(found, *on_disk, "{expected:?}");
+        }
+        probe.read()?;
+    }
+    Ok(())
+}
+
+/// Or an indexer that looks at whatever is reported would never come to rest.
+#[test]
+fn looking_at_files_and_folders_is_not_reported() -> TestResult {
+    let probe = Probe::new()?;
+    probe.watch(&probe.root)?;
+    probe.watch(&probe.folder("d")?)?;
+    fs::write(probe.at("d/f"), "x")?;
+    probe.read()?;
+    assert_eq!(fs::read_dir(&probe.root)?.count(), 1);
+    assert_eq!(fs::read_dir(probe.at("d"))?.count(), 1);
+    fs::symlink_metadata(probe.at("d/f"))?;
+    fs::read(probe.at("d/f"))?;
+    probe.watch(&probe.at("d"))?;
+    assert_eq!(probe.short()?, []);
+    Ok(())
+}
+
+#[test]
+fn odd_names_are_reported_unchanged() -> TestResult {
+    let probe = Probe::new()?;
+    probe.watch(&probe.root)?;
+    // The last two are the longest name there can be, and one that fills its record.
+    let (longest, full) = ([b'n'; 255], [b'n'; 15]);
+    let names: [&[u8]; 6] = [
+        b"odd\xff",
+        b"two\nlines",
+        b"back\\slash",
+        b" ",
+        &longest,
+        &full,
+    ];
+    for name in names {
+        fs::create_dir(probe.root.join(OsStr::from_bytes(name)))?;
+    }
+    let seen: Vec<OsString> = probe.read()?.into_iter().map(|e| e.name).collect();
+    assert_eq!(seen, names.map(OsStr::from_bytes));
     Ok(())
 }
