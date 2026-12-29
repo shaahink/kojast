@@ -309,10 +309,14 @@ All [claimed]: web and repository research on 2026-12-28, nothing run. Sources, 
 
 Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/Kojast user needs and scale/`. Figures marked with a dagger there were seen only in search summaries. The design consequences are applied in `architecture.md` and `verification.md`.
 
-- **Plain mode on Windows reaches almost everything, slowly** [measured, one run]: a non-elevated walk of the system drive found 2,294,076 files and 362,078 folders in 149 s and was refused at 105 folders, about 99% of Everything's count.
+- **Plain mode on Windows reaches almost everything, in about 20 s once the drive has been read recently** [measured, five runs in a row, 2026-12-29]: `kojast index` without admin on the whole system drive took a median of 21.5 s (19.4 to 44.3 s) to walk and save. The first run was the slowest, 44.3 s; the other four took 19.4 to 23.0 s. About 2 to 4 s of each run was saving. It found a median of 2,681,482 entries (2,681,476 to 2,681,487), was refused at 105 folders every time, and no entry failed. What lies below a refused folder is unknown.
+  - Machine state: on mains, 2.7 to 3.2 GiB of RAM free, Defender real-time protection on, little other load. The file cache cannot be dropped without admin, so its state before the first run is unknown and **there is no cold figure**: after a restart it may be slower than 44 s. One machine, one drive.
+  - Raw file: `bench/results/raw/w6a-plain-walk-windows-2026-12-29.log`; script: `bench/windows/plain_walk.ps1`.
+  - Earlier single run, different walker, 2026-12-28: 149 s, 2,656,154 entries, also 105 refused folders. Why it was slower was not looked into; do not use it as Kojast's figure.
+  - Everything 1.4 counted 2,682,619 entries on the same drive a day earlier (section 2). Not a like-for-like comparison: another day, and hard links and links may be counted differently. The installed Everything has an exclusion list and `es.exe` has no count switch, so no count was taken on the day.
 - **The unprivileged journal call works without admin but carries no names** [measured, undocumented call]: 204,600 records, file and parent ids only. Enough to know which folders to re-list after downtime.
 - **A recursive watch reports names from folders the user cannot list** [measured]: 174 of 180 events under `C:\Windows`. The index must drop events for folders it could not list, or it will differ from a fresh walk.
-- These three were measured under an account that may be a filtered administrator; repeat under a true standard account.
+- These three were measured under a filtered administrator account (not elevated; the Administrators group is present for deny only [measured, 2026-12-29]); repeat under a true standard account.
 - **Names are not always valid Unicode** on NTFS or Linux, so "stored in UTF-8" was wrong; store lossless bytes.
 - **macOS 27.3 steers users from Full Disk Access to per-folder grants**, which background daemons normally cannot hold [claimed]. Needs a real Mac.
 - **Scale:** no population data newer than 2009. Reported Everything indexes reach 4.7M, 6.7M and about 100M entries, with trouble during mass updates at the top [claimed]. Tiers adopted: budgets at 10M, usable at 30M, no silent loss at 100M [estimate].
