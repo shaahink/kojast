@@ -20,6 +20,11 @@ Everything to hold beside them is "first 100". (Up to W11 Kojast always sent eve
 files' "whole answer" is another figure.) For counts and paths it is asked once per search for all
 rows, untimed.
 
+After the questions come one change at a time, a burst of 20,000 files made and removed, and the
+one-shot commands. Last, a second `watch` is asked during its first scan. A section that fails says
+so in the report, and the exit code is then 1. The client, the burst and the checks are in
+../common.py, shared with bench/linux/kojast_engine.py and kojast_whole_drive.py.
+
 The output holds counts and timings only. Names and paths are compared in memory and never
 printed; of the exclusion list only its length is.
 """
@@ -27,32 +32,18 @@ import argparse
 import ctypes
 import os
 import random
-import statistics
+import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from ctypes import c_size_t, c_uint32, c_uint64, c_void_p
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import everything_ipc as ev  # noqa: E402
-from everything_ipc import require, say  # noqa: E402
+import everything_ipc as ev  # noqa: E402  It also makes ../common.py importable.
+import common  # noqa: E402
+from common import BURST, QUERIES, RUNS, Kojast, Failed, classify, require, say, say_feed, section, times_line  # noqa: E402
 
-RUNS = 10
-QUERIES = [
-    ("selective name", "cargo.toml"),
-    ("common word", "readme"),
-    ("same, other case", "README"),
-    ("common word", "test"),
-    ("word", "index"),
-    ("ending, rare", ".rs"),
-    ("ending, common", ".json"),
-    ("two letters", "co"),
-    ("single letter", "e"),
-    ("two words", "package json"),
-    ("no match", "zzqqxxyyzz"),
-    ("everything", ""),
-]
+LOCAL = os.path.join("eval", "results", "local")
 ONE_SHOT = ["cargo.toml", "readme"]
 kernel32 = ctypes.WinDLL("kernel32")
 kernel32.OpenProcess.restype = c_void_p
@@ -96,70 +87,6 @@ def memory_line(label, pids):
         f"peak working set {total['peak']:7.1f} MB  processor {total['cpu']:7.1f} s  ({len(facts)} of {len(pids)} "
         f"processes readable)")
     return total
-
-
-class Kojast:
-    """`kojast watch`: a line in, a line out."""
-
-    def __init__(self, program, root):
-        self.errors = tempfile.TemporaryFile()
-        self.began = time.perf_counter()
-        # A reader with a large buffer: read in small pieces, a large answer takes several times as long to
-        # arrive as the engine takes to write it.
-        self.process = subprocess.Popen([program, "watch", "--root", root], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=self.errors, bufsize=1 << 20)
-        self.pid = self.process.pid
-        hello, _, _ = self.ask(None)
-        require(b'"watching"' in hello, f"kojast watch said {hello[:80]!r}")
-        self.hello = time.perf_counter() - self.began
-
-    def ask(self, line):
-        """Returns the reply, and milliseconds to its first byte and to its end."""
-        begin = time.perf_counter_ns()
-        if line is not None:
-            self.process.stdin.write(line.encode("utf-8") + b"\n")
-            self.process.stdin.flush()
-        self.process.stdout.peek(1)  # waits for the first byte
-        first = time.perf_counter_ns()
-        reply = self.process.stdout.readline()
-        end = time.perf_counter_ns()
-        if not reply.endswith(b"\n"):
-            self.errors.seek(0)
-            require(False, f"kojast watch ended: {self.errors.read().decode(errors='replace').strip()}")
-        return reply, (first - begin) / 1e6, (end - begin) / 1e6
-
-    def search(self, line):
-        """The answer to a request that searches, checked, and its size in bytes."""
-        reply = self.ask(line)[0]
-        answer = ev.json.loads(reply)
-        require("results" in answer, f"kojast watch answered a search with {str(answer.get('error'))[:200]}")
-        # A reason such as `denied` or `behind` may stand on a real disk; an unfinished scan would make every
-        # count meaningless, and an answer without the field is not the shape this script reads.
-        require("scanning" not in answer["reasons"], "an answer was given during the first scan")
-        rows, total, limit = len(answer["results"]), answer["total"], answer["limit"]
-        require(rows == (min(total, limit) if limit else total) and answer["truncated"] == (rows < total),
-                f"an answer with {rows} rows, limit {limit}, says total {total}, truncated {answer['truncated']}")
-        return answer, len(reply)
-
-    def search_all(self, search):
-        """The answer with every match."""
-        answer, size = self.search(ev.json.dumps({"search": search, "limit": 0, "view": "all"}))
-        require(not answer["truncated"], "an answer to a request for all rows was cut")
-        require(answer["hidden"] == 0, "an answer to a request for all rows left out what its view hides")
-        return answer, size
-
-    def tidy_counts(self, search):
-        """How many matches the view `tidy` shows and how many it hides. All rows are sent, untimed."""
-        answer, _ = self.search(ev.json.dumps({"search": search, "limit": 0, "view": "tidy"}))
-        require(answer["view"] == "tidy", f"asked for the view tidy, the answer is of {str(answer['view'])[:20]}")
-        return answer["total"], answer["hidden"]
-
-    def status(self):
-        return ev.json.loads(self.ask("status")[0])
-
-    def close(self):
-        self.process.stdin.close()
-        self.process.wait(timeout=60)
 
 
 def excluded_by(patterns, root):
@@ -208,13 +135,6 @@ def scoped(root, search):
     return f'"{root.rstrip(chr(92))}{chr(92)}" {search}'.strip()
 
 
-def times_line(label, times):
-    median = statistics.median(times)
-    shown = " ".join(f"{t:.1f}{'*' if t > 1.5 * median else ''}" for t in times)
-    say(f"  {label:<26} median {median:8.1f}  min {min(times):8.1f}  max {max(times):8.1f}   runs {shown}")
-    return median
-
-
 def say_tidy_table(counts):
     say("KOJAST'S VIEW `tidy` beside the exclusion list")
     say("The view hides what tools make, by rules of its own; the list is what this machine's owner chose. So the")
@@ -223,6 +143,26 @@ def say_tidy_table(counts):
     say(f"  {'search':<14} {'kojast, tidy':>12} {'after exclusions':>17} {'everything':>11} {'hidden':>9}")
     for search, _, kept, total_root, tidy, hidden in counts:
         say(f"  {search or '(empty)':<14} {tidy:>12} {kept:>17} {total_root:>11} {hidden:>9}")
+
+
+def say_apart(apart):
+    """What only one of the two has, path by path."""
+    _, _, *empty = apart[-1]
+    say("The empty search path by path, case ignored; the two answers are a few seconds apart:")
+    for label, counts in zip(("only in Kojast", "only in Everything"), empty):
+        say(f"  {label:<20} {counts['paths']:>6}, of which on the disk now {counts['there']}, of those folders "
+            f"{counts['folders']}, files with more than one name (hard links) {counts['linked']}")
+    say()
+    say("EVERY SEARCH PATH BY PATH, as the empty one above. Equal counts can hide one path missing on each side; this")
+    say("cannot. `disk`: on the disk when looked at, a few seconds later; `folders` and `links` (files with more than one")
+    say("name) are among those. `joined`: paths of Kojast that differ from another one only in case.")
+    say(f"  {'':<14} {'only in Kojast':^31} | {'only in Everything':^31} |")
+    heads = f"{'paths':>7} {'disk':>7} {'folders':>7} {'links':>7}"
+    say(f"  {'search':<14} {heads} | {heads} | joined")
+    for search, joined, *sides in apart:
+        shown = " | ".join(" ".join(f"{side[key]:>7}" for key in ("paths", "there", "folders", "linked"))
+                           for side in sides)
+        say(f"  {search or '(empty)':<14} {shown} | {joined:>6}")
 
 
 def everything_times(library, search, maximum):
@@ -244,9 +184,22 @@ def main():
     parser.add_argument("--dll", default=ev.DLL)
     parser.add_argument("--differences", help="also write the paths that only one of the two has to this file; "
                         "they are private, so keep it out of the repository")
+    parser.add_argument("--burst", type=int, default=BURST, help="files in the burst; another number is for trying out")
     options = parser.parse_args()
+    try:
+        measure(options)
+    except (Failed, OSError, subprocess.TimeoutExpired) as error:
+        common.failures.append("the run itself, which stopped here; what is missing below was not measured")
+        say()
+        say(str(error) if isinstance(error, Failed) else f"FAILED: {type(error).__name__}")
+    sys.exit(common.finish(options.report))
+
+
+def measure(options):
     root = os.path.abspath(options.root)
     require(os.path.isfile(options.kojast), f"{options.kojast} is not built")
+    require(os.path.abspath(LOCAL).lower().startswith(root.lower().rstrip("\\") + "\\"),
+            f"{LOCAL}, where this script makes its files, is not under the root")
     # Keeps the machine awake while this runs, as a video player does; it ends with the process.
     kernel32.SetThreadExecutionState(0x80000000 | 0x00000001 | 0x00000002)
 
@@ -279,16 +232,29 @@ def main():
     say("`kojast watch` lists the root, then follows its changes. Clock: from starting the program. The system's")
     say("file cache is as it happens to be; nothing was done to empty it.")
     kojast = Kojast(options.kojast, root)
-    while True:
-        status = kojast.status()
-        if status["state"] != "scanning" and status["pending"] == 0:
-            break
-        time.sleep(0.25)
-    ready = time.perf_counter() - kojast.began
+    try:
+        questions(options, root, library, excluded, pids, kojast)
+    finally:
+        kojast.stop()
+
+    section("A SEARCH DURING THE FIRST SCAN", lambda: common.ask_during_scan(options.kojast, root))
+    say()
+    say("MACHINE AFTERWARDS")
+    ev.say_state()
+    say(f"ended           {time.strftime('%Y-%m-%d %H:%M:%S %z')}")
+
+
+def questions(options, root, library, excluded, pids, kojast):
+    """Everything that is asked of the one `kojast watch` and of the running Everything."""
+    status, ready = kojast.wait_until_scanned()
     say(f"  first line (root watched)  {kojast.hello * 1000:.0f} ms")
     say(f"  first scan finished        {ready:.1f} s, state {status['state']}, {status['entries']} entries, "
         f"{status['refused']} folders refused, {status['failed']} entries failed, {len(status['unwatched'])} unwatched")
     entries = status["entries"]
+
+    say()
+    say("THE FEED'S COUNTS")
+    after_scan = say_feed("after the scan", status)
 
     say()
     say("WHAT EACH HOLDS")
@@ -304,13 +270,13 @@ def main():
 
     say()
     say(f"TIMINGS in milliseconds, {RUNS} runs after one warm-up. * marks a run over 1.5 times the median; it is kept.")
-    default_limit = kojast.search("search")[0]["limit"]
+    default_limit = kojast.search("")[0]["limit"]
     sends = f"the first {default_limit} in path order" if default_limit else "all of them, in path order"
     say("Kojast: from writing `search TEXT` to its pipe until the reply's first byte, and until its last. This is the")
     say(f"default request: it counts every match and sends {sends}. Everything: from calling")
     say("Everything_QueryW(wait) until it returns, by name, for the first 100 rows and for all rows; once over all it")
     say("holds, once limited to the root with a path term. Kojast's count is from a request for all rows, not timed.")
-    table, counts = [], []
+    table, counts, apart = [], [], []
     for label, search in QUERIES:
         say()
         say(f"{label} | {search or '(empty)'}")
@@ -318,10 +284,10 @@ def main():
         rows, kojast_count = answer["results"], answer["total"]
         kept = sum(1 for row in rows if not excluded(row))
         odd = sum(1 for row in rows if not isinstance(row["path"], str))
-        if search == "":
-            ours = {full_path(root, row["path"]) for row in rows if isinstance(row["path"], str) and not excluded(row)}
+        odd_kept = sum(1 for row in rows if not isinstance(row["path"], str) and not excluded(row))
+        ours = {full_path(root, row["path"]) for row in rows if isinstance(row["path"], str) and not excluded(row)}
         del rows, answer
-        answer, default_size = kojast.search("search " + search)  # warm-up of what is timed
+        answer, default_size = kojast.search(search)  # warm-up of what is timed
         require(answer["limit"] == default_limit, "the default limit changed")
         default_rows = len(answer["results"])
         del answer
@@ -342,8 +308,14 @@ def main():
         s_first = times_line("everything root, first 100", s_first)
         s_full, _ = everything_times(library, scoped(root, search), ev.ALL)
         s_full = times_line("everything root, whole", s_full)
-        if search == "":
-            theirs = {library.path(row).lower() for row in range(library.GetNumResults())}
+        theirs = {library.path(row).lower() for row in range(library.GetNumResults())}
+        only_ours, only_theirs = sorted(ours - theirs), sorted(theirs - ours)
+        apart.append((search, kept - odd_kept - len(ours), classify(only_ours), classify(only_theirs)))
+        if options.differences:
+            with open(options.differences, "a", encoding="utf-8") as file:
+                for label, paths in (("only in Kojast", only_ours), ("only in Everything", only_theirs)):
+                    file.write(f"{search or '(empty)'}: {label}\n" + "".join(f"  {path}\n" for path in paths))
+        del ours, theirs
         say(f"  matches: kojast {kojast_count} (timed: {default_rows} rows, {default_size / 1e3:.1f} kB; all rows: "
             f"{size / 1e6:.2f} MB; {odd} names not Unicode), everything all {total_all}, everything root {total_root}")
         table.append((search, k_first, k_full, e_first, e_full, s_first, s_full, kojast_count, total_all))
@@ -360,19 +332,16 @@ def main():
     say_tidy_table(counts)
 
     say()
-    say("The empty search path by path, case ignored; the two answers are a few seconds apart:")
-    for label, paths in (("only in Kojast", sorted(ours - theirs)), ("only in Everything", sorted(theirs - ours))):
-        there = [path for path in paths if os.path.lexists(path)]
-        folders = sum(1 for path in there if os.path.isdir(path))
-        linked = sum(1 for path in there if os.stat(path, follow_symlinks=False).st_nlink > 1)
-        say(f"  {label:<20} {len(paths):>6}, of which on the disk now {len(there)}, of those folders {folders}, "
-            f"files with more than one name (hard links) {linked}")
-        if options.differences:
-            with open(options.differences, "a", encoding="utf-8") as file:
-                file.write(f"{label}\n" + "".join(f"  {path}\n" for path in paths))
+    say_apart(apart)
     say()
     say("MEMORY after the questions")
     after = {"kojast": memory_line("kojast watch", [kojast.pid]), "everything": memory_line("Everything", pids)}
+
+    questioned = kojast.status()
+    say()
+    say("THE FEED'S COUNTS")
+    say_feed("after the scan", after_scan)
+    say_feed("after the questions", questioned, after_scan)
 
     say()
     say("A CHANGE ON THE DISK, until each has it")
@@ -383,12 +352,7 @@ def main():
     say("a search for the name follows. If the search agrees, two clocks stop: `index` at the status question, and")
     say("`search` when the search has returned, which is the same finishing line as Everything's and includes the")
     say("time of one search. Milliseconds from just before the change.")
-    folder = os.path.join("eval", "results", "local", "live-bench")
-    made = []
-    probe = folder
-    while probe and not os.path.isdir(probe):
-        made.append(probe)
-        probe = os.path.dirname(probe)
+    folder = os.path.join(LOCAL, "live-bench")
     os.makedirs(folder, exist_ok=True)
     time.sleep(3)  # the new folders themselves are changes; let both have them
 
@@ -412,29 +376,56 @@ def main():
                 return None, (time.perf_counter() - begin) * 1000
         require(False, "Everything did not have a change within 20 s")
 
-    for label, has in (("kojast", kojast_has), ("everything", everything_has)):
-        seen = {"made": ([], []), "removed": ([], [])}
-        for round_number in range(15):
-            name = f"kojast-live-bench-{label}-{os.getpid()}-{round_number}.tmp"
-            path = os.path.join(folder, name)
-            for what, wanted in (("made", 1), ("removed", 0)):
-                time.sleep(random.uniform(0.3, 1.9))
-                events = kojast.status()["events"]
-                begin = time.perf_counter()
-                if wanted:
-                    with open(path, "wb") as file:
-                        file.write(b"x")
-                else:
-                    os.remove(path)
-                in_index, in_search = has(name, wanted, events, begin)
-                seen[what][0].append(in_index)
-                seen[what][1].append(in_search)
-        for what, (in_index, in_search) in seen.items():
-            if label == "kojast":
-                times_line(f"{what}, kojast, index", in_index)
-            times_line(f"{what}, {label}, search", in_search)
-    for path in made:  # only the folders this run made, the deepest first
-        os.rmdir(path)
+    try:
+        for label, has in (("kojast", kojast_has), ("everything", everything_has)):
+            seen = {"made": ([], []), "removed": ([], [])}
+            for round_number in range(15):
+                name = f"kojast-live-bench-{label}-{os.getpid()}-{round_number}.tmp"
+                path = os.path.join(folder, name)
+                for what, wanted in (("made", 1), ("removed", 0)):
+                    time.sleep(random.uniform(0.3, 1.9))
+                    events = kojast.status()["events"]
+                    begin = time.perf_counter()
+                    if wanted:
+                        with open(path, "wb") as file:
+                            file.write(b"x")
+                    else:
+                        os.remove(path)
+                    in_index, in_search = has(name, wanted, events, begin)
+                    seen[what][0].append(in_index)
+                    seen[what][1].append(in_search)
+            for what, (in_index, in_search) in seen.items():
+                if label == "kojast":
+                    times_line(f"{what}, kojast, index", in_index)
+                times_line(f"{what}, {label}, search", in_search)
+    finally:
+        shutil.rmtree(folder)
+
+    in_burst = {}
+
+    def kojast_burst():
+        say(f"{options.burst} files are made one after another in a new folder under {LOCAL}, then removed. The")
+        say("clock stops when one search answers with the exact count and does not say `behind`. A marker file is made")
+        say("last in each half and has to be in that count: changes are reported in order, so nothing before it is still")
+        say(f"to come. {common.QUIET} s later the count is asked again and must be the same. The precision is that of one search.")
+        before = say_feed("before the burst", kojast.status())
+        common.burst("kojast", os.path.join(LOCAL, "burst-bench"), options.burst, common.look_in(kojast))
+        in_burst["status"] = say_feed("after the burst", kojast.status(), before)
+        in_burst["memory"] = memory_line("kojast watch", [kojast.pid])
+
+    def everything_burst():
+        say("The same, with the finishing line of the section on one change: a search that returns the exact count, the")
+        say("marker in it. Everything does not say whether it is up to date. `kojast watch` runs beside it and is not asked.")
+
+        def look(text):
+            library.query(text, 1, None)
+            total = library.GetTotResults()
+            return total, os.path.basename(library.path(0)) if total else None, True, None
+
+        common.burst("everything", os.path.join(LOCAL, "burst-bench"), options.burst, look)
+
+    section("A BURST OF CHANGES: Kojast", kojast_burst)
+    section("A BURST OF CHANGES: Everything", everything_burst)
 
     say()
     say("ONE COMMAND AT A TIME")
@@ -444,7 +435,7 @@ def main():
     runs = []
     for _ in range(2):
         elapsed, done = wall([options.kojast, "index", "--root", root, "--index-file", index_file])
-        require(done.returncode == 0, f"kojast index failed: {done.stderr.decode(errors='replace')[:300]}")
+        require(done.returncode == 0, f"kojast index gave exit code {done.returncode}")
         runs.append(elapsed)
     say(f"  kojast index: {' '.join(f'{t / 1000:.1f} s' for t in runs)}; the saved file is "
         f"{os.path.getsize(index_file) / 1e6:.0f} MB")
@@ -452,7 +443,7 @@ def main():
         runs = []
         for _ in range(5):
             elapsed, done = wall([options.kojast, "search", search, "--index-file", index_file])
-            require(done.returncode == 0, f"kojast search failed: {done.stderr.decode(errors='replace')[:300]}")
+            require(done.returncode == 0, f"kojast search gave exit code {done.returncode}")
             runs.append(elapsed)
         times_line(f"kojast search {search}", runs)
         for label, text in (("es.exe", [search]), ("es.exe, root", [scoped(root, search)])):
@@ -489,12 +480,12 @@ def main():
         f"{end['everything']['private']:.0f}.")
     say(f"Per entry held: kojast {before['kojast']['private'] * 1048576 / entries:.0f} bytes, "
         f"Everything {before['everything']['private'] * 1048576 / all_everything:.0f} bytes.")
-    say()
-    say("MACHINE AFTERWARDS")
-    ev.say_state()
-    say(f"ended           {time.strftime('%Y-%m-%d %H:%M:%S %z')}")
-    with open(options.report, "w", encoding="utf-8", newline="\n") as file:
-        file.write("\n".join(ev.lines) + "\n")
+    moments = [("after the scan", before["kojast"], entries),
+               ("after the questions", after["kojast"], questioned["entries"])]
+    if "memory" in in_burst:
+        moments.append(("after the burst", in_burst["memory"], in_burst["status"]["entries"]))
+    say("Kojast per entry held, private bytes: " + ", ".join(
+        f"{memory['private'] * 1048576 / held:.0f} {label} ({held} entries)" for label, memory, held in moments) + ".")
 
 
 if __name__ == "__main__":

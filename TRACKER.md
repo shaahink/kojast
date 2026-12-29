@@ -59,6 +59,17 @@ New in phase two:
 - **Owner gates do not stop the run.** Each gate below has a default that is built, marked as built on an unapproved choice, and can be turned by changing one named place.
 - **When a task stops** (red three times, twice the effort, a contradiction): it is marked `blocked` with the reason, its branch is kept, and the run goes on with the next task that does not depend on it.
 
+### For an orchestrator who takes over
+
+Everything needed is in this file: the Status line of each task says where the run is, "Figures by task" has every official figure, and the top of "Notes and handoff" has what the last worker left. What is not obvious from those:
+
+- **A worker's brief** names the branch to cut, what to read and in which order, what is known and measured, what is expected where the task leaves room, the tests wanted (red first, none that depends on timing), how to prove it, what to write under Evidence, when to stop, and what the report must hold. It says that the orchestrator checks everything and takes the official figure, that nothing is pushed, and that nothing from the owner's disk goes into a tracked file. Workers run on Opus.
+- **Checking a task:** confirm the red commit fails for the stated reason; read the core of the change; run `pwsh tools/gate.ps1`; then measure by the rule under "Rules for every task"; add "Checked by the orchestrator" and the figures to the Evidence and a row to "Figures by task"; tag `history/week-2/wN`; squash-merge; search the outgoing diff for private paths; check that the last CI run was green on Linux and Windows; push the branch and the tag.
+- **A second reader for anything that touches `live.rs`, the feeds or the lister.** In W14 the tests, sixty churn seeds on two systems and the worker's own argument were all green with two faults present. A reviewer who had not seen that argument, asked only to construct a sequence of changes, events and listings that leaves the index wrong, found both by reading. Give the reviewer the diff and the rules, not the conclusion, and tell it to run nothing while the machine is measuring.
+- **Do not edit the main checkout while a worker runs.** For a small change to `week-2` meanwhile, use a temporary `git worktree`, and keep out of files the worker will change.
+- **W16 and W17 may run side by side,** W17 in a worktree of its own, since it touches only `spikes/`. Its timings are then taken again by the orchestrator on a quiet machine.
+- **The owner** follows from another device, wants the run to finish on its own and will repeat the tests himself. His ideas for later go into `IDEAS.md` in his own words.
+
 Order and what depends on what:
 
 | Order | Task | Needs |
@@ -492,11 +503,82 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **The figures**, `bench/results/raw/engine-w14-windows-2026-12-29.log`, mains, an idle machine, after the usual rest: **first scan 8.2 s** for 642,003 entries (38.4 to 45.9 s before; target under 12 s; the plain walk of `kojast index` takes about 4 s). Memory 161 MB after the scan and 163 after the questions (157 and 158 before), peak working set 188 MB. Searches as before: no match 61.6 ms. Counts as before.
 
 ### W15. Harder measurements
-- **Status:** todo
+- **Status:** done, 2026-12-29
 - **Read:** `2 Review.md` section 1, "Missing", and section 5, action 4.
 - **Do:** add to `bench/windows/kojast_vs_everything.py`: a burst of 20,000 files made and removed under `eval/results/local/`, with the time until the index is quiet and right; a search during the first scan (it must not say `complete`); the feed's event and loss counts; counts compared for every query path by path, not only for the empty one; memory per entry after the questions as well as after the scan. Add `bench/linux/kojast_engine.sh`: the Kojast half of the script in the container on the volume `ifs-corpus` (1.15 million entries, ext4), with the watch limit and how many folders went unwatched. One run of `watch` on the whole system drive, mains only: scan time, entries, memory, one no-match query.
 - **Done when:** a raw file with each of these exists and the figures are in `docs/knowledge.md`. No threshold: this task makes numbers, it does not judge them.
-- **Evidence:**
+- **Evidence:** 2026-12-29. No code under `crates/` or `xtask/` changed. The client of `watch`, the burst, the questions during the scan and the checks are in `bench/common.py`, shared by the three scripts. A section that fails is named in the report, and the script exits with 1; every `kojast` is stopped and the burst's folder removed then too.
+  - **How each section knows that its answer is right:**
+
+    | Section | What is timed or counted | The check |
+    |---|---|---|
+    | Burst | 20,000 files made, then removed, in a new folder under `eval/results/local/`. The clock stops at the first search with the right count that does not say `behind` | The count is exact (20,001, then 1) and includes a marker file made last, since events come in order. 2 s later the count must be the same. Not the `.kojast-sync-` marker: that has to be directly in the root, which is the owner's folder |
+    | The same for Everything | A burst of its own, to the first search that returns the exact count | As above, without `behind`, which it does not say |
+    | Search during the scan | A second `watch`, asked at once and every second, for everything and for a name that does not exist | At least two answers while `scanning`; each says `partial` with that reason; and no `complete` with under 99 % of the final entries, so a wrong `state` would show too |
+    | Feed's counts | `events` and `lost` of `status` after the scan, the questions, the burst | Read as they are |
+    | Path by path | Each search's matches in both programs, exclusions applied, as sets | What only one has, looked up on the disk: there, folder, hard link |
+    | Linux searches | As on Windows | Each count equals that of a separate walk by the script; a difference fails the section |
+    | Linux, 10,000 watches | Scan, watches held, folders unwatched | Held + unwatched = folders in the tree; the answer must say `degraded` |
+
+  - **Figures**, one run each: `engine-w15-windows-2026-12-29.log`, `engine-w15-linux-2026-12-29.log`, `engine-w15-whole-drive-2026-12-29.log` in `bench/results/raw/`.
+
+    | Windows, `C:\Code`, mains | |
+    |---|---|
+    | First scan; entries | 5.7 s; 642,035 |
+    | No match; `e`, whole answer; one-shot search | 60.6 ms; 63.3 ms; 5.2 s |
+    | Private MB (bytes per entry) after scan, questions, burst | 162 (265), 163 (266), 172 (280) |
+    | Burst made: right after the last change | Kojast 3.24 s, Everything 0.69 s (making took 9.5 and 9.1 s) |
+    | Burst removed: the same | Kojast 0.07 s, Everything 0.96 s (removing took 3.8 and 4.1 s) |
+    | Events applied after scan, questions, burst; lost | 1, 1, 80,170; 0 |
+    | Answers during the scan that said `complete` | 0 of 12 |
+    | Path by path, only in Kojast; only in Everything | 0 and 0 for eleven searches; 20 and 0 for the empty one, all 20 hard links |
+
+    | Linux, `ifs-corpus`, container | |
+    |---|---|
+    | First scan; entries; folders | 10.4 s; 1,146,500; 144,743 |
+    | No match; `e`, whole answer | 111.0 ms; 119.4 ms |
+    | Anonymous MB (bytes per entry) after scan, questions, burst | 364 (333), 364 (333), 369 (338) |
+    | Burst made, removed: right after the last change | 0.12 s, 0.13 s |
+    | Events applied after scan, questions, burst; lost | 0, 0, 80,014; 0 |
+    | Answers during the scan that said `complete` | 0 of 20 |
+    | Watches allowed, held, folders unwatched | 1,048,576, 144,743, 0 |
+    | With 10,000 allowed | 134,743 unwatched; `partial`, `degraded`; scan 10.8 s; no match 198 ms, an answer of 21.5 MB |
+
+    | Windows, whole `C:\`, mains, not elevated | |
+    |---|---|
+    | First scan; entries | 49.2 s; 2,707,988 |
+    | Folders refused; entries failed; unwatched | 105; 0; 0 |
+    | Private MB (bytes per entry) | 725 (281) |
+    | No match, median of 10 | 329.2 ms |
+    | Events applied; lost | 4,232; 0 |
+    | The answer says | `partial`, `live`, `denied` |
+
+  - **The checks fail when they should** (a trial outside the repository; there is no place for tests of the Python scripts). A stand-in for `kojast` that says `complete` while it scans: `FAILED: an answer during the scan did not say `partial`; ... said `complete` with less than 99 % of the entries`. An index that never sees one of 50 files: `FAILED: not right 300 s after the burst: 50 matches, not 51`, and the folder was gone afterwards. Exit code 1. A folder with one file, one folder, two names of one file and one path that is gone: 5 paths, 4 there, 1 folder, 2 linked.
+  - **How it was measured:** Linux first, then the caches of Docker's machine dropped, `kojast index` twice, two minutes of rest, the Windows script, a minute, the whole drive. The worker's tool moves a command to the background after 180 s, so the Linux and the Windows run ended there, not in the foreground; neither was stopped. A browser was in use at the start of the whole-drive run.
+  - **Not measured:** a cold cache (the warm-up hides it, and the whole drive was as it happened to be); a search while a burst is being made (only one question was needed after each half, so the counter of answers that were too sure was hardly tested by Kojast); a loss of events, since none came; Everything on the whole drive; the corpus itself changing, since it is mounted read-only: the burst went to an empty volume beside it, under the same watched root.
+  - **Checked by the orchestrator:** nothing under `crates/` or `xtask/` changed, so the gate was not run again. The three raw files were searched for paths and names: only the roots given on the command line. All three runs were repeated on mains at the merged engine, and the raw files in the repository are those repeats. Every section passed in each.
+  - **The repeats, beside the worker's run:**
+
+    | | `C:\Code` | Linux corpus | Whole `C:\`, not elevated |
+    |---|---|---|---|
+    | Entries | 642,048 | 1,146,500 | 2,708,025 |
+    | First scan | 5.7 s (worker 5.7) | 10.7 s (10.4) | 29.8 s (49.2, with a browser busy) |
+    | Folders refused / unwatched | 0 / 0 | 0 / 0 | 105 / 0 |
+    | No match | 61.7 ms | 113.6 ms | 325 ms |
+    | Memory after scan / after the burst | 162 / 171 MB | 363 / 367 MB | 725 MB, no burst |
+    | Bytes per entry after the scan | 264 | 332 | 281 |
+    | 20,000 files made: right after the last one | 3.30 s (the other tool 1.20 s) | 0.13 s | |
+    | 20,000 files removed: right after the last one | 0.06 s (the other tool 0.90 s) | 0.11 s | |
+    | Events applied in the burst, lost | 80,018, 0 | 80,012, 0 | |
+    | Answers saying `complete` during the scan | 0 of 12 | 0 of 20 | |
+
+  - **What these say, for the tasks that follow:**
+    1. **A question waits behind the events on Windows.** After a fast writer the first answer came about 3 s late, and it then said `behind` with the right count. Questions and events share one queue. W16 decides what a client waits for.
+    2. **An answer names every refused and every unwatched folder.** On the whole drive that is 9.8 kB in every answer; with too few watches on Linux (10,000 allowed, 134,743 folders unwatched) a search without a match answered 21.5 MB. W16 bounds these lists.
+    3. **The reason given for a folder that could not be watched on Linux is "No space left on device",** which is the system's wording for "no watch left". Left as it is; noted for the owner.
+    4. **Memory grew by 9 MB on Windows and 4 MB on Linux after one burst and stayed,** with the same number of entries. One burst only; whether it grows again is not known. W20 repeats the burst three times.
+    5. **The first scan varies:** 5.7 s here and 8.2 s after W14, on the same engine. Both are under the target.
+  - **The second Linux run** needs the container's system-call filter and its cover over `/proc/sys` switched off for that one container, to set a low watch limit without root. Nothing outside the container changes.
 
 ### W16. One command asks the running engine
 - **Status:** todo
@@ -533,6 +615,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | W13 cheaper search | mains | 62.0 | 64.0 | 42.9 | 4.9 | 157 / 158 | `engine-w13-windows-2026-12-29.log` |
 | W19 ignore view (default view timed) | mains, machine in use | 63.0 | 63.8 | 38.4 | 5.0 | 157 / 158 | `engine-w19-windows-2026-12-29.log` |
 | W14 several listers | mains | 61.6 | 65.7 | 8.2 | 5.2 | 161 / 163 | `engine-w14-windows-2026-12-29.log` |
+| W15 harder measurements (same engine as W14) | mains | 61.7 | 65.9 | 5.7 | 5.4 | 162 / 162, 171 after a burst | `engine-w15-windows-2026-12-29.log` |
 
 ## Gates: what the owner decides, and what is built meanwhile
 
@@ -586,6 +669,12 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W15 done: bursts, questions during the scan, paths compared for every search, Linux, the whole drive. No engine code changed. No wrong count, no `complete` during a scan, no lost events. Half-done: the official figures, which are the orchestrator's.
+  - *For W16 and W17:* on Windows the engine falls behind a fast writer. After 20,000 files made in 9.5 s it was right 3.2 s after the last one (Everything: 0.7 s), and the first question waited those 3 s, since questions stand in the same queue as events. It got a right answer late, not a `behind` answer at once. A client of W16 needs to expect that wait. Making and removing a file came to 4 events together, each with one look at the disk.
+  - *For W16:* every answer names every unwatched folder. With too few watches on Linux that is 21.5 MB for a search that finds nothing, and `status` is as long. A count with the first few names would do; `refused` has the same shape (105 folders on the whole drive, 9.8 kB).
+  - *For the owner or a later task:* the reason given for an unwatched folder is "No space left on device (os error 28)", which sends a user to the disk and not to the watch limit.
+  - *For W17:* on the whole drive the naive map takes 725 MB and 329 ms for a search with no match, 2.7 million entries.
+  - *Memory grew by 9 MB in the burst and stayed* (163 to 172 MB on Windows, 364 to 369 on Linux) with the same number of entries. One burst only; whether it grows again with the next was not measured.
 - 2026-12-29: W14 done, on G3 unapproved: several listers (`lister.rs`), details from the folder listing on Windows. Half-done: the official figures, which are the orchestrator's.
   - *For the owner, with G3:* the scan also no longer corrects the size and time of the other names of a hard-linked file, which decision 5 of `docs/matches.md` exempts. And point 6 of "For the owner" (failed renames in other programs) is now measured: none in 60 churn runs, 32 in 50 before. An event still opens the one file it names, so it is rarer, not impossible.
   - *For W15:* a cold cache and the peak of memory during the scan were not measured. A burst is still followed one event and one look at a time.
