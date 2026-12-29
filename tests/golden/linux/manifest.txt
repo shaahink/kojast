@@ -1,0 +1,7 @@
+date: 2026-12-29
+system: Linux 6.6.87.2-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Thu Jun  5 18:30:46 UTC 2025 x86_64
+recorded with: cargo xtask churn --seed 1 --ops 200 --record
+how: image ifs-bench:tools (sha256:22d5e8dc6556), uid 1000, ext4 volume; the TRACKER.md docker command with -v C:/Code/kojast/tests/golden/linux:/golden added, --record /tmp/kojast/rec, then cp /tmp/kojast/rec/* /golden/
+feed.bin: 10320 bytes, as read from the feed, sha256 dae7deeaa16a8ec8a723e7507ef0871f21c18874203d5f14caefa4be72fbe8f1
+script.txt: the changes that produced it
+listing.txt: kind, size, modified second and path at the end, by the OS tool

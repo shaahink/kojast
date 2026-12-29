@@ -216,4 +216,47 @@ mod tests {
         assert_eq!(record, Some((7, ReadFlags::CREATE, "name".into())));
         assert!(batch.is_empty());
     }
+
+    /// A real session, recorded by `cargo xtask churn --record`; its `manifest.txt`
+    /// says how. The parser must take it apart without a remainder and find the
+    /// marker's events last.
+    #[test]
+    fn a_recorded_session_is_read_to_its_last_byte() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/linux");
+        let feed = folder.join("feed.bin");
+        let bytes = std::fs::read(&feed)?;
+        let manifest = std::fs::read_to_string(folder.join("manifest.txt"))?;
+        let hash = std::process::Command::new("sha256sum")
+            .arg(&feed)
+            .output()?;
+        let hash = String::from_utf8(hash.stdout)?;
+        let hash = hash.split(' ').next().ok_or("no hash")?;
+        assert_eq!(hash.len(), 64);
+        assert!(manifest.contains(hash), "feed.bin is not the recorded one");
+
+        let mut batch = bytes.as_slice();
+        let mut records = Vec::new();
+        while !batch.is_empty() {
+            records.push(Record::take(&mut batch)?);
+        }
+        assert!(records.len() > 200);
+        let of = |flag| records.iter().filter(|r| r.mask.contains(flag)).count();
+        assert_eq!(of(ReadFlags::QUEUE_OVERFLOW), 0);
+        for flag in [
+            ReadFlags::CREATE,
+            ReadFlags::DELETE,
+            ReadFlags::MOVED_FROM,
+            ReadFlags::MOVED_TO,
+            ReadFlags::MODIFY,
+            ReadFlags::CLOSE_WRITE,
+            ReadFlags::IGNORED,
+        ] {
+            assert!(of(flag) > 0, "{flag:?}");
+        }
+        let last: Vec<_> = records.iter().rev().take(2).collect();
+        assert_eq!(last[1].mask, ReadFlags::CREATE);
+        assert_eq!(last[0].mask, ReadFlags::CLOSE_WRITE);
+        assert!(last.iter().all(|r| r.name == ".kojast-sync-1"));
+        Ok(())
+    }
 }
