@@ -19,11 +19,11 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::answer::{DEFAULT_LIMIT, Following, Trust, search_trusting};
+use crate::answer::{DEFAULT_LIMIT, Following, Searched, Trust, search_trusting};
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
-use crate::{Answer, Error, Index, Problem, Sort, State, exact_path, unix_seconds};
+use crate::{Answer, Error, Problem, Sort, State, exact_path, unix_seconds};
 
 /// The answer to `status`.
 #[derive(Serialize)]
@@ -297,19 +297,19 @@ fn report(live: &Live, unapplied: usize) -> Report {
 }
 
 /// The answer to `search`. The index is as old as the start of the scan, until it is
-/// live.
-fn find(
-    live: &Live,
+/// live. The answer borrows from it: nothing is applied until the answer is written.
+fn find<'a>(
+    live: &'a Live,
     unapplied: usize,
-    root: &Path,
+    root: &'a Path,
     started_at: i64,
     query: &str,
     limit: usize,
     now: i64,
-) -> Answer {
+) -> Answer<'a> {
     let trust = trust(live, unapplied);
-    let index = Index {
-        root: root.to_path_buf(),
+    let searched = Searched {
+        root,
         taken_at: if trust.state == State::Live {
             now
         } else {
@@ -317,9 +317,9 @@ fn find(
         },
         refused: problems(&live.refused),
         failed: problems(&live.failed),
-        entries: live.entries.clone(),
+        entries: &live.entries,
     };
-    search_trusting(&index, trust, query, Sort::Path, limit, now)
+    search_trusting(searched, trust, query, Sort::Path, limit, now)
 }
 
 #[derive(Serialize)]

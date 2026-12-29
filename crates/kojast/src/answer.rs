@@ -2,11 +2,12 @@
 //! anything may be missing and why, and how old the index is.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::{Entry, Index, Problem, Row, exact_path};
+use crate::{Entry, Index, Problem, exact_path};
 
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
 /// That there is a limit by default is not approved yet: gate G1 in `TRACKER.md`.
@@ -126,9 +127,30 @@ impl Trust {
     }
 }
 
-/// The reply to one search.
+/// What a search looks through. The entries stay where they are, however many there are;
+/// the problems are few, and an answer needs them as lists of its own.
+pub(crate) struct Searched<'a> {
+    pub root: &'a Path,
+    pub taken_at: i64,
+    pub refused: Vec<Problem>,
+    pub failed: Vec<Problem>,
+    pub entries: &'a BTreeMap<PathBuf, Entry>,
+}
+
+/// One matching entry, still in the index. In JSON the same as a [`Row`](crate::Row).
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Found<'a> {
+    /// Path relative to the root.
+    #[serde(with = "exact_path")]
+    pub path: &'a Path,
+    /// What the index knows about it.
+    #[serde(flatten)]
+    pub entry: &'a Entry,
+}
+
+/// The reply to one search. It borrows from the index that was searched.
 #[derive(Clone, Debug, Serialize)]
-pub struct Answer {
+pub struct Answer<'a> {
     /// Whether anything may be missing.
     pub status: Status,
     /// How the index relates to the disk.
@@ -143,7 +165,7 @@ pub struct Answer {
     pub unwatched: Option<Vec<Problem>>,
     /// The indexed folder; every other path is relative to it.
     #[serde(with = "exact_path")]
-    pub root: PathBuf,
+    pub root: &'a Path,
     /// When the index was taken, in seconds since 1970 UTC.
     pub taken_at: i64,
     /// Seconds since then. Negative if the clock has been set back.
@@ -160,7 +182,7 @@ pub struct Answer {
     /// The most rows that were to be sent; 0 for all.
     pub limit: usize,
     /// The matching entries, the first `limit` in the order asked for.
-    pub results: Vec<Row>,
+    pub results: Vec<Found<'a>>,
 }
 
 /// Searches an index that does not follow the disk, such as a saved one.
@@ -178,27 +200,34 @@ pub struct Answer {
 ///
 /// Case is ignored letter by letter in any script; accents still count. A part of
 /// a name that is not valid Unicode can only be matched by the text around it.
-pub fn search(index: &Index, query: &str, sort: Sort, limit: usize, now: i64) -> Answer {
-    search_trusting(index, index.trust(), query, sort, limit, now)
+pub fn search<'a>(index: &'a Index, query: &str, sort: Sort, limit: usize, now: i64) -> Answer<'a> {
+    let searched = Searched {
+        root: &index.root,
+        taken_at: index.taken_at,
+        refused: index.refused.clone(),
+        failed: index.failed.clone(),
+        entries: &index.entries,
+    };
+    search_trusting(searched, index.trust(), query, sort, limit, now)
 }
 
-/// [`search`], with what is known about how far `index` can be trusted.
-pub(crate) fn search_trusting(
-    index: &Index,
+/// [`search`], with what is known about how far the entries can be trusted.
+pub(crate) fn search_trusting<'a>(
+    searched: Searched<'a>,
     trust: Trust,
     query: &str,
     sort: Sort,
     limit: usize,
     now: i64,
-) -> Answer {
+) -> Answer<'a> {
     let fragments = fragments(query);
     let most = if limit == 0 { usize::MAX } else { limit };
-    let mut matches = index
-        .entries
-        .iter()
-        .filter(|(path, _)| name_contains(path, &fragments));
-    // Rows are built only for what is sent; the rest is counted.
-    let (first, total) = match sort {
+    let entries = searched.entries.iter();
+    let mut matches = entries
+        .map(|(path, entry)| Found { path, entry })
+        .filter(|found| name_contains(found.path, &fragments));
+    // In path order only what is sent is held; the rest is counted.
+    let (results, total) = match sort {
         Sort::Path => {
             let first: Vec<_> = matches.by_ref().take(most).collect();
             let total = first.len() + matches.count();
@@ -208,27 +237,22 @@ pub(crate) fn search_trusting(
             let mut all: Vec<_> = matches.collect();
             let total = all.len();
             // Stable, so ties keep the path order; "no size" is below every size.
-            all.sort_by_key(|(_, entry)| Reverse(entry.size));
+            all.sort_by_key(|found| Reverse(found.entry.size));
             all.truncate(most);
             (all, total)
         }
     };
-    let row = |(path, entry): (&PathBuf, &Entry)| Row {
-        path: path.clone(),
-        entry: *entry,
-    };
-    let results: Vec<Row> = first.into_iter().map(row).collect();
     Answer {
         status: trust.status,
         state: trust.state,
         reasons: trust.reasons,
         pending: trust.pending,
         unwatched: trust.unwatched,
-        root: index.root.clone(),
-        taken_at: index.taken_at,
-        age_seconds: now.saturating_sub(index.taken_at),
-        refused: index.refused.clone(),
-        failed: index.failed.clone(),
+        root: searched.root,
+        taken_at: searched.taken_at,
+        age_seconds: now.saturating_sub(searched.taken_at),
+        refused: searched.refused,
+        failed: searched.failed,
         total,
         truncated: results.len() < total,
         limit,
@@ -337,7 +361,7 @@ impl Index {
     }
 }
 
-impl Answer {
+impl Answer<'_> {
     /// The answer for people: one full path per line (after its size, if sorted by
     /// size), then the status. Programs should use the JSON form.
     pub fn to_text(&self, sort: Sort) -> String {
@@ -347,7 +371,7 @@ impl Answer {
                 let size = row.entry.size.map_or("-".into(), |size| size.to_string());
                 text += &format!("{size:>15}  ");
             }
-            text += &format!("{}\n", shown(&self.root.join(&row.path)));
+            text += &format!("{}\n", shown(&self.root.join(row.path)));
         }
         let total = self.total;
         let matches = if total == 1 { "match" } else { "matches" };
@@ -357,7 +381,7 @@ impl Answer {
             String::new()
         };
         let status = status_text(
-            &self.root,
+            self.root,
             &self.reasons,
             &self.refused,
             &self.failed,
