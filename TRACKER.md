@@ -164,12 +164,72 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - It was run before W18, since it needs neither the gate nor a worker and the machine was idle.
 
 ### W11. Honest answers
-- **Status:** todo
+- **Status:** done, 2026-12-29.
 - **Why:** a search one second into the first scan answered `"status":"complete"` with 12 of 75 results. This is a fault, not a speed figure.
 - **Read:** `2 Review.md` section 3, "A fault the comparison could not catch"; `docs/architecture.md` section 9, the row "Status".
 - **Do:** every answer of `watch` carries the scan state, the pending count and the unwatched folders. `status` is `complete` only when the root is live with nothing unwatched, refused or failed; otherwise `partial`, with every reason that applies: `scanning`, `behind`, `degraded`, `denied`, `failed`. An empty answer says which. The one-shot `search` keeps its meaning and gains the same field names. `xtask` and the bench scripts are changed in the same commit.
 - **Done when:** a new test that searches while the first scan is held, and one that searches while a folder is unwatched, were red and are green on both systems; neither waits for a moment to pass. The gate is green.
-- **Evidence:**
+- **Evidence:** 2026-12-29. Red: commit "W11: tests for honest answers, red". Green: the commit after it.
+  - **The shape.** An answer to `search` has, in this order: `status`, `state`, `reasons`, `pending`, `unwatched`, `root`, `taken_at`, `age_seconds`, `refused`, `failed`, `results`. The first five are new or judged anew, and the `status` line of `watch` now begins with the same five; its other fields are as before, so there `refused` and `failed` are still counts. `Trust::judge` in `answer.rs` is the one place that decides them. Examples, from the release build on Windows (the first is the fault of the review asked again, one second into the scan of `C:\Code`):
+
+    ```
+    scanning  {"status":"partial","state":"scanning","reasons":["scanning"],"pending":2148,"unwatched":[],"root":"C:\\Code","taken_at":1798553626,"age_seconds":1,"refused":[],"failed":[],"results":[]}
+    behind    {"status":"partial","state":"behind","reasons":["behind"],"pending":1,"unwatched":[],...,"results":[{"path":"readme",...}]}
+    degraded  {"status":"partial","state":"degraded","reasons":["degraded","denied"],"pending":0,"unwatched":[{"path":"","error":"Access is denied. (os error 5)"}],...,"refused":[{"path":"","error":"Access is denied. (os error 5)"}],"failed":[],"results":[]}
+    denied    {"status":"partial","state":"live","reasons":["denied"],"pending":0,"unwatched":[],...,"refused":[{"path":"sub","error":"Access is denied. (os error 5)"}],...}
+    live      {"status":"complete","state":"live","reasons":[],"pending":0,"unwatched":[],...,"results":[]}
+    saved     {"status":"complete","state":"saved","reasons":[],"pending":null,"unwatched":null,...}
+    ```
+
+    `failed` is the same with `"reasons":["failed"]` and the entry under `failed`; only tests made it. For people, `kojast search` and `kojast index` say `status: partial (denied), folders refused: 1, entries failed: 0`.
+  - **Choices.**
+    - `state` is one word, the first that applies in the order scanning, behind, degraded, live. `reasons` names all, except that `behind` is not given beside `scanning`: folders always wait during a scan, and `pending` gives the number.
+    - A refused folder leaves `state` at `live`, since its changes and those of the rest are followed as far as they can be; `status` is `partial`. So `live` alone does not mean complete.
+    - A saved index has the state `saved`, a fifth word: nobody follows it, so none of the four is true, and a missing field could be taken for an old program. `pending` and `unwatched` are `null` and not `0` and `[]`, which would claim that nothing waits and all is watched. Its `status` keeps its meaning: complete if the walk saw everything, as of `taken_at`.
+    - `xtask`'s reader refuses an answer that contradicts itself (complete with a reason, a refused folder without `denied`, a state that is no reason). The bench script stops if a counted answer came from the first scan. `spikes/ui` and `gui_latency.py` needed no change: the spike skips fields it does not know [read, not built], the script reads the spike's log and no answer.
+  - **How the states are made certain.**
+    - *Scan held, both systems* (`a_search_during_the_first_scan_says_so_and_a_later_one_is_complete`): `kojast::watch`, the function behind the command, with an input and an output of the test's own. `watch` writes its first line before it asks for the first folder. The test's output does not take that line until the input is read a second time, which happens only when the search is in the queue. So the search comes before every listing, and finds nothing although `file` is there. No hook in the product.
+    - *Scan held, the program itself, Linux only* (`the_program_says_that_its_first_scan_is_not_finished`): its output is a pipe already full to the last byte. The pipe is read only after the program has taken in a second line of 4 MB, and so has queued the first. On Windows filling a pipe for certain needs a system call through `unsafe`, so there the program itself is not tested during a scan; what is left untested is that `main.rs` passes its input and output on.
+    - *Unwatched, both systems* (`a_search_while_the_root_is_unwatched_says_so`): listing the root is denied. It is the only folder an ordinary user can leave unwatched: any other that cannot be watched cannot be listed either, becomes `denied`, and is no longer wanted. The test asks for the status until it says `degraded`; the root then stays unwatched, so the search cannot come too early. `state` may be `behind` for a moment after that, from the change of access itself, so the test checks the reason and not the word.
+    - *All else*, `degraded` without `denied` and several reasons at once included: tests in `watch.rs` on a `Live` stepped by hand. Each also checks that the `status` line says the same as the answer.
+  - **Red**, `cargo test --locked --no-fail-fast -p kojast`, the same on both systems but for the last line, which is Linux only. The two functions the tests call hold the old code, unchanged.
+
+    ```
+    a_search_during_the_first_scan_is_partial_whatever_it_finds ... FAILED                left: String("complete")
+    a_search_with_changes_still_to_apply_is_behind ... FAILED                             left: String("complete")
+    a_search_while_a_folder_is_unwatched_is_degraded_and_names_it ... FAILED              left: String("complete")
+    a_search_of_a_live_index_with_no_problem_is_complete ... FAILED                       left: Null (no state)
+    a_refused_folder_and_an_unreadable_entry_are_reasons_of_their_own ... FAILED          left: Null (no state)
+    every_reason_that_applies_is_given ... FAILED                                         left: Null (no state)
+    an_answer_from_a_saved_index_has_the_fields_of_a_live_one ... FAILED                  left: Null (no state)
+    unreadable_folder_is_refused_and_the_answer_is_partial ... FAILED                     left: Null (no reasons)
+    a_search_during_the_first_scan_says_so_and_a_later_one_is_complete ... FAILED         left: String("complete")
+    a_search_while_the_root_is_unwatched_says_so ... FAILED                               left: Null (no unwatched)
+    the_program_says_that_its_first_scan_is_not_finished ... FAILED                       left: String("complete")
+    ```
+
+    `a_dump_that_contradicts_itself_is_an_error` in `xtask` came with the code; it was seen red afterwards, with its check switched off by hand (`accepted: {"status":"complete",...`, not committed). With the code, one count in `every_reason_that_applies_is_given` proved wrong (the query also matched a folder's name); the folder was renamed in the second commit.
+  - **Green**, `pwsh tools/gate.ps1`, exit 0, on the code commit. 148 tests on Windows, 130 on Linux.
+
+    ```
+    full gate on windows:
+      tests             passed    35.6 s  exit 0
+      compare           passed     2.5 s  exit 0
+      compare, faulted  passed     4.7 s  exit 1  (wanted: exit 1, 1 or more times)
+      churn             passed    82.6 s  exit 0 0 0 0 0 0 0 0 0 0
+      churn, faulted    passed   112.1 s  exit 1 1 1 0 1 1 1 1 1 0  (wanted: exit 1, 5 or more times)
+    the gate is GREEN
+    full gate on linux:
+      tests             passed    16.0 s  exit 0
+      compare           passed     0.2 s  exit 0
+      compare, faulted  passed     2.1 s  exit 1  (wanted: exit 1, 1 or more times)
+      churn             passed    11.4 s  exit 0 0 0 0 0 0 0 0 0 0
+      churn, faulted    passed    12.8 s  exit 1 1 1 1 1 1 1 1 1 1  (wanted: exit 1, 5 or more times)
+    the gate is GREEN
+    ```
+
+    Format and lints passed too. Each test named above, and the one in `xtask`, 20 times in a row, one at a time: 20 of 20 on Windows and on Linux.
+  - **The bench script** compiles, and its lines that read an answer were run against the release build on a folder with three entries. It was not run whole.
 
 ### W12. Limit, total, and a space as "and"
 - **Status:** todo
@@ -292,5 +352,6 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
 
+- 2026-12-29: W11 done: every answer of `watch` and of the one-shot `search` says `status`, `state`, `reasons`, `pending`, `unwatched`, from one function. Nothing half-done. For W12: `Trust` says how far the index can be trusted and does not know about rows, so `total` and `truncated` belong in `Answer` beside it, and a cut answer from a live index stays `complete`, as W12 has a field of its own for the cut. Proposed for `docs/architecture.md` section 9, row "Status": there `truncated` is a third status, but an answer can be both cut and partial, so make it a field; and add the reasons `behind`, `degraded` and `failed`, which are built. Open: a search of the index file never says that a saved index is out of date, only its age.
 - 2026-12-29: W18 done: `cargo xtask check [--quick]`, `tools/gate.ps1`, and CI's Linux and Windows jobs through the same program. Half-done: CI has not run on it. Two things to know. In CI the compare now builds its tree in the system's temp folder, where churn already did, not in `RUNNER_TEMP`. And which seeds find the churn fault changes from run to run: 9 then 8 of 10 on Windows, 9 and 9 on Linux, against a limit of 7, so a red faulted churn with 6 may be chance and not a broken detector.
 - 2026-12-29: phase two opened. `week-2` cut from `week-1`. The engine comparison (reports, scripts, the raw file measured on battery) and the try-out window `spikes/ui` are committed. The week-one task branches are now the tags `history/week-1/wN`. The week-one tracker moved to `tracker/week-1.md`, unchanged but for a line at its top. `spikes/layout` was formatted, so plain `cargo fmt --check` passes. No task started.
