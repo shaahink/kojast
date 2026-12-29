@@ -641,12 +641,37 @@ Status is one of `todo`, `doing`, `done`, `blocked: <who or what>`.
   - **Tried on `C:\Code`,** release build, the machine in use: without an engine `kojast search` says so and exits with 3; an engine was live 13 s after its start; a second one for `c:\code` was refused at once; after the first was stopped, 3 again. Informal: `kojast search` with no match, 15 times, 105 to 157 ms, median 124 ms, where the saved file takes 5.4 s. **The official figure is still to be taken** on a quiet machine; its row in "Figures by task" follows then.
 
 ### W17. Compact live index, an experiment under `spikes/`
-- **Status:** doing, on `task/w17` in a worktree of its own (`git worktree list` shows where), beside W16. The worker edits nothing but `spikes/live-index`, its report and its raw file; the tracker and `docs/knowledge.md` are written by the orchestrator from the report.
+- **Status:** done, 2026-12-29. The report says **go**, with one list of small blocks changed in place and not with base, delta and merge; the decision is the owner's (G5). Its timings were taken with the machine in use; the orchestrator's repeat on a quiet machine is still to come.
 - **Read:** `docs/architecture.md` section 7 and the open faults in section 0; `docs/knowledge.md` section 2, "Our own layout prototype"; `2 Review.md` section 4, last paragraph.
 - **Do:** under `spikes/live-index`, a workspace of its own: an index with parent links and names in order that takes live changes. Driven by recorded sequences of changes, checked after each step against the product's map as the model: equal answers for name search, "everything below this folder", and size order. Tried with: a folder move with 100,000 entries below it; 100,000 mixed events; a merge of the delta into the base while changes go on. Sizes: the entries of `C:\Code` (about 640,000) and of the system drive (about 2.7 million), names read from the disk at run time and never written to a tracked file.
 - **Done when:** `reports/Compact index experiment.md`, short: bytes per entry live and after a merge, query times (no match, `e`, a two-fragment query, below-a-folder), time for the folder move and the merge, each against the targets of 80 bytes per entry and 20 ms per query; what broke; and one word, go or stop, with the reason. The raw output is beside it in `bench/results/raw/`.
 - **Gate G5** below: the report is the owner's go or stop. Nothing in `crates/` is built from it in this phase.
-- **Evidence:**
+- **Evidence:** 2026-12-29. The report is `reports/Compact index experiment.md`, the raw output `bench/results/raw/compact-index-w17-2026-12-29.log`, the prototype `spikes/live-index` (a workspace of its own; it uses the product's map, walk and search as its model). Nothing under `crates/` or `xtask/` changed.
+  - **What was built:** two variants. *Blocks:* all entries in path order in blocks of up to 512, names in lower case side by side, a bit per byte for capitals, columns for depth, size, time and kind; no parent number (the parent is the nearest entry before that is one less deep); a change rewrites one block, and a copy of the list of blocks is a snapshot. *Delta:* the design's way, a base that never changes, a map of new entries and a merge. Both search on all threads.
+  - **The worker's figures,** medians of 21, the first 100 rows and the total; bytes are the private memory of a process that holds only the index. **Rough:** W16's worker was compiling and testing throughout, and the same search swung by a factor of two; the ratios to the map, taken in the same process, are safer.
+
+    | | Target | `C:\Code`, 646,374 entries: blocks / delta / map | Whole `C:\`, 2,728,467 entries: blocks / delta / map |
+    |---|---|---|---|
+    | Bytes per entry, fresh | 80 | 42 / 42 / 237 | 46 / 47 / 255 |
+    | with 100,000 changes in | 80 | 71 / 79.5 / 244 | 69 / 57 / 257 |
+    | after 500,000 changes | 80 | 76 / 92 / 263 | 71 / 64 / 264 |
+    | No match, ms | 20 | 0.2 / 0.2 / 79 | 1.8 / 1.9 / 514 |
+    | `e`, ms | 20 | 2.7 / 2.0 / 82 | 7.4 / 8.2 / 437 |
+    | `package json`, ms | 20 | 0.6 / 0.6 / 85 | 5.2 / 5.6 / 888 |
+    | Below a folder, ms | 20 | 0.2 / 0.2 / 23 | 1.3 / 0.6 / 66 |
+    | The 100 largest, ms | 20 | 1.3 / 1.4 / 262 | 5.8 / 6.2 / 2,051 |
+    | `e` with 100,000 changes in, ms | 20 | 1.9 / 9.3 / 110 | 7.5 / 14.5 / 543 |
+    | A folder moved, as one change, ms | | 0.2 / 233 / 871 | 0.2 / 118 / 689 |
+    | The same as the product sees it today (removed, then each name again), ms | | 1,115 / not measured / 1,319 | 942 / not measured / 1,061 |
+    | Merge, with everything standing still for (start + end), ms | | none / 335, 12 + 52 / – | none / 2,735, 25 + 184 / – |
+    | Build from the walk's result, ms | | 226 | 1,788 |
+
+  - **Checked against the product's map** by the worker: 500 seeds of 200 changes on made-up trees, 6.6 million answers (name search, below a folder, size order), 5,615 merges, 30,951 changes made during a merge, no mismatch; and on both real trees entry by entry. The check was tried with ten faults put in by hand, missed one (a match running from one name into the next), got three more search texts, and then caught all ten.
+  - **Limits the report states.** (1) Memory grows with scattered changes: over 80 bytes per entry after about 700,000 of them on `C:\Code`, 93 after two million; the structures hold less, the rest is room the Windows heap keeps. (2) The index is not the whole engine: with the folder bookkeeping of `live.rs`, about 70 at first and about 100 after 100,000 scattered changes [the worker's estimate]. (3) One question missed 20 ms: `e` by size on the whole drive after changes, 23 to 25 ms. (4) The move in 0.2 ms needs the feed to report a move as one event; today it is a removal and a new listing. (5) Not in the prototype: refused and failed folders, the view `tidy`, the ordering rules of `live.rs`, saving and loading, an order by time; Linux was not run.
+  - **Tried and dropped:** base, delta and merge (as small, but questions slow down as the delta fills, a folder move fills it, and a merge nearly doubles the memory and stops everything for up to 0.2 s); each distinct name stored once (smaller, and the next step if memory matters more); other block sizes; the allocator mimalloc; cutting buffers in steps.
+  - **Checked by the orchestrator:** the report and `check.rs` were read; the comparison is with `kojast::search` on the product's own map, after every change. No `unsafe`; the dependencies are `memchr`, `rayon` and, only for one trial, `mimalloc` (code under `spikes/` is exempt from the rule on dependencies). The report, the raw file and the code were searched for paths and names from the measured trees: only the two roots. After W16 was merged one line of `model.rs` had to follow (a request has a new field). Built against the merged engine: `live-index-spike check 100 200`, no mismatch in 1.32 million answers; with `--fault`, 20 of 20 seeds red.
+  - **Still to come, by the orchestrator:** the timings again on a quiet machine, and what the engine holds per folder beside the entries, so that the 80 bytes are judged for the whole engine and not for the entries alone.
+  - **To weigh with G5,** from an outside reading of the code the owner had made the same evening: `answer.rs`, `view.rs` and `watch.rs` use the map directly, and `tidy` relies on its order, so an interface in front of the index comes before any change of layout; and a rename stays "removed, then listed again" until `live.rs` learns of moves.
 
 ### W20. Close
 - **Status:** todo
@@ -677,7 +702,7 @@ Filled by the orchestrator from the raw files; `C:\Code`, medians. Before: `benc
 | G2 (W12) | A space as "and" changes what matches, so `docs/matches.md` gains a line; the page is still unapproved | Built as `docs/architecture.md` section 7 says; the line for the page is proposed under Notes, the page is not edited | The owner edits the page |
 | G3 (W14) | A file open during the scan may show an old size until its next event | Built so; decision 6 allows it | Ask per entry again, at the old scan time |
 | G4 (W16) | The design note | Built on the note after an independent review of it; marked as built on an unapproved note | Depends on what the owner changes |
-| G5 (W17) | Go or stop for the compact index | Nothing | |
+| G5 (W17) | Go or stop for the compact index. The report says go, with blocks changed in place; that would replace "base plus delta" in `docs/architecture.md` section 7 | Nothing in `crates/` | |
 | G6 (W19) | Which view is the default; whether the `ignore` crate may be added to read `.gitignore` | Default `all`; no crate, no `.gitignore` | `DEFAULT_VIEW` in `answer.rs`; a later task |
 
 ## Left for later, on purpose
@@ -720,6 +745,11 @@ Phase two adds to this list as it goes: see "Gates" above and W20.
 ## Notes and handoff
 
 Each session appends here: date, what was done, what is half-done, anything surprising, any proposed design change.
+
+- 2026-12-29, night: W16 and W17 are merged into `week-2`; W16 is pushed. Half-done, all of it waiting for a quiet machine (the owner was using it): W16's official figure and its row in "Figures by task"; W17's timings again, with what the engine holds per folder; then W20.
+  - *For W20, from an outside reading of the code the owner had made:* recovery after lost events has never been measured on a real tree. `reconcile` in `live.rs` copies every path below a folder to find its direct children, and folders already asked for are not cancelled when the scan starts again from the root. W20 measures it on `C:\Code` (a loss forced by holding the engine during a burst) and changes nothing.
+  - *For the next phase, from the same reading, none of it started:* an interface in front of the index; the two costs above; merging repeated events for one path on Windows (80,000 events for 40,000 changes, 3.3 s behind after a burst); a folder on another file system or a network inside the root is not marked as unwatched, though its changes may bring no event; a search limited to a folder, with completeness judged for that folder, since on a whole drive without admin the answer is never `complete`.
+  - *Proposed for `docs/architecture.md` section 7,* if the owner says go on G5: blocks changed in place instead of base, delta and merge; see W17's Evidence.
 
 - 2026-12-29: W16 done, on G4 unapproved: `kojast watch --serve`, and `kojast search` asks it. Half-done: the official figures, which are the orchestrator's.
   - *Changed for users:* plain `kojast search QUERY` no longer reads the saved file; `--saved` or `--index-file` does. Exit code 3 says that no engine runs for the root.
