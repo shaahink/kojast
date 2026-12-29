@@ -20,13 +20,13 @@ It goes on after a red step, prints one line per step at the end, and exits with
 |---|---|---|
 | Fact tests | That Linux and Windows behave as the code relies on, asked of the real system | `cargo test --locked -p kojast --test disk_facts --test inotify_facts --test windows_facts --test serve_facts`; for the listing tools `cargo test --locked -p xtask --test listing_facts` |
 | Citations | That every fact test named in a comment exists | `cargo test --locked -p xtask --test citations` |
-| The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast --lib live` |
+| The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast --lib live::` |
 | The product as a user meets it | Commands, answers, the engine, its clients | `cargo test --locked -p kojast --test acceptance --test watch --test serve` |
 | Compare | That the index of `kojast index` equals the disk, three ways | `cargo xtask compare ROOT`, with ROOT empty or missing |
 | Churn | That the index of `kojast watch` equals the disk after changes made while it ran | `cargo xtask churn --seed N --ops 200` |
 | Compare and churn, faulted | That the two can see a fault | the same with `--with-deliberate-fault` |
 
-**Compare** builds a fixture with the awkward cases (links, junctions, a loop of links, hard links, open files, folders that refuse, odd names) and takes three lists of it: what the test driver made, what the system's own tools list (`find`; `dir` and .NET), and what Kojast has. The driver is checked against the system's tools first; if they disagree, the fault is in the test or the platform, and the exit code is 2, not 1. `xtask` does not use the `kojast` library, so no mistake can be shared.
+**Compare** builds a fixture with the awkward cases (links, junctions, a loop of links, hard links, open files, folders that refuse, odd names) and takes three lists of it: what the test driver made, what the system's own tools list (`find`; `dir` and .NET), and what Kojast has. The driver is checked against the system's tools first; if they disagree, the fault is in the test or the platform, and the exit code is 2, not 1. `xtask` does not use the `kojast` library, so the two share no code and no mistake in it.
 
 **Churn** makes a tree and changes it from a seed: the first half while the first scan runs, the rest on a live index. Then it writes a marker file, waits until the marker has come through the feed and nothing is pending, and compares the same three ways. A red seed can be run again: the seed alone decides the changes. A red result is never retried.
 

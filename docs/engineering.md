@@ -2,7 +2,7 @@
 
 How the code is written, reviewed and documented. Each rule names the check that enforces it; a rule nothing enforces is listed under "By review" and kept short.
 
-Status: proposed on 2026-12-28.
+Status: written on 2026-12-28 and followed since; brought up to date on 2026-12-29.
 
 ## 1. Principles
 
@@ -19,9 +19,13 @@ Status: proposed on 2026-12-28.
 10. **Few dependencies, all permissive.** Each one is listed with its reason.
 11. **Untrusted bytes are parsed defensively.** Disk records, index files and protocol frames can all be malformed. Parsers return errors, never panic, and are fuzzed.
 
+Not there yet: `kojast-core` (5) comes with task W23. The `Source` trait and its simulator (6, 8), the helper (7), roots granted to a client (2), budgets that fail the build (3) and fuzzing (11) are not built. Platform code sits in `feed/` and `serve/`, with one module per system.
+
 ## 2. Code rules
 
 ### Enforced by `cargo xtask check`
+
+Not all of it is true yet: task W34 is making this table true (finding C12). What the gate runs today is in `docs/verification.md`.
 
 | Rule | Check |
 |---|---|
@@ -37,7 +41,7 @@ Status: proposed on 2026-12-28.
 | `cfg(target_os)` only where allowed | A text check over the source tree |
 | Docs do not drift | Section 4 |
 
-`cargo xtask check` is the single gate. CI runs exactly that command on Windows, Linux and macOS, and so does anyone, human or agent, before saying a task is done.
+`cargo xtask check` is the single gate. CI runs its quick form, `--quick`, on Linux and Windows; for macOS the code is only compiled there. Anyone, human or agent, runs the gate before saying a task is done.
 
 ### By review
 
@@ -45,7 +49,7 @@ Status: proposed on 2026-12-28.
 - **Names come from the glossary** below. One concept, one word.
 - **Functions fit on a screen.** A longer one needs a reason in its comment.
 - **Comments say why, not what.** A measured reason cites `knowledge.md`.
-- **Errors are typed in libraries** (`thiserror`) and carry what the caller needs to act. Binaries add context at the top.
+- **Errors are typed in libraries** (`error.rs`) and carry what the caller needs to act. Binaries add context at the top.
 - **No macros to save typing.** Macros only where a function cannot do the job.
 - **No clever generics.** A concrete type until a second caller needs another.
 - **A fix for a bug arrives with the test that would have caught it.**
@@ -57,27 +61,37 @@ Status: proposed on 2026-12-28.
 | entry | One name in one folder: a file, a folder or a link. A file with two hard links is two entries |
 | name | The last path component, without its folder |
 | root | A folder tree the user asked to index: a drive, a mount, a home folder |
-| source | Code that reports entries and changes for a root |
-| event | One change reported by a source |
-| cursor | A source's position in its change feed, saved so it can resume |
-| base | The immutable, memory-mapped part of the index |
-| delta | Changes applied since the base was written |
-| merge | Folding the delta into a new base |
-| window | The slice of results a client asked for: a row cap and a continuation token |
-| generation | A per-client counter; a newer query cancels work for an older one |
+| feed | The part that reports a root's changes, one per system |
+| listing | The names in one folder at one moment, as `live.rs` gets them |
+| source | Term of the proposal, not in the code: code that reports entries and changes for a root |
+| event | One change reported by a feed: a hint to look at the disk |
+| cursor | Term of the proposal, not in the code: a source's position in its change feed, saved so it can resume |
+| block | Up to 512 neighbouring entries of the compact index, in path order. A change rewrites one block |
+| snapshot | A copy of the list of blocks: the index as it was at one moment, while changes go on |
+| packing | Writing the blocks anew, full and without spare room, to give memory back |
+| base | Term of the earlier proposal, replaced by blocks: the immutable, memory-mapped part of the index |
+| delta | The same: changes applied since the base was written |
+| merge | The same: folding the delta into a new base |
+| window | Term of the proposal, not in the code: the slice of results a client asked for: a row cap and a continuation token |
+| generation | Term of the proposal, not in the code: a per-client counter; a newer query cancels work for an older one |
 
 ## 3. Dependencies
 
-Starting set. Adding one needs a line here saying why the standard library is not enough.
+What the product and `xtask` use. Adding one needs a line here saying why the standard library is not enough.
 
 | Crate | Why |
 |---|---|
-| `memchr` | SIMD byte and substring search |
-| `memmap2` | Mapping the index file; the one place `unsafe` is expected in the core's caller |
-| `serde`, `serde_json` | Protocol and `--json` output |
-| `thiserror` | Error types without boilerplate |
-| `rustix` | Linux and macOS system calls with safe wrappers |
+| `serde`, `serde_json` | Protocol, `--json` output and the saved file. `xtask` uses `serde_json` only |
+| `rustix` | Linux system calls with safe wrappers |
 | `windows-sys` | Windows system calls |
+
+Considered, not used:
+
+| Crate | Why it was considered |
+|---|---|
+| `memchr` | SIMD byte and substring search. Decided for the compact index (`docs/decisions.md`, K46) |
+| `memmap2` | Mapping the index file |
+| `thiserror` | Error types without boilerplate |
 | `proptest` (tests only) | Model-based tests |
 
 Deliberately absent: an async runtime, a logging framework beyond a small leveled writer, a config language beyond TOML, a CLI framework until hand-parsing hurts.
@@ -88,26 +102,26 @@ Few documents, each with one job, each kept true by a check where that is possib
 
 | Document | Job | Kept true by |
 |---|---|---|
-| `README.md` | What Kojast is, its state, how to try it | Every number links to an eval result |
-| `docs/architecture.md` | System design and the decision table | Updated in the same change that alters a decision |
+| `README.md` | What Kojast is, its state, how to try it | By review |
+| `docs/architecture.md` | What is built | Changed in the pull request that changes the code |
+| `docs/decisions.md` | Every decision, with its reason and what was rejected | Only ever added to |
+| `docs/matches.md` | What "the index matches the disk" means | `xtask/src/decisions.rs` has its decisions; the fact tests it names |
 | `docs/engineering.md` | This file | |
-| `docs/verification.md` | How correctness and performance are checked | Budgets are read from `eval/budgets.toml`, not copied |
+| `docs/verification.md` | The checks that exist, and what is planned | Changed with `xtask` |
 | `docs/knowledge.md` | Measurements and lessons from research and from building | Appended after every step; wrong entries corrected in place |
-| `docs/protocol.md` (with step 5) | The wire protocol | A test parses every JSON example in the file and round-trips it |
-| `docs/index-format.md` (with step 2) | The index file layout | A test reads the documented offsets against a built file |
-| `docs/usage.md` (with step 1) | Query syntax and commands | A test runs every example query; CLI help is compared with a stored copy |
-| Rustdoc | How to call each public item | `missing_docs`; examples run as doctests |
-| `CONTRIBUTING.md` (before going public) | How to build, check and send a change | |
+| `reports/README.md` | Which report still holds | A line for each new report |
+| `CHANGELOG.md`, `SECURITY.md` | What changed for a user; who can connect, and how to report a problem | By review |
+| Rustdoc | How to call each public item | `missing_docs` |
 
-A decision gets a row in the architecture decision table with its reason and what would reopen it. There is no separate folder of decision records until that table outgrows one screen.
+Planned: `docs/protocol.md`, `docs/index-format.md`, `docs/usage.md`, each with a test that reads its examples, and `CONTRIBUTING.md`.
 
 ## 5. Working with agents
 
 Most of the code will be written by agents working through a plan. What that requires:
 
 - **Every task states a command that passes or fails.** "Looks right" is not a result.
-- **`cargo xtask check` passes before a task is reported done**, and the report shows the output.
-- **Agents read `docs/knowledge.md` and the relevant section of `docs/architecture.md` first**, and add what they learned to `knowledge.md` afterwards.
-- **GPL sources are for reading, never copying.** `anything`, `Anything`, `FSearch` and `Kerything` are GPL. MIT code taken from Cardinal, Lokii or goz keeps its copyright notice in `THIRD_PARTY.md`.
-- **A task changes one crate where it can.** A change to the `Source` trait or the event types is its own task, reviewed by a person.
+- **`cargo xtask check` passes before a task is reported done**, and the report shows the last lines.
+- **Agents start from `TRACKER.md`**, which says what to read for a task, and add what they learned to `docs/knowledge.md` afterwards.
+- **GPL sources are for reading, never copying.** `anything`, `Anything`, `FSearch` and `Kerything` are GPL. In phase three they are not opened at all (`TRACKER.md`). MIT code taken from Cardinal, Lokii or goz keeps its copyright notice in `THIRD_PARTY.md`.
+- **A task changes one crate where it can.** A change to the live rules, the threads, the protocol or the index gets a second reader (`TRACKER.md`).
 - **Elevated steps are batched into one script** and announced before the prompt appears; `sudo` is disabled on the development machine.
