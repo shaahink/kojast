@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use kojast::{DEFAULT_LIMIT, Index, Sort, search, unix_seconds, walk, watch};
+use kojast::{DEFAULT_LIMIT, Index, OUTPUT_BUFFER, Sort, search, unix_seconds, walk, watch};
 
 fn usage() -> String {
     format!(
@@ -159,12 +159,14 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             let index = Index::load(&file)?;
             let now = unix_seconds(SystemTime::now())?;
             let answer = search(&index, &query, sort, limit, now);
+            let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
             if json {
                 serde_json::to_writer(&mut out, &answer)?;
                 writeln!(out)?;
             } else {
                 write!(out, "{}", answer.to_text(sort))?;
             }
+            out.flush()?;
         }
         Command::Watch { root, record } => {
             let record = record.map(fs::File::create_new).transpose()?;

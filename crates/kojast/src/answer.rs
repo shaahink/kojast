@@ -13,6 +13,10 @@ use crate::{Entry, Index, Problem, exact_path};
 /// That there is a limit by default is not approved yet: gate G1 in `TRACKER.md`.
 pub const DEFAULT_LIMIT: usize = 100;
 
+/// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
+/// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
+pub const OUTPUT_BUFFER: usize = 256 * 1024;
+
 /// The order of results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {

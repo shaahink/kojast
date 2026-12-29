@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,7 +19,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::answer::{DEFAULT_LIMIT, Following, Searched, Trust, search_trusting};
+use crate::answer::{DEFAULT_LIMIT, Following, OUTPUT_BUFFER, Searched, Trust, search_trusting};
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
@@ -120,7 +120,7 @@ pub fn watch(
         #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
         fault: fault::Fault::new(),
     };
-    watcher.serve(&messages, out)
+    watcher.serve(&messages, &mut BufWriter::with_capacity(OUTPUT_BUFFER, out))
 }
 
 struct Watcher {
@@ -328,6 +328,7 @@ struct Hello<'a> {
     watching: &'a Path,
 }
 
+/// Writes one line and sends it off. `out` has a buffer, see [`OUTPUT_BUFFER`].
 fn answer(out: &mut impl Write, value: &impl Serialize) -> Result<(), Error> {
     let written = serde_json::to_writer(&mut *out, value).map_err(io::Error::from);
     let written = written.and_then(|()| out.write_all(b"\n"));
