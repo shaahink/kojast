@@ -97,6 +97,14 @@ pub fn listen(
     Ok((listeners, Some(name)))
 }
 
+#[cfg(test)]
+impl Listener {
+    /// One that can never get a client: it is not a pipe.
+    pub fn broken() -> io::Result<Self> {
+        File::open("NUL").map(Listener)
+    }
+}
+
 impl Listener {
     /// Waits for a client. A client that has left already is passed over.
     pub fn accept(&mut self) -> io::Result<Stream<'_>> {

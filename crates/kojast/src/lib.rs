@@ -23,7 +23,7 @@ pub use answer::{
     Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, OUTPUT_BUFFER, Problems, Query,
     Reason, Reply, Sort, State, Status, search,
 };
-pub use ask::{NotAnswered, ask};
+pub use ask::{Asked, NotAnswered, ask};
 pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
 pub use serve::{Bounds, Service, service_folder};

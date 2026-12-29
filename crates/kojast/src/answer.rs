@@ -593,7 +593,15 @@ fn age_text(seconds: i64) -> String {
 mod tests {
     use std::ffi::OsString;
 
-    use super::{Path, age_text, lower, name_contains, shown};
+    use super::{Path, age_text, fragments, lower, name_contains, shown};
+
+    /// A line of 64 kB has room for 32,000 times `e`, and every one of them would be
+    /// looked for in every name that has an `e`.
+    #[test]
+    fn a_fragment_said_again_is_looked_for_once_and_the_longest_first() {
+        let query = "e E \"e\" rs readme ".repeat(5000);
+        assert_eq!(fragments(&query), ["readme", "rs", "e"]);
+    }
 
     /// What matching means: the plain way to do it, with new strings for every name.
     /// The matching in use must agree with this on everything.

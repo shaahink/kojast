@@ -9,6 +9,7 @@
 //! over that question: it makes the next waiting end at once.
 
 use std::sync::mpsc::{Receiver, RecvError, Sender, channel};
+use std::time::Duration;
 
 /// What the owner takes next.
 #[derive(Debug, PartialEq, Eq)]
@@ -104,6 +105,9 @@ impl<M, Q> Inbox<M, Q> {
         None
     }
 
+    /// STUB. To be told how long the owner was busy with what it took last.
+    pub fn took(&mut self, _time: Duration) {}
+
     /// Waits until there may be something to take. To be called when [`Self::take`] gave
     /// nothing. It may end for nothing. An error if nobody can send any more.
     pub fn wait(&mut self) -> Result<(), RecvError> {
@@ -116,10 +120,91 @@ impl<M, Q> Inbox<M, Q> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Inbox, Next, Next::Message, Next::Question, channel};
+    use super::{Duration, Inbox, Next, Next::Message, Next::Question, channel};
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Takes all there is. A question takes the owner `question`, a message `message`.
+    fn all_with(
+        inbox: &mut Inbox<i32, char>,
+        question: Duration,
+        message: Duration,
+    ) -> Vec<Next<i32, char>> {
+        let take = || {
+            let next = inbox.take()?;
+            inbox.took(match next {
+                Question(_) => question,
+                Message(_) => message,
+            });
+            Some(next)
+        };
+        std::iter::from_fn(take).collect()
+    }
 
     fn all(inbox: &mut Inbox<i32, char>) -> Vec<Next<i32, char>> {
-        std::iter::from_fn(|| inbox.take()).collect()
+        all_with(inbox, Duration::ZERO, Duration::ZERO)
+    }
+
+    /// While questions wait, the messages get as much time as the questions, and one
+    /// that is cheap does not count for more than it is.
+    #[test]
+    fn after_a_question_messages_get_as_much_time_as_it_took() {
+        let (post, mut inbox) = Inbox::new();
+        for n in 1..=8 {
+            assert!(post.send(n));
+        }
+        for q in ['a', 'b', 'c'] {
+            assert!(post.ask(q));
+        }
+        let turns = [
+            Question('a'),
+            Message(1),
+            Message(2),
+            Message(3),
+            Question('b'),
+            Message(4),
+            Message(5),
+            Message(6),
+            // Then there is none left to wait for.
+            Question('c'),
+            Message(7),
+            Message(8),
+        ];
+        assert_eq!(all_with(&mut inbox, 60 * MS, 20 * MS), turns);
+        // A little less is not enough, and what one took too long is not kept for later.
+        for n in 1..=5 {
+            assert!(post.send(n));
+        }
+        for q in ['a', 'b'] {
+            assert!(post.ask(q));
+        }
+        let turns = [
+            Question('a'),
+            Message(1),
+            Message(2),
+            Question('b'),
+            Message(3),
+            Message(4),
+            Message(5),
+        ];
+        assert_eq!(all_with(&mut inbox, 60 * MS, 59 * MS), turns);
+    }
+
+    /// What was owed is forgotten when no message is left, so a question that comes by
+    /// itself later is next after the message in hand.
+    #[test]
+    fn a_question_that_comes_alone_waits_for_one_message_at_most() {
+        let (post, mut inbox) = Inbox::new();
+        assert!(post.ask('a'));
+        assert_eq!(all_with(&mut inbox, 60 * MS, MS), [Question('a')]);
+        for n in 1..=3 {
+            assert!(post.send(n));
+        }
+        assert_eq!(inbox.take(), Some(Message(1)));
+        assert!(post.ask('b'));
+        inbox.took(MS);
+        let turns = [Question('b'), Message(2), Message(3)];
+        assert_eq!(all_with(&mut inbox, 60 * MS, MS), turns);
     }
 
     /// Everything is there before the first is taken, so nothing depends on time.
@@ -159,6 +244,7 @@ mod tests {
         let (post, mut inbox) = Inbox::new();
         assert!(post.send(1) && post.send(2) && post.send(3));
         assert_eq!(inbox.take(), Some(Message(1)));
+        inbox.took(MS);
         assert!(post.ask('a'));
         assert_eq!(all(&mut inbox), [Question('a'), Message(2), Message(3)]);
     }

@@ -149,6 +149,18 @@ pub fn listen(
     Ok(((0..places).map(one).collect(), None))
 }
 
+#[cfg(test)]
+impl Listener {
+    /// One that can never get a client: its socket does not listen.
+    pub fn broken() -> io::Result<Self> {
+        let (one, _) = UnixStream::pair()?;
+        Ok(Listener {
+            socket: Arc::new(std::os::fd::OwnedFd::from(one).into()),
+            user: this_user()?,
+        })
+    }
+}
+
 impl Listener {
     /// Waits for a client of our own user; any other is sent away.
     pub fn accept(&mut self) -> io::Result<Stream> {

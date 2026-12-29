@@ -271,7 +271,14 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             let is_terminal = io::stdin().is_terminal();
             let input = (!is_terminal).then(|| Box::new(input) as _);
             let out = io::stdout();
-            return Ok(watch_and_serve(&root, record, input, out, &service)?);
+            return Ok(watch_and_serve(
+                &root,
+                record,
+                input,
+                out,
+                &service,
+                io::stderr(),
+            )?);
         }
     }
     out.flush()?;
@@ -288,7 +295,11 @@ fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>,
         "view": query.view,
         "problems": query.problems,
     });
-    let line = ask(&service_folder()?, root, &request.to_string(), PATIENCE)?;
+    let asked = ask(&service_folder()?, root, &request.to_string(), PATIENCE);
+    for engine in asked.passed_over {
+        eprintln!("kojast: {engine}");
+    }
+    let line = asked.answer?;
     if line.starts_with(br#"{"error":"#) {
         let answer: serde_json::Value = serde_json::from_slice(&line)?;
         let why = answer["error"].as_str().unwrap_or("it does not say why");

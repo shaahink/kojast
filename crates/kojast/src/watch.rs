@@ -30,7 +30,7 @@ use crate::answer::{
     DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Following, Problems, Query, Searched, Trust,
     search_trusting,
 };
-use crate::feed::{Feed, Reader, is_spelled_so};
+use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::{Listers, is_gone, look, usual_count};
 use crate::live::{Event, Listing, Live, Look, Work};
@@ -169,6 +169,7 @@ pub fn watch_and_serve(
     commands: Option<Box<dyn BufRead + Send>>,
     out: impl Write + Send + 'static,
     service: &Service,
+    _errors: impl Write + Send + 'static,
 ) -> Result<(), Error> {
     run(root, record, commands, out, Some(service))
 }
@@ -192,12 +193,12 @@ fn run(
             serve::claim(&service.folder, &root.shown, &root.disk, places, &user)
         })
         .transpose()?;
-    let (feed, reader) = Feed::open(&root.disk)?;
+    let (feed, mut reader) = Feed::open(&root.disk)?;
     let (post, inbox) = Inbox::new();
     let unapplied = Arc::new(AtomicUsize::new(0));
 
     let (feed_post, counter) = (post.clone(), Arc::clone(&unapplied));
-    start(move || read_feed(reader, record, &counter, &feed_post))?;
+    start(move || read_feed(|| reader.next(), record, &counter, &feed_post))?;
     let list_post = post.clone();
     let listers = Listers::start(usual_count(), &root.disk, move |folder, point, listing| {
         list_post.send(Message::Listed(folder, point, listing))
@@ -224,7 +225,8 @@ fn run(
     let hello = serve::hello(&watcher.root.shown, &watcher.root.disk, PROTOCOL)?;
     if let (Some(place), Some(service)) = (&mut place, service) {
         let listeners = std::mem::take(&mut place.listeners);
-        serve::attend(listeners, &hello, &post, service.bounds)?;
+        let complaints = serve::Complaints::to(io::sink())?;
+        serve::attend(listeners, &hello, &post, service.bounds, &complaints)?;
     }
     drop(post); // Those who still can send have their own.
     write_line(&mut out, &hello)?;
@@ -540,9 +542,14 @@ pub fn start(work: impl FnOnce() + Send + 'static) -> Result<(), Error> {
 
 /// Passes the feed on until it fails or nobody listens. Nothing is dropped if the
 /// index falls behind; the queue grows instead.
-fn read_feed(mut reader: Reader, mut record: Option<File>, unapplied: &AtomicUsize, post: &Post) {
+fn read_feed(
+    mut next: impl FnMut() -> io::Result<Vec<u8>>,
+    mut record: Option<impl Write>,
+    unapplied: &AtomicUsize,
+    post: &Post,
+) {
     loop {
-        let mut batch = reader.next();
+        let mut batch = next();
         if let (Ok(bytes), Some(file)) = (&batch, &mut record)
             && let Err(e) = file.write_all(bytes)
         {
@@ -664,10 +671,12 @@ mod fault {
 mod tests {
     use std::error::Error;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
     use serde_json::{Value, json};
 
-    use super::{Age, Query, Sort, State, find, report, trust};
+    use super::{Age, Inbox, Query, Sort, State, find, io, read_feed, report, to_line, trust};
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::{Entry, Kind};
@@ -830,6 +839,45 @@ mod tests {
         assert_says((&live, 3, "a"), "behind", &reasons, 1)?;
         let reasons = ["degraded", "denied", "failed"];
         assert_says((&live, 0, "a"), "degraded", &reasons, 1)?;
+        Ok(())
+    }
+
+    /// The record notes how many batches were known to wait while it was written.
+    #[test]
+    fn a_batch_is_counted_before_it_is_recorded() {
+        struct Notes(Arc<AtomicUsize>, Arc<AtomicUsize>);
+        impl io::Write for Notes {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.1.store(self.0.load(SeqCst), SeqCst);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (unapplied, noted) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let record = Notes(Arc::clone(&unapplied), Arc::clone(&noted));
+        let mut batches = [b"a batch".to_vec()].into_iter();
+        let next = || batches.next().ok_or(io::ErrorKind::UnexpectedEof.into());
+        let (post, _inbox) = Inbox::new();
+        read_feed(next, Some(record), &unapplied, &post);
+        assert_eq!(noted.load(SeqCst), 1);
+        assert_eq!(
+            unapplied.load(SeqCst),
+            2,
+            "the batch, and the error at the end"
+        );
+    }
+
+    /// Room is what is taken from the system, and eight answers can wait at once.
+    #[test]
+    fn an_answer_takes_no_more_room_than_its_bound() -> TestResult {
+        let value = "x".repeat(30_000);
+        let parts: Vec<_> = (0..100).map(|n| &value[..300 * n]).collect();
+        let whole = to_line(&parts, usize::MAX)?;
+        let line = to_line(&parts, whole.len() - 1)?;
+        assert_eq!(line.len(), whole.len());
+        assert!(line.capacity() <= whole.len(), "{}", line.capacity());
         Ok(())
     }
 

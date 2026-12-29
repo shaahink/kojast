@@ -92,13 +92,30 @@ pub(crate) fn read_engine_file(path: &Path) -> Option<EngineFile> {
         .and_then(|text| serde_json::from_slice(&text).ok())
 }
 
+/// What came of a question.
+#[derive(Debug)]
+pub struct Asked {
+    /// The line that the engine answered, with its end.
+    pub answer: Result<Vec<u8>, NotAnswered>,
+    /// Engines that could not be looked at, and why. If no root was named, the one that
+    /// was meant may be among them.
+    pub passed_over: Vec<String>,
+}
+
 /// Sends the line `request` to the engine of `root`, or to the only one if no root is
 /// named, and returns the line it answers, with its end.
 ///
 /// The engines are looked for in `folder`. The root can be written in any way that leads
 /// to the same folder. Gives up after `give_up`; then a thread may be left that still
 /// waits, so this is for programs that end soon.
-pub fn ask(
+pub fn ask(folder: &Path, root: Option<&Path>, request: &str, give_up: Duration) -> Asked {
+    Asked {
+        answer: answer(folder, root, request, give_up),
+        passed_over: Vec::new(),
+    }
+}
+
+fn answer(
     folder: &Path,
     root: Option<&Path>,
     request: &str,

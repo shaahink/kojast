@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Bounds, PROTOCOL, Place, Service, claim, hello, system};
-use crate::ask::{NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
+use super::{Bounds, Complaints, PROTOCOL, Place, Service, attend, claim, hello, system};
+use crate::ask::{Asked, NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
+use crate::inbox::Inbox;
 use crate::watch_and_serve;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
@@ -102,7 +103,8 @@ impl Engine {
         let root = folder.join("root");
         let thread = thread::spawn(move || {
             let commands = Box::new(BufReader::new(commands_end));
-            watch_and_serve(&root, None, Some(commands), answers_end, &service)
+            let errors = std::io::sink();
+            watch_and_serve(&root, None, Some(commands), answers_end, &service, errors)
                 .map_err(|e| e.to_string())
         });
         let mut engine = Engine {
@@ -157,8 +159,15 @@ impl Engine {
         Ok(reach(&self.service_folder(), None, &user, soon())?)
     }
 
+    /// A client that has only connected.
+    fn open(&self) -> Fallible<system::Client> {
+        let file = engine_file(&self.service_folder(), &self.root());
+        let engine = read_engine_file(&file).ok_or("no file")?;
+        Ok(system::open(&file, engine.pipe.as_deref())?)
+    }
+
     fn ask_within(&self, request: &str, give_up: Duration) -> Result<Vec<u8>, NotAnswered> {
-        ask(&self.service_folder(), Some(&self.root()), request, give_up)
+        ask(&self.service_folder(), Some(&self.root()), request, give_up).answer
     }
 
     fn ask(&self, request: &str) -> Fallible<Value> {
@@ -245,7 +254,8 @@ fn a_silent_client_and_half_a_line_hold_up_nobody() -> Result<(), String> {
     })
 }
 
-/// There is one place, and it can only become free by the deadline.
+/// There is one place, and it can only become free by the deadline. The silent client is
+/// connected first, and nothing it does has to happen within its deadline.
 #[test]
 fn a_client_past_its_deadline_gives_up_its_place() -> Result<(), String> {
     limited(|| {
@@ -255,10 +265,13 @@ fn a_client_past_its_deadline_gives_up_its_place() -> Result<(), String> {
             ..patient()
         };
         let engine = Engine::start(bounds, &[])?;
-        let mut silent = engine.connect()?;
+        let mut silent = engine.open()?;
         engine.is_answered_at_last()?;
-        // It was told nothing more.
-        assert!(!matches!(silent.read(&mut [0]), Ok(1..)));
+        // It was told nothing but the first line, if it was still there to be read.
+        let mut told = Vec::new();
+        let ended = silent.read_to_end(&mut told);
+        let lines = told.iter().filter(|byte| **byte == b'\n').count();
+        assert!(lines <= 1, "{told:?} {ended:?}");
 
         let names: Vec<_> = (0..4000)
             .map(|n| format!("{n}{}", "n".repeat(230)))
@@ -275,6 +288,24 @@ fn a_client_past_its_deadline_gives_up_its_place() -> Result<(), String> {
             .write_all(b"{\"search\":\"n\",\"limit\":0}\n")?;
         engine.is_answered_at_last()?;
         Ok(())
+    })
+}
+
+/// There is one place. Its client asks, and goes on sending for as long as anybody takes
+/// it, so there is always something to read.
+#[test]
+fn a_client_that_never_stops_sending_gives_up_its_place() -> Result<(), String> {
+    limited(|| {
+        let bounds = Bounds {
+            places: 1,
+            to_read: Duration::from_millis(100),
+            ..patient()
+        };
+        let engine = Engine::start(bounds, &[])?;
+        let mut endless = engine.connect()?;
+        endless.get_mut().write_all(b"status\n")?;
+        thread::spawn(move || while endless.get_mut().write_all(&[b'x'; 1 << 16]).is_ok() {});
+        engine.is_answered_at_last()
     })
 }
 
@@ -538,9 +569,12 @@ fn an_engine_says_nothing_to_a_client_of_another_user() -> Result<(), String> {
         let folder = new_folder()?;
         let file = folder.join("run/file");
         let (mut listeners, _) = system::listen(&file, &somebody_else()?, 1)?;
-        thread::spawn(move || listeners[0].accept().map(drop));
+        // Whoever is let in is told something.
+        thread::spawn(move || listeners[0].accept()?.write(b"welcome", soon()));
         let mut client = system::open(&file, None)?;
-        assert_eq!(client.read(&mut [0; 8])?, 0);
+        let mut told = String::new();
+        client.read_to_string(&mut told)?;
+        assert_eq!(told, "");
         fs::remove_dir_all(folder)?;
         Ok(())
     })
@@ -606,5 +640,225 @@ fn a_root_has_one_file_and_other_roots_have_others() -> Result<(), String> {
         drop((first, second));
         fs::remove_dir_all(folder)?;
         Ok(())
+    })
+}
+
+/// Fails from the given write on.
+struct Breaks(usize);
+
+impl Write for Breaks {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let left = self.0.checked_sub(1);
+        self.0 = left.ok_or(std::io::Error::other("the output broke"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Breaks {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the input broke"))
+    }
+}
+
+/// The engine says so where it says errors, and clients are answered as before.
+#[test]
+fn an_input_or_output_that_breaks_is_said_and_the_engine_goes_on() -> Result<(), String> {
+    type Input = Option<Box<dyn BufRead + Send>>;
+    let cases: [(Input, usize, &str); 3] = [
+        (
+            Some(Box::new(BufReader::new(Breaks(0)))),
+            9,
+            "the input broke",
+        ),
+        (None, 0, "the output broke"),
+        (
+            Some(Box::new(&b"status\nstatus\n"[..])),
+            1,
+            "the output broke",
+        ),
+    ];
+    for (input, writes, expected) in cases {
+        limited(move || {
+            let folder = new_folder()?;
+            let root = folder.join("root");
+            let service = Service {
+                folder: folder.join("run/kojast"),
+                bounds: patient(),
+            };
+            let (errors, errors_end) = std::io::pipe()?;
+            let watched = root.clone();
+            let engine = thread::spawn(move || {
+                let out = Breaks(writes);
+                watch_and_serve(&watched, None, input, out, &service, errors_end)
+                    .map_err(|e| e.to_string())
+            });
+            let mut said = String::new();
+            BufReader::new(errors).read_line(&mut said)?;
+            assert!(said.contains(expected), "{said:?}");
+            let asked = ask(&folder.join("run/kojast"), Some(&root), "status", LIMIT);
+            assert!(asked.answer.is_ok(), "{asked:?}");
+            // It ends when its root goes away.
+            fs::remove_dir_all(&root)?;
+            assert!(joined(engine)?.is_err());
+            fs::remove_dir_all(folder)?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// Neither place can ever get a client.
+#[test]
+fn why_no_client_can_be_answered_is_said() -> Result<(), String> {
+    limited(|| {
+        let (post, _inbox) = Inbox::new();
+        let (errors, errors_end) = std::io::pipe()?;
+        let listeners = vec![system::Listener::broken()?, system::Listener::broken()?];
+        let complaints = Complaints::to(errors_end)?;
+        attend(listeners, b"", &post, patient(), &complaints)?;
+        let mut said = String::new();
+        BufReader::new(errors).read_line(&mut said)?;
+        assert!(said.contains("clients cannot be answered"), "{said:?}");
+        assert!(said.contains("os error"), "{said:?}");
+        Ok(())
+    })
+}
+
+/// A place tries again ten times a second, and there are eight.
+#[test]
+fn the_same_complaint_is_written_once() -> Result<(), String> {
+    limited(|| {
+        let (mut errors, errors_end) = std::io::pipe()?;
+        let complaints = Complaints::to(errors_end)?;
+        let other_place = complaints.clone();
+        for _ in 0..3 {
+            complaints.say("one".into());
+            other_place.say("two".into());
+        }
+        drop((complaints, other_place));
+        let mut said = String::new();
+        errors.read_to_string(&mut said)?;
+        assert_eq!(said, "kojast: one\nkojast: two\n");
+        Ok(())
+    })
+}
+
+/// A file as an engine holds it, with this in it.
+fn held_with(file: &Path, text: &str) -> Fallible<fs::File> {
+    let mut held = system::hold(file)?.ok_or("somebody holds it")?;
+    held.write_all(text.as_bytes())?;
+    Ok(held)
+}
+
+/// The file is that of an engine for another root, which is what two roots with the same
+/// hash come to. Whoever wants the one is told of the other.
+#[test]
+fn two_roots_with_one_file_are_not_taken_for_each_other() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let run = folder.join("run/kojast");
+        system::prepare(&run, &me)?;
+        let root = folder.join("root");
+        let other = folder.join("other");
+        // What an engine writes, but under the name for `root`.
+        let place = claim(&run, Path::new("the other"), &other, 1, &me)?;
+        let text = fs::read_to_string(engine_file(&run, &other))?;
+        drop(place);
+        let held = held_with(&engine_file(&run, &root), &text)?;
+
+        let start = Instant::now();
+        let refused = claim(&run, Path::new("this one"), &root, 1, &me).map(drop);
+        let why = refused.map_err(|e| e.to_string()).err().ok_or("claimed")?;
+        for part in ["this one", "the other", "same short name"] {
+            assert!(why.contains(part), "{why}");
+        }
+        assert!(
+            start.elapsed() < super::TO_TAKE_OVER,
+            "it was asked in vain"
+        );
+
+        let asked = ask(&run, Some(&root), "status", LIMIT);
+        let Err(NotAnswered::NoEngine { served, .. }) = asked.answer else {
+            return Err(format!("{asked:?}").into());
+        };
+        assert_eq!(served, [Path::new("the other")]);
+        drop(held);
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
+#[test]
+fn an_engine_that_says_it_serves_another_root_is_sent_nothing() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let strange = StandIn::new(&me)?;
+        let client = strange.asked_by(me);
+        let other = hello(Path::new("other"), &strange.folder.join("other"), PROTOCOL)?;
+        assert_eq!(joined(strange.talk(vec![other], false))??, "");
+        let refused = joined(client)?;
+        let Err(NotAnswered::Failed(why)) = refused else {
+            return Err(format!("{refused:?}").into());
+        };
+        assert!(why.contains(r#"serves "other""#), "{why}");
+        Ok(())
+    })
+}
+
+/// A client without a root looks at every file. One that it cannot open, one that it does
+/// not understand, one of a later version, and one that stays empty.
+#[test]
+fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
+    limited(|| {
+        let engine = Engine::start(patient(), &[])?;
+        let run = engine.service_folder();
+        let give_up = Duration::from_secs(20);
+        let assert_passed_over = |name: &str, part: &str| -> Fallible<()> {
+            let Asked {
+                answer,
+                passed_over,
+            } = ask(&run, None, "status", give_up);
+            assert!(answer.is_ok(), "{name}: {answer:?}");
+            let [why] = &passed_over[..] else {
+                return Err(format!("{name}: {passed_over:?}").into());
+            };
+            assert!(why.contains(name) && why.contains(part), "{why}");
+            Ok(())
+        };
+        let later = r#"{"protocol":99,"root":{"another":"form"}}"#;
+        let root = engine.folder.join("run");
+        for (name, text, part) in [
+            ("1.engine", "nonsense", "not understood"),
+            ("2.engine", later, "version 99"),
+            ("3.engine", "", "says nothing"),
+        ] {
+            let held = held_with(&run.join(name), text)?;
+            assert_passed_over(name, part)?;
+            drop(held);
+        }
+        // Asked for by its root, it is the answer that names it.
+        let held = held_with(&engine_file(&run, &root), later)?;
+        let asked = ask(&run, Some(&root), "status", give_up);
+        assert!(
+            matches!(&asked.answer, Err(NotAnswered::Failed(why)) if why.contains("version 99")),
+            "{asked:?}"
+        );
+        drop(held);
+
+        let shut = run.join("4.engine");
+        #[cfg(windows)]
+        fs::create_dir(&shut)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&shut, "")?;
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0))?;
+        }
+        assert_passed_over("4.engine", "os error")
     })
 }

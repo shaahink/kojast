@@ -175,7 +175,7 @@ pub(crate) fn claim(
                  short name"
             )));
         }
-        match ask(folder, Some(resolved), "status", left) {
+        match ask(folder, Some(resolved), "status", left).answer {
             Ok(_) => {
                 let why = format!("an engine already serves {watching:?}");
                 return Err(Error::Service(why));
@@ -201,6 +201,18 @@ pub(crate) fn claim(
     })
 }
 
+/// STUB. Where an engine that goes on says what went wrong.
+#[derive(Clone)]
+pub(crate) struct Complaints;
+
+impl Complaints {
+    pub fn to(_errors: impl io::Write + Send + 'static) -> Result<Self, Error> {
+        Ok(Complaints)
+    }
+
+    pub fn say(&self, _what: String) {}
+}
+
 /// Attends to clients, each listener on a thread of its own, until the owner of the
 /// index is gone.
 pub(crate) fn attend(
@@ -208,6 +220,7 @@ pub(crate) fn attend(
     hello: &[u8],
     post: &Post,
     bounds: Bounds,
+    _complaints: &Complaints,
 ) -> Result<(), Error> {
     for mut listener in listeners {
         let (hello, post) = (hello.to_vec(), post.clone());
