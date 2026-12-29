@@ -1,4 +1,11 @@
-//! What waits for the thread that owns the index: questions, and everything else.
+//! What waits for the thread that owns the index: questions, and everything else. It
+//! takes them in turn, one question and one message. So a question does not wait behind
+//! a burst of events, and whoever never stops asking cannot stop the index.
+//!
+//! A thread cannot wait for two channels at once. So everything it can wait for comes
+//! through one: a question goes into a channel of its own first, and then a bare wake-up
+//! into the other. The wake-ups say nothing else and can be thrown away, as long as the
+//! questions are looked at after that and before waiting.
 
 use std::sync::mpsc::{Receiver, RecvError, Sender, channel};
 
@@ -9,12 +16,18 @@ pub enum Next<M, Q> {
     Question(Q),
 }
 
-/// STUB: messages first, in the order of arrival.
+/// The owner's end.
 pub struct Inbox<M, Q> {
+    /// `None` is a wake-up for a question.
     messages: Receiver<Option<M>>,
     questions: Receiver<Q>,
+    /// Came in while waiting, and is the next message.
+    held: Option<M>,
+    /// The last thing taken was a question.
+    is_message_next: bool,
 }
 
+/// The end of all others.
 pub struct Post<M, Q> {
     messages: Sender<Option<M>>,
     questions: Sender<Q>,
@@ -30,10 +43,12 @@ impl<M, Q> Clone for Post<M, Q> {
 }
 
 impl<M, Q> Post<M, Q> {
+    /// False if nobody will ever take it.
     pub fn send(&self, message: M) -> bool {
         self.messages.send(Some(message)).is_ok()
     }
 
+    /// False if nobody will ever take it.
     pub fn ask(&self, question: Q) -> bool {
         self.questions.send(question).is_ok() && self.messages.send(None).is_ok()
     }
@@ -50,22 +65,37 @@ impl<M, Q> Inbox<M, Q> {
         let inbox = Inbox {
             messages,
             questions,
+            held: None,
+            is_message_next: false,
         };
         (post, inbox)
     }
 
     /// What is there already, if anything.
     pub fn take(&mut self) -> Option<Next<M, Q>> {
-        while let Ok(message) = self.messages.try_recv() {
-            if let Some(message) = message {
-                return Some(Next::Message(message));
-            }
+        if self.is_message_next
+            && let Some(message) = self.message()
+        {
+            self.is_message_next = false;
+            return Some(Next::Message(message));
         }
-        self.questions.try_recv().ok().map(Next::Question)
+        if let Ok(question) = self.questions.try_recv() {
+            self.is_message_next = true;
+            return Some(Next::Question(question));
+        }
+        self.is_message_next = false;
+        self.message().map(Next::Message)
     }
 
-    /// Waits until there is something to take. An error if nobody can send any more.
+    fn message(&mut self) -> Option<M> {
+        let waiting = || self.messages.try_iter().flatten().next();
+        self.held.take().or_else(waiting)
+    }
+
+    /// Waits until there may be something to take. To be called when [`Self::take`] gave
+    /// nothing. An error if nobody can send any more.
     pub fn wait(&mut self) -> Result<(), RecvError> {
+        self.held = self.messages.recv()?;
         Ok(())
     }
 }

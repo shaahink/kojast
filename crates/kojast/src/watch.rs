@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::answer::{
-    DEFAULT_LIMIT, DEFAULT_VIEW, Following, OUTPUT_BUFFER, Query, Searched, Trust, search_trusting,
+    DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Following, OUTPUT_BUFFER, Problems, Query,
+    Searched, Trust, search_trusting,
 };
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::lister::{Listers, is_gone, look, usual_count};
@@ -35,15 +36,13 @@ struct Report {
     /// The same fields as in the answer to a search.
     #[serde(flatten)]
     trust: Trust,
+    entries: usize,
     /// The last sync marker whose creation came through the feed.
     marker: Option<String>,
     /// Events applied so far.
     events: u64,
     /// How many times the feed lost events, each answered by a new scan.
     lost: u64,
-    entries: usize,
-    refused: usize,
-    failed: usize,
 }
 
 /// A line of input that begins with `{`. A field that is unknown, missing or of the
@@ -56,6 +55,28 @@ struct Request {
     limit: usize,
     #[serde(default = "default_view")]
     view: View,
+    #[serde(default = "default_sort")]
+    sort: Sort,
+    #[serde(default = "default_problems")]
+    problems: usize,
+}
+
+/// The other form of such a line: one with a field `status`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusRequest {
+    /// Must be true. It is there to say what is asked for.
+    status: bool,
+    #[serde(default = "default_problems")]
+    problems: usize,
+}
+
+fn default_sort() -> Sort {
+    Sort::Path
+}
+
+fn default_problems() -> usize {
+    DEFAULT_PROBLEMS
 }
 
 fn default_limit() -> usize {
@@ -89,12 +110,14 @@ struct Root {
 /// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
 /// that of `kojast search --json` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
-/// `pending` and `unwatched`.
+/// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`.
 ///
 /// `search` sends at most [`DEFAULT_LIMIT`] rows. `{"search":"QUERY","limit":N}` is the
 /// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`
-/// in it names a [`View`], else it is [`DEFAULT_VIEW`]. A line that is not understood is
-/// answered with `{"error": WHY}`.
+/// in it names a [`View`], else it is [`DEFAULT_VIEW`]; `"sort":"size"` names a [`Sort`].
+/// `"problems":N` is how many paths each of the last three lists may name, 0 for all, else
+/// [`DEFAULT_PROBLEMS`]; `{"status":true,"problems":N}` is `status` with such a number.
+/// A line that is not understood is answered with `{"error": WHY}`.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
 ///
@@ -252,36 +275,42 @@ impl Watcher {
 
     fn command(&self, line: &str, out: &mut impl Write) -> Result<(), Error> {
         if line.starts_with('{') {
+            let not_understood =
+                |why: String| json!({ "error": format!("request not understood: {why}") });
+            // Which form it is has to be known first, else no error could name the field
+            // that is wrong.
+            let form = serde_json::from_str::<serde_json::Value>(line);
+            if form.is_ok_and(|form| form.get("status").is_some()) {
+                return match serde_json::from_str::<StatusRequest>(line) {
+                    Ok(request) if request.status => self.status(request.problems, out),
+                    Ok(_) => answer(out, &not_understood("status can only be true".into())),
+                    Err(e) => answer(out, &not_understood(e.to_string())),
+                };
+            }
             return match serde_json::from_str::<Request>(line) {
                 Ok(request) => {
                     let query = Query {
                         text: &request.search,
-                        sort: Sort::Path,
+                        sort: request.sort,
                         limit: request.limit,
                         view: request.view,
-                        problems: crate::DEFAULT_PROBLEMS,
+                        problems: request.problems,
                     };
                     self.search(&query, out)
                 }
-                Err(e) => {
-                    let why = format!("request not understood: {e}");
-                    answer(out, &json!({ "error": why }))
-                }
+                Err(e) => answer(out, &not_understood(e.to_string())),
             };
         }
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
         match command {
-            "status" => {
-                let unapplied = self.unapplied.load(Ordering::SeqCst);
-                answer(out, &report(&self.live, unapplied))
-            }
+            "status" => self.status(DEFAULT_PROBLEMS, out),
             "search" => {
                 let query = Query {
                     text: rest,
                     sort: Sort::Path,
                     limit: DEFAULT_LIMIT,
                     view: DEFAULT_VIEW,
-                    problems: crate::DEFAULT_PROBLEMS,
+                    problems: DEFAULT_PROBLEMS,
                 };
                 self.search(&query, out)
             }
@@ -290,6 +319,11 @@ impl Watcher {
                 &json!({"error": format!("unknown command {command:?}")}),
             ),
         }
+    }
+
+    fn status(&self, problems: usize, out: &mut impl Write) -> Result<(), Error> {
+        let unapplied = self.unapplied.load(Ordering::SeqCst);
+        answer(out, &report(&self.live, unapplied, problems))
     }
 
     fn search(&self, query: &Query, out: &mut impl Write) -> Result<(), Error> {
@@ -315,27 +349,26 @@ impl Age {
 }
 
 /// How far the index can be trusted. `unapplied` batches of the feed wait to be applied.
-fn trust(live: &Live, unapplied: usize) -> Trust {
+/// Each list names `most` paths, or all if that is 0.
+fn trust(live: &Live, unapplied: usize, most: usize) -> Trust {
     let following = Following {
         scanned: live.scanned,
         pending: live.waiting() + unapplied,
-        unwatched: problems(&live.unwatched),
+        unwatched: problems(&live.unwatched, most),
     };
-    let (refused, failed) = (&live.refused, &live.failed);
-    Trust::judge(Some(following), !refused.is_empty(), !failed.is_empty())
+    let refused = problems(&live.refused, most);
+    Trust::judge(Some(following), refused, problems(&live.failed, most))
 }
 
 /// The answer to `status`.
-fn report(live: &Live, unapplied: usize) -> Report {
+fn report(live: &Live, unapplied: usize, most_problems: usize) -> Report {
     let marker = live.marker.as_ref();
     Report {
-        trust: trust(live, unapplied),
+        trust: trust(live, unapplied, most_problems),
         marker: marker.map(|name| name.to_string_lossy().into_owned()),
         events: live.events,
         lost: live.lost,
         entries: live.entries.len(),
-        refused: live.refused.len(),
-        failed: live.failed.len(),
     }
 }
 
@@ -349,7 +382,7 @@ fn find<'a>(
     query: &Query,
     now: i64,
 ) -> Answer<'a> {
-    let trust = trust(live, unapplied);
+    let trust = trust(live, unapplied, query.problems);
     let searched = Searched {
         root,
         taken_at: if trust.state == State::Live {
@@ -357,8 +390,6 @@ fn find<'a>(
         } else {
             started_at
         },
-        refused: problems(&live.refused),
-        failed: problems(&live.failed),
         entries: &live.entries,
     };
     search_trusting(searched, trust, query, now)
@@ -378,12 +409,12 @@ fn answer(out: &mut impl Write, value: &impl Serialize) -> Result<(), Error> {
     written.map_err(|e| Error::io("write to", Path::new("the output"), e))
 }
 
-fn problems(all: &BTreeMap<PathBuf, String>) -> Vec<Problem> {
+fn problems(all: &BTreeMap<PathBuf, String>, most: usize) -> Problems {
     let problem = |(path, error): (&PathBuf, &String)| Problem {
         path: path.clone(),
         error: error.clone(),
     };
-    all.iter().map(problem).collect()
+    Problems::of(all.iter().map(problem), most)
 }
 
 /// Starts a thread that ends by itself.
@@ -535,7 +566,7 @@ mod tests {
         assert_eq!(answer["state"], state, "{answer}");
         assert_eq!(answer["reasons"], json!(reasons), "{answer}");
         assert_eq!(answer["results"].as_array().map(Vec::len), Some(found));
-        let status = serde_json::to_value(report(live, unapplied))?;
+        let status = serde_json::to_value(report(live, unapplied, 10))?;
         for field in [
             "status",
             "state",

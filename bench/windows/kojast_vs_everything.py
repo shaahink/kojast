@@ -249,7 +249,8 @@ def questions(options, root, library, excluded, pids, kojast):
     status, ready = kojast.wait_until_scanned()
     say(f"  first line (root watched)  {kojast.hello * 1000:.0f} ms")
     say(f"  first scan finished        {ready:.1f} s, state {status['state']}, {status['entries']} entries, "
-        f"{status['refused']} folders refused, {status['failed']} entries failed, {len(status['unwatched'])} unwatched")
+        f"{status['refused_folders']['count']} folders refused, {status['failed_entries']['count']} entries failed, "
+        f"{status['unwatched_folders']['count']} unwatched")
     entries = status["entries"]
 
     say()

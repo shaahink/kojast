@@ -73,7 +73,7 @@ impl Engine {
     }
 
     pub fn status(&mut self) -> Result<Status, String> {
-        let line = self.ask("status")?;
+        let line = self.ask(r#"{"status":true,"problems":0}"#)?;
         serde_json::from_slice(&line).map_err(|e| format!("The engine's status was not understood: {e}"))
     }
 
@@ -160,6 +160,12 @@ pub struct Problem {
     pub error: String,
 }
 
+/// A list that the engine cuts unless it is asked for all.
+#[derive(Deserialize)]
+pub struct Problems {
+    pub first: Vec<Problem>,
+}
+
 /// The engine's reply to `status`.
 #[derive(Deserialize)]
 pub struct Status {
@@ -168,5 +174,6 @@ pub struct Status {
     pub events: u64,
     pub lost: u64,
     pub entries: usize,
-    pub unwatched: Vec<Problem>,
+    #[serde(rename = "unwatched_folders")]
+    pub unwatched: Problems,
 }

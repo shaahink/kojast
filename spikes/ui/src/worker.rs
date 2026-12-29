@@ -150,7 +150,7 @@ impl Worker {
             let order = if asked.is_some() {
                 // A line break pasted in separates words, as a space does.
                 let clean: String = query.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-                let line = engine.ask(&serde_json::json!({"search": clean, "limit": 0}).to_string())?;
+                let line = engine.ask(&serde_json::json!({"search": clean, "limit": 0, "problems": 0}).to_string())?;
                 (engine_time, bytes) = (started.elapsed(), line.len());
                 let status = engine.status()?;
                 let mut first = Top::new(by, down);

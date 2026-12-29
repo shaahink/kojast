@@ -12,7 +12,7 @@ use std::path::MAIN_SEPARATOR;
 
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use crate::engine::{Problem, Row};
+use crate::engine::{Problem, Problems, Row};
 
 /// The most rows that are kept of one answer.
 pub const MOST: usize = 100_000;
@@ -138,7 +138,6 @@ pub fn name(path: &str) -> &str {
 }
 
 /// What an answer says besides its rows.
-#[derive(Default)]
 pub struct Trouble {
     pub refused: Vec<Problem>,
     pub failed: Vec<Problem>,
@@ -162,16 +161,20 @@ impl<'de> Visitor<'de> for Whole<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Trouble, A::Error> {
-        let mut trouble = Trouble::default();
+        let (mut refused, mut failed) = (None, None);
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
-                "refused" => trouble.refused = map.next_value()?,
-                "failed" => trouble.failed = map.next_value()?,
+                "refused_folders" => refused = Some(map.next_value::<Problems>()?.first),
+                "failed_entries" => failed = Some(map.next_value::<Problems>()?.first),
                 "results" => map.next_value_seed(Rows(&mut *self.0))?,
                 _ => drop(map.next_value::<IgnoredAny>()?),
             }
         }
-        Ok(trouble)
+        let missing = serde::de::Error::missing_field;
+        Ok(Trouble {
+            refused: refused.ok_or_else(|| missing("refused_folders"))?,
+            failed: failed.ok_or_else(|| missing("failed_entries"))?,
+        })
     }
 }
 

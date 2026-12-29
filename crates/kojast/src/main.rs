@@ -11,8 +11,8 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use kojast::{
-    DEFAULT_LIMIT, DEFAULT_VIEW, Index, OUTPUT_BUFFER, Query, Sort, View, search, unix_seconds,
-    walk, watch,
+    DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Index, OUTPUT_BUFFER, Query, Sort, View, search,
+    unix_seconds, walk, watch,
 };
 
 fn usage() -> String {
@@ -21,7 +21,7 @@ fn usage() -> String {
         "\
 usage: kojast index --root DIR [--index-file FILE]
        kojast search QUERY [--json] [--sort path|size] [--limit N]
-                     [--view all|tidy] [--index-file FILE]
+                     [--view all|tidy] [--problems N] [--index-file FILE]
        kojast watch --root DIR [--record-feed FILE]
 
 index   walks DIR and saves what it finds, replacing the previous index
@@ -32,6 +32,8 @@ search  lists entries whose name contains every word of QUERY, in any case and o
         --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT}
         --view tidy hides and counts what tools make: .git, node_modules, build output,
         caches; --view all hides nothing; without it, {default_view}
+        --problems N names at most N folders of each kind that could not be read or are
+        not watched, 0 names all; without it, {DEFAULT_PROBLEMS}; they are always counted
 watch   indexes DIR in memory and keeps up with its changes until its input ends;
         answers each input line with one line of JSON; a line is status, search QUERY
         or, to give a limit or a view, {{\"search\":\"QUERY\",\"limit\":N,\"view\":\"tidy\"}}
@@ -51,6 +53,7 @@ enum Command {
         sort: Sort,
         limit: usize,
         view: View,
+        problems: usize,
         file: Option<PathBuf>,
     },
     Watch {
@@ -80,7 +83,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
     let (mut root, mut file, mut query) = (None, None, None);
     let (mut json, mut sort, mut limit, mut view, mut record) = (false, None, None, None, None);
-    let mut options_ended = false;
+    let (mut problems, mut options_ended) = (None, false);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
         match arg.to_str() {
@@ -99,6 +102,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             Some("--limit") if !options_ended => {
                 let number = value()?.to_str().and_then(|text| text.parse().ok());
                 limit = Some(number.ok_or("--limit takes a whole number, 0 for all")?);
+            }
+            Some("--problems") if !options_ended => {
+                let number = value()?.to_str().and_then(|text| text.parse().ok());
+                problems = Some(number.ok_or("--problems takes a whole number, 0 for all")?);
             }
             Some("--view") if !options_ended => {
                 view = Some(match value()?.to_str() {
@@ -124,6 +131,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     if view.is_some() && command != "search" {
         return Err("only search takes --view".into());
     }
+    if problems.is_some() && command != "search" {
+        return Err("only search takes --problems".into());
+    }
     match (command.to_str(), root, query) {
         (Some("index"), Some(root), None) if !json && sort.is_none() => {
             Ok(Command::Index { root, file })
@@ -135,6 +145,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             sort: sort.unwrap_or(Sort::Path),
             limit: limit.unwrap_or(DEFAULT_LIMIT),
             view: view.unwrap_or(DEFAULT_VIEW),
+            problems: problems.unwrap_or(DEFAULT_PROBLEMS),
             file,
         }),
         (Some("search"), ..) => Err("search takes one QUERY and no --root".into()),
@@ -172,6 +183,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             sort,
             limit,
             view,
+            problems,
             file,
         } => {
             let file = file.map_or_else(default_index_file, Ok)?;
@@ -182,7 +194,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 sort,
                 limit,
                 view,
-                problems: kojast::DEFAULT_PROBLEMS,
+                problems,
             };
             let answer = search(&index, &query, now);
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);

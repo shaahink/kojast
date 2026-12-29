@@ -45,13 +45,15 @@ def scan(options):
             if is_over:
                 break
             if now > options.minutes * 60:
-                say(f"  stopped: {status['refused']} folders refused, {status['failed']} entries failed")
+                say(f"  stopped: {status['refused_folders']['count']} folders refused, "
+                    f"{status['failed_entries']['count']} entries failed")
                 say_feed("until then", status)
                 memory_line("kojast watch", [kojast.pid])
                 require(False, f"the first scan was not over after {options.minutes} minutes")
             time.sleep(0.5)
-        say(f"  first scan finished        {now:.1f} s, {status['entries']} entries, {status['refused']} folders refused, "
-            f"{status['failed']} entries failed, {len(status['unwatched'])} unwatched")
+        say(f"  first scan finished        {now:.1f} s, {status['entries']} entries, "
+            f"{status['refused_folders']['count']} folders refused, {status['failed_entries']['count']} entries failed, "
+            f"{status['unwatched_folders']['count']} unwatched")
         after_scan = say_feed("after the scan", status)
         memory = memory_line("kojast watch", [kojast.pid])
         say(f"  per entry held             {memory['private'] * 1048576 / status['entries']:.0f} bytes, private memory")
@@ -61,7 +63,7 @@ def scan(options):
         answer, size = kojast.search(NOTHING)
         require(answer["total"] == 0, "the name that should not exist does")
         times_line(f"kojast, {NOTHING}", [kojast.ask("search " + NOTHING)[2] for _ in range(RUNS)])
-        say(f"  the answer has {size / 1e3:.1f} kB, because it names every refused folder, and says {claims(answer)}")
+        say(f"  the answer has {size / 1e3:.1f} kB, which names a few of the refused folders, and says {claims(answer)}")
         say_feed("after the searches", kojast.status(), after_scan)
         memory_line("kojast watch", [kojast.pid])
         kojast.close()

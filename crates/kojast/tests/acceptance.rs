@@ -686,13 +686,13 @@ fn a_long_list_of_problems_is_counted_and_cut_unless_asked_for() -> TestResult {
         text.contains("folders refused: 11, entries failed: 2\n"),
         "{text}"
     );
-    assert_eq!(text.matches("  refused: ").count(), 10, "{text}");
+    assert_eq!(text.matches("  refused: root").count(), 10, "{text}");
     assert!(
         text.contains("  refused: 1 more; --problems 0 names all\n"),
         "{text}"
     );
     let text = index.status_text(1000);
-    assert_eq!(text.matches("  refused: ").count(), 11, "{text}");
+    assert_eq!(text.matches("  refused: root").count(), 11, "{text}");
     assert!(!text.contains("more"), "{text}");
     Ok(())
 }

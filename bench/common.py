@@ -173,8 +173,9 @@ class Kojast:
         require(answer["view"] == "tidy", f"asked for the view tidy, the answer is of {str(answer['view'])[:20]}")
         return answer["total"], answer["hidden"]
 
-    def status(self):
-        return json.loads(self.ask("status")[0])
+    def status(self, every_problem=False):
+        """With at most a few paths in each list of problems, or with all of them. The counts are always whole."""
+        return json.loads(self.ask('{"status":true,"problems":0}' if every_problem else "status")[0])
 
     def wait_until_scanned(self, seconds=1800, every=0.25):
         """The status once the scan is over and nothing waits, and the seconds since the start."""
@@ -184,7 +185,7 @@ class Kojast:
             if status["state"] != "scanning" and status["pending"] == 0:
                 return status, now
             require(now < seconds, f"after {now:.0f} s the first scan was not over: {claims(status)}, "
-                    f"{status['entries']} entries, {status['refused']} folders refused")
+                    f"{status['entries']} entries, {status['refused_folders']['count']} folders refused")
             time.sleep(every)
 
     def close(self):
@@ -204,7 +205,7 @@ class Kojast:
 def claims(answer):
     """What an answer says of itself, without the folders it names."""
     return (f"status {answer['status']}, state {answer['state']}, reasons {'+'.join(answer['reasons']) or 'none'}, "
-            f"pending {answer['pending']}, unwatched {len(answer['unwatched'])}")
+            f"pending {answer['pending']}, unwatched {answer['unwatched_folders']['count']}")
 
 
 def say_feed(label, status, before=None):

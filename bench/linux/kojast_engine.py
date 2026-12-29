@@ -64,7 +64,8 @@ def walk():
 def say_scan(kojast, status, seconds):
     say(f"  first line (root watched)  {kojast.hello * 1000:.0f} ms")
     say(f"  first scan finished        {seconds:.1f} s, state {status['state']}, {status['entries']} entries, "
-        f"{status['refused']} folders refused, {status['failed']} entries failed, {len(status['unwatched'])} unwatched")
+        f"{status['refused_folders']['count']} folders refused, {status['failed_entries']['count']} entries failed, "
+        f"{status['unwatched_folders']['count']} unwatched")
 
 
 def warm_up(options):
@@ -138,17 +139,18 @@ def too_few_watches(options):
     entries, folders, _ = walk()
     say(f"  {folders} folders with the root")
     with Kojast(options.kojast, ROOT) as kojast:
-        # Every answer names every unwatched folder, so asking often would slow the scan.
         status, seconds = kojast.wait_until_scanned(every=2)
         say_scan(kojast, status, seconds)
-        held, unwatched = watches_held(kojast.pid), len(status["unwatched"])
+        held, unwatched = watches_held(kojast.pid), status["unwatched_folders"]["count"]
         say(f"  watches held {held}, folders unwatched {unwatched}, together {held + unwatched}")
         say_feed("after the scan", status)
         answer, size = kojast.search("zzqqxxyyzz")
         say(f"  a search with no match says {claims(answer)}")
-        say(f"  that answer has {size / 1e6:.1f} MB, because it names every unwatched folder")
+        say(f"  that answer has {size / 1e3:.1f} kB; it counts every unwatched folder and names a few")
         times_line("no match, whole answer", [kojast.ask("search zzqqxxyyzz")[2] for _ in range(RUNS)])
-        reasons = sorted({problem["error"] for problem in status["unwatched"]})
+        every = kojast.status(every_problem=True)["unwatched_folders"]
+        require(len(every["first"]) == every["count"], "not every unwatched folder was named when asked for")
+        reasons = sorted({problem["error"] for problem in every["first"]})
         say(f"  reasons given for the unwatched folders: {'; '.join(reasons)}")
         memory_line("after the scan", kojast, status["entries"])
         require(status["entries"] == entries, f"the index has {status['entries']} entries, the tree {entries}")
