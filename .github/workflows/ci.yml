@@ -1,0 +1,119 @@
+# Runs on every push and pull request: format, lints, tests, the three-way compare and
+# one churn seed on Linux and Windows; compile and walk only on macOS, which has no
+# change feed yet. Each step is one plain command, and none may be skipped or ignored.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What this runner is
+        run: |
+          id
+          uname -r
+          nproc
+          findmnt --target "${TMPDIR:-/tmp}"
+          findmnt --target "$RUNNER_TEMP"
+          cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_queued_events
+          rustc --version
+      - name: Format
+        run: cargo fmt -p kojast -p xtask --check
+      - name: Lints
+        run: cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --no-fail-fast -p kojast -p xtask
+      - name: Compare with the disk
+        run: cargo xtask compare "$RUNNER_TEMP/compare"
+      - name: Churn, one seed
+        run: cargo xtask churn --seed 1 --ops 200
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What this runner is
+        run: |
+          whoami /all
+          [Environment]::OSVersion.VersionString
+          [Environment]::ProcessorCount
+          "PowerShell $($PSVersionTable.PSVersion)"
+          "TEMP $env:TEMP, RUNNER_TEMP $env:RUNNER_TEMP"
+          Get-Volume | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
+          Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem | Format-List LongPathsEnabled, NtfsDisable8dot3NameCreation
+          rustc --version
+      - name: Format
+        run: cargo fmt -p kojast -p xtask --check
+      - name: Lints
+        run: cargo clippy --locked -p kojast -p xtask --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --no-fail-fast -p kojast -p xtask
+      - name: Compare with the disk
+        run: cargo xtask compare "$env:RUNNER_TEMP\compare"
+      - name: Churn, one seed
+        run: cargo xtask churn --seed 1 --ops 200
+
+  # No tests, compare or churn here: they are written for Linux and Windows, and there
+  # is no change feed for macOS. This job shows that it compiles and walks a tree.
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What this runner is
+        run: |
+          id
+          sw_vers
+          uname -m
+          df "$RUNNER_TEMP"
+          mount
+          rustc --version
+      - name: Compile
+        run: cargo build --locked -p kojast -p xtask
+      - name: Make a tree of six entries
+        run: |
+          mkdir -p "$RUNNER_TEMP/tree/folder/deeper"
+          printf 'hello' > "$RUNNER_TEMP/tree/folder/Report.txt"
+          touch "$RUNNER_TEMP/tree/folder/deeper/report-2.txt" "$RUNNER_TEMP/tree/.hidden"
+          ln -s folder "$RUNNER_TEMP/tree/link"
+      - name: Walk it
+        run: |
+          target/debug/kojast index --root "$RUNNER_TEMP/tree" --index-file "$RUNNER_TEMP/tree.kojast-index" | tee "$RUNNER_TEMP/index.txt"
+          grep -q '^6 entries saved to ' "$RUNNER_TEMP/index.txt"
+          grep -qx 'status: complete' "$RUNNER_TEMP/index.txt"
+      - name: Search it
+        run: |
+          target/debug/kojast search report --index-file "$RUNNER_TEMP/tree.kojast-index" | tee "$RUNNER_TEMP/search.txt"
+          grep -q '/tree/folder/Report\.txt$' "$RUNNER_TEMP/search.txt"
+          grep -q '/tree/folder/deeper/report-2\.txt$' "$RUNNER_TEMP/search.txt"
+          grep -qx '2 matches' "$RUNNER_TEMP/search.txt"
+          grep -qx 'status: complete' "$RUNNER_TEMP/search.txt"
