@@ -27,7 +27,7 @@ usage: cargo xtask check [--quick]
 
 check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
 last two again with the deliberate fault, which must be found: by compare, and by
-churn with at least 7 of the 10 seeds. It goes on after a red step, prints one line
+churn with at least 5 of the 10 seeds. It goes on after a red step, prints one line
 per step at the end, and exits with 0 if all passed and 1 if not. --quick leaves out
 the faulted steps and runs churn with seed 1 only.
 

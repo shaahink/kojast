@@ -75,7 +75,11 @@ fn steps(quick: bool) -> Vec<Step> {
     }
     steps.push(step("churn", Wanted::Clean, churn(false)));
     if !quick {
-        steps.push(step("churn, faulted", fault_found(7), churn(true)));
+        // Five, not more: which events the fault ignores depends on how the scan and the
+        // changes fall together, so a seed can miss it. On Windows 33 of 40 faulted runs
+        // were red; asking for 7 of 10 would fail about one honest gate in fourteen. A
+        // churn that has stopped seeing the fault is red for none.
+        steps.push(step("churn, faulted", fault_found(5), churn(true)));
     }
     steps
 }
@@ -208,7 +212,7 @@ mod tests {
     use super::*;
 
     const COMPARE_FAULTED: Wanted = Wanted::FaultFound { at_least: 1 };
-    const CHURN_FAULTED: Wanted = Wanted::FaultFound { at_least: 7 };
+    const CHURN_FAULTED: Wanted = Wanted::FaultFound { at_least: 5 };
 
     /// `red` runs with exit code 1, then as many with 0 as make ten.
     fn ten_with(red: usize) -> Vec<Exit> {
@@ -234,9 +238,9 @@ mod tests {
     }
 
     #[test]
-    fn a_faulted_churn_passes_if_at_least_7_of_10_seeds_exit_1() {
+    fn a_faulted_churn_passes_if_at_least_5_of_10_seeds_exit_1() {
         for red in 0..=10 {
-            assert_eq!(passed(CHURN_FAULTED, &ten_with(red)), red >= 7, "{red} red");
+            assert_eq!(passed(CHURN_FAULTED, &ten_with(red)), red >= 5, "{red} red");
         }
     }
 
