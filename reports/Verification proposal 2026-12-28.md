@@ -1,3 +1,6 @@
+*This is the verification proposal of 2026-12-28, kept as history and unchanged below this line.*
+*The checks that exist are in `docs/verification.md`; what is decided is in `docs/decisions.md`.*
+
 # Kojast verification and evals
 
 How we know the index is right and the numbers are real. Two kinds of check:

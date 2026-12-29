@@ -1,3 +1,6 @@
+*This is the design proposal of 2026-12-28, kept as history and unchanged below this line.*
+*What is built is in `docs/architecture.md`; what is decided is in `docs/decisions.md`.*
+
 # Kojast architecture
 
 Status: proposed on 2026-12-28 and revised the same day after the user-needs research (`reports/Kojast user needs and scale.md`). Nothing here is built except the layout prototype in `spikes/layout`. Facts carry the same marks as `knowledge.md`: **[measured]**, **[code]**, **[claimed]**, **[estimate]**, plus **[to verify]** for things assumed and not yet checked.
