@@ -297,6 +297,94 @@ mod tests {
             assert_ne!(bad, good);
             assert!(parse(bad.as_bytes()).is_err(), "accepted: {bad}");
         }
+
+        // What an index says that follows the disk, with nothing refused or failed: the
+        // state, the reasons, `pending`, and how many folders are not watched.
+        let says = |state: &str, reasons: &[&str], pending: &str, unwatched: &str| {
+            let status = ["partial", "complete"][usize::from(reasons.is_empty())];
+            let unwatched = match unwatched {
+                "null" => "null".to_string(),
+                count => format!(r#"{{"count":{count},"first":[]}}"#),
+            };
+            [
+                (r#""status":"partial""#, format!(r#""status":"{status}""#)),
+                (r#""state":"saved""#, format!(r#""state":"{state}""#)),
+                (r#"["denied"]"#, format!("{reasons:?}")),
+                (r#""pending":null"#, format!(r#""pending":{pending}"#)),
+                (
+                    r#""unwatched_folders":null"#,
+                    format!(r#""unwatched_folders":{unwatched}"#),
+                ),
+                (
+                    r#"{"count":1,"first":[{"path":"shut","error":"no"}]}"#,
+                    r#"{"count":0,"first":[]}"#.to_string(),
+                ),
+            ]
+            .iter()
+            .fold(good.clone(), |text, (part, new)| {
+                assert_eq!(text.matches(part).count(), 1, "{part}");
+                text.replace(part, new)
+            })
+        };
+        for (state, reasons, pending, unwatched) in [
+            ("saved", &[][..], "null", "null"),
+            ("live", &[], "0", "0"),
+            ("scanning", &["scanning"], "5", "0"),
+            // Nobody has promised that work waits at every moment of the scan.
+            ("scanning", &["scanning"], "0", "0"),
+            ("scanning", &["scanning", "degraded"], "5", "3"),
+            ("behind", &["behind"], "5", "0"),
+            ("behind", &["behind", "degraded"], "5", "3"),
+            ("degraded", &["degraded"], "0", "3"),
+        ] {
+            let honest = says(state, reasons, pending, unwatched);
+            parse(honest.as_bytes()).map_err(|e| format!("{e}: {honest}"))?;
+        }
+        let mut accepted = Vec::new();
+        for (rule, state, reasons, pending, unwatched) in [
+            ("unwatched, not said", "live", &[][..], "0", "3"),
+            ("unwatched, not said", "scanning", &["scanning"], "5", "3"),
+            ("none unwatched", "degraded", &["degraded"], "0", "0"),
+            ("work waits, not said", "live", &[], "5", "0"),
+            ("work waits, not said", "degraded", &["degraded"], "5", "3"),
+            ("nothing waits", "behind", &["behind"], "0", "0"),
+            (
+                "part of the scan",
+                "scanning",
+                &["scanning", "behind"],
+                "5",
+                "0",
+            ),
+            (
+                "not the first",
+                "degraded",
+                &["behind", "degraded"],
+                "5",
+                "3",
+            ),
+            ("not the first", "live", &["degraded"], "0", "3"),
+            ("saved, followed", "saved", &[], "0", "0"),
+            ("saved, followed", "saved", &["degraded"], "null", "null"),
+            ("one null", "saved", &[], "0", "null"),
+            ("one null", "live", &[], "0", "null"),
+            ("one null", "live", &[], "null", "0"),
+            ("live, not followed", "live", &[], "null", "null"),
+            ("not a number", "live", &[], "\"0\"", "0"),
+            ("not a number", "live", &[], "0", "\"0\""),
+        ] {
+            let bad = says(state, reasons, pending, unwatched);
+            if parse(bad.as_bytes()).is_ok() {
+                accepted.push((rule, state, reasons, pending, unwatched));
+            }
+        }
+        for field in [r#""pending":null,"#, r#""unwatched_folders":null,"#] {
+            let bad = good.replace(field, "");
+            assert_ne!(bad, good);
+            if parse(bad.as_bytes()).is_ok() {
+                accepted.push(("missing", field, &[], "", ""));
+            }
+        }
+        assert!(accepted.is_empty(), "accepted: {accepted:#?}");
         Ok(())
     }
 

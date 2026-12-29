@@ -176,6 +176,64 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    #[cfg(unix)]
+    fn link_to_folder(target: &Path, link: &Path) -> TestResult {
+        Ok(std::os::unix::fs::symlink(target, link)?)
+    }
+
+    /// A junction, because symbolic links need extra rights on Windows.
+    #[cfg(windows)]
+    fn link_to_folder(target: &Path, link: &Path) -> TestResult {
+        let mut mklink = Command::new("cmd");
+        let mklink = mklink.args(["/c", "mklink", "/J"]).arg(link).arg(target);
+        let output = mklink.output()?;
+        match output.status.success() {
+            true => Ok(()),
+            false => Err(format!("mklink: {output:?}").into()),
+        }
+    }
+
+    /// Each batch written there would be a change that makes the next batch. The input is
+    /// empty, so a program that does not refuse ends as well, and has made the file.
+    #[test]
+    fn a_record_of_the_feed_below_the_root_is_refused_and_not_made() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let at = |path: &str| folder.0.join(path);
+        fs::create_dir(at("root/sub"))?;
+        // Its path begins with the letters of the root, and it is not in it.
+        fs::create_dir(at("root beside"))?;
+        link_to_folder(&at("root"), &at("link"))?;
+        let watch = |root: PathBuf, record: PathBuf| {
+            Command::new(env!("CARGO_BIN_EXE_kojast"))
+                .current_dir(at("root"))
+                .args(["watch", "--root"])
+                .arg(root)
+                .arg("--record-feed")
+                .arg(record)
+                .stdin(Stdio::null())
+                .output()
+        };
+        for (root, record, made) in [
+            (at("root"), at("root/feed"), "root/feed"),
+            (at("root"), at("root/sub/feed"), "root/sub/feed"),
+            (at("root"), "feed".into(), "root/feed"),
+            (at("root"), at("root beside/../root/feed"), "root/feed"),
+            (at("root"), at("link/sub/feed"), "root/sub/feed"),
+            (at("link"), at("root/feed"), "root/feed"),
+        ] {
+            let output = watch(root, record.clone())?;
+            let said = String::from_utf8(output.stderr)?;
+            assert_eq!(output.status.code(), Some(1), "{record:?}: {said}");
+            assert!(said.contains("is inside the root"), "{record:?}: {said}");
+            assert!(output.stdout.is_empty(), "{record:?}: it began to watch");
+            assert!(!at(made).exists(), "{record:?} was made");
+        }
+        let output = watch(at("root"), at("root beside/feed"))?;
+        assert!(output.status.success(), "{output:?}");
+        assert!(at("root beside/feed").exists());
+        Ok(())
+    }
+
     /// `total`, `truncated`, `limit` and the number of rows, of an answer to `line`.
     fn cut(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
         let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;

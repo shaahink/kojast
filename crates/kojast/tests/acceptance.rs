@@ -615,6 +615,72 @@ fn the_command_line_has_a_default_limit_and_takes_another() -> TestResult {
     Ok(())
 }
 
+/// All but the last would be passed over: `--root A --root B` would index B alone and
+/// could say `complete`. Nothing here gets as far as the disk.
+#[test]
+fn an_option_given_twice_is_an_error_that_names_it() -> TestResult {
+    let mut accepted = Vec::new();
+    for (command, option, values) in [
+        ("index", "--root", &["a", "b"][..]),
+        ("index", "--index-file", &["a", "b"]),
+        ("search", "--root", &["a", "a"]),
+        ("search", "--index-file", &["a", "b"]),
+        ("search", "--sort", &["path", "size"]),
+        ("search", "--limit", &["1", "2"]),
+        ("search", "--view", &["all", "tidy"]),
+        ("search", "--problems", &["1", "2"]),
+        ("search", "--json", &[]),
+        ("search", "--saved", &[]),
+        ("watch", "--root", &["a", "b"]),
+        ("watch", "--record-feed", &["a", "b"]),
+        ("watch", "--serve", &[]),
+    ] {
+        let temp = TempDir::new()?;
+        let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+        program.arg(command).current_dir(plain(&temp.0));
+        for n in 0..2 {
+            program.arg(option).args(values.get(n));
+        }
+        program.args((command == "search").then_some("query"));
+        let output = program.stdin(std::process::Stdio::null()).output()?;
+        let said = String::from_utf8(output.stderr)?;
+        let named = said.contains(&format!("kojast: {option} is given twice\n"));
+        if output.status.code() != Some(2) || !named {
+            let first = said.lines().next().unwrap_or("").to_string();
+            accepted.push((command, option, output.status.code(), first));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+
+    // The value of an option, and what follows `--`, are no options.
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    index_of(&[("--json", 1)]).save(&file)?;
+    let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+    let program = program.args(["search", "--json", "--index-file"]);
+    let output = run(program.arg(&file).args(["--", "--json"]))?;
+    let answer: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(answer["total"], 1, "{answer}");
+    Ok(())
+}
+
+#[test]
+fn the_help_says_how_much_an_engine_sends_and_how_to_get_the_rest() -> TestResult {
+    let output = Command::new(env!("CARGO_BIN_EXE_kojast")).output()?;
+    let help = String::from_utf8(output.stderr)?;
+    let most = kojast::Bounds::default().answer;
+    assert_eq!(most % (1 << 20), 0, "the help would round it");
+    let most = format!("an engine sends at most {} MiB", most >> 20);
+    let (_, after) = help.split_once(&most).ok_or(format!("{most:?}: {help}"))?;
+    assert!(
+        after
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains("--saved"))
+    );
+    Ok(())
+}
+
 #[test]
 fn answer_states_its_status_and_age() {
     let index = index_of(&[]);
