@@ -149,6 +149,31 @@ All [measured], but **these columns are not comparable with each other.** Everyt
 - **After a gate run, Docker's Linux machine held 4.1 GB of this machine's 15.7 GB**, and a measurement started then was stopped for want of memory. Telling it to drop its file cache gave 2.5 GB back within 20 s [measured]. Do that before any measurement that follows work in the container.
 - **The same search on unchanged code gave 259, 297, 309 and 323 ms in four runs** (mains, battery, mains, mains straight after builds). Treat a difference under a fifth between two runs as noise.
 
+### Kojast's engine on three trees, with bursts and questions during the scan (W15)
+
+[measured] on 2026-12-29, the naive index after W14, one run each, medians of 10 searches. Raw files: `bench/results/raw/engine-w15-windows-2026-12-29.log`, `engine-w15-linux-2026-12-29.log`, `engine-w15-whole-drive-2026-12-29.log`. Windows on mains, not elevated. Linux is the corpus volume in the container, ordinary user, 8 processors. File cache warmed for the first two, not for the whole drive.
+
+| | Windows, `C:\Code` | Linux, `ifs-corpus` | Windows, whole `C:\` |
+|---|---|---|---|
+| Entries | 642,035 | 1,146,500 | 2,707,988 |
+| First scan in `watch` | 5.7 s | 10.4 s | 49.2 s |
+| Folders refused, entries failed, folders unwatched | 0, 0, 0 | 0, 0, 0 | 105, 0, 0 |
+| No match, whole answer | 60.6 ms | 111.0 ms | 329.2 ms |
+| Memory after the scan (Windows private, Linux anonymous) | 162 MB, 265 bytes per entry | 364 MB, 333 | 725 MB, 281 |
+| after the questions | 163 MB, 266 | 364 MB, 333 | 725 MB |
+| after the burst | 172 MB, 280 | 369 MB, 338 | not made |
+| 20,000 files made: the making; right after the last change | 9.5 s; 3.2 s | 1.0 s; 0.1 s | |
+| the same files removed | 3.8 s; 0.1 s | 0.5 s; 0.1 s | |
+| Events applied for the burst; losses | 80,018; 0 | 80,014; 0 | |
+
+- **Everything on the same kind of burst:** right 0.7 s after the last file was made and 1.0 s after the last was removed. On Windows Kojast needed 3.2 s after the making: the first question waited those 3 s for its answer, behind the events that stood before it in the same queue [read in the code]. On Linux it kept up.
+- **Every answer during the first scan said `partial` with the reason `scanning`:** 12 of 12 on Windows, 20 of 20 on Linux, asked every second. The first after the scan said `complete` with every entry.
+- **Path by path, all twelve searches have the same matches in Kojast and Everything** once Everything's exclusions are applied. The empty search has 20 more in Kojast, all of them files with several hard links. On Linux all twelve counts equal those of a separate walk of the tree.
+- **Watches on Linux:** 144,743 held, one per folder, of 1,048,576 allowed. With 10,000 allowed, 134,743 folders went unwatched, and the index still had every entry and said `partial`, `degraded`. That answer names every unwatched folder: 21.5 MB for a search with no match, 198 ms instead of 111. Every folder gives the reason "No space left on device", the system's words for the watch limit.
+- **A low watch limit can be tried without root:** `unshare --user --map-root-user`, then write to `/proc/sys/user/max_inotify_watches`. In Docker that needs `seccomp=unconfined` and `systempaths=unconfined`, but no capability.
+- **The first scan of `C:\Code` took 5.7 s here and 8.2 s after W14, on the same engine code.** Single scan times differ by more than the fifth seen between searches.
+- Not measured: a cold file cache, a search while a burst is being made, and a burst large enough to make the feed lose events (Linux keeps 16,384 waiting events here).
+
 ### Linux: 1,146,499 entries recreated from the real Windows tree
 
 | Step | Cold cache | Warm cache | Notes |
@@ -517,6 +542,7 @@ All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/r
 | Windows results log | `bench/results/windows-2026-12-28.log` |
 | Linux results log | `bench/results/linux-2026-12-28.log` |
 | Everything's query round trips: script and raw output | `bench/windows/everything_ipc.py`, `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log` |
+| Kojast's engine: scripts for `C:\Code` beside Everything, a whole drive, and Linux; raw output | `bench/common.py`, `bench/windows/kojast_vs_everything.py`, `bench/windows/kojast_whole_drive.py`, `bench/linux/kojast_engine.sh`; `bench/results/raw/engine-w*` |
 | Windows elevated benchmark script | `bench/windows/elevated_bench.ps1` |
 | Linux scripts and image | `bench/linux/` (`Dockerfile`, `make_corpus.py`, `baseline.sh`, `tools.sh`, `followup.sh`) |
 | Name statistics script | `bench/corpus_stats.py` |
