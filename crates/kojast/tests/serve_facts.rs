@@ -306,6 +306,7 @@ mod linux {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::process::{Command, Stdio};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
     use std::time::Instant;
 
     #[test]
@@ -314,6 +315,7 @@ mod linux {
         let path = folder.0.join("lock");
         fs::write(&path, "")?;
         // `flock` the program takes the same kind of lock and holds it while `cat` waits.
+        let children = no_child_starts();
         let mut holder = Command::new("flock")
             .arg(&path)
             .args(["sh", "-c", "echo held; exec cat"])
@@ -322,6 +324,7 @@ mod linux {
             .spawn()?;
         let mut line = String::new();
         BufReader::new(holder.stdout.take().ok_or("no output")?).read_line(&mut line)?;
+        drop(children);
         assert_eq!(line, "held\n");
         let file = OpenOptions::new().read(true).open(&path)?;
         for how in [
@@ -338,25 +341,53 @@ mod linux {
         Ok(())
     }
 
+    /// A child that has just been started has a copy of every open file of this program,
+    /// close-on-exec or not, until it has become the other program. `spawn` can return a
+    /// moment before that. So a test that starts a child holds this until the child has
+    /// said something, and a test that needs its sockets to be closed holds it too.
+    fn no_child_starts() -> MutexGuard<'static, ()> {
+        static CHILDREN: Mutex<()> = Mutex::new(());
+        CHILDREN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gone means that every copy of its socket is closed, see the next test.
     #[test]
     fn a_socket_whose_server_is_gone_refuses_and_its_name_stays() -> TestResult {
         let folder = Folder::new()?;
         let path = folder.0.join("socket");
-        let listener = UnixListener::bind(&path)?;
-        // A child that is started here and has a copy of the socket until the test ends.
-        let mut child = Command::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(OwnedFd::from(listener.try_clone()?)))
-            .spawn()?;
-        drop(listener);
+        let children = no_child_starts();
+        drop(UnixListener::bind(&path)?);
         let refused = UnixStream::connect(&path).map_err(|e| e.kind());
-        child.kill()?;
-        child.wait()?;
+        drop(children);
         assert_eq!(refused.err(), Some(ErrorKind::ConnectionRefused));
         let taken = UnixListener::bind(&path).map_err(|e| e.kind());
         assert_eq!(taken.err(), Some(ErrorKind::AddrInUse));
         fs::remove_file(&path)?;
         UnixListener::bind(&path)?;
+        Ok(())
+    }
+
+    /// For the engine: it starts no child processes today, so its socket goes with it. If it
+    /// ever starts one, a connect that succeeds is no proof that an engine lives, and one
+    /// that is refused still only says that nobody listens now.
+    #[test]
+    fn a_socket_without_its_server_takes_clients_while_a_child_has_a_copy() -> TestResult {
+        let folder = Folder::new()?;
+        let path = folder.0.join("socket");
+        let _children = no_child_starts();
+        let listener = UnixListener::bind(&path)?;
+        // The copy is its output, and it waits for its input, which stays open.
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(OwnedFd::from(listener.try_clone()?)))
+            .spawn()?;
+        drop(listener);
+        let taken = UnixStream::connect(&path).map_err(|e| e.kind());
+        child.kill()?;
+        child.wait()?;
+        assert_eq!(taken.err(), None);
+        let refused = UnixStream::connect(&path).map_err(|e| e.kind());
+        assert_eq!(refused.err(), Some(ErrorKind::ConnectionRefused));
         Ok(())
     }
 
