@@ -197,8 +197,8 @@ fn judge_dump(driver: &Driver, dump: &Dump) -> Result<(Verdict, OsListing)> {
         dump.listing.unlisted.len(),
     );
     println!(
-        "  index says: {}, {} failed entries",
-        dump.status, dump.failed
+        "  index says: {} {:?}, {} failed entries",
+        dump.status, dump.reasons, dump.failed
     );
     println!("{report}");
     Ok((report.verdict(), os))

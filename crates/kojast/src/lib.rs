@@ -14,7 +14,7 @@ mod store;
 mod walk;
 mod watch;
 
-pub use answer::{Answer, Sort, Status, search};
+pub use answer::{Answer, Reason, Sort, State, Status, search};
 pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
 pub use walk::walk;

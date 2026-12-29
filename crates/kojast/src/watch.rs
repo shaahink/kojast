@@ -19,31 +19,18 @@ use std::time::SystemTime;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::answer::{Following, Trust, search_trusting};
 use crate::feed::{Feed, Reader, is_spelled_so};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::walk::{entry_of, folder_on_disk};
-use crate::{Answer, Error, Index, Problem, Sort, exact_path, search, unix_seconds};
-
-/// How far the index can be trusted at this moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum State {
-    /// The first scan is not finished.
-    Scanning,
-    /// Some folders wait to be listed again, or events wait to be applied.
-    Behind,
-    /// Some folders cannot be watched, so changes in them are not seen.
-    Degraded,
-    /// Every change the feed has delivered is in the index.
-    Live,
-}
+use crate::{Answer, Error, Index, Problem, Sort, State, exact_path, unix_seconds};
 
 /// The answer to `status`.
 #[derive(Serialize)]
 struct Report {
-    state: State,
-    /// Folders waiting to be listed, and batches of events waiting to be applied.
-    pending: usize,
+    /// The same fields as in the answer to a search.
+    #[serde(flatten)]
+    trust: Trust,
     /// The last sync marker whose creation came through the feed.
     marker: Option<String>,
     /// Events applied so far.
@@ -53,7 +40,6 @@ struct Report {
     entries: usize,
     refused: usize,
     failed: usize,
-    unwatched: Vec<Problem>,
 }
 
 enum Message {
@@ -76,8 +62,10 @@ struct Root {
 ///
 /// First writes `{"watching": ROOT}` to `out`, when no change can be missed any more
 /// and before the first folder is listed. Then answers each line of `commands` with
-/// one line of JSON: `status`, or `search QUERY` with the same answer as
-/// `kojast search --json` (`search` alone lists all).
+/// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
+/// that of `kojast search --json` (`search` alone lists all). Both say how far the index
+/// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
+/// `pending` and `unwatched`.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
 ///
@@ -251,29 +239,28 @@ impl Watcher {
     }
 }
 
-/// The answer to `status`. `unapplied` batches of the feed wait to be applied.
-fn report(live: &Live, unapplied: usize) -> Report {
-    let pending = live.waiting() + unapplied;
-    let state = if !live.scanned {
-        State::Scanning
-    } else if pending > 0 {
-        State::Behind
-    } else if !live.unwatched.is_empty() {
-        State::Degraded
-    } else {
-        State::Live
+/// How far the index can be trusted. `unapplied` batches of the feed wait to be applied.
+fn trust(live: &Live, unapplied: usize) -> Trust {
+    let following = Following {
+        scanned: live.scanned,
+        pending: live.waiting() + unapplied,
+        unwatched: problems(&live.unwatched),
     };
+    let (refused, failed) = (&live.refused, &live.failed);
+    Trust::judge(Some(following), !refused.is_empty(), !failed.is_empty())
+}
+
+/// The answer to `status`.
+fn report(live: &Live, unapplied: usize) -> Report {
     let marker = live.marker.as_ref();
     Report {
-        state,
-        pending,
+        trust: trust(live, unapplied),
         marker: marker.map(|name| name.to_string_lossy().into_owned()),
         events: live.events,
         lost: live.lost,
         entries: live.entries.len(),
         refused: live.refused.len(),
         failed: live.failed.len(),
-        unwatched: problems(&live.unwatched),
     }
 }
 
@@ -287,15 +274,19 @@ fn find(
     query: &str,
     now: i64,
 ) -> Answer {
-    let is_live = report(live, unapplied).state == State::Live;
+    let trust = trust(live, unapplied);
     let index = Index {
         root: root.to_path_buf(),
-        taken_at: if is_live { now } else { started_at },
+        taken_at: if trust.state == State::Live {
+            now
+        } else {
+            started_at
+        },
         refused: problems(&live.refused),
         failed: problems(&live.failed),
         entries: live.entries.clone(),
     };
-    search(&index, query, Sort::Path, now)
+    search_trusting(&index, trust, query, Sort::Path, now)
 }
 
 #[derive(Serialize)]
@@ -583,14 +574,14 @@ mod tests {
 
     #[test]
     fn every_reason_that_applies_is_given() -> TestResult {
-        let mut live = root_listed(&["refused", "unwatched"])?;
+        let mut live = root_listed(&["refused", "unseen"])?;
         list(&mut live, "refused", Listing::Refused("no".into()))?;
-        live.not_watched(Path::new("unwatched"), "no".into());
+        live.not_watched(Path::new("unseen"), "no".into());
         live.failed.insert("b".into(), "no".into());
         let reasons = ["scanning", "degraded", "denied", "failed"];
         assert_says((&live, 3, "a"), "scanning", &reasons, 1)?;
 
-        list(&mut live, "unwatched", Listing::Names(Vec::new()))?;
+        list(&mut live, "unseen", Listing::Names(Vec::new()))?;
         let reasons = ["behind", "degraded", "denied", "failed"];
         assert_says((&live, 3, "a"), "behind", &reasons, 1)?;
         let reasons = ["degraded", "denied", "failed"];

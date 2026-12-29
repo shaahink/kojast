@@ -1,5 +1,5 @@
 //! Searching the index, and saying how far the answer can be trusted: whether
-//! anything could not be read, and how old the index is.
+//! anything may be missing and why, and how old the index is.
 
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
@@ -17,14 +17,109 @@ pub enum Sort {
     Size,
 }
 
-/// Whether the index saw everything under its root.
+/// Whether the index has everything under its root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
-    /// Every folder was listed and every entry read.
+    /// No [`Reason`] applies: every folder was listed and every entry read, and an
+    /// index that follows the disk is [`State::Live`].
     Complete,
-    /// Something could not be read; `refused` and `failed` say what.
+    /// Something may be missing; the reasons say why.
     Partial,
+}
+
+/// How the index relates to the disk at this moment. If several of the first three are
+/// so, it is the first of them; the reasons name the others too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    /// The first scan is not finished.
+    Scanning,
+    /// Some folders wait to be listed again, or events wait to be applied.
+    Behind,
+    /// Some folders cannot be watched, so changes in them are not seen.
+    Degraded,
+    /// Every change the feed has delivered is in the index.
+    Live,
+    /// Loaded from a file and followed by nobody: true for the time it was taken.
+    Saved,
+}
+
+/// Why something may be missing from an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reason {
+    /// As [`State::Scanning`]. Work that waits is then part of the scan, and `Behind`
+    /// is not given beside it.
+    Scanning,
+    /// As [`State::Behind`].
+    Behind,
+    /// As [`State::Degraded`]; `unwatched` says which folders.
+    Degraded,
+    /// Folders could not be listed; `refused` says which.
+    Denied,
+    /// The details of some entries could not be read; `failed` says which.
+    Failed,
+}
+
+/// What an index that follows the disk knows about how far it has come.
+pub(crate) struct Following {
+    /// The first scan is over.
+    pub scanned: bool,
+    /// Folders waiting to be listed, and batches of events waiting to be applied.
+    pub pending: usize,
+    /// Folders whose changes are not seen.
+    pub unwatched: Vec<Problem>,
+}
+
+/// How far an index can be trusted. Made in one place, [`Trust::judge`], for every
+/// answer that says it.
+#[derive(Serialize)]
+pub(crate) struct Trust {
+    pub status: Status,
+    pub state: State,
+    pub reasons: Vec<Reason>,
+    pub pending: Option<usize>,
+    pub unwatched: Option<Vec<Problem>>,
+}
+
+impl Trust {
+    /// `following` is `None` for a saved index.
+    pub fn judge(following: Option<Following>, any_refused: bool, any_failed: bool) -> Self {
+        let mut reasons = Vec::new();
+        let mut state = State::Saved;
+        if let Some(following) = &following {
+            if !following.scanned {
+                reasons.push((Reason::Scanning, State::Scanning));
+            } else if following.pending > 0 {
+                reasons.push((Reason::Behind, State::Behind));
+            }
+            if !following.unwatched.is_empty() {
+                reasons.push((Reason::Degraded, State::Degraded));
+            }
+            state = reasons.first().map_or(State::Live, |(_, state)| *state);
+        }
+        let mut reasons: Vec<Reason> = reasons.into_iter().map(|(reason, _)| reason).collect();
+        if any_refused {
+            reasons.push(Reason::Denied);
+        }
+        if any_failed {
+            reasons.push(Reason::Failed);
+        }
+        let status = if reasons.is_empty() {
+            Status::Complete
+        } else {
+            Status::Partial
+        };
+        let (pending, unwatched) = following.map(|f| (f.pending, f.unwatched)).unzip();
+        Trust {
+            status,
+            state,
+            reasons,
+            pending,
+            unwatched,
+        }
+    }
 }
 
 /// The reply to one search.
@@ -32,6 +127,16 @@ pub enum Status {
 pub struct Answer {
     /// Whether anything may be missing.
     pub status: Status,
+    /// How the index relates to the disk.
+    pub state: State,
+    /// Every reason why something may be missing. Empty exactly if `status` is
+    /// `Complete`.
+    pub reasons: Vec<Reason>,
+    /// Folders waiting to be listed, and batches of events waiting to be applied.
+    /// `None` for a saved index, which nobody keeps up with the disk.
+    pub pending: Option<usize>,
+    /// Folders whose changes are not seen. `None` for a saved index: that is all.
+    pub unwatched: Option<Vec<Problem>>,
     /// The indexed folder; every other path is relative to it.
     #[serde(with = "exact_path")]
     pub root: PathBuf,
@@ -47,12 +152,25 @@ pub struct Answer {
     pub results: Vec<Row>,
 }
 
+/// Searches an index that does not follow the disk, such as a saved one.
+///
 /// Finds every entry whose name (not its folder) contains `query`, ignoring case.
 /// An empty query matches everything. `now` is in seconds since 1970 UTC.
 ///
 /// Case is ignored letter by letter in any script; accents still count. A part of
 /// a name that is not valid Unicode can only be matched by the text around it.
 pub fn search(index: &Index, query: &str, sort: Sort, now: i64) -> Answer {
+    search_trusting(index, index.trust(), query, sort, now)
+}
+
+/// [`search`], with what is known about how far `index` can be trusted.
+pub(crate) fn search_trusting(
+    index: &Index,
+    trust: Trust,
+    query: &str,
+    sort: Sort,
+    now: i64,
+) -> Answer {
     let query = lower(query);
     let mut results: Vec<Row> = index
         .entries
@@ -68,7 +186,11 @@ pub fn search(index: &Index, query: &str, sort: Sort, now: i64) -> Answer {
         results.sort_by_key(|row| Reverse(row.entry.size));
     }
     Answer {
-        status: index.status(),
+        status: trust.status,
+        state: trust.state,
+        reasons: trust.reasons,
+        pending: trust.pending,
+        unwatched: trust.unwatched,
         root: index.root.clone(),
         taken_at: index.taken_at,
         age_seconds: now.saturating_sub(index.taken_at),
@@ -90,20 +212,22 @@ fn lower(text: &str) -> String {
 }
 
 impl Index {
-    /// Whether everything under the root was seen.
-    pub fn status(&self) -> Status {
-        if self.refused.is_empty() && self.failed.is_empty() {
-            Status::Complete
-        } else {
-            Status::Partial
-        }
+    /// Of the index by itself, as it was taken.
+    fn trust(&self) -> Trust {
+        Trust::judge(None, !self.refused.is_empty(), !self.failed.is_empty())
     }
 
-    /// The status for people: complete or partial, with every path that could not
-    /// be read, and the age of the index at `now`.
+    /// Whether everything under the root was seen.
+    pub fn status(&self) -> Status {
+        self.trust().status
+    }
+
+    /// The status for people: complete or partial and why, with every path that could
+    /// not be read, and the age of the index at `now`.
     pub fn status_text(&self, now: i64) -> String {
         let age = now.saturating_sub(self.taken_at);
-        status_text(&self.root, &self.refused, &self.failed, age)
+        let reasons = self.trust().reasons;
+        status_text(&self.root, &reasons, &self.refused, &self.failed, age)
     }
 }
 
@@ -121,17 +245,32 @@ impl Answer {
         }
         let count = self.results.len();
         let matches = if count == 1 { "match" } else { "matches" };
-        let status = status_text(&self.root, &self.refused, &self.failed, self.age_seconds);
+        let status = status_text(
+            &self.root,
+            &self.reasons,
+            &self.refused,
+            &self.failed,
+            self.age_seconds,
+        );
         text + &format!("{count} {matches}\n{status}")
     }
 }
 
-fn status_text(root: &Path, refused: &[Problem], failed: &[Problem], age: i64) -> String {
-    let mut text = if refused.is_empty() && failed.is_empty() {
+fn status_text(
+    root: &Path,
+    reasons: &[Reason],
+    refused: &[Problem],
+    failed: &[Problem],
+    age: i64,
+) -> String {
+    let mut text = if reasons.is_empty() {
         "status: complete\n".to_string()
     } else {
+        // The same words as in JSON.
+        let words: Vec<String> = reasons.iter().map(|r| format!("{r:?}")).collect();
         format!(
-            "status: partial, folders refused: {}, entries failed: {}\n",
+            "status: partial ({}), folders refused: {}, entries failed: {}\n",
+            words.join(", ").to_lowercase(),
             refused.len(),
             failed.len()
         )
