@@ -1,0 +1,143 @@
+# Phase three: the findings, and where each one goes
+
+On 2026-12-29 four independent readers, none of whom had seen the work, read the repository: the code, the plan with the prototype, the two earlier phases, and the documents and records. The orchestrator checked the findings marked **[checked]** against the code, the logs or CI itself; the others are as the reader reported them. Nothing was built or measured for this.
+
+A finding is closed by its task's evidence file, or stays here with its reason. A new finding gets a line under "Found during the run".
+
+Outcome is one of: the task that takes it; `left: <why>`; `next phase`.
+
+## Code (C)
+
+| # | Finding | Where | Outcome |
+|---|---|---|---|
+| C1 | The boundary planned in front of the index offered "entries in path order" as the main read. Search and `tidy` would then build a path per entry from outside, millions per question; blocks hold no paths | `answer.rs:291-304`, `view.rs:98-186` | W24, W23 |
+| C2 | The map-against-blocks check was planned in `xtask`, which must not depend on `kojast` ("the oracle must share no code with what it judges") **[checked]** | `xtask/Cargo.toml` | W25: the check lives in `kojast-core`'s tests |
+| C3 | Every `Unsure` reads the whole tree below again. Linux: `touch` or `chmod` on a folder is `ATTRIB` on a folder, so every watch below is given up and listed anew; on the root a full scan; `cp -a` sets times folder by folder. Windows: a name that looks like a short name and cannot be resolved makes its folder `Unsure`; `x~1` made and deleted in the root in a loop keeps the engine from ever being live. Right in the end, slow, and `behind` meanwhile **[checked, by reading]** | `feed/linux.rs:161`, `feed/windows.rs:141-155`, `live.rs:285, 308-333` | W35 |
+| C4 | Any listing error other than "gone" is `Refused`: everything known below is removed, the folder is called denied, and on Linux nothing below heals it, because it is no longer watched **[checked, by reading]** | `lister.rs:109-113`, `live.rs:219-233` | W35 |
+| C5 | No typed way to ask a live engine from the library: `watch` takes a reader and a writer, `ask` returns bytes, `Reply` has private fields, the client builds its request by hand and knows an error by its first bytes | `watch.rs:155-160`, `ask.rs:123-129`, `answer.rs:492-540`, `main.rs:325-341` | W38, W39 |
+| C6 | `complete` with age 0 means "all the feed has delivered", not "all that is on the disk". A client that makes a file and asks at once can get `complete` with no match | `watch.rs:581-583, 314-316`, `answer.rs:97-98, 220-223` | W38 says so in the protocol's text, W36 in the decisions. Waiting until caught up: next phase |
+| C7 | `watch`, `serve`, `ask` and `lister` import each other, partly for one thread helper | `watch.rs:35-37`, `serve.rs:27-28`, `ask.rs:13-15`, `lister.rs:19` | W38 |
+| C8 | `watch.rs` does six jobs: wiring, the engine loop, reading requests, trust and age, bounded JSON output, the conversation on standard input | `watch.rs:180, 272, 377, 440-476, 498-546, 601` | W38 |
+| C9 | The owner thread reads the disk for every event and every question (the look at the root); one slow path holds everything | `watch.rs:279, 332, 660`, `feed/windows.rs:109-111, 159, 173-176` | W26c: questions leave that thread; looks for events stay on the writer |
+| C10 | Public types show the map: `Index.entries` is a public `BTreeMap`; `Found` lends `&Path` and `&Entry`, which blocks cannot | `index.rs:74`, `answer.rs:193-200, 242` | W23 |
+| C11 | Seven trust fields are copied by hand between `Trust`, `Answer` and `Reply` | `answer.rs:133-141, 204-243, 321-338, 476-484, 492-537` | W38 |
+| C12 | Rules listed as checked by the gate are not: licences, the list of `unsafe` files, the `cfg` text check, the core's dependencies **[checked]** | `docs/engineering.md:24-38`, `xtask/src/check.rs:49-85` | W34 |
+| C13 | Each batch of the Linux feed keeps its 64 KB buffer in a queue without bound, even for one event | `feed/linux.rs:189-195` | W35 |
+| C14 | Text in the library names command-line options | `answer.rs:465, 472, 572`, `watch.rs:540` | W38 |
+| C15 | Listing requests that were voided stay in the listers' queue; after a loss in the middle of a scan the new listing of the root waits behind them | `lister.rs:70` | W28 |
+| C16 | `view.rs` decides case rules by system; the design says by volume | `view.rs:199` | next phase; W36 records it as a known limit |
+| C17 | `tidy` depends on the map's order, on addresses in memory and on a NUL trick | `view.rs:85-186` | W23: the view moves inside the index |
+| C18 | Hard for a new reader: `ask.rs` `reach` (73 lines of finding, retrying and mapping errors), `main.rs` `parse` (103 lines) | `ask.rs:284`, `main.rs:109` | `reach`: W38. `parse`: left until the next command is added; a parser framework is not worth one more option |
+| C19 | Tests: the helper "a folder that cannot be listed" exists six times; polling every 5 ms with limits of 30 to 60 s; reads without a limit in `tests/watch.rs` | | W22 |
+| C20 | A trap for snapshots: if the owner lowers the unapplied count before it publishes, or a reader takes the snapshot before it reads the count, an answer says `complete` falsely | `watch.rs:427-433` | W24 fixes the order, W26c tests it |
+| C21 | The design promises that unwatched folders are walked again on a timer; nothing does | `docs/architecture.md` section 4 | next phase; W30 marks such folders, W36 moves the promise to the proposal |
+
+**Left alone on purpose,** on the reader's advice: the rules and structure of `live.rs`; the feed seam; both `windows_calls.rs` files; `walk.rs` as a second, independent lister; no async runtime; no trait for the transport or the index; no separate crates for a daemon, the protocol or a helper yet; the long, flat fact-test files; `inbox.rs` until W26c shows what is left of it. No unjustified swallowed error was found in product code, and no logic doubled across systems that should be shared.
+
+**The boundary the reader sketched,** for W24 to judge and W23 to build (a concrete type, not a trait):
+
+```rust
+impl Index {
+    pub fn get(&self, path: &Path) -> Option<Entry>;
+    pub fn put(&mut self, path: &Path, entry: Entry) -> Option<Entry>;
+    pub fn remove(&mut self, path: &Path) -> usize;         // with all below
+    pub fn clear_below(&mut self, folder: &Path) -> usize;  // a refused folder keeps its entry
+    /// One change. Names in `keep` are left alone (rule 4 of `live.rs`).
+    pub fn set_children(&mut self, folder: &Path, listed: Vec<(OsString, Entry)>,
+                        keep: &BTreeSet<OsString>) -> ChildChanges;
+    pub fn len(&self) -> usize;
+    pub fn snapshot(&self) -> Snapshot;                     // shared, Send + Sync
+}
+impl Snapshot { pub fn search(&self, what: &Matcher) -> Hits<'_>; } // text, view, order, limit, below
+impl Hits<'_> {
+    pub fn total(&self) -> usize;
+    pub fn hidden(&self) -> usize;
+    pub fn rows(&self) -> impl Iterator<Item = Row> + '_;   // paths are built here only
+}
+```
+
+## Plan and prototype (P)
+
+| # | Finding | Where | Outcome |
+|---|---|---|---|
+| P1 | The prototype's 41 to 45 bytes per entry come from entries pushed in path order into blocks cut to size. The engine puts names in one by one as listings arrive from several listers, and a full block splits in half. Memory and time after a real scan were never measured **[checked, by reading]** | `spikes/live-index/src/hold.rs:165-189`, `blocks.rs:44-72, 143-148`, `live.rs:245-268` | W24a measures; W25 has a listing as one change; W26b packs after the scan |
+| P2 | Linux has no design for the memory target: the engine holds 333 bytes per entry there; the feed keeps each folder's path twice and `live.rs` a third time; a mark on an entry cannot turn a watch number into a folder | `feed/linux.rs:50-51`, `live.rs:128` | W24a, W24, W27 |
+| P3 | "Marks in place of paths" does not fit three of the sets it was meant for: a failed name is not an entry, the root has none, and each problem carries a reason | `live.rs:229-231, 275-278` | W24: side tables stay; only `open` becomes compact |
+| P4 | A snapshot can give a false `complete` | | C20 |
+| P5 | The boundary before the design note draws the wrong boundary, and its list of questions lacked three: a listing applied except for touched names, remove below and keep the folder, step over a folder's children | `live.rs:219-225, 245-268` | the note comes first; W23 |
+| P6 | Threads started per question cost "a good part of a millisecond" by the prototype's own note, more than a search without a match (0.21 ms); eight clients would start 64 threads **[checked]** | `spikes/live-index/Cargo.toml` | W24a measures three ways; decision 7 |
+| P7 | The switch as one task changed the index, the answering thread, the writing of answers, the saved file's reader and `xtask` at once | | W26a to W26d |
+| P8 | Folders whose changes may bring no event, while the answer says `complete`, were tenth and optional; completeness is the first goal | | W30, before the swap's core |
+| P9 | Not covered by the prototype: a folder of 10,000 children (`list_again` compares every name with every name); a listing of unchanged names rewrites and copies blocks; a linear search among wide sizes; the limit of 60,000 name bytes never reached by the check; `tidy`; an order by time; touched names; failed entries; remove below only; ten million entries; several clients at once; non-Latin names (66 and 78 bytes, structures alone) | `blocks.rs:259-268`, `block.rs:96` | W24a, W25 |
+| P10 | The comparison of designs was mostly fair: the old design of section 7 (names in order, stored once) was never built; the delta variant was handicapped; on the whole drive the delta is smaller after changes (59.2 against 68.8). The choice stands on the slowest question (122 ms against 9), on snapshots and on simplicity, not on memory | `reports/Compact index experiment.md` | W36 records it with the decision |
+| P11 | A depth in place of a parent is acceptable with a cheap check: a depth rises by one at most, and only after a folder | | W25: at every packing; the model check catches the rest |
+| P12 | Of the ten faults made by hand for the prototype's check, one is left | `spikes/live-index/src/check.rs:199-203` | W25 makes them anew as faults switched on in test code |
+| P13 | The prototype stops compiling when the product's map and search change, because they are its model | `spikes/live-index/src/model.rs:10-15` | W24a freezes it against a named commit; W23 keeps the model in `kojast-core`'s test support |
+| P14 | The speed targets would have passed a result twice as slow as Everything; "no worse than 72 ms" for one command hides a regression; 80 bytes is looser than the project's own budget of 60; the trees are not equal (Everything has 102,673 entries below `C:\Code`, Kojast 649,565) **[checked]** | | the targets in `plan.md`; W21 states both counts beside each ratio |
+| P15 | W28's premise: the 80,000 events are 20,000 files made and removed, so joining events saves less than it seemed | `tracker/week-2.md`, W15 | W28 |
+| P16 | Rules that contradicted each other: W28 running without the blocks it needs; "the map is gone" against a lasting shadow build; "only the orchestrator's figures count" against a worker's timing as acceptance; documents not to be edited against documents kept true | | the rules in `TRACKER.md` |
+| P17 | Rules that were missing: an estimate names its conditions; a missed "must" is not "done"; nothing is built twice on an unapproved gate | | the rules in `TRACKER.md`; the gates are approved |
+| P18 | The saved index in blocks would fix a file format before the layout is settled, and speeds up only `search --saved` | | next phase; W24 names what saving will need |
+| P19 | An answer written as it is made must keep a client's bound of 32 MB, which today turns into an error line | `watch.rs:526-546` | W24, W26d |
+
+## How the two phases went (R)
+
+| # | Finding | Outcome |
+|---|---|---|
+| R1 | The head of the phase branch was red on hosted Linux: `a_socket_whose_server_is_gone_refuses_and_its_name_stays`, run 52634001441, on a commit of text only **[checked]** | W33 |
+| R2 | An earlier red run on a commit of text only (52559458029, `a_folder_is_hidden_from_the_search_after_its_tag_appears`) was never written down, and the next push was green **[checked: the run and the test]**. The reader's reading: the marker lost at start on Linux, found again by W14's repeats | W33; every red run gets a line |
+| R3 | The draft said every red run on CI was a test that knew only this machine. Of ten red runs: four were such tests, three a queue for a Mac, one the deliberate proof, one a fault of the product, one a flaky test | the sentence is gone |
+| R4 | What found faults of the product: independent readers asked for a failing sequence (the comparison, W14, W16 twice, the close), tests run many times, hosted CI, faults made by hand. A clean compare or churn never went red for a real reason; the orchestrator's repeat of the gate found thresholds and measurements, not faults | second readers for more kinds of task; hosted CI in place of a doubled local gate where no engine code changed |
+| R5 | W16's two regressions were seen two hours after its merge; a stop rule (a first scan over 7 s) lay inside the noise of unchanged code (5.7 to 8.2 s) | the figure before the next engine task; stops by ratio of old to new in one session (W21) |
+| R6 | `docs/matches.md` and six gates were unapproved while everything was built on them | approved by the owner on 2026-12-29; W36 |
+| R7 | The design documents had not changed since the first commit, because only the owner could edit them | decision 10; W36 |
+| R8 | 38 rules in prose, few of them checked by a program | W34; the rules in `TRACKER.md` are fewer |
+| R9 | CI runs the quick gate, which leaves out the faulted steps **[checked]** | W34: a scheduled full gate |
+| R10 | Both pull requests were merged within minutes, one of 24,727 added lines | a pull request per task; the phase's pull request carries a short list of what to look at first |
+| R11 | Tasks that change completeness or what is kept on disk had no second reader planned | the rule on second readers |
+| R12 | Counts that were never settled: W19, nine red tests by the worker and eleven by the orchestrator; W16's review, "seven points" over nine rows | left: the branches are squashed and the runs gone; the rule stays |
+| R13 | The tracker archives are 96 and 130 KB, most of it pasted evidence, and were not read again: a red run and two wrong counts went unnoticed | one evidence file per task, forty lines |
+| R14 | `CLAUDE.md` said to read all of `docs/knowledge.md` first; the tracker said not to read the rest of `docs/` | W36 |
+| R15 | A short name set by hand can leave the index silently wrong; the one untested reliance that week one called unsafe | W35 |
+| R16 | A lister that panics leaves its folder waiting for ever | W35 |
+| R17 | A red and a green commit a minute apart prove little by their order | the orchestrator runs the red commit itself, as before |
+| R18 | "Processes are ended by their id" cites a record that was not found | the rule stays; it costs nothing |
+| R19 | "Everything: 10 ms" was the search limited to the root, over 102,673 entries | the targets give both |
+| R20 | A worker's first run reached `docs/knowledge.md` as measured, while the raw files held the orchestrator's second | figures come from records only (W21, W36) |
+
+## Documents, records and the repository (D)
+
+| # | Finding | Outcome |
+|---|---|---|
+| D1 | **A unit error under the memory target.** The engine's memory is divided by 1024 squared and labelled MB (`bench/windows/kojast_vs_everything.py:73`); the prototype's by a million (`spikes/live-index/src/measure.rs:670`); `docs/knowledge.md` subtracted them. Beside the entries the engine holds 28.6 and 27.5 bytes per entry, not 16 and 14.5 (per folder about 221 and 206, not 126 and 108). A whole engine on blocks: about 70 to 73 at first, 96 to 107 after 500,000 changes, 88 to 91 after packing **[checked: both scripts, and the arithmetic; 163.3 MiB over 649,565 entries is 263.6, the map's 152.8 MB over 649,569 is 235.2]** | W21 stores bytes; W36 corrects the text; W27 is judged against the corrected figure |
+| D2 | The same in older rows: Everything's 120.9 MiB over 1,146,042 entries is 110.6 bytes, not 105; "85 to 93" is 91.1 to 93.9 in its log | W36 |
+| D3 | The W15 table in `docs/knowledge.md` is marked measured and cites raw files that hold other values (a whole-drive scan of 49.2 s in the table, 29.8 s in the file; Linux 10.4 against 10.7) | W36 |
+| D4 | No record a program can read; `docs/verification.md` asks for one JSON file per run and figures that are never typed; `eval/` is empty **[checked]** | W21 |
+| D5 | Decisions are in at least seven places | W36: `docs/decisions.md` |
+| D6 | Stale against the code. `docs/architecture.md`: "nothing is built"; seven crates; the `Source` trait and `DirId`; base, delta and merge; states and a status that do not exist; requests that do not exist; a walk of 149 s (now a median of 21.5 s); the old build order. `docs/engineering.md`: a core crate that did not exist, checks that do not run, dependencies not used. `docs/verification.md`: "none of this exists yet", five CI jobs, JSON results. `docs/matches.md`: "awaiting the owner", two "[to verify]" since tested **[checked: architecture, engineering, verification]** | W36 |
+| D7 | Three tables of targets that disagree (bytes per entry: 50 to 60, 60, 80) | W21: `bench/targets.toml`; W36 deletes the others |
+| D8 | `docs/knowledge.md` is 11,700 words of results, facts, lessons, direction and targets, with seven figures from informal checks without a raw file | W36, part two |
+| D9 | Evidence pasted into the tracker: W5 about 20 KB, W16 about 14 KB | per-task files |
+| D10 | Raw files of W11 to W19 cite commits that only the `history/*` tags reach | the twenty tags stay; from now a figure is taken on a merged commit |
+| D11 | The gate's table in `docs/engineering.md` | C12 |
+| D12 | `README.md` has no command to build or run, and does not say that `kojast search` asks an engine started with `watch --serve` | W36 |
+| D13 | `main` required no checks; a pushed tag started a second full run of CI | done at the opening: required checks, and CI for pull requests and for pushes to `main` and `phase-*` only |
+| D14 | Raw files of the phase-two engine are titled "week-one engine" | W21 |
+| D15 | Raw files lack a run id, the cache's state as a field, percentiles, the compiler's version, stated units, and on Linux the image | W21 |
+| D16 | `bench/results/layout-spike-2026-12-28.log` is a transcript tidied by hand and backs the 35.4 bytes per entry of the first prototype | W36 marks it historical |
+| D17 | Reports have no index and most do not say whether they still hold | W36: `reports/README.md`; no file is renamed |
+| D18 | Missing for a public repository with a pipe and `unsafe`: a changelog, a security note, a licence check | W36, W34. `CONTRIBUTING.md`: next phase |
+| D19 | `rust-version` says 1.85; only 1.101.0 is ever built | W34 |
+| D20 | `eval/results/local/` is scratch space for the bench scripts | W21 moves it under `target/` |
+| D21 | Half of the commit subjects are longer than 72 characters | a rule |
+| D22 | "week-N" for a phase that takes a day | the branch is `phase-3`; the old names stay in the archives and tags |
+| D23 | `week-2` (merged) and `ci-red-proof` were still there, locally and on GitHub | deleted at the opening |
+| D24 | 25 `unsafe` blocks, read once by a cold reader | W37 |
+| D25 | Raw files name the busiest programs at each run, which the owner accepted | the logs keep them; the JSON records do not carry them (W21) |
+
+No path under the owner's home folder and no login name was found in a tracked file (a search by pattern, not a reading of every line, and not inside `tests/golden/*.bin`).
+
+## Found during the run
+
+| # | Found by | Finding | Outcome |
+|---|---|---|---|

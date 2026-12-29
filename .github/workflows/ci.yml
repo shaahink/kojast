@@ -10,7 +10,9 @@
 name: ci
 
 on:
+  # Task branches are checked by their pull request; a pushed tag starts nothing.
   push:
+    branches: [main, "phase-*"]
   pull_request:
   workflow_dispatch:
   schedule:
