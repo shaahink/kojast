@@ -160,8 +160,8 @@ fn record(
          how: {note}\nfeed.bin: {bytes} bytes, as read from the feed, sha256 {}\n\
          script.txt: the changes that produced it\n\
          listing.txt: kind, size, modified second and path at the end, by the OS tool\n",
-        said_by("date", &["-u", "+%Y-%m-%d"])?,
-        said_by("uname", &["-srvm"])?,
+        date()?,
+        system()?,
         options.seed,
         options.ops,
         sha256(&folder.join("feed.bin"))?,
@@ -169,10 +169,47 @@ fn record(
     Ok(fs::write(folder.join("manifest.txt"), manifest)?)
 }
 
-pub fn sha256(file: &Path) -> Result<String> {
+#[cfg(not(windows))]
+fn date() -> Result<String> {
+    said_by("date", &["-u", "+%Y-%m-%d"])
+}
+
+#[cfg(windows)]
+fn date() -> Result<String> {
+    let now = "[DateTime]::UtcNow.ToString('yyyy-MM-dd')";
+    said_by("pwsh", &["-NoProfile", "-Command", now])
+}
+
+#[cfg(not(windows))]
+fn system() -> Result<String> {
+    said_by("uname", &["-srvm"])
+}
+
+/// With the build number, and the file system of the temp folder.
+#[cfg(windows)]
+fn system() -> Result<String> {
+    let version = said_by("cmd", &["/d", "/c", "ver"])?;
+    let drive = "(Get-Item $env:TEMP).PSDrive.Name";
+    let drive = format!("[IO.DriveInfo]::new({drive}).DriveFormat");
+    let format = said_by("pwsh", &["-NoProfile", "-Command", &drive])?;
+    Ok(format!("{}, {format}", version.trim()))
+}
+
+#[cfg(not(windows))]
+fn sha256(file: &Path) -> Result<String> {
     let line = said_by("sha256sum", &[file.to_str().ok_or("an odd path")?])?;
     let hash = line.split(' ').next();
     Ok(hash.ok_or("sha256sum said nothing")?.to_string())
+}
+
+/// The second line of three is the hash.
+#[cfg(windows)]
+fn sha256(file: &Path) -> Result<String> {
+    let file = file.to_str().ok_or("an odd path")?;
+    let lines = said_by("certutil", &["-hashfile", file, "SHA256"])?;
+    let hash = lines.lines().nth(1).map(str::trim);
+    let hash = hash.filter(|hash| hash.len() == 64);
+    Ok(hash.ok_or("certutil gave no hash")?.to_string())
 }
 
 /// What a system program prints.
@@ -465,6 +502,23 @@ mod tests {
             live.tree.file(system_path("a/b/later"), 1, Some(0))?;
             live.tree.folder("c")?;
             live.tree.deny_listing("c")
+        })
+    }
+
+    /// Windows reports what happens in there, and lets the user do it. It is no entry
+    /// all the same (`docs/matches.md`, decision 7), until the folder can be listed.
+    #[cfg(windows)]
+    #[test]
+    fn what_is_reported_below_an_unlisted_folder_stays_out() -> Result<()> {
+        live(&["a/", "a/b/", "a/b/file"], |live| {
+            live.tree.deny_listing("a")?;
+            live.tree.file(system_path("a/hidden"), 1, Some(0))?;
+            live.tree.file(system_path("a/b/hidden"), 1, Some(0))?;
+            live.check()?;
+            live.tree.folder(system_path("a/later"))?;
+            live.tree.delete_file(system_path("a/b/file"))?;
+            live.check()?;
+            live.tree.allow_listing("a")
         })
     }
 
