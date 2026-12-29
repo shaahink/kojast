@@ -2,72 +2,106 @@
 //! listing is handed over with the point it was asked for with, and `live.rs` decides
 //! what of it still counts.
 //!
-//! Folders are taken in the order they were asked for and may be finished in any other.
+//! Folders are taken in the order they were asked for and are finished in any order.
+//! That is harmless, because a listing is only ever compared with the events for names
+//! in its own folder since its own point (rule 4 of `live.rs`).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use crate::Error;
 use crate::live::{Listing, Look};
 use crate::walk::entry_of;
 use crate::watch::start;
 
-/// How many listings may be finished and not taken yet.
+/// More threads than this are not started, however many the machine can run at once.
+const MOST_LISTERS: usize = 8;
+
+/// How many listings may be finished and not taken yet. A lister that has one more
+/// waits with it.
 const ROOM: usize = 64;
 
+/// How many listers this machine should have.
 pub fn usual_count() -> usize {
-    1
+    // An error means that it cannot be told, and one lister is always right.
+    thread::available_parallelism().map_or(1, |most| most.get().min(MOST_LISTERS))
 }
 
+/// They end when this is dropped or nobody wants their listings any more.
 pub struct Listers {
     ask: Sender<(PathBuf, u64)>,
+    /// Holds one thing for each listing that was handed over and not taken yet.
     room: Receiver<()>,
 }
 
 impl Listers {
+    /// Starts `count` threads that list folders below `root`. Each calls `hand_over`
+    /// with the folder, its point and the listing, and ends if that says `false`.
     pub fn start(
-        _count: usize,
+        count: usize,
         root: &Path,
         hand_over: impl Fn(PathBuf, u64, Listing) -> bool + Clone + Send + 'static,
     ) -> Result<Self, Error> {
         let (ask, asked) = channel::<(PathBuf, u64)>();
-        let (_, room) = sync_channel(ROOM);
-        let root = root.to_path_buf();
-        start(move || {
-            for (folder, point) in asked {
-                let listing = list(&root.join(&folder));
-                if !hand_over(folder, point, listing) {
-                    return;
+        let asked = Arc::new(Mutex::new(asked));
+        let (fill, room) = sync_channel(ROOM);
+        for _ in 0..count {
+            let (asked, fill) = (Arc::clone(&asked), fill.clone());
+            let (root, hand_over) = (root.to_path_buf(), hand_over.clone());
+            // One waits for the next folder and the others wait for the lock.
+            let next = move || asked.lock().ok()?.recv().ok();
+            start(move || {
+                while let Some((folder, point)) = next() {
+                    let listing = list(&root.join(&folder));
+                    if fill.send(()).is_err() || !hand_over(folder, point, listing) {
+                        return;
+                    }
                 }
-            }
-        })?;
+            })?;
+        }
         Ok(Listers { ask, room })
     }
 
+    /// Asks for `folder` to be listed. Never waits.
     pub fn ask(&self, folder: PathBuf, point: u64) -> Result<(), Error> {
         let asked = self.ask.send((folder, point));
         asked.map_err(|_| Error::Worker("the listers ended".into()))
     }
 
+    /// To be called once for each listing that was handed over, when it has been
+    /// received: it makes room for another. Never waits.
     pub fn taken(&self) -> Result<(), Error> {
-        Ok(())
+        let taken = self.room.recv();
+        taken.map_err(|_| Error::Worker("the listers ended".into()))
     }
 }
 
 /// The names in one folder. All or nothing, as in `walk.rs`.
+///
+/// On Windows size, time and kind come with the listing, and no file is opened. For a
+/// file that is open for writing they can be old
+/// (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`), but then an event
+/// about it is still to come
+/// (`a_listing_that_is_old_about_a_file_is_followed_by_an_event`), and what an event
+/// said is in the listing (`a_listing_after_the_last_event_of_a_name_is_final`). Under
+/// the other names of a file with hard links they stay old
+/// (`a_write_through_one_hard_link_is_reported_under_that_name_only`;
+/// `docs/matches.md`, decision 5). This is gate G3 of `TRACKER.md`: to ask for each entry
+/// again, put `look(&item.path())` in place of `seen(item.metadata())`.
+///
+/// On Linux a listing has no sizes and times, and `metadata` asks the system for them,
+/// by the name in the folder that is being listed.
 fn list(folder: &Path) -> Listing {
-    let names = || -> io::Result<Vec<_>> {
-        let mut names = Vec::new();
-        for item in fs::read_dir(folder)? {
-            let name = item?.file_name();
-            let seen = look(&folder.join(&name));
-            names.push((name, seen));
-        }
-        Ok(names)
+    let name = |item: io::Result<fs::DirEntry>| {
+        let item = item?;
+        Ok((item.file_name(), seen(item.metadata())))
     };
-    match names() {
+    let names = fs::read_dir(folder).and_then(|items| items.map(name).collect());
+    match names {
         Ok(names) => Listing::Names(names),
         Err(e) if is_gone(&e) => Listing::Gone,
         Err(e) => Listing::Refused(e.to_string()),
@@ -103,7 +137,6 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use crate::live::{Change, Event, Live, Work};

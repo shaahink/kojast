@@ -658,7 +658,7 @@ fn a_listing_that_is_old_about_a_file_is_followed_by_an_event() -> TestResult {
                 'w' => file.write_all(b"more")?,
                 't' => file.set_modified(time)?,
                 'l' => file.set_len(length)?,
-                'q' => drop(fs::symlink_metadata(&path)?),
+                'q' => assert!(fs::symlink_metadata(&path)?.is_file()),
                 'n' => {
                     name.push('n');
                     fs::rename(&path, probe.at(&name))?;
