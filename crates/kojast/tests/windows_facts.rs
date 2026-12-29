@@ -292,6 +292,11 @@ fn a_change_that_does_not_fit_the_waiting_read_is_an_overflow() -> TestResult {
     Ok(())
 }
 
+/// Two systems differ after the rename of a folder. Windows 11, build 26300, reports the
+/// pair and nothing else (190 of 190 runs); Windows Server 2025, build 26100, on GitHub's
+/// runner, then also reports the new name as modified (3 of 3 runs). The product does not
+/// depend on that record being absent: `Feed::next_events` in `feed/windows.rs` looks at
+/// each record by itself.
 #[test]
 fn a_rename_in_a_folder_is_an_old_and_a_new_name() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| {
@@ -302,7 +307,11 @@ fn a_rename_in_a_folder_is_an_old_and_a_new_name() -> TestResult {
     fs::rename(probe.at("f"), probe.at("g"))?;
     // One pair for a folder, however much is below it.
     fs::rename(probe.at("d"), probe.at("moved"))?;
-    let seen = probe.all()?;
+    let mut seen = probe.all()?;
+    // One such record, and only as the very last: anything else is still a failure.
+    if seen.len() == 5 && seen.last() == Some(&(Modified, "moved".into())) {
+        seen.pop();
+    }
     let expected = [
         (OldName, "f"),
         (NewName, "g"),

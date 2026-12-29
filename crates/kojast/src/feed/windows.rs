@@ -118,10 +118,11 @@ impl Feed {
             return Ok(vec![Event::Lost]);
         }
         let record = Record::take(batch)?;
-        // A rename is two records (`a_rename_in_a_folder_is_an_old_and_a_new_name`) and a
-        // move removes and adds (`a_move_to_another_folder_is_removed_and_added`), and
-        // neither is put together again: each name is looked at. What was added can still
-        // turn into a link (`a_new_junction_is_reported_as_added_and_then_modified`).
+        // A rename is two records, and for a folder some systems then report the new name
+        // as modified (`a_rename_in_a_folder_is_an_old_and_a_new_name`). A move removes and
+        // adds (`a_move_to_another_folder_is_removed_and_added`). Neither is put together
+        // again: each name is looked at. What was added can still turn into a link
+        // (`a_new_junction_is_reported_as_added_and_then_modified`).
         let change = match record.action {
             FILE_ACTION_ADDED | FILE_ACTION_RENAMED_NEW_NAME => Change::Appeared,
             FILE_ACTION_REMOVED | FILE_ACTION_RENAMED_OLD_NAME => Change::Vanished,

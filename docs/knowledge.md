@@ -395,6 +395,7 @@ All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6
 - **A rename onto an existing file reports no delete** for the file that was replaced.
 - **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
 - **A folder says nothing when a folder above it is moved.** Its watch goes on, so a program has to ask whether the path still leads to it, for example by device and inode number.
+- **The creation and the closing of one file can come in two reads.** Whoever sees a marker file created has all earlier changes, but its own `CLOSE_WRITE` may still be on its way [seen in a log of `kojast watch`, 3 of 38 rounds; not asserted].
 - **Equal events in a row are joined only while unread**: two writes are one `MODIFY`, but a write after a read is a new one.
 - **An event arrives when the change is already on the disk**, and changes by eight threads at once come in the order of each thread and before a later one.
 - **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
@@ -408,6 +409,7 @@ All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not ad
 - **Names come as the program that made the change spelled them, if that was the short 8.3 form**, and this holds for every folder on the way: `ALONGF~1\ALONGF~1.TEX`, never the long names. Another case is put right by the system.
 - **After a rename from `a` to `A`, the old name still finds the file.** To know whether an entry is gone, its exact name must be asked for: `GetFinalPathNameByHandleW` gives it, also for a link itself and for the one hard link that was opened.
 - **A rename within a folder is an old and a new name in one read; a move to another folder is a removal and an addition.** Either is one event (or pair) for a whole tree.
+- **After the pair of a renamed folder, Windows Server 2025 also reports the new name as "modified"** (build 10.0.26100, hosted runner, 3 of 3 runs, https://github.com/shaahink/kojast/actions/runs/52436928363 and https://github.com/shaahink/kojast/actions/runs/52438645664). Windows 11 build 10.0.26300 does not (190 of 190 runs). A renamed file had no such event on either. Cause not looked into.
 - **Nothing is said about the root itself**: not that it was moved, nor that its access changed. The feed of a moved root goes on. A deleted root ends the read with "Access is denied".
 - **A change of access to a folder is only "modified"**, like any other change to it.
 - **Names below a folder that the user cannot list are reported.**
@@ -429,6 +431,23 @@ All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locke
 - **Names that did not change are in every listing** taken while two threads create, rename and delete others in the same folder of 3,000: no counterexample in 200 listings per run.
 - **A rename over an existing file is seen as one step** by a program that reads it all the time, on both systems.
 - **A path below what is now a file** is "not a directory" on Linux and "not found" on Windows.
+
+## 5i. GitHub's hosted runners
+
+All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/runs/52436928363: two attempts on Windows, one on Linux and macOS.
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Image | `ubuntu-26.04`, 20261214.36.1, kernel 7.0.0-1024-azure | `windows-2025` (with VS 2026), 20261213.340.1, build 10.0.26100 | `macos-26` (arm64), 26.7.3 |
+| User | `runner`, uid 1001, not root | `runneradmin`, elevated (High Mandatory Level); the backup and restore rights are held but disabled | `runner`, uid 501, in group admin |
+| Temp folder | `/tmp` and `RUNNER_TEMP`, both ext4 | `TEMP` on C:, spelled with a short name (`RUNNER~1`); `RUNNER_TEMP` on D:; both NTFS | `RUNNER_TEMP`; the data volume is APFS |
+| Whole job | 37 s | 78 s and 66 s | 28 s, after 10 min in the queue |
+| Test step | 12 s | 36 s | none |
+
+- **Elevation does not get in the way of the unreadable-folder tests on Windows.** They deny listing to Everyone, and that refuses an elevated administrator too while the backup right is disabled.
+- **Windows Server 2025 reports one more event for a renamed folder** than Windows 11 does: see 5g.
+- **A macOS runner is not always to be had.** The wait was about 10 minutes in two of five runs and seconds in two; in the fifth, 52443563634, GitHub gave up after 15 minutes ("The job was not acquired by Runner of type hosted", with a notice about capacity for macOS arm64) and the run was red without the job having started. Run again, it began at once and was green.
+- Windows here has `LongPathsEnabled=1`, as the development machine has.
 
 ## 6. Reusable MIT-licensed code
 

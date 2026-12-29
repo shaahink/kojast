@@ -470,6 +470,25 @@ mod tests {
         assert_eq!(live.waiting(), 0);
     }
 
+    /// Windows Server 2025 reports a renamed folder as modified as well. That must not
+    /// void the listing that the new name asked for, nor ask for another.
+    #[test]
+    fn an_edit_after_a_folder_rename_changes_nothing() {
+        let mut live = live_with(&[("d", folder())]);
+        let d = point(&mut live, "d");
+        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        event(&mut live, "d", Change::Vanished, Look::Nothing);
+        event(&mut live, "moved", Change::Appeared, folder());
+        event(&mut live, "moved", Change::Edited, folder());
+        let moved = point(&mut live, "moved");
+        live.listed(Path::new("moved"), moved, names(&[("x", file(1))]));
+        assert_eq!(paths(&live), ["moved", "moved/x"]);
+        // The same if it comes only after the listing.
+        event(&mut live, "moved", Change::Edited, folder());
+        assert_eq!(paths(&live), ["moved", "moved/x"]);
+        assert_eq!((live.waiting(), live.next_work()), (0, None));
+    }
+
     #[test]
     fn a_folder_that_becomes_something_else_is_emptied() {
         let mut live = live_with(&[("d", folder())]);

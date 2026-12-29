@@ -228,7 +228,7 @@ mod tests {
     #[cfg(windows)]
     use crate::compare::Kind;
     use crate::fixture::system_path;
-    use crate::watcher::Status;
+    use crate::watcher::{LIMIT, PAUSE, Status};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -245,11 +245,39 @@ mod tests {
     impl Live {
         /// Waits until the index is quiet and compares it with the disk.
         fn check(&mut self) -> Result<Status> {
+            let status = self.quiet()?;
+            self.matches()?;
+            Ok(status)
+        }
+
+        fn quiet(&mut self) -> Result<Status> {
             let settled = self.watcher.settle(&mut self.tree)?;
-            let status = settled.map_err(|NeverQuiet(s)| format!("never quiet: {}", s.text))?;
+            Ok(settled.map_err(|NeverQuiet(s)| format!("never quiet: {}", s.text))?)
+        }
+
+        /// Checks, then says how many events have been applied, with none on its way. The
+        /// marker is not enough for that: it is seen when it is created, and that it was
+        /// closed is an event of its own, which can come after the answer. So the marker
+        /// is renamed: only the last event of all puts the new name into the index.
+        fn events(&mut self) -> Result<u64> {
+            let marker = self.check()?.marker.ok_or("no marker")?;
+            let last = format!("seen{marker}");
+            self.tree.rename(&marker, &last)?;
+            let start = Instant::now();
+            while start.elapsed() < LIMIT {
+                let rows = self.watcher.dump()?.listing.rows;
+                if rows.iter().any(|row| row.path == last.as_str()) {
+                    return Ok(self.watcher.status()?.events);
+                }
+                std::thread::sleep(PAUSE);
+            }
+            Err(format!("{last:?} never came").into())
+        }
+
+        fn matches(&mut self) -> Result<()> {
             let dump = self.watcher.dump()?;
             assert_eq!(judge_dump(&self.tree, &dump)?.0, Verdict::Match);
-            Ok(status)
+            Ok(())
         }
     }
 
@@ -329,13 +357,13 @@ mod tests {
     fn a_folder_that_left_the_root_is_no_longer_watched() -> Result<()> {
         live(&["a/", "a/b/", "a/b/file"], |live| {
             live.tree.move_to("a", &mut live.outside, "gone")?;
-            let before = live.check()?.events;
-            let marker = live.check()?.events - before;
+            let before = live.events()?;
+            let marker = live.events()? - before;
             for n in 0..50 {
                 live.outside
                     .file(system_path(&format!("gone/b/{n}")), 1, Some(0))?;
             }
-            let after = live.check()?.events;
+            let after = live.events()?;
             assert_eq!(after - before, 2 * marker, "events from outside the root");
             live.outside.move_to("gone", &mut live.tree, "back")?;
             live.check()?;
@@ -346,8 +374,8 @@ mod tests {
     /// On Linux only, because Windows has no `kill -STOP`. There the same is tested in
     /// `crates/kojast/tests/watch.rs`, by holding up the thread that reads the feed.
     ///
-    /// The program is stopped while the queue of the system overflows, so events are
-    /// certain to be lost, the marker among them.
+    /// The program is stopped while twice as many events are made as the queue of the
+    /// system holds, so events are certain to be lost, the marker among them.
     #[cfg(target_os = "linux")]
     #[test]
     fn after_an_overflow_the_index_is_read_again_and_right() -> Result<()> {
@@ -357,7 +385,8 @@ mod tests {
             let program = live.watcher.process_id().to_string();
             let signal = |name: &str| said_by("kill", &[name, &program]);
             signal("-STOP")?;
-            for n in 0..limit / 2 {
+            wait_until_stopped(&program)?; // Until then it still reads events.
+            for n in 0..limit {
                 // Two different events each, so that none are joined
                 // (`equal_events_in_a_row_are_joined_until_they_are_read`).
                 live.tree.folder(system_path(&format!("many/{n}")))?;
@@ -370,12 +399,33 @@ mod tests {
             live.tree.file(system_path("a/b/unseen"), 7, Some(0))?;
             live.tree.delete_file("x")?;
             signal("-CONT")?;
-            let status = live.check()?;
+            let status = live.quiet()?;
             assert!(status.lost > 0, "nothing was lost: {}", status.text);
+            live.matches()?;
             // The new watches work.
             live.tree.file(system_path("many/b/later"), 1, Some(0))?;
             live.tree.delete_file(system_path("a/b/unseen"))
         })
+    }
+
+    /// `kill` returns when the signal is sent, not when every thread has stopped.
+    #[cfg(target_os = "linux")]
+    fn wait_until_stopped(program: &str) -> Result<()> {
+        let start = Instant::now();
+        while start.elapsed() < LIMIT {
+            let mut all_stopped = true;
+            for thread in fs::read_dir(format!("/proc/{program}/task"))? {
+                let stat = fs::read_to_string(thread?.path().join("stat"))?;
+                // The state follows the name, which is in brackets.
+                let (_, state) = stat.rsplit_once(") ").ok_or("an odd stat file")?;
+                all_stopped &= state.starts_with('T');
+            }
+            if all_stopped {
+                return Ok(());
+            }
+            std::thread::sleep(PAUSE);
+        }
+        Err("the program does not stop".into())
     }
 
     #[test]
