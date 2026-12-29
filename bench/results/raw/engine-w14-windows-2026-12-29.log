@@ -1,0 +1,252 @@
+Kojast (week-one engine) and Everything: the same questions in one session
+
+Counts and timings only. No result name or path is in this file.
+command         python bench/windows/kojast_vs_everything.py --root C:\Code --report bench/results/raw/engine-w14-windows-2026-12-29.log
+
+MACHINE
+started         2026-12-29 17:30:42 +0000
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 6.6 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      123.2 MB private memory, 2 processes
+busiest         in a 10 s sample, processor time: claude 0.3 s, WindowsTerminal 0.1 s, LightBulb 0.1 s, explorer 0.0 s, com.docker.backend 0.0 s
+python          3.12.2, QueryPerformanceCounter()
+kojast          target\release\kojast.exe, 911360 bytes, commit 4a1d42c, crates/ unchanged
+everything      1.4.1.1032, 47 exclusion patterns (withheld)
+
+STARTING KOJAST
+`kojast watch` lists the root, then follows its changes. Clock: from starting the program. The system's
+file cache is as it happens to be; nothing was done to empty it.
+  first line (root watched)  8 ms
+  first scan finished        8.2 s, state live, 642003 entries, 0 folders refused, 0 entries failed, 0 unwatched
+
+WHAT EACH HOLDS
+  Kojast, under the root             642003
+  Everything, all it has indexed     1191140
+  Everything, under the root         102627
+
+MEMORY before the questions
+  kojast watch                       private   161.1 MB  working set   162.2 MB  peak working set   162.2 MB  processor    21.7 s  (1 of 1 processes readable)
+  Everything                         private   121.0 MB  working set   149.4 MB  peak working set   412.0 MB  processor  2460.4 s  (1 of 2 processes readable)
+
+TIMINGS in milliseconds, 10 runs after one warm-up. * marks a run over 1.5 times the median; it is kept.
+Kojast: from writing `search TEXT` to its pipe until the reply's first byte, and until its last. This is the
+default request: it counts every match and sends the first 100 in path order. Everything: from calling
+Everything_QueryW(wait) until it returns, by name, for the first 100 rows and for all rows; once over all it
+holds, once limited to the root with a path term. Kojast's count is from a request for all rows, not timed.
+
+selective name | cargo.toml
+  kojast, first byte         median     65.3  min     62.2  max     75.5   runs 75.5 65.2 71.1 62.2 64.0 62.8 62.9 65.4 67.6 69.4
+  kojast, whole answer       median     65.3  min     62.2  max     75.5   runs 75.5 65.2 71.1 62.2 64.0 62.8 62.9 65.4 67.6 69.4
+  everything all, first 100  median     18.4  min     16.4  max     19.3   runs 19.3 18.5 18.6 18.6 18.6 18.2 18.3 17.1 16.4 17.3
+  everything all, whole      median     17.7  min     16.7  max     19.7   runs 17.6 17.4 18.3 18.7 17.9 17.8 19.7 16.7 17.1 17.0
+  everything root, first 100 median     10.5  min     10.1  max     12.2   runs 10.4 11.5 10.1 10.3 10.6 10.8 10.2 10.4 12.2 10.7
+  everything root, whole     median     10.6  min     10.3  max     11.5   runs 10.6 11.1 11.5 10.6 10.4 10.6 10.7 10.3 10.4 10.6
+  matches: kojast 75 (timed: 75 rows, 8.0 kB; all rows: 0.01 MB; 0 names not Unicode), everything all 1245, everything root 75
+
+common word | readme
+  kojast, first byte         median     68.7  min     67.1  max     78.1   runs 67.7 68.9 68.2 69.9 78.1 74.4 67.1 67.7 68.6 69.0
+  kojast, whole answer       median     68.7  min     67.1  max     78.1   runs 67.7 68.9 68.2 69.9 78.1 74.4 67.1 67.7 68.6 69.0
+  everything all, first 100  median     19.2  min     17.8  max     19.9   runs 18.6 19.2 19.3 19.4 17.8 18.3 19.3 19.1 19.9 19.1
+  everything all, whole      median     20.8  min     20.4  max     22.4   runs 20.7 20.5 21.7 20.4 21.7 20.6 21.1 20.4 22.4 21.0
+  everything root, first 100 median     10.2  min      9.7  max     10.6   runs 10.2 10.4 9.8 9.7 10.1 10.6 10.3 10.2 10.2 10.6
+  everything root, whole     median     10.6  min     10.2  max     11.5   runs 10.5 10.3 10.7 11.0 10.5 11.5 11.0 10.3 10.2 10.7
+  matches: kojast 9544 (timed: 100 rows, 17.2 kB; all rows: 1.35 MB; 0 names not Unicode), everything all 2959, everything root 421
+
+same, other case | README
+  kojast, first byte         median     71.8  min     67.3  max     75.2   runs 72.1 73.3 72.9 72.2 67.3 67.4 70.0 71.4 69.5 75.2
+  kojast, whole answer       median     71.8  min     67.3  max     75.2   runs 72.1 73.3 72.9 72.2 67.3 67.4 70.0 71.4 69.5 75.2
+  everything all, first 100  median     18.5  min     17.1  max     20.3   runs 17.8 17.1 18.3 17.8 18.8 18.6 18.1 19.1 18.9 20.3
+  everything all, whole      median     20.6  min     20.2  max     21.5   runs 21.3 20.7 21.5 20.6 20.2 20.7 20.5 20.5 21.2 20.4
+  everything root, first 100 median     10.2  min      9.9  max     11.6   runs 10.0 9.9 9.9 9.9 10.3 10.2 11.6 10.3 10.8 10.4
+  everything root, whole     median     10.4  min     10.2  max     11.2   runs 10.4 10.3 10.3 10.2 10.4 10.3 10.5 11.2 10.9 10.4
+  matches: kojast 9544 (timed: 100 rows, 17.2 kB; all rows: 1.35 MB; 0 names not Unicode), everything all 2959, everything root 421
+
+common word | test
+  kojast, first byte         median     74.6  min     70.2  max     77.5   runs 73.2 71.1 70.2 77.5 73.4 74.8 74.9 74.3 75.2 74.8
+  kojast, whole answer       median     74.6  min     70.2  max     77.5   runs 73.2 71.1 70.2 77.5 73.4 74.8 74.9 74.3 75.2 74.8
+  everything all, first 100  median     20.7  min     18.9  max     22.0   runs 19.4 18.9 20.1 19.9 20.9 20.7 20.8 22.0 20.7 20.6
+  everything all, whole      median     43.8  min     42.5  max     45.6   runs 45.6 43.7 42.5 43.3 44.4 44.9 43.8 44.1 42.9 43.8
+  everything root, first 100 median     10.4  min      9.6  max     11.4   runs 9.9 9.6 10.0 10.0 10.4 10.6 10.3 10.4 11.4 10.7
+  everything root, whole     median     13.0  min     12.5  max     13.7   runs 12.9 13.4 12.5 13.0 13.7 13.1 13.0 13.1 13.1 12.9
+  matches: kojast 17642 (timed: 100 rows, 13.7 kB; all rows: 2.69 MB; 0 names not Unicode), everything all 32377, everything root 4513
+
+word | index
+  kojast, first byte         median     73.4  min     67.7  max     74.1   runs 67.7 72.2 73.3 73.5 73.8 73.1 73.5 74.0 72.9 74.1
+  kojast, whole answer       median     73.4  min     67.7  max     74.1   runs 67.7 72.2 73.3 73.5 73.8 73.1 73.5 74.0 72.9 74.1
+  everything all, first 100  median     20.5  min     18.6  max     23.5   runs 18.6 20.2 19.9 20.6 20.9 19.9 20.9 21.1 23.5 20.5
+  everything all, whole      median     26.0  min     25.2  max     28.1   runs 26.4 26.1 25.3 25.8 26.9 26.3 28.1 25.2 25.6 25.7
+  everything root, first 100 median     10.4  min     10.0  max     11.7   runs 10.0 10.3 10.3 10.2 10.3 10.5 10.7 11.7 10.6 10.8
+  everything root, whole     median     11.0  min     10.7  max     11.5   runs 10.8 10.7 10.8 11.1 11.0 11.0 10.9 11.5 11.2 11.2
+  matches: kojast 37233 (timed: 100 rows, 15.0 kB; all rows: 5.73 MB; 0 names not Unicode), everything all 7465, everything root 977
+
+ending, rare | .rs
+  kojast, first byte         median     73.0  min     71.1  max     77.0   runs 71.1 71.8 73.4 73.6 74.4 77.0 73.1 72.7 72.8 72.8
+  kojast, whole answer       median     73.0  min     71.1  max     77.0   runs 71.1 71.8 73.4 73.6 74.4 77.0 73.1 72.7 72.8 72.9
+  everything all, first 100  median     21.6  min     19.8  max     22.4   runs 19.8 22.4 20.9 20.7 21.7 21.7 21.8 21.3 21.6 22.2
+  everything all, whole      median     48.3  min     46.2  max     51.9   runs 47.7 50.8 48.0 48.6 47.6 51.9 49.7 46.2 49.6 47.3
+  everything root, first 100 median     10.1  min      9.8  max     10.6   runs 9.8 10.0 10.1 10.1 10.0 10.0 10.4 10.6 10.5 10.5
+  everything root, whole     median     11.1  min     10.4  max     11.3   runs 11.2 11.0 10.4 11.1 10.7 10.5 10.5 11.3 11.3 11.1
+  matches: kojast 872 (timed: 100 rows, 15.6 kB; all rows: 0.11 MB; 0 names not Unicode), everything all 35974, everything root 607
+
+ending, common | .json
+  kojast, first byte         median     69.6  min     64.0  max     72.8   runs 69.1 64.7 70.2 71.6 72.0 72.8 71.5 64.0 66.1 64.4
+  kojast, whole answer       median     69.6  min     64.0  max     72.8   runs 69.1 64.7 70.2 71.6 72.0 72.8 71.5 64.0 66.1 64.4
+  everything all, first 100  median     19.7  min     17.6  max     20.9   runs 17.6 19.3 18.8 19.2 20.1 19.2 20.3 20.9 20.5 20.1
+  everything all, whole      median     52.4  min     49.8  max     56.5   runs 51.2 52.6 51.1 53.5 55.2 52.5 52.2 49.9 56.5 49.8
+  everything root, first 100 median     10.7  min      9.9  max     11.6   runs 11.2 9.9 9.9 10.9 10.8 10.5 10.3 10.9 10.5 11.6
+  everything root, whole     median     15.9  min     14.7  max     16.7   runs 16.5 15.9 14.7 15.1 15.4 15.2 16.0 16.5 16.6 16.7
+  matches: kojast 28966 (timed: 100 rows, 11.3 kB; all rows: 4.42 MB; 0 names not Unicode), everything all 47595, everything root 9731
+
+two letters | co
+  kojast, first byte         median     82.6  min     73.5  max     84.5   runs 84.1 84.1 84.2 84.5 83.2 82.0 81.9 82.0 81.9 73.5
+  kojast, whole answer       median     82.6  min     73.5  max     84.5   runs 84.1 84.1 84.2 84.5 83.2 82.0 81.9 82.0 81.9 73.5
+  everything all, first 100  median     20.6  min     17.1  max     22.0   runs 17.1 20.6 22.0 19.9 19.6 19.9 22.0 20.5 20.6 21.4
+  everything all, whole      median    133.1  min    128.9  max    135.9   runs 131.6 135.0 135.2 129.6 135.0 131.2 135.9 129.8 128.9 134.6
+  everything root, first 100 median     10.9  min     10.7  max     11.4   runs 10.8 10.7 10.9 11.4 11.1 11.3 10.9 10.9 10.8 11.2
+  everything root, whole     median     17.5  min     17.1  max     18.7   runs 18.2 17.5 17.1 17.4 17.7 17.8 17.4 18.7 17.4 17.4
+  matches: kojast 50542 (timed: 100 rows, 11.8 kB; all rows: 8.04 MB; 0 names not Unicode), everything all 150328, everything root 10558
+
+single letter | e
+  kojast, first byte         median     65.7  min     63.8  max     73.4   runs 63.8 65.7 65.0 64.9 66.1 64.9 66.3 67.1 65.8 73.4
+  kojast, whole answer       median     65.7  min     63.8  max     73.4   runs 63.8 65.7 65.0 64.9 66.1 64.9 66.3 67.1 65.8 73.4
+  everything all, first 100  median     13.7  min     13.0  max     14.5   runs 13.0 13.3 13.2 13.6 14.5 14.5 14.2 13.3 13.9 13.7
+  everything all, whole      median    546.5  min    491.4  max    630.8   runs 565.4 504.6 611.7 630.8 559.4 513.7 547.6 503.6 491.4 545.4
+  everything root, first 100 median     10.1  min      9.7  max     13.1   runs 10.9 13.1 11.0 10.0 9.7 9.9 9.9 9.8 11.3 10.2
+  everything root, whole     median     45.2  min     43.8  max     49.5   runs 45.2 49.5 43.8 47.6 44.0 45.2 46.2 43.8 47.4 44.3
+  matches: kojast 480187 (timed: 100 rows, 12.8 kB; all rows: 74.13 MB; 0 names not Unicode), everything all 787405, everything root 67747
+
+two words | package json
+  kojast, first byte         median     70.0  min     64.2  max     72.7   runs 69.8 71.8 70.3 69.5 72.7 64.2 64.7 71.1 69.1 70.3
+  kojast, whole answer       median     70.1  min     64.2  max     72.8   runs 69.8 71.8 70.3 69.5 72.8 64.2 64.7 71.1 69.1 70.3
+  everything all, first 100  median     19.1  min     17.9  max     20.2   runs 17.9 18.3 18.8 19.2 18.8 19.1 19.3 19.6 19.0 20.2
+  everything all, whole      median     20.7  min     20.1  max     21.6   runs 20.1 20.5 20.5 20.7 20.4 20.8 20.7 21.2 20.9 21.6
+  everything root, first 100 median     10.3  min     10.0  max     11.8   runs 10.3 10.3 10.3 10.3 10.3 10.0 11.8 10.5 10.4 10.8
+  everything root, whole     median     10.7  min     10.1  max     12.3   runs 10.6 10.7 10.7 10.7 10.1 10.6 10.8 12.3 11.0 10.7
+  matches: kojast 11849 (timed: 100 rows, 19.0 kB; all rows: 1.74 MB; 0 names not Unicode), everything all 2938, everything root 153
+
+no match | zzqqxxyyzz
+  kojast, first byte         median     61.6  min     58.4  max     65.9   runs 63.7 59.4 61.1 58.4 62.2 65.9 65.3 65.4 59.8 58.4
+  kojast, whole answer       median     61.6  min     58.4  max     65.9   runs 63.7 59.4 61.1 58.4 62.2 65.9 65.3 65.4 59.8 58.4
+  everything all, first 100  median     16.2  min     14.6  max     19.3   runs 14.6 14.8 14.8 15.1 15.6 16.8 17.1 17.5 19.3 16.7
+  everything all, whole      median     16.1  min     15.4  max     17.1   runs 15.8 16.3 17.1 15.4 15.9 15.8 16.0 16.6 16.3 16.4
+  everything root, first 100 median     10.3  min     10.1  max     11.0   runs 10.4 10.4 10.3 10.3 10.1 10.3 10.8 10.2 10.3 11.0
+  everything root, whole     median     10.4  min     10.1  max     10.6   runs 10.5 10.5 10.6 10.2 10.5 10.3 10.4 10.5 10.3 10.1
+  matches: kojast 0 (timed: 0 rows, 0.2 kB; all rows: 0.00 MB; 0 names not Unicode), everything all 0, everything root 0
+
+everything | (empty)
+  kojast, first byte         median     53.7  min     51.6  max     55.1   runs 51.6 53.7 53.3 53.6 51.9 54.0 53.7 53.7 54.9 55.1
+  kojast, whole answer       median     53.7  min     51.6  max     55.1   runs 51.6 53.7 53.4 53.6 51.9 54.0 53.7 53.7 54.9 55.1
+  everything all, first 100  median      4.6  min      4.1  max      6.7   runs 6.7 4.8 4.5 5.9 4.2 4.2 6.1 4.5 4.1 6.4
+  everything all, whole      median    762.8  min    695.4  max    795.4   runs 764.3 791.3 770.4 795.4 773.2 731.2 695.8 695.4 761.3 732.1
+  everything root, first 100 median      9.0  min      8.5  max     12.3   runs 9.0 8.7 8.9 8.9 9.0 8.5 11.0 12.3 9.3 8.7
+  everything root, whole     median     61.9  min     58.8  max     68.1   runs 61.1 62.7 59.6 62.0 64.6 58.8 68.1 59.9 61.8 66.2
+  matches: kojast 642003 (timed: 100 rows, 10.8 kB; all rows: 97.64 MB; 0 names not Unicode), everything all 1191140, everything root 102627
+
+COUNTS COMPARED under the root
+Kojast's matches, the same after leaving out what Everything's exclusion list leaves out, and Everything's
+matches limited to the root. The last two should be equal if both see the same disk and match alike.
+  search            kojast  after exclusions  everything  difference
+  cargo.toml            75                75          75  +0
+  readme              9544               421         421  +0
+  README              9544               421         421  +0
+  test               17642              4513        4513  +0
+  index              37233               977         977  +0
+  .rs                  872               607         607  +0
+  .json              28966              9731        9731  +0
+  co                 50542             10558       10558  +0
+  e                 480187             67747       67747  +0
+  package json       11849               153         153  +0
+  zzqqxxyyzz             0                 0           0  +0
+  (empty)           642003            102647      102627  +20
+
+KOJAST'S VIEW `tidy` beside the exclusion list
+The view hides what tools make, by rules of its own; the list is what this machine's owner chose. So the
+first count and the other two need not be equal. `hidden` is what the view hid; with the first count it makes
+all of Kojast's matches, unless the disk changed between the two questions.
+  search         kojast, tidy  after exclusions  everything    hidden
+  cargo.toml               74                75          75         1
+  readme                  429               421         421      9115
+  README                  429               421         421      9115
+  test                   4563              4513        4513     13079
+  index                  1033               977         977     36200
+  .rs                     698               607         607       174
+  .json                  9711              9731        9731     19255
+  co                    10509             10558       10558     40033
+  e                     69264             67747       67747    410923
+  package json            157               153         153     11692
+  zzqqxxyyzz                0                 0           0         0
+  (empty)              103713            102647      102627    538290
+
+The empty search path by path, case ignored; the two answers are a few seconds apart:
+  only in Kojast           20, of which on the disk now 20, of those folders 0, files with more than one name (hard links) 20
+  only in Everything        0, of which on the disk now 0, of those folders 0, files with more than one name (hard links) 0
+
+MEMORY after the questions
+  kojast watch                       private   162.6 MB  working set   163.7 MB  peak working set   187.7 MB  processor    33.4 s  (1 of 1 processes readable)
+  Everything                         private   126.9 MB  working set   155.2 MB  peak working set   412.4 MB  processor  2510.8 s  (1 of 2 processes readable)
+
+A CHANGE ON THE DISK, until each has it
+A file with a new name is made under the root, then removed, fifteen times for each program, one program at
+a time, each change after a wait of 0.3 to 1.9 s drawn at random, so that no change keeps step with a
+program that looks at fixed intervals. Everything is asked for the name without pause: its clock stops when
+a search returns the change. Kojast is asked for its status without pause; when that shows an event applied,
+a search for the name follows. If the search agrees, two clocks stop: `index` at the status question, and
+`search` when the search has returned, which is the same finishing line as Everything's and includes the
+time of one search. Milliseconds from just before the change.
+  made, kojast, index        median      3.6  min      1.3  max      4.1   runs 3.3 3.8 1.3 3.2 2.8 3.7 3.5 4.1 3.6 3.6 2.2 3.6 3.6 3.9 1.4
+  made, kojast, search       median     57.5  min     56.0  max     72.1   runs 57.6 56.0 67.0 58.3 56.5 57.5 58.8 56.5 56.1 56.3 56.3 59.3 59.6 56.4 72.1
+  removed, kojast, index     median      1.6  min      0.5  max      1.8   runs 1.7 0.5 0.6 1.2 1.6 1.8 1.6 1.6 1.6 1.6 0.6 1.4 1.7 1.7 0.5
+  removed, kojast, search    median     56.6  min     51.9  max     66.4   runs 55.8 66.4 51.9 56.8 58.7 58.7 56.6 57.9 55.2 55.5 53.6 58.0 56.4 55.9 63.1
+  made, everything, search   median    325.2  min      9.1  max    862.3   runs 421.4 603.2* 862.3* 64.7 9.1 291.7 154.5 403.8 13.3 591.3* 475.0 473.7 12.9 325.2 10.6
+  removed, everything, search median     82.5  min      8.5  max    695.9   runs 695.9* 12.2 673.4* 13.0 339.9* 142.6* 82.5 12.3 11.9 8.7 8.5 522.7* 11.0 388.4* 146.5*
+
+ONE COMMAND AT A TIME
+Wall time of a whole program run, milliseconds, 5 runs each (`kojast index`: 2 runs, in seconds). `kojast index` walks the root and saves a file;
+`kojast search` loads that file and searches it; `es.exe` asks the running Everything.
+  kojast index: 3.8 s 3.8 s; the saved file is 98 MB
+  kojast search cargo.toml   median   5150.5  min   4923.1  max   5257.6   runs 5171.6 4923.1 5257.6 5150.5 5131.4
+  es.exe cargo.toml          median    241.6  min    226.4  max    337.1   runs 337.1 226.4 228.9 241.6 271.8
+  es.exe, root cargo.toml    median    233.9  min    225.0  max    258.8   runs 258.8 250.1 233.9 225.0 229.9
+  kojast search readme       median   5274.8  min   5223.2  max   5298.1   runs 5223.2 5274.8 5284.2 5298.1 5235.2
+  es.exe readme              median    357.9  min    345.0  max    413.7   runs 357.9 345.2 413.7 411.6 345.0
+  es.exe, root readme        median    243.7  min    234.0  max    247.5   runs 237.7 234.0 247.5 243.7 246.9
+
+MEMORY at the end
+  kojast watch                       private   162.6 MB  working set   163.7 MB  peak working set   187.7 MB  processor    36.2 s  (1 of 1 processes readable)
+  Everything                         private   126.9 MB  working set   155.2 MB  peak working set   412.4 MB  processor  2537.5 s  (1 of 2 processes readable)
+
+SUMMARY, medians in milliseconds
+Kojast holds 642003 entries; Everything 1191140, of which 102627 under the root.
+Kojast's two timings are of the default request, which counts every match and sends the first 100 in path order; beside it stands Everything's first 100.
+search            kojast    kojast |   ev. all   ev. all |  ev. root  ev. root |   kojast  ev. all
+                1st byte     whole | first 100     whole | first 100     whole |  matches  matches
+cargo.toml          65.3      65.3 |      18.4      17.7 |      10.5      10.6 |       75     1245
+readme              68.7      68.7 |      19.2      20.8 |      10.2      10.6 |     9544     2959
+README              71.8      71.8 |      18.5      20.6 |      10.2      10.4 |     9544     2959
+test                74.6      74.6 |      20.7      43.8 |      10.4      13.0 |    17642    32377
+index               73.4      73.4 |      20.5      26.0 |      10.4      11.0 |    37233     7465
+.rs                 73.0      73.0 |      21.6      48.3 |      10.1      11.1 |      872    35974
+.json               69.6      69.6 |      19.7      52.4 |      10.7      15.9 |    28966    47595
+co                  82.6      82.6 |      20.6     133.1 |      10.9      17.5 |    50542   150328
+e                   65.7      65.7 |      13.7     546.5 |      10.1      45.2 |   480187   787405
+package json        70.0      70.1 |      19.1      20.7 |      10.3      10.7 |    11849     2938
+zzqqxxyyzz          61.6      61.6 |      16.2      16.1 |      10.3      10.4 |        0        0
+(empty)             53.7      53.7 |       4.6     762.8 |       9.0      61.9 |   642003  1191140
+
+Memory, private MB: kojast watch 161 after the scan, 163 after the questions, 163 at the end, peak working set 188; Everything 121, 127, 127.
+Per entry held: kojast 263 bytes, Everything 107 bytes.
+
+MACHINE AFTERWARDS
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 6.5 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      126.9 MB private memory, 2 processes
+busiest         in a 10 s sample, processor time: claude 0.5 s, LightBulb 0.2 s, WindowsTerminal 0.1 s, explorer 0.0 s, NahimicSvc32 0.0 s
+ended           2026-12-29 17:34:23 +0000

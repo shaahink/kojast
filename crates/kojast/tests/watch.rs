@@ -28,7 +28,11 @@ mod on_a_real_tree {
     impl Watch {
         /// Watches the folder `root` in a new folder, with one file in it.
         fn start() -> Result<Self, Box<dyn Error>> {
-            let folder = new_folder()?;
+            Watch::on(new_folder()?)
+        }
+
+        /// Watches the folder `root` in `folder`, which is removed at the end.
+        fn on(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
             let mut child = Command::new(env!("CARGO_BIN_EXE_kojast"))
                 .args(["watch", "--root"])
                 .arg(folder.join("root"))
@@ -277,6 +281,90 @@ mod on_a_real_tree {
             }
             assert!(start.elapsed() < Duration::from_secs(30), "{status}");
         }
+    }
+
+    /// An output that makes a sync marker while it takes the first line.
+    struct MarksFirst<W> {
+        marker: Option<PathBuf>,
+        out: W,
+    }
+
+    impl<W: Write> Write for MarksFirst<W> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if let Some(marker) = self.marker.take() {
+                fs::write(marker, "")?;
+            }
+            self.out.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.out.flush()
+        }
+    }
+
+    /// The first line says that no change can be missed any more. So a marker made at
+    /// that moment, before the first folder is listed, must come through the feed.
+    #[test]
+    fn a_marker_made_as_soon_as_the_root_is_watched_is_not_missed() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let root = folder.0.join("root");
+        let (later, mut commands) = std::io::pipe()?;
+        let (answers, out) = std::io::pipe()?;
+        let watch = std::thread::spawn(move || {
+            let mut out = MarksFirst {
+                marker: Some(root.join(".kojast-sync-1")),
+                out,
+            };
+            let ended = kojast::watch(&root, None, BufReader::new(later), &mut out);
+            ended.map_err(|e| e.to_string())
+        });
+        let mut answers = BufReader::new(answers).lines();
+        answers.next().ok_or("no first line")??;
+        let start = Instant::now();
+        loop {
+            writeln!(commands, "status")?;
+            let status: serde_json::Value =
+                serde_json::from_str(&answers.next().ok_or("it ended")??)?;
+            if status["marker"] == ".kojast-sync-1" && status["state"] == "live" {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+        }
+        drop(commands);
+        watch.join().map_err(|_| "it panicked")??;
+        Ok(())
+    }
+
+    /// `kind`, `size` and `modified` of the only entry that `line` finds.
+    fn only(watch: &mut Watch, line: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+        let answer: serde_json::Value = serde_json::from_str(&watch.ask(line)?)?;
+        assert_eq!(answer["total"], 1, "{answer}");
+        let [kind, size, modified] =
+            ["kind", "size", "modified"].map(|name| &answer["results"][0][name]);
+        Ok(serde_json::json!([kind, size, modified]))
+    }
+
+    /// Gate G3 of `TRACKER.md`: while the file is open its size and time may be old, and
+    /// nothing is said about them here. That it is open during the whole scan is certain:
+    /// it is opened before the program starts and closed after the index is live.
+    #[test]
+    fn a_file_that_was_open_during_the_scan_is_right_after_it_is_closed() -> TestResult {
+        let folder = new_folder()?;
+        let path = folder.join("root").join("held");
+        let mut file = fs::File::create_new(&path)?;
+        file.write_all(&[0; 5000])?;
+        let mut watch = Watch::on(folder)?;
+        settle(&mut watch, 1)?;
+        assert_eq!(only(&mut watch, "search held")?[0], "file");
+
+        file.write_all(&[0; 3000])?;
+        let time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        file.set_modified(time)?;
+        drop(file);
+        settle(&mut watch, 2)?;
+        let closed = serde_json::json!(["file", 8000, 1_000_000_000]);
+        assert_eq!(only(&mut watch, "search held")?, closed);
+        Ok(())
     }
 
     /// Counts the writes and flushes that reach it.
