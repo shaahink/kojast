@@ -477,11 +477,12 @@ fn a_client_sends_nothing_to_an_engine_of_another_user() -> Result<(), String> {
         let lines = vec![theirs.hello(PROTOCOL)?];
         let client = system::open(&file, engine.pipe.as_deref())?;
         // A second handle keeps the connection until the first line has come, so that the
-        // stand-in has taken this client and would have seen what it sent.
-        let mut kept = client.try_clone()?;
+        // stand-in has taken this client and would have seen what it sent. All of that line
+        // is read: on Linux leaving something unread is an error at the other end.
+        let mut kept = BufReader::new(client.try_clone()?);
         let said = theirs.talk(lines, false);
         let refused = greet(client, &engine, &expected).map(drop);
-        kept.read_exact(&mut [0])?;
+        assert_eq!(line_from(&mut kept)?["protocol"], PROTOCOL);
         drop(kept);
         assert_eq!(joined(said)??, "");
         let Err(NotAnswered::Failed(why)) = refused else {
@@ -502,7 +503,11 @@ fn a_client_that_left_before_the_engine_waited_costs_no_place() -> Result<(), St
         let (mut listeners, pipe) = system::listen(Path::new(""), &me, 1)?;
         drop(system::open(Path::new(""), pipe.as_deref())?);
         let next = thread::spawn(move || -> std::io::Result<usize> {
-            listeners[0].accept()?.write(b"hello", soon())
+            let mut stream = listeners[0].accept()?;
+            let written = stream.write(b"hello", soon())?;
+            // Until the client has left, else what it did not read is lost.
+            stream.read(&mut [0], soon())?;
+            Ok(written)
         });
         let mut client = loop {
             match system::open(Path::new(""), pipe.as_deref()) {
@@ -510,7 +515,8 @@ fn a_client_that_left_before_the_engine_waited_costs_no_place() -> Result<(), St
                 other => break other?,
             }
         };
-        client.read_exact(&mut [0; 1])?;
+        client.read_exact(&mut [0; 5])?;
+        drop(client);
         assert_eq!(joined(next)??, 5);
         Ok(())
     })

@@ -176,6 +176,25 @@ fn assert_said(output: &Output, code: i32, parts: &[&str]) {
     }
 }
 
+impl Home {
+    /// Asks an engine that may still be scanning until it is not, then has to find `name`.
+    #[track_caller]
+    fn assert_finds(&self, root: Option<&Path>, name: &str) -> TestResult {
+        let start = Instant::now();
+        let output = loop {
+            let output = self.search("file", root, &["--json"])?;
+            assert_said(&output, 0, &[]);
+            let answer: Value = serde_json::from_slice(&output.stdout)?;
+            if answer["state"] != "scanning" {
+                break output;
+            }
+            assert!(start.elapsed() < LIMIT, "{answer}");
+        };
+        assert_said(&output, 0, &[name]);
+        Ok(())
+    }
+}
+
 /// A path as an error shows it.
 fn quoted(path: &Path) -> Fallible<String> {
     Ok(format!("{:?}", std::path::absolute(path)?))
@@ -255,7 +274,7 @@ fn search_says_which_engine_it_could_or_could_not_ask() -> TestResult {
 
     let mut first = home.serve(&one)?;
     first.assert_serves();
-    assert_said(&home.search("file", None, &[])?, 0, &["first file"]);
+    home.assert_finds(None, "first file")?;
     let other = home.search("file", Some(&two), &[])?;
     assert_said(&other, 3, &["no engine", &quoted(&one)?, &quoted(&two)?]);
 
@@ -263,11 +282,11 @@ fn search_says_which_engine_it_could_or_could_not_ask() -> TestResult {
     second.assert_serves();
     let which = home.search("file", None, &[])?;
     assert_said(&which, 2, &["--root", &quoted(&one)?, &quoted(&two)?]);
-    assert_said(&home.search("file", Some(&one), &[])?, 0, &["first file"]);
-    assert_said(&home.search("file", Some(&two), &[])?, 0, &["second file"]);
+    home.assert_finds(Some(&one), "first file")?;
+    home.assert_finds(Some(&two), "second file")?;
 
     first.kill()?;
-    assert_said(&home.search("file", None, &[])?, 0, &["second file"]);
+    home.assert_finds(None, "second file")?;
     assert_said(&home.search("file", Some(&one), &[])?, 3, &["no engine"]);
     Ok(())
 }
@@ -310,7 +329,7 @@ fn a_root_is_the_same_in_every_spelling() -> TestResult {
         let mut engine = home.serve(served)?;
         engine.assert_serves();
         for other in others {
-            assert_said(&home.search("file", Some(other), &[])?, 0, &["first file"]);
+            home.assert_finds(Some(other), "first file")?;
             let mut second = home.serve(other)?;
             assert_eq!(second.hello, "");
             let (code, said) = second.end()?;
@@ -328,7 +347,7 @@ fn an_engine_that_was_killed_leaves_nothing_in_the_way() -> TestResult {
     for _ in 0..3 {
         let mut engine = home.serve(&one)?;
         engine.assert_serves();
-        assert_said(&home.search("file", None, &[])?, 0, &["first file"]);
+        home.assert_finds(None, "first file")?;
         engine.kill()?;
         assert_said(&home.search("file", None, &[])?, 3, &["no engine"]);
     }
@@ -391,7 +410,7 @@ fn an_engine_that_serves_outlives_its_input() -> TestResult {
     let mut engine = Engine::start(&home, &home.path("one"), Stdio::null())?;
     engine.assert_serves();
     for _ in 0..3 {
-        assert_said(&home.search("file", None, &[])?, 0, &["first file"]);
+        home.assert_finds(None, "first file")?;
     }
     assert!(engine.child.try_wait()?.is_none());
     Ok(())
