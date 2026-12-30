@@ -201,12 +201,18 @@ pub fn hints(text: &str) -> Vec<Hint> {
     let function = plain().find_map(|(word, _)| {
         let (name, _) = word.split_once(':')?;
         let name = name.to_lowercase();
-        FUNCTIONS.contains(&name.as_str()).then(|| format!("{name}:"))
+        FUNCTIONS
+            .contains(&name.as_str())
+            .then(|| format!("{name}:"))
     });
     let is_not = |word: &str| word.len() > 1 && word.starts_with('!');
     let hints = [
-        letters().find(|sign| matches!(sign, '*' | '?')).map(Hint::Wildcard),
-        letters().find(|sign| std::path::is_separator(*sign)).map(Hint::Separator),
+        letters()
+            .find(|sign| matches!(sign, '*' | '?'))
+            .map(Hint::Wildcard),
+        letters()
+            .find(|sign| std::path::is_separator(*sign))
+            .map(Hint::Separator),
         function.map(Hint::Function),
         letters().any(|sign| sign == '|').then_some(Hint::Or),
         plain().any(|(word, _)| is_not(word)).then_some(Hint::Not),
@@ -305,6 +311,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::single_range_in_vec_init,
+        reason = "a list of one range is what is meant"
+    )]
     #[test]
     fn every_place_of_every_word_is_marked_once() {
         let of = |name: &str, text: &str| marks(name, &words(text));
@@ -322,6 +332,10 @@ mod tests {
 
     /// A capital I with a dot is two letters in lower case; the mark covers the letter
     /// that was written.
+    #[expect(
+        clippy::single_range_in_vec_init,
+        reason = "a list of one range is what is meant"
+    )]
     #[test]
     fn a_mark_covers_whole_letters_of_the_name() {
         let of = |name: &str, text: &str| marks(name, &words(text));
@@ -368,9 +382,15 @@ mod tests {
     #[test]
     fn each_hint_says_what_the_engine_does_instead() {
         for (hint, part) in [
-            (Hint::Wildcard('*'), "* is looked for as the character itself"),
+            (
+                Hint::Wildcard('*'),
+                "* is looked for as the character itself",
+            ),
             (Hint::Separator('/'), "no name holds /"),
-            (Hint::Function("ext:".into()), "ext: is looked for as these letters"),
+            (
+                Hint::Function("ext:".into()),
+                "ext: is looked for as these letters",
+            ),
             (Hint::Or, "every word must be in the name"),
             (Hint::Not, "! is looked for as the character itself"),
         ] {

@@ -231,7 +231,14 @@ mod tests {
         assert_eq!(listing.len(), 6);
         assert_eq!(
             shown(&listing),
-            ["a", "a/Zeta.txt", "a/alpha.txt", "b", "b/Alpha.txt", "b/beta.txt"]
+            [
+                "a",
+                "a/Zeta.txt",
+                "a/alpha.txt",
+                "b",
+                "b/Alpha.txt",
+                "b/beta.txt"
+            ]
         );
         assert!(listing.row(6).is_none());
     }
@@ -241,12 +248,26 @@ mod tests {
         let listing = Listing::arranged(rows(), order(By::Name, false));
         assert_eq!(
             shown(&listing),
-            ["a", "a/alpha.txt", "b/Alpha.txt", "b", "b/beta.txt", "a/Zeta.txt"]
+            [
+                "a",
+                "a/alpha.txt",
+                "b/Alpha.txt",
+                "b",
+                "b/beta.txt",
+                "a/Zeta.txt"
+            ]
         );
         let listing = Listing::arranged(rows(), order(By::Name, true));
         assert_eq!(
             shown(&listing),
-            ["a/Zeta.txt", "b/beta.txt", "b", "a/alpha.txt", "b/Alpha.txt", "a"]
+            [
+                "a/Zeta.txt",
+                "b/beta.txt",
+                "b",
+                "a/alpha.txt",
+                "b/Alpha.txt",
+                "a"
+            ]
         );
     }
 
@@ -255,12 +276,26 @@ mod tests {
         let listing = Listing::arranged(rows(), order(By::Modified, true));
         assert_eq!(
             shown(&listing),
-            ["a", "b/beta.txt", "a/Zeta.txt", "b/Alpha.txt", "b", "a/alpha.txt"]
+            [
+                "a",
+                "b/beta.txt",
+                "a/Zeta.txt",
+                "b/Alpha.txt",
+                "b",
+                "a/alpha.txt"
+            ]
         );
         let listing = Listing::arranged(rows(), order(By::Modified, false));
         assert_eq!(
             shown(&listing),
-            ["a/alpha.txt", "b", "a/Zeta.txt", "b/Alpha.txt", "b/beta.txt", "a"]
+            [
+                "a/alpha.txt",
+                "b",
+                "a/Zeta.txt",
+                "b/Alpha.txt",
+                "b/beta.txt",
+                "a"
+            ]
         );
     }
 
@@ -269,12 +304,26 @@ mod tests {
         let listing = Listing::arranged(rows(), order(By::Size, false));
         assert_eq!(
             shown(&listing),
-            ["b/beta.txt", "a/Zeta.txt", "b/Alpha.txt", "a/alpha.txt", "a", "b"]
+            [
+                "b/beta.txt",
+                "a/Zeta.txt",
+                "b/Alpha.txt",
+                "a/alpha.txt",
+                "a",
+                "b"
+            ]
         );
         let listing = Listing::arranged(rows(), order(By::Size, true));
         assert_eq!(
             shown(&listing),
-            ["a/alpha.txt", "a/Zeta.txt", "b/Alpha.txt", "b/beta.txt", "a", "b"]
+            [
+                "a/alpha.txt",
+                "a/Zeta.txt",
+                "b/Alpha.txt",
+                "b/beta.txt",
+                "a",
+                "b"
+            ]
         );
     }
 
@@ -283,7 +332,14 @@ mod tests {
         let listing = Listing::arranged(rows(), order(By::Path, true));
         assert_eq!(
             shown(&listing),
-            ["b/beta.txt", "b/Alpha.txt", "b", "a/alpha.txt", "a/Zeta.txt", "a"]
+            [
+                "b/beta.txt",
+                "b/Alpha.txt",
+                "b",
+                "a/alpha.txt",
+                "a/Zeta.txt",
+                "a"
+            ]
         );
     }
 

@@ -121,7 +121,10 @@ mod tests {
         };
         assert_eq!(spread([ms(4)]), Some(one));
         let odd = spread([ms(9), ms(1), ms(5)]);
-        assert_eq!(odd.map(|s| (s.fastest, s.median, s.slowest)), Some((ms(1), ms(5), ms(9))));
+        assert_eq!(
+            odd.map(|s| (s.fastest, s.median, s.slowest)),
+            Some((ms(1), ms(5), ms(9)))
+        );
         let even = spread([ms(9), ms(1), ms(5), ms(7)]);
         assert_eq!(even.map(|s| s.median), Some(ms(7)));
     }
@@ -136,7 +139,10 @@ mod tests {
         assert_eq!(figures.count(), REMEMBERED);
         assert_eq!(figures.last().map(|last| last.round_trip), Some(ms(249)));
         let spread = figures.round_trips();
-        assert_eq!(spread.map(|s| (s.fastest, s.slowest)), Some((ms(50), ms(249))));
+        assert_eq!(
+            spread.map(|s| (s.fastest, s.slowest)),
+            Some((ms(50), ms(249)))
+        );
     }
 
     #[test]
@@ -153,6 +159,9 @@ mod tests {
         figures.shown_after(ms(8));
         // The first never reached the screen: a newer answer overtook it.
         let spread = figures.to_screen();
-        assert_eq!(spread.map(|s| (s.fastest, s.median, s.slowest)), Some((ms(8), ms(12), ms(12))));
+        assert_eq!(
+            spread.map(|s| (s.fastest, s.median, s.slowest)),
+            Some((ms(8), ms(12), ms(12)))
+        );
     }
 }

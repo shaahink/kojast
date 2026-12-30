@@ -54,7 +54,9 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, String> 
     let mut words = words.into_iter();
     let (mut given, mut options_ended) = (Vec::new(), false);
     while let Some(word) = words.next() {
-        let option = word.to_str().filter(|word| !options_ended && word.starts_with('-'));
+        let option = word
+            .to_str()
+            .filter(|word| !options_ended && word.starts_with('-'));
         let Some(option) = option else {
             if args.root.replace(word.into()).is_some() {
                 return Err("the window searches one folder".into());
@@ -136,7 +138,10 @@ mod tests {
     fn the_root_can_stand_alone() {
         let root = |words: &[&str]| parsed(words).map(|args| args.root);
         assert_eq!(root(&["made up"]), Ok(Some("made up".into())));
-        assert_eq!(root(&["--connect", "own", "made up"]), Ok(Some("made up".into())));
+        assert_eq!(
+            root(&["--connect", "own", "made up"]),
+            Ok(Some("made up".into()))
+        );
         // After `--` a root may begin with a dash.
         assert_eq!(root(&["--", "-odd"]), Ok(Some("-odd".into())));
     }
@@ -145,7 +150,10 @@ mod tests {
     fn what_is_wrong_is_said() {
         for (words, part) in [
             (&["--root"][..], "--root needs a value"),
-            (&["--connect", "sometimes"], "--connect takes auto, own or running"),
+            (
+                &["--connect", "sometimes"],
+                "--connect takes auto, own or running",
+            ),
             (&["--rot", "x"], "unknown option --rot"),
             (&["a", "b"], "one folder"),
             (&["--root", "a", "b"], "one folder"),

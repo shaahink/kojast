@@ -192,8 +192,7 @@ fn marked(ui: &Ui, name: &str, words: &[String]) -> LayoutJob {
     }
     let mut at = 0;
     for range in query::marks(name, words) {
-        let (Some(before), Some(hit)) = (name.get(at..range.start), name.get(range.clone()))
-        else {
+        let (Some(before), Some(hit)) = (name.get(at..range.start), name.get(range.clone())) else {
             break;
         };
         job.append(before, 0.0, plain.clone());

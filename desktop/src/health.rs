@@ -150,7 +150,13 @@ mod tests {
         clock.saw(&State::Scanning, at(950), at(951));
         clock.saw(&State::Live, at(990), at(991));
         assert_eq!(clock.scanned(), Some(scanned));
-        assert_eq!(scanned.middle(), (ms(386) + Duration::from_micros(500), ms(126) + Duration::from_micros(500)));
+        assert_eq!(
+            scanned.middle(),
+            (
+                ms(386) + Duration::from_micros(500),
+                ms(126) + Duration::from_micros(500)
+            )
+        );
     }
 
     /// A small folder is scanned before anything can be asked.
@@ -188,7 +194,10 @@ mod tests {
         losses.saw(1, &State::Behind, at(2500));
         // Lost again before it had caught up: still the same catching up.
         losses.saw(2, &State::Behind, at(3000));
-        assert_eq!((losses.recovering_since(), losses.last()), (Some(at(2000)), None));
+        assert_eq!(
+            (losses.recovering_since(), losses.last()),
+            (Some(at(2000)), None)
+        );
         losses.saw(2, &State::Live, at(9000));
         assert_eq!(losses.recovering_since(), None);
         assert_eq!(losses.last(), Some(Recovery { took: ms(7000) }));

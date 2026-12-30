@@ -61,7 +61,8 @@ fn usage(process: HANDLE) -> io::Result<Usage> {
         return Err(io::Error::last_os_error());
     }
     // In units of 100 nanoseconds.
-    let units = |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    let units =
+        |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
     let busy = units(times[2]).saturating_add(units(times[3]));
     Ok(Usage {
         private: memory.PrivateUsage as u64,

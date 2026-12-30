@@ -89,10 +89,15 @@ impl Probe {
 
 /// What `/proc/ID/status` says of memory, in bytes: resident, private, and the most that
 /// was resident. A line that is missing counts as 0: a kernel thread has none of them.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "read on Linux, tested everywhere"))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "read on Linux, tested everywhere")
+)]
 fn memory_in(status: &str) -> (u64, u64, u64) {
     let bytes = |name: &str| {
-        let line = status.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'));
+        let line = status
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'));
         let kilobytes = line.and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok());
         kilobytes.unwrap_or(0) * 1024
     };
@@ -102,7 +107,10 @@ fn memory_in(status: &str) -> (u64, u64, u64) {
 
 /// The processor time in `/proc/ID/stat`, in ticks: fields 14 and 15, counted after the
 /// name of the program, which stands in brackets and may itself hold spaces and brackets.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "read on Linux, tested everywhere"))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "read on Linux, tested everywhere")
+)]
 fn ticks_in(stat: &str) -> Option<u64> {
     // The name ends at the last bracket; the state after it is field 3.
     let (_, rest) = stat.rsplit_once(')')?;
@@ -147,7 +155,10 @@ mod tests {
         let own = Probe::this().usage()?;
         assert!(own.resident > 1 << 20, "{own:?}");
         assert!(own.private > 0, "{own:?}");
-        assert!(own.peak_resident.is_some_and(|peak| peak >= own.resident / 2));
+        assert!(
+            own.peak_resident
+                .is_some_and(|peak| peak >= own.resident / 2)
+        );
 
         // A program of the system that waits for a line on its input.
         let (program, args): (&str, &[&str]) = if cfg!(windows) {

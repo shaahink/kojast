@@ -204,7 +204,10 @@ mod tests {
     #[test]
     fn the_text_to_type_is_all_that_follows_the_one_space() {
         assert_eq!(parse("type  a  b "), Ok(vec![Step::Type(" a  b ".into())]));
-        assert_eq!(parse("type \"two words\""), Ok(vec![Step::Type("\"two words\"".into())]));
+        assert_eq!(
+            parse("type \"two words\""),
+            Ok(vec![Step::Type("\"two words\"".into())])
+        );
     }
 
     #[test]
@@ -230,10 +233,16 @@ mod tests {
         for (text, part) in [
             ("clear\ndance", "line 2: unknown step dance"),
             ("key Tab", "line 1: unknown key Tab"),
-            ("wait soon", "line 1: wait takes a whole number of milliseconds"),
+            (
+                "wait soon",
+                "line 1: wait takes a whole number of milliseconds",
+            ),
             ("repeat", "line 1: repeat takes a whole number of seconds"),
             ("view neat", "line 1: view takes all or tidy"),
-            ("order date", "line 1: order takes path, name, size or modified"),
+            (
+                "order date",
+                "line 1: order takes path, name, size or modified",
+            ),
             ("type", "line 1: type needs a text"),
             ("quit now", "line 1: quit takes nothing"),
         ] {

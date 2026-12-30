@@ -257,10 +257,15 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         loop {
             let wish = match &session {
                 Some(session) => {
-                    let wait = session.next_status.saturating_duration_since(Instant::now());
+                    let wait = session
+                        .next_status
+                        .saturating_duration_since(Instant::now());
                     self.wishes.recv_timeout(wait)
                 }
-                None => self.wishes.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                None => self
+                    .wishes
+                    .recv()
+                    .map_err(|_| RecvTimeoutError::Disconnected),
             };
             let mut turn = Turn::default();
             let first = match wish {
@@ -287,7 +292,8 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                     Wish::More => {
                         if let (Some(wanted), Some(made)) = (&mut wanted, &made)
                             && turn.list.is_none()
-                            && let Some(limit) = more_rows(made.held, wanted.limit, made.total as usize)
+                            && let Some(limit) =
+                                more_rows(made.held, wanted.limit, made.total as usize)
                         {
                             (wanted.limit_before, wanted.limit) = (wanted.limit, limit);
                             turn.list = Some(Cause::More);
@@ -296,7 +302,8 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                     Wish::Again => turn.list = turn.list.or(Some(Cause::Again)),
                     Wish::Attention(now) => {
                         // Seen again: what is shown is brought up to date at once.
-                        turn.status |= attention == Attention::Minimized || now == Attention::Focused;
+                        turn.status |=
+                            attention == Attention::Minimized || now == Attention::Focused;
                         attention = now;
                     }
                     Wish::Problems(most) => (problems, turn.status) = (most, true),
@@ -390,7 +397,9 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             Err(Lost::Ended(why)) => return Err(why),
             Err(Lost::NotNow(why)) => {
                 engine.next_status = Instant::now() + (self.tempo.status_every)(None, attention);
-                self.tell(News::Unanswered(format!("No status from the engine: {why}")));
+                self.tell(News::Unanswered(format!(
+                    "No status from the engine: {why}"
+                )));
                 return Ok(());
             }
         };
@@ -456,7 +465,9 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                 Ok(answer) => answer,
                 Err(Lost::Ended(why)) => return Err(why),
                 Err(Lost::NotNow(why)) => {
-                    self.tell(News::Unanswered(format!("No answer from the engine: {why}")));
+                    self.tell(News::Unanswered(format!(
+                        "No answer from the engine: {why}"
+                    )));
                     return Ok(None);
                 }
             };
@@ -661,7 +672,8 @@ mod tests {
             loop {
                 let left = until.saturating_duration_since(Instant::now());
                 let news = self.news.recv_timeout(left);
-                let news = news.map_err(|e| format!("{}: no such news in {LIMIT:?}: {e}", self.name))?;
+                let news =
+                    news.map_err(|e| format!("{}: no such news in {LIMIT:?}: {e}", self.name))?;
                 if let Some(found) = pick(news) {
                     return Ok(found);
                 }
@@ -687,7 +699,9 @@ mod tests {
 
     /// The head that every answer of a live, complete engine has.
     fn trust() -> String {
-        format!(r#""status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE}"#)
+        format!(
+            r#""status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE}"#
+        )
     }
 
     fn status_line(events: u64) -> String {
@@ -770,7 +784,12 @@ mod tests {
         let watched = root.to_path_buf();
         let spawned = thread::Builder::new().spawn(move || {
             // Dropped: how it ended. It ends when the worker lets go of its input.
-            drop(kojast::watch(&watched, None, BufReader::new(their_input), their_output));
+            drop(kojast::watch(
+                &watched,
+                None,
+                BufReader::new(their_input),
+                their_output,
+            ));
         });
         spawned.map_err(io)?;
         let mut own = Own::without_process(Talk::over(our_end, our_output));
@@ -790,7 +809,8 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> std::io::Result<Self> {
-            let path = std::env::temp_dir().join(format!("kojast-desktop-{name}-{}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("kojast-desktop-{name}-{}", std::process::id()));
             // Dropped: the error that there is none, left over from a run before.
             drop(std::fs::remove_dir_all(&path));
             std::fs::create_dir_all(&path)?;
@@ -811,12 +831,20 @@ mod tests {
     fn a_real_engine_answers_the_windows_questions() -> TestResult {
         let folder = Folder::new("real")?;
         let root = folder.0.clone();
-        for file in ["alpha.txt", "Beta Report.txt", "sub/gamma report.rs", "node_modules/delta.js"] {
+        for file in [
+            "alpha.txt",
+            "Beta Report.txt",
+            "sub/gamma report.rs",
+            "node_modules/delta.js",
+        ] {
             let path = root.join(file);
             std::fs::create_dir_all(path.parent().ok_or("no folder")?)?;
             std::fs::write(path, file)?;
         }
-        let wishes = vec![Wish::Start(Start { root: root.clone(), ..start() })];
+        let wishes = vec![Wish::Start(Start {
+            root: root.clone(),
+            ..start()
+        })];
         let window = Window::open("real", FAST, wishes, move |start| real(&start.root))?;
         let engine = window.next(|news| match news {
             News::Engine(engine) => Some(engine),
@@ -829,7 +857,10 @@ mod tests {
             _ => None,
         })?;
         assert_eq!(seen.report.entries, 6);
-        assert_eq!(seen.report.trust.completeness, answers::Completeness::Complete);
+        assert_eq!(
+            seen.report.trust.completeness,
+            answers::Completeness::Complete
+        );
         assert!(seen.scanned.is_some());
         assert!(seen.window.is_some_and(|usage| usage.resident > 0));
 
@@ -857,22 +888,48 @@ mod tests {
         assert_eq!(names(&list), ["Beta Report.txt", "gamma report.rs"]);
 
         // The tidy view hides the folder of packages and what is in it, and counts both.
-        let tidy = Asked { view: View::Tidy, ..asked("", Order { by: By::Name, descending: true }) };
+        let tidy = Asked {
+            view: View::Tidy,
+            ..asked(
+                "",
+                Order {
+                    by: By::Name,
+                    descending: true,
+                },
+            )
+        };
         window.wish(Wish::Search(tidy))?;
         let list = window.next(|news| match news {
             News::List(list) if list.asked.view == View::Tidy => Some(list),
             _ => None,
         })?;
         assert_eq!((list.total, list.hidden), (4, 2));
-        assert_eq!(names(&list), ["sub", "gamma report.rs", "Beta Report.txt", "alpha.txt"]);
+        assert_eq!(
+            names(&list),
+            ["sub", "gamma report.rs", "Beta Report.txt", "alpha.txt"]
+        );
 
         // By size it is the engine that orders.
-        window.wish(Wish::Search(asked("a", Order { by: By::Size, descending: true })))?;
+        window.wish(Wish::Search(asked(
+            "a",
+            Order {
+                by: By::Size,
+                descending: true,
+            },
+        )))?;
         let list = window.next(|news| match news {
             News::List(list) if list.asked.text == "a" => Some(list),
             _ => None,
         })?;
-        assert_eq!(names(&list), ["delta.js", "gamma report.rs", "Beta Report.txt", "alpha.txt"]);
+        assert_eq!(
+            names(&list),
+            [
+                "delta.js",
+                "gamma report.rs",
+                "Beta Report.txt",
+                "alpha.txt"
+            ]
+        );
         Ok(())
     }
 
@@ -890,9 +947,18 @@ mod tests {
             fake(plain(3), lines.take().ok_or("started twice")?)
         })?;
         let list = window.list()?;
-        assert_eq!((list.asked.text.as_str(), list.cause), ("rep", Cause::Again));
-        assert_eq!((list.listing.len(), list.total, list.limit), (3, 3, FIRST_ROWS));
-        let searches: Vec<String> = asked_lines.try_iter().filter(|line| line.contains("search")).collect();
+        assert_eq!(
+            (list.asked.text.as_str(), list.cause),
+            ("rep", Cause::Again)
+        );
+        assert_eq!(
+            (list.listing.len(), list.total, list.limit),
+            (3, 3, FIRST_ROWS)
+        );
+        let searches: Vec<String> = asked_lines
+            .try_iter()
+            .filter(|line| line.contains("search"))
+            .collect();
         assert_eq!(
             searches,
             [r#"{"limit":200,"problems":1,"search":"rep","sort":"path","view":"all"}"#]
@@ -920,7 +986,10 @@ mod tests {
             News::Ended(why) => Some(why),
             _ => None,
         })?;
-        assert!(why.starts_with("The engine ended: its output ended"), "{why}");
+        assert!(
+            why.starts_with("The engine ended: its output ended"),
+            "{why}"
+        );
         // Nothing is asked of an engine that is gone, and nothing more is told.
         thread::sleep(Duration::from_millis(100));
         assert!(matches!(window.news.try_recv(), Err(TryRecvError::Empty)));
@@ -936,7 +1005,10 @@ mod tests {
     #[test]
     fn a_search_the_engine_refuses_is_told_with_its_reason() -> TestResult {
         let (lines, _asked_lines) = channel();
-        let wishes = vec![Wish::Start(start()), Wish::Search(asked("slow", Order::USUAL))];
+        let wishes = vec![
+            Wish::Start(start()),
+            Wish::Search(asked("slow", Order::USUAL)),
+        ];
         let window = Window::open("refused", SLOW, wishes, move |_| {
             let reply = |line: &str| {
                 Some(match line.contains("\"search\"") {
@@ -951,7 +1023,13 @@ mod tests {
             News::Refused { text, why } => Some((text, why)),
             _ => None,
         })?;
-        assert_eq!(refused, ("slow".to_string(), "the search was stopped after 5 seconds".to_string()));
+        assert_eq!(
+            refused,
+            (
+                "slow".to_string(),
+                "the search was stopped after 5 seconds".to_string()
+            )
+        );
         // The engine is still asked.
         window.wish(Wish::Problems(5))?;
         assert_eq!(window.status()?.problems, 5);
@@ -975,10 +1053,16 @@ mod tests {
             fake(reply, lines.clone())
         })?;
         let list = window.list()?;
-        assert_eq!((list.listing.len(), list.total, list.limit), (200, 50_000, 200));
+        assert_eq!(
+            (list.listing.len(), list.total, list.limit),
+            (200, 50_000, 200)
+        );
         window.wish(Wish::More)?;
         let list = window.list()?;
-        assert_eq!((list.listing.len(), list.cause, list.limit), (2000, Cause::More, 2000));
+        assert_eq!(
+            (list.listing.len(), list.cause, list.limit),
+            (2000, Cause::More, 2000)
+        );
 
         // The next ten times as many are too large an answer: the list stays, and why is said.
         window.wish(Wish::More)?;
@@ -987,23 +1071,36 @@ mod tests {
             News::List(list) => Some(format!("a list of {} rows", list.listing.len())),
             _ => None,
         })?;
-        assert!(why.starts_with("The engine does not send 20,000 rows at once"), "{why}");
+        assert!(
+            why.starts_with("The engine does not send 20,000 rows at once"),
+            "{why}"
+        );
         // Asked again, the list is the one of 2,000 rows, not of 20,000.
         window.wish(Wish::Again)?;
         let list = window.list()?;
-        assert_eq!((list.listing.len(), list.cause, list.limit), (2000, Cause::Again, 2000));
+        assert_eq!(
+            (list.listing.len(), list.cause, list.limit),
+            (2000, Cause::Again, 2000)
+        );
         Ok(())
     }
 
     #[test]
     fn an_order_of_the_windows_own_is_given_only_over_every_match() -> TestResult {
         let (lines, asked_lines) = channel();
-        let oldest = Order { by: By::Modified, descending: false };
+        let oldest = Order {
+            by: By::Modified,
+            descending: false,
+        };
         let wishes = vec![Wish::Start(start()), Wish::Search(asked("some", oldest))];
         let window = Window::open("own order", SLOW, wishes, move |_| {
             // 5,000 match "some" and 3,000,000 match "many".
             let reply = |line: &str| {
-                let total = if line.contains("many") { 3_000_000 } else { 5000 };
+                let total = if line.contains("many") {
+                    3_000_000
+                } else {
+                    5000
+                };
                 Some(match line.contains("\"search\"") {
                     true => found_line(limit_of(line).min(total), total, limit_of(line)),
                     false => status_line(0),
@@ -1013,17 +1110,27 @@ mod tests {
         })?;
         // All 5,000 are asked for, by path, and arranged: the oldest is the last by path.
         let list = window.list()?;
-        assert_eq!((list.listing.len(), list.total, list.too_many), (5000, 5000, false));
+        assert_eq!(
+            (list.listing.len(), list.total, list.too_many),
+            (5000, 5000, false)
+        );
         assert_eq!(list.order, oldest);
         let first = list.listing.row(0).map(|row| row.path.clone());
         assert_eq!(first, Some(PathBuf::from("f04999")));
-        let limits: Vec<usize> = asked_lines.try_iter().filter(|line| line.contains("search")).map(|line| limit_of(&line)).collect();
+        let limits: Vec<usize> = asked_lines
+            .try_iter()
+            .filter(|line| line.contains("search"))
+            .map(|line| limit_of(&line))
+            .collect();
         assert_eq!(limits, [FIRST_ROWS, MOST_ROWS]);
 
         // Of 3,000,000 the window holds the first 200 by path, shows them so and says so.
         window.wish(Wish::Search(asked("many", oldest)))?;
         let list = window.list()?;
-        assert_eq!((list.listing.len(), list.total, list.too_many), (200, 3_000_000, true));
+        assert_eq!(
+            (list.listing.len(), list.total, list.too_many),
+            (200, 3_000_000, true)
+        );
         assert_eq!(list.order, Order::USUAL);
         let first = list.listing.row(0).map(|row| row.path.clone());
         assert_eq!(first, Some(PathBuf::from("f00000")));
@@ -1050,7 +1157,10 @@ mod tests {
         })?;
         assert_eq!(window.list()?.cause, Cause::Again);
         let list = window.list()?;
-        assert_eq!((list.cause, list.asked.text.as_str()), (Cause::Renewed, "f"));
+        assert_eq!(
+            (list.cause, list.asked.text.as_str()),
+            (Cause::Renewed, "f")
+        );
         // No key asked for it, so it did not wait for one.
         assert_eq!(list.timing.waited, Duration::ZERO);
         Ok(())

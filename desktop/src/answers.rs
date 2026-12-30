@@ -31,8 +31,14 @@ pub struct Hello {
 #[serde(untagged)]
 enum Written {
     Text(String),
-    Bytes { bytes: Vec<u8> },
-    Units { units: Vec<u16> },
+    Bytes {
+        #[cfg_attr(not(unix), expect(dead_code, reason = "read where paths are bytes"))]
+        bytes: Vec<u8>,
+    },
+    Units {
+        #[cfg_attr(not(windows), expect(dead_code, reason = "read where paths are units"))]
+        units: Vec<u16>,
+    },
 }
 
 /// A path of the engine that stands alone in a line, read exactly.
@@ -177,7 +183,9 @@ pub fn read<T: Line>(line: &[u8]) -> Result<Said<T>, String> {
     let is_object = line.trim_ascii_start().starts_with(b"{");
     match kojast::error_in(line) {
         Ok(Some(why)) if is_object => Ok(Said::Refused(why)),
-        _ if is_object => Err(format!("the line is not the answer that was expected: {wrong}")),
+        _ if is_object => Err(format!(
+            "the line is not the answer that was expected: {wrong}"
+        )),
         _ => Err("the line is not an answer: it is JSON, but no object".into()),
     }
 }

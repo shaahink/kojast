@@ -28,8 +28,9 @@ undocumented_unsafe_blocks = "deny"
 # Each with its reason; the list is repeated in `README.md`.
 [dependencies]
 # The window. OpenGL (`glow`), not wgpu: the lighter of the two in memory. No persistence,
-# no screen reader, no web links.
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "system_fonts", "x11", "wayland"] }
+# no screen reader, no web links. `clipboard` is what copies a path; `system_fonts` finds
+# an installed font for names in a script that the built-in fonts lack.
+eframe = { version = "0.38", default-features = false, features = ["glow", "clipboard", "default_fonts", "system_fonts", "x11", "wayland"] }
 # The table that lays out only the rows in view.
 egui_extras = { version = "0.38", default-features = false }
 # The client's side of an engine that serves (`ask`), and the types of a row and a problem.

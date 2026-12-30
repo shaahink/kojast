@@ -136,7 +136,9 @@ impl Stopper {
     fn settle(&self, patience: Duration) {
         let until = Instant::now() + patience;
         let mut child = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(mut child) = child.take() else { return };
+        let Some(mut child) = child.take() else {
+            return;
+        };
         while matches!(child.try_wait(), Ok(None)) {
             if Instant::now() >= until {
                 // Dropped: the error that it has ended meanwhile.
@@ -162,6 +164,7 @@ pub struct Own {
 impl Own {
     /// An engine that is talked to over `talk` and is no process of its own: for tests,
     /// which run the library's engine on a thread.
+    #[cfg(test)]
     pub fn without_process(talk: Talk) -> Self {
         Own {
             talk,
@@ -342,7 +345,9 @@ pub struct Connected {
 pub fn connect(start: &Start, stopper: &Stopper) -> Result<Connected, String> {
     let root = &start.root;
     if let Err(e) = std::fs::read_dir(root) {
-        return Err(format!("{root:?} is not a folder that can be searched: {e}"));
+        return Err(format!(
+            "{root:?} is not a folder that can be searched: {e}"
+        ));
     }
     let mut note = None;
     if start.connect != Connect::Own {
