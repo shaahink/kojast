@@ -54,6 +54,8 @@ pub struct Player {
     waits_for_answer: bool,
     /// A picture was asked for and is not written yet.
     waits_for_picture: bool,
+    /// Waits for the first scan to be over.
+    waits_for_scan: bool,
 }
 
 impl Player {
@@ -67,6 +69,7 @@ impl Player {
             waits_until: None,
             waits_for_answer: false,
             waits_for_picture: false,
+            waits_for_scan: false,
         }
     }
 
@@ -77,8 +80,14 @@ impl Player {
 
     /// Plays on at the beginning of a frame: adds key presses to `events`, and gives what
     /// else the window is to do and when to call again. `is_settled`: the answer to what
-    /// is in the search box is on the screen and nothing is on its way.
-    pub fn play(&mut self, is_settled: bool, events: &mut Vec<Event>) -> (Option<Command>, Next) {
+    /// is in the search box is on the screen and nothing is on its way. `is_scanning`: the
+    /// last status said so, or there was none yet.
+    pub fn play(
+        &mut self,
+        is_settled: bool,
+        is_scanning: bool,
+        events: &mut Vec<Event>,
+    ) -> (Option<Command>, Next) {
         // A script whose steps take no time, repeated, must not hold up the frame.
         if self.waits_for_picture {
             // It is taken of the frame after the one that asked for it.
@@ -91,6 +100,12 @@ impl Player {
                     return (None, Next::After(until - now));
                 }
                 self.waits_until = None;
+            }
+            if self.waits_for_scan {
+                if is_scanning {
+                    return (None, Next::News);
+                }
+                self.waits_for_scan = false;
             }
             if self.waits_for_answer || !self.typing.is_empty() {
                 if !is_settled {
@@ -156,7 +171,10 @@ impl Player {
                     });
                     return (None, Next::Frame);
                 }
-                Step::Scanned => continue,
+                Step::Scanned => {
+                    self.waits_for_scan = true;
+                    continue;
+                }
                 Step::Answer => {
                     self.waits_for_answer = true;
                     continue;

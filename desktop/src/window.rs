@@ -626,7 +626,11 @@ impl Window {
         let Some(player) = &mut self.player else {
             return;
         };
-        let (command, next) = player.play(is_settled, &mut self.pressed.lock());
+        let is_scanning = self
+            .seen
+            .as_ref()
+            .is_none_or(|seen| seen.report.trust.state == crate::answers::State::Scanning);
+        let (command, next) = player.play(is_settled, is_scanning, &mut self.pressed.lock());
         self.command = command;
         match next {
             Next::Frame => ctx.request_repaint(),

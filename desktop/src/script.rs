@@ -12,6 +12,7 @@
 //!                 last row
 //! clear           empties the search box
 //! answer          waits until the answer to what is in the box is on the screen
+//! scanned         waits until the engine says that its first scan is over
 //! wait MS         waits so many milliseconds
 //! view all|tidy   chooses the view
 //! order COLUMN    chooses a column, as a click on its title: path, name, size or modified
@@ -148,6 +149,7 @@ fn step(line: &str) -> Result<Step, String> {
         "key" => Ok(Step::Key(key(value.trim())?)),
         "clear" => alone(Step::Clear),
         "answer" => alone(Step::Answer),
+        "scanned" => alone(Step::Scanned),
         "wait" => Ok(Step::Wait(number("milliseconds")?)),
         "view" => match value.trim() {
             "all" => Ok(Step::View(false)),
