@@ -93,6 +93,12 @@ pub fn order(shown: &Shown) -> String {
     }
 }
 
+/// Why the rows are not in the order that was chosen, if they are not.
+pub fn not_arranged(shown: &Shown) -> Option<String> {
+    let _ = shown;
+    None
+}
+
 /// A state in a word or two, and what it means for an answer.
 pub fn state(state: &State) -> (String, &'static str) {
     let (word, meaning) = match state {
@@ -253,12 +259,20 @@ mod tests {
             order(&with(newest, newest, 3412, 3412)),
             "newest first, arranged by this window over all 3,412"
         );
-        // The order chosen could not be given.
+        // The order chosen could not be given: the line stays short, and a line of its
+        // own says why.
+        let short = with(usual, newest, 812_344, 200);
+        assert_eq!(order(&short), "by path");
         assert_eq!(
-            order(&with(usual, newest, 812_344, 200)),
-            "by path: 812,344 are more than this window arranges newest first (at most \
-             100,000), and the engine orders by path and by size only"
+            not_arranged(&short).as_deref(),
+            Some(
+                "Not newest first: 812,344 match, and this window arranges at most 100,000 \
+                 by itself. The engine orders by path and by size only, so the list is by \
+                 path."
+            )
         );
+        assert_eq!(not_arranged(&with(newest, newest, 3412, 3412)), None);
+        assert_eq!(not_arranged(&with(usual, usual, 812_344, 200)), None);
     }
 
     #[test]
