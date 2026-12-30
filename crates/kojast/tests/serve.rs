@@ -123,11 +123,15 @@ impl Engine {
     }
 
     fn tell(&mut self, line: &str) -> Fallible<Value> {
+        Ok(serde_json::from_str(&self.tell_raw(line)?)?)
+    }
+
+    fn tell_raw(&mut self, line: &str) -> Fallible<String> {
         let input = self.child.stdin.as_mut().ok_or("no input")?;
         writeln!(input, "{line}")?;
         let mut answer = String::new();
         self.answers.read_line(&mut answer)?;
-        Ok(serde_json::from_str(&answer)?)
+        Ok(answer)
     }
 
     fn settle(&mut self, root: &Path) -> TestResult {
@@ -255,6 +259,40 @@ fn another_process_gets_the_answer_that_standard_input_gives() -> TestResult {
     let file = std::path::absolute(root.join("first file"))?;
     let line = format!("{}\n1 match\nstatus: ", file.display());
     assert_said(&output, 0, &[&line]);
+    Ok(())
+}
+
+/// The first line, an answer, an error that repeats the request, and both forms of
+/// `kojast search`.
+#[test]
+fn an_engine_escapes_a_name_that_misleads() -> TestResult {
+    let home = Home::new()?;
+    let root = home.path("ro\u{202e}ot");
+    fs::create_dir(&root)?;
+    let name = "invoice\u{202e}fdp.exe";
+    fs::write(root.join(name), "")?;
+    let mut engine = home.serve(&root)?;
+    engine.assert_serves();
+    engine.settle(&root)?;
+    let output = home.search("invoice", Some(&root), &["--json"])?;
+    assert_said(&output, 0, &[r"invoice\u202efdp.exe"]);
+    let theirs = String::from_utf8(output.stdout)?;
+    let output = home.search("invoice", Some(&root), &[])?;
+    assert_said(&output, 0, &[r"invoice\u{202e}fdp.exe"]);
+    let text = String::from_utf8(output.stdout)?;
+    let own = engine.tell_raw("search invoice")?;
+    let error = engine.tell_raw("{\"in\u{202e}voice\":1}")?;
+    for said in [&engine.hello, &theirs, &text, &own, &error] {
+        assert!(!said.contains('\u{202e}'), "{said:?}");
+        assert!(said.contains(r"\u"), "{said:?}");
+    }
+    for line in [&theirs, &own] {
+        let answer: Value = serde_json::from_str(line)?;
+        assert_eq!(answer["results"][0]["path"], name);
+        assert_eq!(answer["root"], json!(std::path::absolute(&root)?));
+    }
+    let hello: Value = serde_json::from_str(&engine.hello)?;
+    assert_eq!(hello["watching"], json!(std::path::absolute(&root)?));
     Ok(())
 }
 

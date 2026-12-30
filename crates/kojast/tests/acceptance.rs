@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use kojast::{
-    Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Index, Kind, Problem, Query, Sort, Status,
-    View, walk,
+    Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Index, Kind, Problem, Query, Row, Sort,
+    Status, View, walk,
 };
 use serde_json::{Value, json};
 
@@ -406,6 +406,86 @@ fn name_that_is_not_unicode_survives_the_round_trip() -> TestResult {
     let answer: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(answer["results"][0]["path"], json!(lossy));
     assert_eq!(answer["results"][1]["path"], name_in_json);
+    Ok(())
+}
+
+/// The characters that must never be shown as they are, written out here again: direction,
+/// invisible, line and paragraph separators, DEL and the C1 controls.
+fn misleading() -> impl Iterator<Item = char> {
+    let direction = ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}');
+    let marks = "\u{200e}\u{200f}\u{61c}".chars();
+    let invisible = "\u{200b}\u{200c}\u{200d}\u{2060}\u{feff}\u{ad}".chars();
+    let others = "\u{2028}\u{2029}".chars().chain('\u{7f}'..='\u{9f}');
+    direction.chain(marks).chain(invisible).chain(others)
+}
+
+/// What was printed, if nothing in it misleads.
+fn harmless(output: Output) -> Result<String, Box<dyn Error>> {
+    let said = String::from_utf8(output.stdout)?;
+    let bad: Vec<char> = misleading().filter(|c| said.contains(*c)).collect();
+    assert!(bad.is_empty(), "{bad:?} in {said:?}");
+    Ok(said)
+}
+
+/// Whoever makes a file chooses its name, as in an archive that somebody unpacks.
+#[test]
+fn a_name_that_misleads_is_escaped_and_reads_back_to_the_same_bytes() -> TestResult {
+    let temp = TempDir::new()?;
+    let root = temp.0.join("ro\u{202e}ot");
+    fs::create_dir(&root)?;
+    // On Unix a backslash can be in a name, and must not be taken for an escape.
+    let end = if cfg!(unix) { r"\u202e" } else { "u202e" };
+    let names = misleading().map(|c| format!("bad{c}{end}").into());
+    let mut names: Vec<OsString> = names.collect();
+    names.push("bad invoice\u{202e}fdp.exe".into());
+    let (mut odd, _) = odd_name();
+    odd.push("\u{202e}\u{9b}\u{feff}");
+    assert!(odd.to_str().is_none());
+    names.push(odd);
+    for name in &names {
+        write_file(&root.join(name), 1, 0)?;
+    }
+    let file = temp.0.join("saved");
+    harmless(kojast(&file, &["index"], Some(&root))?)?;
+
+    let text = harmless(kojast(&file, &["search", "bad"], None)?)?;
+    assert!(text.contains(r"bad invoice\u{202e}fdp.exe"), "{text}");
+    let line = harmless(kojast(&file, &["search", "bad", "--json"], None)?)?;
+    assert!(line.contains(r"bad invoice\u202efdp.exe"), "{line}");
+    let mut answer: Value = serde_json::from_str(&line)?;
+    assert_eq!(answer["root"], json!(root));
+    let rows: Vec<Row> = serde_json::from_value(answer["results"].take())?;
+    let mut read: Vec<OsString> = rows.into_iter().map(|row| row.path.into()).collect();
+    read.sort();
+    names.sort();
+    assert_eq!(read, names);
+    Ok(())
+}
+
+/// The lists of problems too. Letters beside the characters that mislead stay as they are.
+#[test]
+fn problems_are_escaped_and_other_letters_are_not() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    let bad: String = misleading().collect();
+    let plain = "é\u{a0}\u{ae}\u{61b}\u{200a}\u{2010}\u{2027}\u{202f}\u{2070}\u{ff01}🦀";
+    let mut index = index_of(&[(plain, 1)]);
+    let problem = Problem {
+        path: bad.clone().into(),
+        error: "no".into(),
+    };
+    index.refused.push(problem.clone());
+    index.failed.push(problem);
+    index.save(&file)?;
+    let text = harmless(kojast(&file, &["search", ""], None)?)?;
+    let expected = Path::new("root").join(plain);
+    assert_eq!(text.lines().next(), expected.to_str(), "{text}");
+    let line = harmless(kojast(&file, &["search", "", "--json"], None)?)?;
+    assert!(line.contains(&format!("\"{plain}\"")), "{line}");
+    let answer: Value = serde_json::from_str(&line)?;
+    for list in ["refused_folders", "failed_entries"] {
+        assert_eq!(answer[list]["first"][0]["path"], json!(bad), "{list}");
+    }
     Ok(())
 }
 

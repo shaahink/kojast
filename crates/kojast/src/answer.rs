@@ -773,6 +773,16 @@ mod tests {
         assert_eq!(shown(Path::new("two\nlines")), "\"two\\nlines\"");
     }
 
+    /// All such characters are tried in `tests/acceptance.rs`.
+    #[test]
+    fn a_name_that_would_be_shown_as_another_is_quoted_and_escaped() {
+        let invoice = "invoice\u{202e}fdp.exe";
+        assert_eq!(shown(Path::new(invoice)), r#""invoice\u{202e}fdp.exe""#);
+        let mut odd = OsString::from(invoice);
+        odd.push(odd_part());
+        assert!(shown(Path::new(&odd)).starts_with(r#""invoice\u{202e}fdp.exe"#));
+    }
+
     #[test]
     fn age_is_rounded_down_and_never_hides_a_wrong_clock() {
         assert_eq!(age_text(59), "59 seconds ago");
