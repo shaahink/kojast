@@ -291,6 +291,17 @@ fn what_is_dropped_says_why() -> Result<()> {
     Ok(())
 }
 
+/// Told by the name of "everyone" that `icacls` is given.
+#[test]
+fn a_right_to_a_folder_is_taken_away_in_one_file() -> Result<()> {
+    let everyone = ["*S-1", "1-0"].join("-"); // Or this file would have it too.
+    let files = files(&["crates", "xtask"], &["rs"])?;
+    let with = files.iter().filter(|(_, text)| text.contains(&everyone));
+    let with: BTreeSet<_> = with.map(|(file, _)| file.as_str()).collect();
+    assert_eq!(with, BTreeSet::from(["crates/kojast/tests/denied/mod.rs"]));
+    Ok(())
+}
+
 #[test]
 #[rustfmt::skip]
 fn a_home_folder_is_seen_in_every_spelling() {
