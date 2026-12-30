@@ -111,7 +111,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 |---|---|---|---|
 | Ground | W33 the flaky socket test; every red run recorded | | done |
 | Ground | W21 measuring as one command, with records and one file of targets | | todo |
-| Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | todo |
+| Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | done; the nightly job runs from `main` only (X9) |
 | Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |

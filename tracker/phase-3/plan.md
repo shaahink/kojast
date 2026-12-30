@@ -97,9 +97,9 @@ Proposed by the review; W24a's measurements may tighten them, never loosen a "mu
 - **Expected:** under 80 lines.
 
 ### W22. What the cold review left
-- **Findings:** C19, R12, X1.
+- **Findings:** C19, R12, X1, X7.
 - **Read:** `tracker/week-2.md`, W20, "Confirmed and not fixed"; its "Notes and handoff", the surprise under W16.
-- **Do:** (1) the one-shot walk treats a folder or entry that vanished during the walk as gone, as the engine does. (2) Churn holds the first scan open until its first question is answered. (3) `xtask/tests/citations.rs` asks for a cited test on the system the citing file is built for, and checks short names too. (4) Every read of an answer in `tests/watch.rs` has a limit that names the test. (5) Of the faults made by hand in W4, W14 and W16, those that guard a rule of `live.rs` become variants the gate builds; the others are listed. (6) One helper for "a folder that cannot be listed", in place of six. (7) The stale comments of finding X1 say what holds now.
+- **Do:** (1) the one-shot walk treats a folder or entry that vanished during the walk as gone, as the engine does. (2) Churn holds the first scan open until its first question is answered. (3) `xtask/tests/citations.rs` asks for a cited test on the system the citing file is built for, and checks short names too. (4) Every read of an answer in `tests/watch.rs` has a limit that names the test. (5) Of the faults made by hand in W4, W14 and W16, those that guard a rule of `live.rs` become variants the gate builds; the others are listed. (6) One helper for "a folder that cannot be listed", in place of six. (7) The stale comments of finding X1 say what holds now. (8) Finding X7: the rule for what is dropped also sees `drop(` of a result.
 - **Done when:** each has its test, red first; for (3) a citation of a test of the other system, made by hand, is red.
 - **Expected:** under 150 lines of product code, and tests.
 
