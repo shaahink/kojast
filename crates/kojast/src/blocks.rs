@@ -6,6 +6,7 @@
 #![deny(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
 mod bits;
+mod block;
 mod path;
 
 #[cfg(test)]
