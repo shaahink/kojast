@@ -76,6 +76,10 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
+/// How long a search may take (`docs/decisions.md`, K69). Nothing is applied meanwhile, and
+/// nobody else is answered.
+const SEARCH_PATIENCE: Duration = Duration::from_secs(5);
+
 pub(crate) struct Watcher {
     root: Root,
     feed: Feed,
@@ -86,6 +90,8 @@ pub(crate) struct Watcher {
     /// Since when the root is left alone, or when it was last asked for since then.
     root_alone_since: Option<Instant>,
     age: Age,
+    /// [`SEARCH_PATIENCE`], but for a test.
+    patience: Duration,
     /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
     or_else: String,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
@@ -111,6 +117,7 @@ impl Watcher {
             unapplied,
             root_alone_since: None,
             age: Age(started),
+            patience: SEARCH_PATIENCE,
             or_else,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
             fault: every_fiftieth::Fault::new(),
@@ -759,6 +766,28 @@ mod tests {
         prepare(&mut watcher);
         start(move || drop(watcher.serve(inbox)))?;
         Ok((folder, post))
+    }
+
+    /// K69. The answer says so and has no rows, and the next question is answered.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_search_that_takes_too_long_is_an_error_line_and_the_engine_goes_on() -> TestResult {
+        let prepare = |watcher: &mut Watcher| watcher.patience = Duration::ZERO;
+        let list = crate::lister::list;
+        let (folder, post) = engine_without_events("kojast-slow-search", list, prepare)?;
+        let live = wait_for(&post, "live");
+        let mut answers = [r#"{"search":"d"}"#, r#"{"search":"","view":"tidy"}"#]
+            .map(|line| question(&post, line.into(), usize::MAX));
+        let after = wait_for(&post, "live");
+        fs::remove_dir_all(&folder)?;
+        live?;
+        for answer in answers.iter_mut() {
+            let answer = String::from_utf8(answer.take().ok_or("the engine ended")?)?;
+            let expected = r#"{"error":"the search was stopped after 0 seconds"}"#;
+            assert_eq!(answer, format!("{expected}\n"));
+        }
+        assert_eq!(after?["entries"], 1);
+        Ok(())
     }
 
     /// Asks for the status until the state is `state`, for 30 seconds at the most.
