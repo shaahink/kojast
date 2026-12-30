@@ -19,7 +19,7 @@ use crate::figures::Timing;
 use crate::health::{ScanClock, Scanned};
 use crate::link::{Connected, Engine, Link, Lost, Start};
 use crate::listing::{Listing, Order, Step, settle};
-use crate::pace::{self, Attention};
+use crate::pace::{self, Attention, Change};
 use crate::process::{Probe, Usage};
 use crate::query::{FIRST_ROWS, MOST_ROWS, Want, more_rows, one_line};
 
@@ -153,7 +153,7 @@ pub struct Tempo {
     /// See [`pace::status_every`].
     pub status_every: fn(Option<&State>, Attention) -> Duration,
     /// See [`pace::renews`].
-    pub renews: fn(bool, Duration, Duration, Attention) -> bool,
+    pub renews: fn(Change, Duration, Duration, Attention) -> bool,
 }
 
 impl Default for Tempo {
@@ -350,8 +350,11 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                 match self.status(engine, problems, attention, &own) {
                     Ok(()) => {
                         let renews = made.as_ref().is_some_and(|made| {
-                            let changed = made.marker != engine.marker;
-                            (self.tempo.renews)(changed, made.at.elapsed(), made.cost, attention)
+                            let change = match made.marker != engine.marker {
+                                true => Change::Index,
+                                false => Change::None,
+                            };
+                            (self.tempo.renews)(change, made.at.elapsed(), made.cost, attention)
                         });
                         if let (true, Some(wanted)) = (renews, &mut wanted) {
                             serial += 1;
@@ -598,7 +601,7 @@ mod tests {
     /// Asks as fast as a test wants its answers, and renews whenever something changed.
     const FAST: Tempo = Tempo {
         status_every: |_, _| Duration::from_millis(20),
-        renews: |changed, _, _, _| changed,
+        renews: |change, _, _, _| change != Change::None,
     };
 
     /// Never asks by itself within the length of a test, after the first status.
@@ -773,6 +776,13 @@ mod tests {
                 false => status_line(0),
             })
         }
+    }
+
+    /// The head of an answer made during the first scan.
+    fn scanning() -> String {
+        format!(
+            r#""status":"partial","state":"scanning","reasons":["scanning"],"pending":7,"unwatched_folders":{NONE}"#
+        )
     }
 
     /// The library's engine on a thread, over a folder of made-up files.
@@ -1162,6 +1172,48 @@ mod tests {
         );
         // No key asked for it, so it did not wait for one.
         assert_eq!(list.timing.waited, Duration::ZERO);
+        Ok(())
+    }
+
+    /// The first list of a window that starts its own engine is answered while the scan
+    /// runs. With the usual pace it would stand for a second or more after the scan,
+    /// short of names and called partial.
+    #[test]
+    fn a_list_of_the_first_scan_is_renewed_when_the_scan_is_over() -> TestResult {
+        let (lines, _asked) = channel();
+        let mut searches = 0;
+        let engine = move |line: &str| {
+            let is_search = line.contains("\"search\"");
+            searches += usize::from(is_search);
+            // The scan is over once the first search has been answered.
+            let whole = found_line(3, 3, limit_of(line));
+            Some(match (is_search, searches) {
+                (true, 1) => found_line(1, 1, limit_of(line)).replace(&trust(), &scanning()),
+                (true, _) => whole,
+                (false, 0) => status_line(0).replace(&trust(), &scanning()),
+                (false, _) => status_line(0),
+            })
+        };
+        let tempo = Tempo {
+            status_every: |_, _| Duration::from_millis(20),
+            renews: pace::renews,
+        };
+        let wishes = vec![Wish::Start(start()), Wish::Search(asked("", Order::USUAL))];
+        let window = Window::open("scan over", tempo, wishes, move |_| {
+            fake(engine, lines.clone())
+        })?;
+        let first = window.list()?;
+        assert_eq!(first.trust.state, State::Scanning);
+        assert_eq!(first.listing.len(), 1);
+        let renewed = window.list()?;
+        assert_eq!(renewed.cause, Cause::Renewed);
+        assert_eq!(renewed.trust.state, State::Live);
+        assert_eq!(renewed.listing.len(), 3);
+        let after = renewed.made.saturating_duration_since(first.made);
+        assert!(
+            after < Duration::from_millis(700),
+            "renewed after {after:?}"
+        );
         Ok(())
     }
 }

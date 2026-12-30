@@ -40,14 +40,26 @@ pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
     Duration::from_millis(ms)
 }
 
-/// Whether to ask for the list again by itself. `changed`: the status says that events
-/// were applied, entries came or went, or the state is another, since the list was made.
-/// `since` it was made, and it took `cost` from the question to the rows.
+/// What a status says of the index, against the list that is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Nothing differs: no list can have changed.
+    None,
+    /// Events were applied, entries came or went, or the state is another.
+    Index,
+    /// The list was answered during the first scan, and the scan is over.
+    ScanOver,
+}
+
+/// Whether to ask for the list again by itself, for what has changed `since` it was made;
+/// it took `cost` from the question to the rows.
 ///
 /// A list that took long is renewed seldom: at most a twentieth of the time goes to it.
 /// A window of which nothing is seen renews nothing, and does when it is seen again.
-pub fn renews(changed: bool, since: Duration, cost: Duration, attention: Attention) -> bool {
-    changed && attention != Attention::Hidden && since >= (cost * 20).max(Duration::from_secs(1))
+pub fn renews(change: Change, since: Duration, cost: Duration, attention: Attention) -> bool {
+    change != Change::None
+        && attention != Attention::Hidden
+        && since >= (cost * 20).max(Duration::from_secs(1))
 }
 
 impl Attention {
@@ -116,16 +128,16 @@ mod tests {
     #[test]
     fn the_list_is_renewed_when_the_index_changed_and_only_as_often_as_it_is_cheap() {
         // Nothing changed.
-        assert!(!renews(false, ms(60_000), ms(1), Focused));
+        assert!(!renews(Change::None, ms(60_000), ms(1), Focused));
         // A cheap list: a second after it was made.
-        assert!(!renews(true, ms(999), ms(2), Focused));
-        assert!(renews(true, ms(1000), ms(2), Focused));
-        assert!(renews(true, ms(1000), ms(2), Background));
+        assert!(!renews(Change::Index, ms(999), ms(2), Focused));
+        assert!(renews(Change::Index, ms(1000), ms(2), Focused));
+        assert!(renews(Change::Index, ms(1000), ms(2), Background));
         // A dear one: after twenty times what it took.
-        assert!(!renews(true, ms(7999), ms(400), Focused));
-        assert!(renews(true, ms(8000), ms(400), Focused));
+        assert!(!renews(Change::Index, ms(7999), ms(400), Focused));
+        assert!(renews(Change::Index, ms(8000), ms(400), Focused));
         // Nobody sees it.
-        assert!(!renews(true, ms(60_000), ms(2), Hidden));
+        assert!(!renews(Change::Index, ms(60_000), ms(2), Hidden));
     }
 
     #[test]
@@ -158,5 +170,14 @@ mod tests {
         ] {
             assert_eq!(Attention::of(is_visible, is_focused), attention);
         }
+    }
+
+    /// Such a list misses names that the index has by now, and the screen would say
+    /// "partial" of an index that is whole.
+    #[test]
+    fn a_list_of_the_first_scan_is_renewed_the_moment_the_scan_is_over() {
+        assert!(renews(Change::ScanOver, ms(1), ms(400), Focused));
+        assert!(renews(Change::ScanOver, ms(1), ms(400), Background));
+        assert!(!renews(Change::ScanOver, ms(60_000), ms(2), Hidden));
     }
 }
