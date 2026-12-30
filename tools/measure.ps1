@@ -7,7 +7,7 @@ line in bench/results/index.jsonl. Nothing that exists is overwritten.
      pwsh tools/measure.ps1 -Build 7c4512b            # target/baseline/7c4512b/kojast.exe and kojast (Linux)
      pwsh tools/measure.ps1 -Build HEAD [-System windows|linux|both]
 
-2. Measure, with nothing else running. About 12 minutes each:
+2. Measure, with nothing else running (a tree of 5,500 entries took 4 minutes, so expect more):
 
      $b = 'target/baseline/7c4512b'
      pwsh tools/measure.ps1 -Scenario code -Everything -Old $b/kojast.exe -New $b/kojast.exe
