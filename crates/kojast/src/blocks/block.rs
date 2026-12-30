@@ -435,6 +435,8 @@ impl Block {
         let needle = first.needle();
         let (mut from, mut at) = (0, 0);
         loop {
+            #[cfg(test)]
+            fault::count_look();
             let rest = &self.names[from..];
             let next = match needle {
                 [byte] => memchr(*byte, rest),
@@ -727,6 +729,26 @@ mod tests {
         assert_eq!(found(&block, &[]), [0, 1, 2, 3]);
         assert_eq!(found(&Block::default(), &["a"]), [0; 0]);
         assert_eq!(found(&Block::default(), &[]), [0; 0]);
+    }
+
+    /// `Stop` is asked between blocks only, so one block must not take long whatever is
+    /// looked for. Here a match begins at nearly every byte, and nearly all run over the
+    /// end of a name.
+    #[test]
+    fn a_block_is_looked_at_no_more_often_than_it_has_names() {
+        let names: Vec<_> = (1..=240).map(|length| vec![b'a'; length]).collect();
+        let entries: Vec<_> = names.iter().map(|name| (0, &name[..], file(1))).collect();
+        let block = block(&entries);
+        for length in [2, 100, 240, 241, 5000] {
+            let word = "a".repeat(length);
+            // Name `i` has `i + 1` letters.
+            let expected: Vec<usize> = (length - 1..240).collect();
+            let looks = fault::looks(|| assert_eq!(found(&block, &[&word]), expected));
+            assert!(
+                looks <= names.len() + 1,
+                "{looks} looks for {length} letters"
+            );
+        }
     }
 
     #[test]

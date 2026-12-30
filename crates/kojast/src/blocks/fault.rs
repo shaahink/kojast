@@ -1,5 +1,5 @@
 //! Faults that a test switches on, to show that a model check sees a wrong index. The
-//! places where they are made are under `#[cfg(test)]` too: no program is built with one.
+//! places where they are made, and the counter below, are under `#[cfg(test)]` too: no program is built with one.
 
 use std::cell::Cell;
 
@@ -33,10 +33,23 @@ thread_local! {
     /// For this thread alone: tests run side by side. The search does all on the thread
     /// that asks (`search::Caller`).
     static ON: Cell<Option<Fault>> = const { Cell::new(None) };
+    /// How often this thread has looked for the first word of a search in a block's names.
+    static LOOKS: Cell<usize> = const { Cell::new(0) };
 }
 
 pub fn is_on(fault: Fault) -> bool {
     ON.get() == Some(fault)
+}
+
+pub fn count_look() {
+    LOOKS.set(LOOKS.get() + 1);
+}
+
+/// How many looks `run` took.
+pub fn looks(run: impl FnOnce()) -> usize {
+    let before = LOOKS.get();
+    run();
+    LOOKS.get() - before
 }
 
 /// Runs `run` with the fault on.
