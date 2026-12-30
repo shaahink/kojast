@@ -11,7 +11,7 @@ use crate::compare::{OsListing, Verdict};
 use crate::fixture::{self, Driver, Workspace};
 use crate::script::{self, Op, Script};
 use crate::shadow::{Totals, question};
-use crate::watcher::{Differs, NeverQuiet, Watcher};
+use crate::watcher::{Differs, NeverQuiet, SHADOW_LIMIT, Watcher};
 use crate::{Result, as_typed, index_dump, judge_dump};
 
 pub struct Options {
@@ -112,6 +112,9 @@ fn change_and_compare(
     let (first, others) = during.split_first().ok_or("too few changes")?;
     first.run(&mut tree, &mut outside)?;
     let mut watcher = held.ask_first()?;
+    if options.shadow.is_some() {
+        watcher.limit = SHADOW_LIMIT;
+    }
     // Shadow mode compares answers too.
     let asks = |n: usize| options.shadow.as_ref().map(|_| question(options.seed, n));
     for (n, op) in others.iter().enumerate() {
