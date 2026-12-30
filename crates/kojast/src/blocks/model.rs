@@ -57,7 +57,6 @@ impl Model {
         }
     }
 
-    #[allow(dead_code, reason = "until step 5 of W25")]
     pub fn set_children(
         &mut self,
         folder: &Path,

@@ -3,7 +3,8 @@
 //! blocks are shared: a clone of [`Blocks`] is a snapshot of the index, and a change
 //! copies a block first if a snapshot still holds it.
 //!
-//! The parts: `block.rs` keeps the entries of one block, `build.rs` makes blocks. `path.rs`
+//! The parts: `block.rs` keeps the entries of one block, `build.rs` makes blocks,
+//! `listing.rs` takes a folder's listing as one change. `path.rs`
 //! and `bits.rs` serve them. `check.rs` compares it all with the product's map. Ported from
 //! `spikes/live-index`; what was decided is in
 //! `reports/Design note, the blocks in the product.md`.
@@ -18,6 +19,7 @@
 mod bits;
 mod block;
 mod build;
+mod listing;
 mod path;
 
 #[cfg(test)]
@@ -309,8 +311,11 @@ impl Blocks {
     }
 
     fn is_known_folder(&self, path: &[u8]) -> bool {
-        let is_folder = |(block, at): Place| self.list[block].is_folder(at);
-        path.is_empty() || self.find(path).is_ok_and(is_folder)
+        path.is_empty() || self.find(path).is_ok_and(|place| self.is_folder(place))
+    }
+
+    fn is_folder(&self, (block, at): Place) -> bool {
+        self.list[block].is_folder(at)
     }
 
     /// The place after an entry, whatever is there.
@@ -335,14 +340,14 @@ impl Blocks {
         (self.list.len(), 0)
     }
 
-    /// Where the entries below a folder begin and end. `None` if it is not known.
+    /// Where the entries below a folder begin and end. `None` if no folder is known there.
     fn below(&self, folder: &[u8]) -> Option<(Place, Place)> {
         if folder.is_empty() {
             return Some(((0, 0), (self.list.len(), 0)));
         }
         match self.find(folder) {
-            Ok(place) => Some((self.after(place), self.end_of(place))),
-            Err(_) => None,
+            Ok(place) if self.is_folder(place) => Some((self.after(place), self.end_of(place))),
+            _ => None,
         }
     }
 
@@ -487,8 +492,12 @@ impl Blocks {
 /// A name ready to be put in, and how many folders are above it. `None` if a block could
 /// not hold that.
 fn ready<'a>(folder: &[u8], name: &'a [u8], limits: Limits) -> Option<(Name<'a>, u16)> {
-    let depth = u16::try_from(path::names(folder).count()).ok()?; // Dropped: a misfit then.
-    Some((Name::new(name, limits)?, depth))
+    Some((Name::new(name, limits)?, depth_below(folder)?))
+}
+
+/// How many folders are above what is in this folder.
+fn depth_below(folder: &[u8]) -> Option<u16> {
+    u16::try_from(path::names(folder).count()).ok() // Dropped: it is a misfit then.
 }
 
 /// The entries of a block at these places, which must be in order.

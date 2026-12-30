@@ -1,5 +1,8 @@
 //! Tests of the blocks by themselves; that they agree with the map is in `check.rs`.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+
 use super::random::Random;
 use super::*;
 
@@ -289,5 +292,169 @@ fn a_depth_that_cannot_be_is_found() -> Result<(), Misfit> {
     blocks.scan_is_over()?;
     blocks.blocks_mut().remove(0);
     assert!(blocks.scan_is_over().is_err());
+    Ok(())
+}
+
+fn names<T>(names: &[(&str, T)]) -> BTreeMap<OsString, T>
+where
+    T: Copy,
+{
+    let names = names.iter().map(|(name, value)| ((*name).into(), *value));
+    names.collect()
+}
+
+fn touched(names: &[&str]) -> BTreeSet<OsString> {
+    names.iter().map(OsString::from).collect()
+}
+
+/// The listing of a folder as it is known.
+fn listing_of(blocks: &Blocks, folder: &str) -> BTreeMap<OsString, Entry> {
+    let rows = blocks
+        .rows()
+        .filter(|row| row.path.parent() == Some(folder.as_ref()));
+    rows.filter_map(|row| Some((row.path.file_name()?.into(), row.entry)))
+        .collect()
+}
+
+#[test]
+fn a_listing_in_which_nothing_changed_rewrites_nothing() -> Result<(), Misfit> {
+    let mut blocks = Blocks::from_rows(tree(5, 2000))?;
+    let then = blocks.clone();
+    for folder in ["", "folder 0000", "folder 0003"] {
+        let listed = listing_of(&blocks, folder);
+        let gone = blocks.set_children(folder.as_ref(), &listed, &BTreeSet::new())?;
+        assert!(gone.is_empty());
+        assert_eq!(rewritten(&then, &blocks), 0);
+        assert!(Arc::ptr_eq(&then.list, &blocks.list), "not even the list");
+        assert_eq!(blocks.changes, Some(0));
+    }
+    // One entry differs: one block is written.
+    let mut listed = listing_of(&blocks, "folder 0003");
+    listed.insert("File 00900.txt".into(), file(77));
+    blocks.set_children("folder 0003".as_ref(), &listed, &BTreeSet::new())?;
+    assert_eq!(rewritten(&then, &blocks), 1);
+    Ok(())
+}
+
+/// `b` and `d` are new, and `c`, which an event has touched, stands between them.
+#[test]
+fn a_touched_name_between_two_new_ones_stays_there() -> Result<(), String> {
+    for (known, limit) in [(true, 2), (true, 512), (false, 2), (false, 512)] {
+        let limits = Limits {
+            entries: limit,
+            ..Limits::USUAL
+        };
+        let mut rows = vec![row("x", folder()), row("y", file(1))];
+        if known {
+            rows.extend([row("x/c", folder()), row("x/c/1", file(1))]);
+        }
+        let blocks = Blocks::with_limits(limits, rows.clone());
+        let mut blocks = blocks.map_err(|e| format!("{e:?}"))?;
+        // It was listed before the event, as something else.
+        let listed = names(&[("b", file(1)), ("c", file(9)), ("d", file(1))]);
+        let gone = blocks.set_children("x".as_ref(), &listed, &touched(&["c", "e"]));
+        assert_eq!(gone, Ok(Vec::new()));
+        blocks.is_sound()?;
+        rows.extend([row("x/b", file(1)), row("x/d", file(1))]);
+        rows.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(blocks.rows().collect::<Vec<_>>(), rows);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_listing_gives_back_what_is_gone_or_no_folder_now() -> Result<(), String> {
+    let rows = [
+        row("a", folder()),
+        row("a/1", file(1)),
+        row("b", folder()),
+        row("b/1", file(1)),
+        row("c", file(1)),
+        row("d", file(1)),
+        row("e", folder()),
+        row("e/1", file(1)),
+    ];
+    let mut blocks = Blocks::from_rows(rows.to_vec()).map_err(|e| format!("{e:?}"))?;
+    // `a` stays, `b` is a file now, `c` a folder, `d` is gone and `e` too, but touched.
+    let listed = names(&[("a", folder()), ("b", file(2)), ("c", folder())]);
+    let gone = blocks.set_children("".as_ref(), &listed, &touched(&["e"]));
+    assert_eq!(gone, Ok(vec!["b".into(), "d".into()]));
+    let left: Vec<Row> = blocks.rows().collect();
+    let expected = [
+        row("a", folder()),
+        row("a/1", file(1)),
+        row("b", file(2)),
+        row("c", folder()),
+        row("e", folder()),
+        row("e/1", file(1)),
+    ];
+    assert_eq!(left, expected);
+    blocks.is_sound()
+}
+
+#[test]
+fn a_listing_of_no_known_folder_is_a_misfit() -> Result<(), Misfit> {
+    let mut blocks = Blocks::from_rows(vec![row("a", folder()), row("b", file(1))])?;
+    let then = blocks.clone();
+    let none = BTreeSet::new();
+    let listed = names(&[("x", file(1))]);
+    for folder in ["b", "c", "a/c", ".."] {
+        let given = blocks.set_children(folder.as_ref(), &listed, &none);
+        let path = Path::new(folder).join("x");
+        assert_eq!(given, Err(Misfit::NoFolder(path)));
+        // With nothing to put in there is nothing wrong.
+        let given = blocks.set_children(folder.as_ref(), &BTreeMap::new(), &none);
+        assert_eq!(given, Ok(Vec::new()));
+        let given = blocks.set_children(folder.as_ref(), &listed, &touched(&["x"]));
+        assert_eq!(given, Ok(Vec::new()));
+    }
+    for name in ["x/y", "..", ""] {
+        let listed = names(&[("a", file(1)), (name, file(1))]);
+        assert!(blocks.set_children("a".as_ref(), &listed, &none).is_err());
+    }
+    assert!(Arc::ptr_eq(&then.list, &blocks.list), "nothing was changed");
+    Ok(())
+}
+
+/// Listed at once, listed again with every kind of change, and emptied; each in one pass,
+/// so that no block is written more than once.
+#[test]
+fn a_folder_of_10_000_children() -> Result<(), String> {
+    let misfit = |e: Misfit| format!("{e:?}");
+    let name = |i: usize| OsString::from(format!("Child {i:06}"));
+    let none = BTreeSet::new();
+    let mut blocks = Blocks::from_rows(vec![row("a", folder()), row("b", file(1))]);
+    let blocks = blocks.as_mut().map_err(|e| misfit(e.clone()))?;
+
+    let mut listed: BTreeMap<_, _> = (0..10_000).map(|i| (name(2 * i), file(1))).collect();
+    let gone = blocks.set_children("a".as_ref(), &listed, &none);
+    assert_eq!(gone.map_err(misfit)?, [""; 0]);
+    let least = 10_002_usize.div_ceil(Limits::USUAL.entries);
+    assert!(blocks.list.len() <= least + 1);
+
+    // Every second one gone, and a new one after each that is left.
+    listed.retain(|name, _| name.to_string_lossy().ends_with(['0', '4', '8']));
+    let left = listed.len();
+    listed.extend((0..10_000).map(|i| (name(2 * i + 1), file(2))));
+    let gone = blocks.set_children("a".as_ref(), &listed, &none);
+    assert_eq!(gone.map_err(misfit)?.len(), 10_000 - left);
+    blocks.is_sound()?;
+    let least = (listed.len() + 2).div_ceil(Limits::USUAL.entries);
+    assert!(blocks.list.len() <= least + 2);
+    let known = blocks
+        .rows()
+        .filter(|row| row.path.starts_with("a"))
+        .skip(1);
+    let expected = listed
+        .iter()
+        .map(|(name, entry)| row(Path::new("a").join(name), *entry));
+    assert!(known.eq(expected));
+
+    let gone = blocks.set_children("a".as_ref(), &BTreeMap::new(), &none);
+    assert_eq!(gone.map_err(misfit)?.len(), listed.len());
+    assert_eq!(
+        blocks.rows().collect::<Vec<_>>(),
+        [row("a", folder()), row("b", file(1))]
+    );
     Ok(())
 }

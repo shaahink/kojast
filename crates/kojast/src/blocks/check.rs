@@ -60,7 +60,7 @@ fn some_names() -> Vec<OsString> {
 }
 
 /// What the blocks cannot do yet, so what this check leaves out. It says so when it runs.
-const LEFT_OUT: &str = "listings as one change; every answer";
+const LEFT_OUT: &str = "every answer";
 
 /// Every name fits, and three or four of the longest do not.
 const NAME_BYTES_LEAST: usize = 100;
@@ -237,15 +237,10 @@ fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), 
             blocks.clear_below(folder);
             return Ok(());
         }
-        // Left out: name by name on both, so that it is a change all the same.
         Change::List(folder, listed, keep) => {
-            for (name, entry) in listed.iter().filter(|(name, _)| !keep.contains(*name)) {
-                let path = folder.join(name);
-                if model.put(&path, *entry) != blocks.put(&path, *entry).unwrap_or(None) {
-                    return Err(format!("{path:?} gave back something else"));
-                }
-            }
-            return Ok(());
+            let expected = model.set_children(folder, listed, keep);
+            let given = blocks.set_children(folder, listed, keep);
+            (format!("{:?}", Ok::<_, ()>(expected)), format!("{given:?}"))
         }
     };
     if expected == given {
