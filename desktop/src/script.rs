@@ -90,8 +90,73 @@ pub enum Step {
 
 /// Reads a script. The error names the line and what is wrong with it.
 pub fn parse(text: &str) -> Result<Vec<Step>, String> {
-    let _ = text;
-    Ok(Vec::new())
+    let mut steps = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let step = step(line).map_err(|why| format!("line {}: {why}", number + 1))?;
+        steps.push(step);
+    }
+    Ok(steps)
+}
+
+/// One line that is a step. All that follows the first space is its value, as written.
+fn step(line: &str) -> Result<Step, String> {
+    let (word, value) = line.split_once(' ').unwrap_or((line, ""));
+    let text = || match value {
+        "" => Err(format!("{word} needs a text")),
+        value => Ok(value.to_string()),
+    };
+    let number = |of: &str| {
+        let number = value.trim().parse::<u64>();
+        number.map_err(|_| format!("{word} takes a whole number of {of}"))
+    };
+    let alone = |step: Step| match value.trim() {
+        "" => Ok(step),
+        _ => Err(format!("{word} takes nothing")),
+    };
+    match word {
+        "type" => Ok(Step::Type(text()?)),
+        "burst" => Ok(Step::Burst(text()?)),
+        "key" => Ok(Step::Key(key(value.trim())?)),
+        "clear" => alone(Step::Clear),
+        "answer" => alone(Step::Answer),
+        "wait" => Ok(Step::Wait(number("milliseconds")?)),
+        "view" => match value.trim() {
+            "all" => Ok(Step::View(false)),
+            "tidy" => Ok(Step::View(true)),
+            _ => Err("view takes all or tidy".into()),
+        },
+        "order" => Ok(Step::Order(match value.trim() {
+            "path" => Column::Path,
+            "name" => Column::Name,
+            "size" => Column::Size,
+            "modified" => Column::Modified,
+            _ => return Err("order takes path, name, size or modified".into()),
+        })),
+        "more" => alone(Step::More),
+        "index" => alone(Step::Index),
+        "repeat" => Ok(Step::Repeat(number("seconds")?)),
+        "quit" => alone(Step::Quit),
+        _ => Err(format!("unknown step {word}")),
+    }
+}
+
+fn key(name: &str) -> Result<Pressed, String> {
+    Ok(match name.to_lowercase().as_str() {
+        "enter" => Pressed::Enter,
+        "escape" => Pressed::Escape,
+        "backspace" => Pressed::Backspace,
+        "up" => Pressed::Up,
+        "down" => Pressed::Down,
+        "pageup" => Pressed::PageUp,
+        "pagedown" => Pressed::PageDown,
+        "home" => Pressed::Home,
+        "end" => Pressed::End,
+        "f5" => Pressed::F5,
+        _ => return Err(format!("unknown key {name}")),
+    })
 }
 
 #[cfg(test)]

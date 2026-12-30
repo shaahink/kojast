@@ -6,6 +6,7 @@
 //! rows of a cut answer, put in another order, would be shown as the first of all and are
 //! not. [`settle`] decides which it is.
 
+use std::cmp::Ordering;
 use std::path::Path;
 
 use kojast::{Row, Sort};
@@ -43,20 +44,37 @@ impl Order {
 
     /// The engine's own order that is this one, if it has it.
     pub fn of_engine(self) -> Option<Sort> {
-        None
+        match (self.by, self.descending) {
+            (By::Path, false) => Some(Sort::Path),
+            (By::Size, true) => Some(Sort::Size),
+            _ => None,
+        }
     }
 
     /// The order a column gives when it is chosen and the rows are in `self`: the other
     /// direction if they are ordered by it already; else the direction one looks for
     /// first, which is the largest and the newest, and the start of the alphabet.
     pub fn chosen(self, by: By) -> Order {
-        let _ = by;
-        self
+        let descending = if by == self.by {
+            !self.descending
+        } else {
+            matches!(by, By::Size | By::Modified)
+        };
+        Order { by, descending }
     }
 
     /// As words, for the line below the search box.
     pub fn says(self) -> &'static str {
-        ""
+        match (self.by, self.descending) {
+            (By::Path, false) => "by path",
+            (By::Path, true) => "by path, backwards",
+            (By::Name, false) => "by name",
+            (By::Name, true) => "by name, backwards",
+            (By::Size, true) => "largest first",
+            (By::Size, false) => "smallest first",
+            (By::Modified, true) => "newest first",
+            (By::Modified, false) => "oldest first",
+        }
     }
 }
 
@@ -75,8 +93,13 @@ pub enum Step {
 
 /// See [`Step`]. `held` rows came of `total` matches.
 pub fn settle(order: Order, held: usize, total: u64) -> Step {
-    let _ = (order, held, total, MOST_ROWS);
-    Step::Show
+    if order.of_engine().is_some() || held as u64 >= total {
+        Step::Show
+    } else if total > MOST_ROWS as u64 {
+        Step::TooMany
+    } else {
+        Step::AskAll
+    }
 }
 
 /// The rows of one answer in the order they are shown.
@@ -97,8 +120,33 @@ impl Listing {
     /// it stay in the order of their paths, whichever the direction; a row without a size
     /// comes after all that have one.
     pub fn arranged(rows: Vec<Row>, order: Order) -> Self {
-        let _ = order;
-        Listing { rows, places: None }
+        // A sort that keeps equal rows as they were, on rows that came by path.
+        let mut places: Vec<u32> = (0..rows.len() as u32).collect();
+        let row = |place: &u32| &rows[*place as usize];
+        let turned = |ordering: Ordering| match order.descending {
+            true => ordering.reverse(),
+            false => ordering,
+        };
+        match order.by {
+            By::Path if order.descending => places.reverse(),
+            By::Path => {}
+            By::Name => {
+                // The keys are made once, not at each comparison.
+                let names: Vec<String> = rows.iter().map(|row| lower_name(&row.path)).collect();
+                places.sort_by(|a, b| turned(names[*a as usize].cmp(&names[*b as usize])));
+            }
+            By::Modified => {
+                places.sort_by(|a, b| turned(row(a).entry.modified.cmp(&row(b).entry.modified)));
+            }
+            By::Size => places.sort_by(|a, b| match (row(a).entry.size, row(b).entry.size) {
+                (Some(a), Some(b)) => turned(a.cmp(&b)),
+                (a, b) => b.is_some().cmp(&a.is_some()),
+            }),
+        }
+        Listing {
+            rows,
+            places: Some(places),
+        }
     }
 
     /// How many rows.
@@ -108,16 +156,30 @@ impl Listing {
 
     /// The row shown at `at`, counted from 0.
     pub fn row(&self, at: usize) -> Option<&Row> {
-        let _ = &self.places;
-        self.rows.get(at)
+        match &self.places {
+            Some(places) => self.rows.get(*places.get(at)? as usize),
+            None => self.rows.get(at),
+        }
     }
 
     /// Where the row of this path is shown, so that the row that was picked stays picked
     /// when a new answer replaces the list.
     pub fn place_of(&self, path: &Path) -> Option<usize> {
-        let _ = path;
-        None
+        let sent = self.rows.iter().position(|row| row.path == path)?;
+        match &self.places {
+            Some(places) => places.iter().position(|place| *place as usize == sent),
+            None => Some(sent),
+        }
     }
+}
+
+/// The name of a path in lower case, letter by letter, as the engine compares names.
+fn lower_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy()
+        .chars()
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 #[cfg(test)]

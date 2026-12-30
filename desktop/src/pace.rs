@@ -27,8 +27,17 @@ pub enum Attention {
 /// is read from when the answers stop saying `scanning`; while the index is behind, twice;
 /// after that every two seconds, and seldom while nobody looks.
 pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
-    let _ = (state, attention);
-    Duration::ZERO
+    let ms = match (state, attention) {
+        (None | Some(State::Scanning), Attention::Minimized) => 1000,
+        (None | Some(State::Scanning), _) => 250,
+        (Some(State::Behind), Attention::Focused) => 500,
+        (Some(State::Behind), Attention::Background) => 1000,
+        (Some(State::Behind), Attention::Minimized) => 5000,
+        (Some(_), Attention::Focused) => 2000,
+        (Some(_), Attention::Background) => 10_000,
+        (Some(_), Attention::Minimized) => 30_000,
+    };
+    Duration::from_millis(ms)
 }
 
 /// Whether to ask for the list again by itself. `changed`: the status says that events
@@ -38,8 +47,7 @@ pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
 /// A list that took long is renewed seldom: at most a twentieth of the time goes to it.
 /// A minimized window renews nothing, and does when it is seen again.
 pub fn renews(changed: bool, since: Duration, cost: Duration, attention: Attention) -> bool {
-    let _ = (changed, since, cost, attention);
-    false
+    changed && attention != Attention::Minimized && since >= (cost * 20).max(Duration::from_secs(1))
 }
 
 #[cfg(test)]

@@ -163,8 +163,23 @@ pub enum Said<T> {
 /// Reads one line of an engine: an answer of the kind `T`, or the error it holds instead.
 /// The error of this function says what is wrong with the line, for a person.
 pub fn read<T: Line>(line: &[u8]) -> Result<Said<T>, String> {
-    let _ = line;
-    Err("not read".into())
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return Err("the line is empty".into());
+    }
+    // An answer is read once. Only a line that is none is looked at again, for its error.
+    let wrong = match serde_json::from_slice::<T::Fields>(line) {
+        Ok(fields) => return Ok(Said::Answer(T::of(fields))),
+        Err(wrong) => wrong,
+    };
+    if !wrong.is_data() {
+        return Err(format!("the line is not JSON: {wrong}"));
+    }
+    let is_object = line.trim_ascii_start().starts_with(b"{");
+    match kojast::error_in(line) {
+        Ok(Some(why)) if is_object => Ok(Said::Refused(why)),
+        _ if is_object => Err(format!("the line is not the answer that was expected: {wrong}")),
+        _ => Err("the line is not an answer: it is JSON, but no object".into()),
+    }
 }
 
 /// A kind of line: how it is made from the fields as the engine writes them.
@@ -306,8 +321,7 @@ impl Trust {
 /// Whether the engine's reason for not answering is that the answer would be too large to
 /// send. The protocol has only the words (`Refusal` in `kojast`), so they are looked at.
 pub fn is_too_large(refusal: &str) -> bool {
-    let _ = refusal;
-    false
+    refusal.starts_with("the answer would be larger than")
 }
 
 #[cfg(test)]

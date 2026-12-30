@@ -40,8 +40,13 @@ pub struct Spread {
 
 /// The spread of `times`, or `None` if there are none.
 pub fn spread(times: impl IntoIterator<Item = Duration>) -> Option<Spread> {
-    let _ = times.into_iter().count();
-    None
+    let mut times: Vec<Duration> = times.into_iter().collect();
+    times.sort_unstable();
+    Some(Spread {
+        fastest: *times.first()?,
+        median: *times.get(times.len() / 2)?,
+        slowest: *times.last()?,
+    })
 }
 
 /// The last questions that a key asked.
@@ -53,7 +58,10 @@ pub struct Figures {
 impl Figures {
     /// Remembers one more, and forgets the oldest beyond [`REMEMBERED`].
     pub fn add(&mut self, timing: Timing) {
-        let _ = timing;
+        if self.asked.len() == REMEMBERED {
+            self.asked.pop_front();
+        }
+        self.asked.push_back(timing);
     }
 
     /// The last one.
@@ -63,7 +71,9 @@ impl Figures {
 
     /// Notes when the rows of the last one reached the display.
     pub fn shown_after(&mut self, to_screen: Duration) {
-        let _ = to_screen;
+        if let Some(last) = self.asked.back_mut() {
+            last.to_screen = Some(to_screen);
+        }
     }
 
     /// How many are remembered.
@@ -73,12 +83,12 @@ impl Figures {
 
     /// The spread of the round trips.
     pub fn round_trips(&self) -> Option<Spread> {
-        None
+        spread(self.asked.iter().map(|timing| timing.round_trip))
     }
 
     /// The spread of the times to the screen, of those that have one.
     pub fn to_screen(&self) -> Option<Spread> {
-        None
+        spread(self.asked.iter().filter_map(|timing| timing.to_screen))
     }
 }
 

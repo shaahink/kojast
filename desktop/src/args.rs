@@ -50,8 +50,45 @@ pub struct Args {
 /// Reads the words after the program's name. The error says what is wrong, without the
 /// usage; `--help` is such an error, with nothing wrong.
 pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
-    let _ = words.into_iter().count();
-    Ok(Args::default())
+    let mut args = Args::default();
+    let mut words = words.into_iter();
+    let (mut given, mut options_ended) = (Vec::new(), false);
+    while let Some(word) = words.next() {
+        let option = word.to_str().filter(|word| !options_ended && word.starts_with('-'));
+        let Some(option) = option else {
+            if args.root.replace(word.into()).is_some() {
+                return Err("the window searches one folder".into());
+            }
+            continue;
+        };
+        if given.contains(&word) {
+            return Err(format!("{option} is given twice"));
+        }
+        given.push(word.clone());
+        let mut value = || words.next().ok_or(format!("{option} needs a value"));
+        match option {
+            "--" => options_ended = true,
+            "--help" | "-h" => return Err("help was asked for".into()),
+            "--root" => {
+                if args.root.replace(value()?.into()).is_some() {
+                    return Err("the window searches one folder".into());
+                }
+            }
+            "--engine" => args.engine = Some(value()?.into()),
+            "--script" => args.script = Some(value()?.into()),
+            "--timing-log" => args.timing_log = Some(value()?.into()),
+            "--connect" => {
+                args.connect = match value()?.to_str() {
+                    Some("auto") => Connect::Auto,
+                    Some("own") => Connect::Own,
+                    Some("running") => Connect::Running,
+                    _ => return Err("--connect takes auto, own or running".into()),
+                };
+            }
+            _ => return Err(format!("unknown option {option}")),
+        }
+    }
+    Ok(args)
 }
 
 #[cfg(test)]
