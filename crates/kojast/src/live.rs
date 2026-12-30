@@ -277,6 +277,7 @@ impl Live {
         let from = (Bound::Excluded(folder), Bound::Unbounded);
         let open = self.open.range_mut::<Path, _>(from);
         for (_, open) in open.take_while(|(path, _)| path.starts_with(folder)) {
+            count_visit();
             open.touched = open.waiting.is_some();
         }
         let mut shut = below(&self.refused, folder);
@@ -566,6 +567,7 @@ fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
     map.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
         .map(|(key, _)| key)
         .take_while(|key| key.starts_with(path))
+        .inspect(|_| count_visit())
         .cloned()
         .collect()
 }
@@ -576,14 +578,33 @@ fn directly_in<T>(map: &BTreeMap<PathBuf, T>, folder: &Path) -> Vec<PathBuf> {
     map.range::<Path, _>((Bound::Excluded(folder), Bound::Unbounded))
         .map(|(key, _)| key)
         .take_while(|key| key.starts_with(folder))
+        .inspect(|_| count_visit())
         .filter(|key| key.parent() == Some(folder))
         .cloned()
         .collect()
 }
 
+/// Called for each key that is looked at to find what is below a folder. A test counts them.
+fn count_visit() {
+    #[cfg(test)]
+    tests::VISITS.with(|visits| visits.set(visits.get() + 1));
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// How often [`count_visit`] was called by this test: each has its own thread.
+        pub static VISITS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The visits since this was last called.
+    fn visits() -> usize {
+        VISITS.with(Cell::take)
+    }
 
     fn file(size: u64) -> Look {
         Look::Entry(Entry {
@@ -730,6 +751,59 @@ mod tests {
             fill(&mut live, path, listing());
             assert_eq!((live.waiting(), live.next_work()), (0, None));
             assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        }
+    }
+
+    /// A touch comes with every name made in the root, so its cost must not grow with the
+    /// index. Only the one listing that follows many touches looks at all of it.
+    #[test]
+    fn a_touch_looks_at_nothing_below_that_was_not_refused() {
+        const FOLDERS: usize = 1000;
+        let all: Vec<String> = (0..FOLDERS).map(|i| format!("d{i}")).collect();
+        let root: Vec<_> = all.iter().map(|name| (name.as_str(), folder())).collect();
+        let mut live = live_with(&root);
+        for (path, point) in asked(&mut live) {
+            live.listed(&path, point, names(&[]));
+        }
+        assert_eq!(live.waiting(), 0);
+        visits();
+        for _ in 0..FOLDERS {
+            event(&mut live, "", Change::Touched, folder());
+        }
+        assert_eq!(visits(), 0);
+        fill(&mut live, "", names(&root));
+        assert_eq!(visits(), FOLDERS, "once by the listing");
+        fill(&mut live, "", names(&root));
+        assert_eq!((visits(), live.waiting()), (FOLDERS, 0));
+
+        // One that waits is found all the same.
+        event(&mut live, "d7", Change::Unsure, folder());
+        let d7 = point(&mut live, "d7");
+        visits();
+        for _ in 0..FOLDERS {
+            event(&mut live, "", Change::Touched, folder());
+        }
+        assert_eq!(visits(), 0);
+        live.listed(Path::new("d7"), d7, Listing::Refused("no".into()));
+        assert!(lists(&mut live).contains(&"d7".into()));
+        assert!(live.refused.is_empty(), "{:?}", live.refused);
+    }
+
+    /// The folder that was touched may itself have been listed again meanwhile, or failed.
+    #[test]
+    fn a_touch_counts_for_what_waits_below_until_it_is_listed() {
+        for listing in [names(&[("e", folder())]), failed()] {
+            let mut live = tree();
+            event(&mut live, "d/e", Change::Unsure, folder());
+            let e = point(&mut live, "d/e");
+            event(&mut live, "d", Change::Touched, folder());
+            fill(&mut live, "d", listing);
+            live.listed(&system("d/e"), e, Listing::Refused("no".into()));
+            assert!(lists(&mut live).contains(&"d/e".into()));
+            // What is asked for after the touch is refused.
+            let e = live.open[&system("d/e")].point;
+            live.listed(&system("d/e"), e, Listing::Refused("no".into()));
+            assert_eq!(live.refused.len(), 1);
         }
     }
 

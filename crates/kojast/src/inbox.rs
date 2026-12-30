@@ -295,6 +295,7 @@ mod tests {
         }
         drop(post);
         assert!(inbox.wait(None).is_err());
+        assert!(inbox.wait(Some(MS)).is_err());
     }
 
     /// [`Inbox::take`] looks for a question and then for a message. Here one comes between
