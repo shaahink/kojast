@@ -531,8 +531,6 @@ mod on_a_real_tree {
         Ok(())
     }
 
-    /// The bytes of version 1 of the protocol. The fields are named in the order in which
-    /// the type of the request has them.
     /// K70 in `docs/decisions.md`. Words within another are not counted, as `w0` here.
     #[test]
     fn more_than_64_words_are_an_error_line_and_not_an_answer() -> TestResult {
@@ -546,6 +544,8 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// The bytes of version 1 of the protocol. The fields are named in the order in which
+    /// the type of the request has them.
     #[test]
     fn each_error_is_byte_for_byte_that_of_version_1() -> TestResult {
         let mut watch = Watch::start()?;
