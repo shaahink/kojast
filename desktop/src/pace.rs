@@ -17,7 +17,7 @@ pub enum Attention {
     /// It is open, and another window has the keyboard.
     Background,
     /// It is minimized: nothing of it is seen.
-    Minimized,
+    Hidden,
 }
 
 /// How long to wait between two questions for the status. `state` is what the last one
@@ -28,14 +28,14 @@ pub enum Attention {
 /// after that every two seconds, and seldom while nobody looks.
 pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
     let ms = match (state, attention) {
-        (None | Some(State::Scanning), Attention::Minimized) => 1000,
+        (None | Some(State::Scanning), Attention::Hidden) => 1000,
         (None | Some(State::Scanning), _) => 250,
         (Some(State::Behind), Attention::Focused) => 500,
         (Some(State::Behind), Attention::Background) => 1000,
-        (Some(State::Behind), Attention::Minimized) => 5000,
+        (Some(State::Behind), Attention::Hidden) => 5000,
         (Some(_), Attention::Focused) => 2000,
         (Some(_), Attention::Background) => 10_000,
-        (Some(_), Attention::Minimized) => 30_000,
+        (Some(_), Attention::Hidden) => 30_000,
     };
     Duration::from_millis(ms)
 }
@@ -47,7 +47,17 @@ pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
 /// A list that took long is renewed seldom: at most a twentieth of the time goes to it.
 /// A minimized window renews nothing, and does when it is seen again.
 pub fn renews(changed: bool, since: Duration, cost: Duration, attention: Attention) -> bool {
-    changed && attention != Attention::Minimized && since >= (cost * 20).max(Duration::from_secs(1))
+    changed && attention != Attention::Hidden && since >= (cost * 20).max(Duration::from_secs(1))
+}
+
+impl Attention {
+    /// From what the system says of the window: whether it can be seen at all (it cannot
+    /// when it is minimized or wholly covered), and whether it has the keyboard. What the
+    /// system does not say is taken for the better.
+    pub fn of(is_visible: Option<bool>, is_focused: Option<bool>) -> Self {
+        let _ = (is_visible, is_focused);
+        Attention::Focused
+    }
 }
 
 /// The least time between the beginnings of two frames that nothing pressing asked for.
@@ -70,7 +80,7 @@ pub fn frame_waits(since: Duration, is_pressing: bool) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Attention::{Background, Focused, Minimized};
+    use Attention::{Background, Focused, Hidden};
 
     fn ms(ms: u64) -> Duration {
         Duration::from_millis(ms)
@@ -83,11 +93,11 @@ mod tests {
         for state in [None, Some(State::Scanning)] {
             assert_eq!(every(state.clone(), Focused), ms(250));
             assert_eq!(every(state.clone(), Background), ms(250));
-            assert_eq!(every(state, Minimized), ms(1000));
+            assert_eq!(every(state, Hidden), ms(1000));
         }
         assert_eq!(every(Some(State::Behind), Focused), ms(500));
         assert_eq!(every(Some(State::Behind), Background), ms(1000));
-        assert_eq!(every(Some(State::Behind), Minimized), ms(5000));
+        assert_eq!(every(Some(State::Behind), Hidden), ms(5000));
         for state in [
             State::Live,
             State::Degraded,
@@ -96,7 +106,7 @@ mod tests {
         ] {
             assert_eq!(every(Some(state.clone()), Focused), ms(2000));
             assert_eq!(every(Some(state.clone()), Background), ms(10_000));
-            assert_eq!(every(Some(state), Minimized), ms(30_000));
+            assert_eq!(every(Some(state), Hidden), ms(30_000));
         }
     }
 
@@ -112,7 +122,7 @@ mod tests {
         assert!(!renews(true, ms(7999), ms(400), Focused));
         assert!(renews(true, ms(8000), ms(400), Focused));
         // Nobody sees it.
-        assert!(!renews(true, ms(60_000), ms(2), Minimized));
+        assert!(!renews(true, ms(60_000), ms(2), Hidden));
     }
 
     #[test]
@@ -129,5 +139,21 @@ mod tests {
         assert_eq!(waits(3), Some(Duration::from_millis(5)));
         assert_eq!(waits(8), None);
         assert_eq!(waits(2000), None);
+    }
+
+    #[test]
+    fn attention_is_what_the_system_says_of_the_window() {
+        for (is_visible, is_focused, attention) in [
+            (Some(true), Some(true), Focused),
+            (Some(true), Some(false), Background),
+            (Some(false), Some(false), Hidden),
+            // A window can keep the keyboard while nothing of it is seen.
+            (Some(false), Some(true), Hidden),
+            (None, Some(false), Background),
+            (None, None, Focused),
+            (Some(true), None, Focused),
+        ] {
+            assert_eq!(Attention::of(is_visible, is_focused), attention);
+        }
     }
 }

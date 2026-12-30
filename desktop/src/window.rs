@@ -410,7 +410,7 @@ impl Window {
             (viewport.focused, viewport.minimized)
         });
         let now = match (minimized, focused) {
-            (Some(true), _) => Attention::Minimized,
+            (Some(true), _) => Attention::Hidden,
             (_, Some(false)) => Attention::Background,
             _ => Attention::Focused,
         };
