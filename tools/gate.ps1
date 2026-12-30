@@ -16,6 +16,12 @@ $repository = Split-Path $PSScriptRoot
 $check = @('cargo', 'xtask', 'check') + @(if ($Quick) { '--quick' })
 $codes = [ordered]@{}
 
+# A full drive once took Docker's data disk with it (X33): nothing is built when little is left.
+$free = (Get-Item -LiteralPath $repository).PSDrive.Free
+if ($free -lt 10GB) {
+    throw "only $([math]::Round($free / 1GB, 1)) GB free on the drive of the repository; the gate wants 10 (X33)"
+}
+
 if ($System -ne 'linux') {
     Push-Location $repository
     try { & $check[0] $check[1..($check.Count - 1)] } finally { Pop-Location }
