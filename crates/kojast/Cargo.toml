@@ -27,6 +27,9 @@ deliberate-fault-watches-after-listing = []
 deliberate-fault-listing-wins-over-events = []
 deliberate-fault-new-folder-is-not-read = []
 deliberate-fault-void-listing-counts = []
+deliberate-fault-touched-folder-is-not-listed = []
+deliberate-fault-refusal-below-stands = []
+deliberate-fault-every-folder-is-the-same = []
 
 [dependencies]
 # Substring search over the names of the compact index (`src/blocks`).

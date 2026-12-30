@@ -51,7 +51,7 @@ struct RuleFault {
 }
 
 /// Found on every system.
-const RULE_FAULTS: [RuleFault; 3] = [
+const RULE_FAULTS: [RuleFault; 5] = [
     RuleFault {
         feature: "deliberate-fault-listing-wins-over-events",
         test: "live::tests::a_listing_loses_to_a_later_delete",
@@ -64,14 +64,28 @@ const RULE_FAULTS: [RuleFault; 3] = [
         feature: "deliberate-fault-void-listing-counts",
         test: "live::tests::a_listing_of_a_folder_that_was_replaced_is_void",
     },
+    RuleFault {
+        feature: "deliberate-fault-touched-folder-is-not-listed",
+        test: "live::tests::a_touched_folder_is_listed_again_by_itself",
+    },
+    RuleFault {
+        feature: "deliberate-fault-refusal-below-stands",
+        test: "live::tests::what_was_refused_below_a_touched_folder_is_asked_again",
+    },
 ];
 
 /// Found where each folder has a watch of its own. The feed of Windows watches the whole
-/// root at once, so there this fault changes nothing.
-const RULE_FAULT_ON_LINUX: RuleFault = RuleFault {
-    feature: "deliberate-fault-watches-after-listing",
-    test: "engine::tests::a_file_made_between_a_listing_and_its_use_is_found",
-};
+/// root at once, so there these faults change nothing.
+const RULE_FAULTS_ON_LINUX: [RuleFault; 2] = [
+    RuleFault {
+        feature: "deliberate-fault-watches-after-listing",
+        test: "engine::tests::a_file_made_between_a_listing_and_its_use_is_found",
+    },
+    RuleFault {
+        feature: "deliberate-fault-every-folder-is-the-same",
+        test: "feed::system::tests::a_folder_replaced_before_its_event_is_another",
+    },
+];
 
 /// One line of the summary.
 struct Step {
@@ -115,7 +129,9 @@ fn steps(quick: bool) -> Vec<Step> {
         // churn that has stopped seeing the fault is red for none.
         steps.push(step("churn, faulted", fault_found(5), churn(true)));
         let mut rules = RULE_FAULTS.to_vec();
-        rules.extend((std::env::consts::OS == "linux").then_some(RULE_FAULT_ON_LINUX));
+        if std::env::consts::OS == "linux" {
+            rules.extend(RULE_FAULTS_ON_LINUX);
+        }
         let rules: Vec<_> = rules.into_iter().map(Run::Rule).collect();
         steps.push(step("rules, faulted", fault_found(rules.len()), rules));
     }
@@ -397,7 +413,7 @@ mod tests {
         let features = manifest.lines().filter_map(|line| line.split_once(" = []"));
         let features: BTreeSet<_> = features.map(|(feature, _)| feature).collect();
         let mut found = BTreeSet::from([DROPS_ENTRIES, IGNORES_EVENTS]);
-        found.insert(RULE_FAULT_ON_LINUX.feature);
+        found.extend(RULE_FAULTS_ON_LINUX.map(|fault| fault.feature));
         found.extend(RULE_FAULTS.map(|fault| fault.feature));
         assert_eq!(features, found);
         Ok(())

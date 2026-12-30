@@ -17,8 +17,8 @@ use std::sync::Arc;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::Errno;
 
-use crate::Error;
 use crate::live::{Change, Event};
+use crate::{Error, fault};
 
 /// What to report about each folder. `MODIFY` is needed beside `CLOSE_WRITE` for a
 /// new size or time without a write (`every_kind_of_edit_is_reported_under_the_name_used`).
@@ -143,31 +143,60 @@ impl Feed {
             let unsure = |path| Event::Name(path, Change::Unsure);
             return Ok(paths.into_iter().map(unsure).collect());
         }
-        let Some(folders) = self.paths.get(&record.watch) else {
+        let Some(folders) = self.paths.get(&record.watch).cloned() else {
             return Ok(Vec::new()); // See `forget`.
         };
         if record.name.is_empty() {
             // About the watched folder itself. Its parent reports that too, except for
             // the root (`a_change_of_access_is_reported_by_the_parent_and_by_the_folder`,
             // `a_moved_folder_says_so_itself`).
-            let root =
-                folders.contains(Path::new("")) && has(ReadFlags::MOVE_SELF | ReadFlags::ATTRIB);
-            let event = root.then(|| Event::Name(PathBuf::new(), Change::Unsure));
-            return Ok(event.into_iter().collect());
+            let change = match folders.contains(Path::new("")) {
+                true if has(ReadFlags::MOVE_SELF) => Change::Unsure,
+                true if has(ReadFlags::ATTRIB) => self.touched(Path::new("")),
+                _ => return Ok(Vec::new()),
+            };
+            return Ok(vec![Event::Name(PathBuf::new(), change)]);
         }
         // A rename is two events (`events_arrive_in_order_across_folders`), and its cookie
         // is not used: each name is looked at.
+        let is_touched = has(ReadFlags::ATTRIB) && has(ReadFlags::ISDIR);
         let change = if has(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
             Change::Appeared
         } else if has(ReadFlags::DELETE | ReadFlags::MOVED_FROM) {
             Change::Vanished
-        } else if has(ReadFlags::ATTRIB) && has(ReadFlags::ISDIR) {
-            Change::Unsure // It may be listable now, or no longer.
+        } else if is_touched {
+            Change::Touched // It may be listable now, or no longer.
         } else {
             Change::Edited
         };
-        let name = |folder: &PathBuf| Event::Name(folder.join(record.name), change);
-        Ok(folders.iter().map(name).collect())
+        let mut events = Vec::new();
+        for folder in folders {
+            let path = folder.join(record.name);
+            let change = match change {
+                Change::Touched => self.touched(&path),
+                change => change,
+            };
+            events.push(Event::Name(path, change));
+        }
+        Ok(events)
+    }
+
+    /// The times or the access of the folder at `path` have changed. Whether it is still
+    /// the one that was listed is known by its watch: a second watch of the same folder has
+    /// the same number and keeps the events that wait
+    /// (`a_watch_follows_its_folder_and_a_second_watch_has_the_same_number`,
+    /// `a_second_watch_of_a_folder_keeps_the_events_that_wait`). If it had none, or cannot
+    /// be watched now, nobody can tell.
+    fn touched(&mut self, path: &Path) -> Change {
+        let before = self.watches.get(path).copied();
+        // Dropped: why it cannot be watched. It is read again, and that says it.
+        let is_watched = before.is_some() && self.watch(path).is_ok();
+        let is_same = self.watches.get(path).copied() == before || fault::ALWAYS_THE_SAME;
+        if is_watched && is_same {
+            Change::Touched
+        } else {
+            Change::Unsure
+        }
     }
 }
 

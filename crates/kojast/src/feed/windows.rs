@@ -17,9 +17,6 @@
 
 #[path = "windows_calls.rs"]
 mod calls;
-#[cfg(test)]
-#[path = "../../tests/denied/mod.rs"]
-mod denied;
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -35,6 +32,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use crate::Error;
 use crate::live::{Change, Event};
+use crate::walk::is_gone;
 use calls::{Changes, open_to_ask, path_of};
 
 /// Bytes that one read can return, and so also what the system keeps between two reads
@@ -147,14 +145,22 @@ impl Feed {
                 continue;
             }
             let is_last = parts.peek().is_none();
+            let is_deleted = is_last && change == Change::Vanished;
             match self.real_name(&path.join(part)) {
-                Some(real) if real == part => path.push(real),
+                Ok(real) if real == part => path.push(real),
                 // If the short name has gone to something else since the change, then
                 // what had it has an event of its own for that, later in the feed. What
                 // was deleted has not: the short name says nothing about it any more.
-                Some(real) if !(is_last && change == Change::Vanished) => path.push(real),
-                // Nobody can tell what it was. Read the folder it was in again.
-                _ => return Event::Name(path, Change::Unsure),
+                Ok(real) if !is_deleted => path.push(real),
+                // Nobody can tell which name in that folder it was. The folder's listing
+                // says what is gone (rule 6 of `live.rs`), and what the name went to has an
+                // event of its own. No file id is needed: this says nothing about the
+                // folder itself, and what replaces that has an event of its own too.
+                Ok(_) => return Event::Name(path, Change::Touched),
+                Err(e) if is_last && is_gone(&e) => return Event::Name(path, Change::Touched),
+                // It may still be there, or the change was below it. Then only reading all
+                // of the folder finds it.
+                Err(_) => return Event::Name(path, Change::Unsure),
             }
         }
         // `a_change_of_access_is_a_modified_folder_but_not_for_the_root`: a folder that
@@ -165,13 +171,13 @@ impl Feed {
         Event::Name(path, change)
     }
 
-    /// How `path` is spelled on the disk, if anything can be found out about it. That
+    /// How `path` is spelled on the disk, or why that cannot be found out. That
     /// others have it open does not matter
     /// (`a_file_that_is_open_for_one_program_alone_can_be_asked_about`).
-    fn real_name(&self, path: &Path) -> Option<OsString> {
-        let real = open_to_ask(&self.root.join(path)).and_then(|file| path_of(&file));
-        // Dropped: why it has no name now. `event` then has its folder read again.
-        real.ok()?.file_name().map(OsStr::to_os_string)
+    fn real_name(&self, path: &Path) -> io::Result<OsString> {
+        let real = path_of(&open_to_ask(&self.root.join(path))?)?;
+        let name = real.file_name().map(OsStr::to_os_string);
+        name.ok_or_else(|| io::Error::other("it has no name"))
     }
 
     fn is_refused(&self, path: &Path) -> bool {
@@ -286,6 +292,7 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lister::denied::Denied;
 
     fn record(next: u32, action: u32, name: &str) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_ne_bytes).collect();
@@ -346,7 +353,7 @@ mod tests {
         fs::create_dir_all(root.join("d").join("shut~1"))?;
         let root = fs::canonicalize(root)?;
         let (feed, _reader) = Feed::open(&root)?;
-        let shut = denied::Denied::rights(root.join("d").join("shut~1"), "F")?;
+        let shut = Denied::rights(root.join("d").join("shut~1"), "F")?;
         let mut wrong = Vec::new();
         for (name, change, folder, expected) in [
             ("x~1", Change::Appeared, "", Change::Touched),
@@ -360,7 +367,7 @@ mod tests {
                 wrong.push((name, event));
             }
         }
-        let is_shut = feed.real_name(Path::new(r"d\shut~1")).is_none();
+        let is_shut = feed.real_name(Path::new(r"d\shut~1")).is_err();
         let event = feed.event(r"d\shut~1".as_ref(), Change::Edited);
         drop(shut);
         fs::remove_dir_all(&root)?;

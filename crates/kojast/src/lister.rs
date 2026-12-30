@@ -8,7 +8,7 @@
 
 #[cfg(test)]
 #[path = "../tests/denied/mod.rs"]
-mod denied;
+pub(crate) mod denied;
 
 use std::fs;
 use std::io;
