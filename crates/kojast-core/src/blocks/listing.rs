@@ -12,8 +12,9 @@ use super::{Blocks, Misfit, Place, Swap, depth_below, path};
 use crate::{Entry, Kind};
 
 impl Blocks {
-    /// Makes the names directly in `folder` those of its listing, except those in `keep`,
-    /// which later events have touched. A folder that stays keeps what is known below it.
+    /// Makes the names directly in `folder` those of its listing, except those that later
+    /// events have `touched` and those whose details `failed`: they stay as they are known.
+    /// A folder that stays keeps what is known below it.
     ///
     /// Gives every name that had an entry and has none now, and every one that was a folder
     /// and is none now, in order. After an error nothing is changed.
@@ -21,12 +22,13 @@ impl Blocks {
         &mut self,
         folder: &Path,
         listed: &BTreeMap<OsString, Entry>,
-        keep: &BTreeSet<OsString>,
-        _failed: &BTreeSet<OsString>, // Not looked at yet.
+        touched: &BTreeSet<OsString>,
+        failed: &BTreeSet<OsString>,
     ) -> Result<Vec<OsString>, Misfit> {
+        let is_kept = |name: &OsString| touched.contains(name) || failed.contains(name);
         let known = path::to_bytes(folder).and_then(|bytes| Some((self.below(&bytes)?, bytes)));
         let mut names = Vec::with_capacity(listed.len());
-        for (name, entry) in listed.iter().filter(|(name, _)| !keep.contains(*name)) {
+        for (name, entry) in listed.iter().filter(|(name, _)| !is_kept(name)) {
             let bytes = path::name_bytes(name).filter(|_| known.is_some());
             let bytes = bytes.ok_or_else(|| Misfit::NoFolder(folder.join(name)))?;
             names.push((bytes, *entry));
@@ -48,9 +50,12 @@ impl Blocks {
             false => end,
         };
 
-        // The names known, listed and touched are each in order, so one pass meets them all.
+        // The names known, listed and kept are each in order, so one pass meets them all.
         let mut listed = names.into_iter().peekable();
-        let mut keep = keep.iter().map(|name| name.as_encoded_bytes()).peekable();
+        let mut keep = touched
+            .union(failed)
+            .map(|name| name.as_encoded_bytes())
+            .peekable();
         let (mut edits, mut swaps) = (Vec::new(), Vec::new());
         let (mut gone, mut name) = (Vec::new(), Vec::new());
         while place < end {
@@ -62,10 +67,10 @@ impl Blocks {
                 swap_at(&mut swaps, place, place).run.push(ready(new)?);
             }
             while keep.next_if(|kept| **kept < *name).is_some() {}
-            let is_touched = keep.peek().is_some_and(|kept| **kept == *name);
+            let is_kept = keep.peek().is_some_and(|kept| **kept == *name);
             #[cfg(test)]
-            let is_touched = is_touched && !fault::is_on(fault::Fault::TouchedIsRemoved);
-            if is_touched {
+            let is_kept = is_kept && !fault::is_on(fault::Fault::TouchedIsRemoved);
+            if is_kept {
                 // It stays, and what is new after it does not go in with what is before it.
                 place = next;
                 continue;

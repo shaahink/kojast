@@ -235,9 +235,8 @@ fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), 
             return Ok(());
         }
         Change::ClearBelow(folder) => {
-            model.clear_below(folder);
-            blocks.clear_below(folder);
-            return Ok(());
+            let (expected, given) = (model.clear_below(folder), blocks.clear_below(folder));
+            (format!("{expected:?}"), format!("{given:?}"))
         }
         Change::List(folder, listed, keep) => {
             let none = BTreeSet::new();

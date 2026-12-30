@@ -228,19 +228,25 @@ impl Blocks {
         }
     }
 
-    /// Removes everything below `folder`, which stays.
+    /// Removes everything below `folder`, which stays, and gives the names directly in it.
     pub(crate) fn clear_below(&mut self, folder: &Path) -> Vec<OsString> {
         let below = path::to_bytes(folder).and_then(|bytes| self.below(&bytes));
-        if let Some((from, to)) = below {
-            self.take_out(from, to);
+        let Some((from, to)) = below else {
+            return Vec::new();
+        };
+        let (mut names, mut place) = (Vec::new(), from);
+        while place < to {
+            names.push(path::to_os(self.list[place.0].name(place.1).collect()));
+            place = self.end_of(place);
         }
-        Vec::new() // Not known yet.
+        self.take_out(from, to);
+        names
     }
 
     /// Whether anything is known below `folder`.
-    #[cfg(test)]
-    pub(crate) fn has_below(&self, _folder: &Path) -> bool {
-        false // Not known yet.
+    pub(crate) fn has_below(&self, folder: &Path) -> bool {
+        let below = path::to_bytes(folder).and_then(|bytes| self.below(&bytes));
+        below.is_some_and(|(from, to)| from < to)
     }
 
     /// To be called when the first scan is over: checks the depths of all entries, and
