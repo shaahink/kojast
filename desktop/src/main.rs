@@ -7,9 +7,13 @@ mod answers;
 mod args;
 mod figures;
 mod format;
+mod health;
+mod link;
 mod listing;
 mod pace;
+mod process;
 mod query;
 mod script;
+mod worker;
 
 fn main() {}
