@@ -241,10 +241,14 @@ mod tests {
         assert_eq!(found.failed.len(), 1);
     }
 
+    /// Also when it went later: then every folder still to be listed is gone with it, and
+    /// an index without them must not look complete.
     #[test]
-    fn a_root_that_vanished_before_it_was_listed_is_an_error() {
-        let mut all = Found::default();
-        let listed = list_below(&nowhere("root"), vec![PathBuf::new()], &mut all);
-        assert!(listed.is_err(), "{:?}", all.refused);
+    fn a_root_that_vanished_during_the_walk_is_an_error() {
+        for next in ["", "folder"] {
+            let mut all = Found::default();
+            let listed = list_below(&nowhere("root"), vec![next.into()], &mut all);
+            assert!(listed.is_err(), "{next:?}: {:?}", all.refused);
+        }
     }
 }
