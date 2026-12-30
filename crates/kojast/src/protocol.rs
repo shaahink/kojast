@@ -269,7 +269,8 @@ pub struct Trust<T> {
     pub taken: T,
     /// Folders that could not be listed.
     pub refused_folders: Problems,
-    /// Entries whose details could not be read, and folders that could not be listed for
+    /// Entries whose details could not be read (what is said of one is then left out, or as
+    /// it was before), and folders that could not be listed for
     /// another reason than access, if nothing is known below them.
     pub failed_entries: Problems,
 }

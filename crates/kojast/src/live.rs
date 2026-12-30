@@ -39,6 +39,9 @@
 //!    event about it, a touch of a folder above it, a loss, and once by the next listing of
 //!    any folder that succeeds. For the root there may be none of these, as nothing below it
 //!    is open, so it is asked for again and again (`ask_for_root`).
+//!    The same error for the details of one name: what is known of it stays, it is named,
+//!    and its folder is listed again once, later. That listing, or an event, has its details
+//!    and ends the naming, or it stays named.
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
 //!    up and made anew, because a moved folder changes the path of every watch below.
@@ -104,7 +107,7 @@ pub enum Look {
     Entry(Entry),
     /// Something is there, but its details may not be read.
     Unreadable(String),
-    /// An error that says nothing about what is there.
+    /// An error that says nothing about what is there: what is known stays.
     Failed(String),
 }
 
@@ -256,10 +259,13 @@ impl Live {
         }
         let was_open = self.open.contains_key(&path);
         let again = !matches!(change, Change::Edited | Change::Touched);
-        self.put(&path, look(&path), again);
+        let is_new_error = self.put(&path, look(&path), again);
         // If it was not open, it is by now, and read again (rule 5).
         if change == Change::Touched && was_open && self.open.contains_key(&path) {
             self.touch(&path);
+        }
+        if is_new_error {
+            self.list_later(folder);
         }
     }
 
@@ -313,7 +319,20 @@ impl Live {
             }
             // If it is not watched, names in it can have changed without an event.
             Some(_) if !self.unwatched.contains_key(folder) => {
-                self.ask(folder, Tries::default());
+                self.ask(folder, Tries::default(), None);
+            }
+            _ => self.read_again(folder),
+        }
+    }
+
+    /// For a name in `folder` whose details could not be read: the next listing has them
+    /// again, unless the cause is still there. Once is enough, or a name that fails for good
+    /// would keep the index behind.
+    fn list_later(&mut self, folder: &Path) {
+        match self.open.get_mut(folder) {
+            Some(open) if open.waiting.is_some() => open.once_more = true,
+            Some(_) if !self.unwatched.contains_key(folder) => {
+                self.ask(folder, Tries::default(), PAUSES.last().copied());
             }
             _ => self.read_again(folder),
         }
@@ -340,9 +359,11 @@ impl Live {
         match listing {
             Listing::Names(names) => {
                 open.tries = Tries::default();
-                self.reconcile(folder, &touched, names);
+                let has_new_errors = self.reconcile(folder, &touched, names);
                 if once_more {
                     self.list_again(folder);
+                } else if has_new_errors {
+                    self.list_later(folder);
                 }
                 self.ask_for_what_was_given_up();
             }
@@ -389,7 +410,7 @@ impl Live {
             if self.unwatched.contains_key(folder) {
                 self.close(folder); // To be watched again too, and read in depth.
             }
-            self.ask(folder, tries);
+            self.ask(folder, tries, pause_after(tries.failed));
             return;
         }
         self.close(folder);
@@ -440,13 +461,13 @@ impl Live {
     }
 
     /// Makes the names directly in `folder` those of its listing, except the ones
-    /// touched by later events (rule 4).
+    /// touched by later events (rule 4). Whether an error came with one that had none.
     fn reconcile(
         &mut self,
         folder: &Path,
         touched: &BTreeSet<OsString>,
         names: Vec<(OsString, Look)>,
-    ) {
+    ) -> bool {
         let listed: BTreeSet<&OsStr> = names.iter().map(|(name, _)| name.as_os_str()).collect();
         let mut known = directly_in(&self.entries, folder);
         known.extend(directly_in(&self.failed, folder));
@@ -458,28 +479,31 @@ impl Live {
                 self.remove(&path);
             }
         }
+        let mut has_new_errors = false;
         for (name, look) in names {
             if !touched.contains(&name) {
-                self.put(&folder.join(name), look, false);
+                has_new_errors |= self.put(&folder.join(name), look, false);
             }
         }
+        has_new_errors
     }
 
     /// Makes the index say what was seen at `path`. With `again`, a folder there is
-    /// read again even if it is known.
-    fn put(&mut self, path: &Path, seen: Look, again: bool) {
+    /// read again even if it is known. Whether that was an error that may pass, and
+    /// nothing was wrong with `path` before.
+    fn put(&mut self, path: &Path, seen: Look, again: bool) -> bool {
         match seen {
             Look::Nothing => self.remove(path),
-            // Rule 4, for the details of one entry: they are not known, but nothing says that
-            // what is below it has gone.
-            Look::Failed(why)
-                if self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder)
-                    && !fault::PASSING_IS_REFUSAL =>
-            {
-                if again || !self.open.contains_key(path) {
+            // Rule 4, for the details of one entry: what was known of it stays, and all that
+            // is below it.
+            Look::Failed(why) if !fault::PASSING_IS_REFUSAL => {
+                let is_new = !self.failed.contains_key(path);
+                let is_folder = self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder);
+                if is_folder && (again || !self.open.contains_key(path)) {
                     self.read_again(path);
                 }
                 self.failed.insert(path.to_path_buf(), why);
+                return is_new;
             }
             Look::Unreadable(why) | Look::Failed(why) => {
                 self.remove(path);
@@ -498,6 +522,7 @@ impl Live {
                 }
             }
         }
+        false
     }
 
     /// Removes `path` and everything below it.
@@ -530,12 +555,12 @@ impl Live {
                 failed,
                 is_last_round,
             },
+            pause_after(failed),
         );
     }
 
-    /// Asks for a listing of `folder`, which must not wait for one, at a new point; after a
-    /// pause if it has failed.
-    fn ask(&mut self, folder: &Path, tries: Tries) {
+    /// Asks for a listing of `folder`, which must not wait for one, at a new point.
+    fn ask(&mut self, folder: &Path, tries: Tries, pause: Option<Duration>) {
         self.point += 1;
         let open = Open {
             point: self.point,
@@ -547,11 +572,10 @@ impl Live {
         };
         self.open.insert(folder.to_path_buf(), open);
         self.waiting += 1;
-        let pause = tries.failed.checked_sub(1).and_then(|nth| PAUSES.get(nth));
         let folder = folder.to_path_buf();
         self.work.push_back(match pause {
             None => Work::List(folder, self.point),
-            Some(pause) => Work::ListLater(folder, self.point, *pause),
+            Some(pause) => Work::ListLater(folder, self.point, pause),
         });
     }
 
@@ -571,6 +595,14 @@ impl Live {
             self.given_up.remove(&path);
         }
     }
+}
+
+/// How long to wait before a folder that has failed so many times is asked for again.
+fn pause_after(failed: usize) -> Option<Duration> {
+    failed
+        .checked_sub(1)
+        .and_then(|nth| PAUSES.get(nth))
+        .copied()
 }
 
 /// The keys at or below `path`. They are neighbours, because paths are ordered name
