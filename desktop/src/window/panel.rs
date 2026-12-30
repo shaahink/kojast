@@ -220,7 +220,7 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
                 match window.attention {
                     pace::Attention::Focused => "in front",
                     pace::Attention::Background => "behind others",
-                    pace::Attention::Hidden => "minimized",
+                    pace::Attention::Hidden => "not seen",
                 }
             ))
             .weak()

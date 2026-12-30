@@ -405,15 +405,10 @@ impl Window {
 
     /// Tells the thread how much of the window is seen, when that changes.
     fn look_at_attention(&mut self, ctx: &egui::Context) {
-        let (focused, minimized) = ctx.input(|input| {
+        let now = ctx.input(|input| {
             let viewport = input.viewport();
-            (viewport.focused, viewport.minimized)
+            Attention::of(viewport.visible(), viewport.focused)
         });
-        let now = match (minimized, focused) {
-            (Some(true), _) => Attention::Hidden,
-            (_, Some(false)) => Attention::Background,
-            _ => Attention::Focused,
-        };
         if now != self.attention {
             self.attention = now;
             self.wish(Wish::Attention(now));
@@ -627,6 +622,19 @@ impl eframe::App for Window {
         }
     }
 
+    /// Runs before every frame, and in place of one while nothing of the window is seen:
+    /// then nothing is drawn, and the news is still taken, so that it does not pile up.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.arrived.extend(self.news.try_iter());
+        self.take_news(ctx);
+        self.look_at_attention(ctx);
+        if self.player.is_some() {
+            // A script plays whether or not the window is seen: its keys are read by a
+            // frame, so the next one is drawn in any case.
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = Instant::now();
         let ctx = ui.ctx().clone();
@@ -638,8 +646,6 @@ impl eframe::App for Window {
             self.log
                 .line(|| format!("shown\t{serial}\t{}", took.as_micros()));
         }
-        self.take_news(&ctx);
-        self.look_at_attention(&ctx);
 
         let before = (self.text.clone(), self.view, self.order);
         let page = ((ui.available_height() - 130.0) / look::ROW)

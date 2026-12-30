@@ -302,8 +302,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                     Wish::Again => turn.list = turn.list.or(Some(Cause::Again)),
                     Wish::Attention(now) => {
                         // Seen again: what is shown is brought up to date at once.
-                        turn.status |=
-                            attention == Attention::Hidden || now == Attention::Focused;
+                        turn.status |= attention == Attention::Hidden || now == Attention::Focused;
                         attention = now;
                     }
                     Wish::Problems(most) => (problems, turn.status) = (most, true),

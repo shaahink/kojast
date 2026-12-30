@@ -16,7 +16,7 @@ pub enum Attention {
     Focused,
     /// It is open, and another window has the keyboard.
     Background,
-    /// It is minimized: nothing of it is seen.
+    /// Nothing of it is seen: it is minimized, or wholly covered.
     Hidden,
 }
 
@@ -45,7 +45,7 @@ pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
 /// `since` it was made, and it took `cost` from the question to the rows.
 ///
 /// A list that took long is renewed seldom: at most a twentieth of the time goes to it.
-/// A minimized window renews nothing, and does when it is seen again.
+/// A window of which nothing is seen renews nothing, and does when it is seen again.
 pub fn renews(changed: bool, since: Duration, cost: Duration, attention: Attention) -> bool {
     changed && attention != Attention::Hidden && since >= (cost * 20).max(Duration::from_secs(1))
 }
@@ -55,8 +55,11 @@ impl Attention {
     /// when it is minimized or wholly covered), and whether it has the keyboard. What the
     /// system does not say is taken for the better.
     pub fn of(is_visible: Option<bool>, is_focused: Option<bool>) -> Self {
-        let _ = (is_visible, is_focused);
-        Attention::Focused
+        match (is_visible, is_focused) {
+            (Some(false), _) => Attention::Hidden,
+            (_, Some(false)) => Attention::Background,
+            (_, _) => Attention::Focused,
+        }
     }
 }
 
