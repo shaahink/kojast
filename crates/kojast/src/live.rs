@@ -66,6 +66,9 @@ pub enum Change {
     /// It may be another folder, or one that can or cannot be listed now. As
     /// `Appeared`, but no proof that a sync marker was created.
     Unsure,
+    /// It is a folder and still the same one, but its times or access changed, or
+    /// something happened to a name in it and nobody can tell which.
+    Touched,
     /// Contents, size or time changed. A known folder is not read again.
     Edited,
 }
@@ -406,6 +409,179 @@ mod tests {
         let root = point(&mut live, "");
         live.listed(Path::new(""), root, names(listing));
         live
+    }
+
+    /// Everything asked for, as it is.
+    fn work(live: &mut Live) -> Vec<Work> {
+        std::iter::from_fn(|| live.next_work()).collect()
+    }
+
+    /// The folders asked to be listed, in order.
+    fn lists(live: &mut Live) -> Vec<String> {
+        asked(live)
+            .keys()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    /// Lists `path`, which must be asked for.
+    #[track_caller]
+    fn fill(live: &mut Live, path: &str, listing: Listing) {
+        let asked = asked(live);
+        let point = asked.get(&system(path));
+        live.listed(&system(path), *point.expect("not asked for"), listing);
+    }
+
+    /// `d` with the file `x` and the folder `e`, which has the file `y`; all listed.
+    fn tree() -> Live {
+        let mut live = live_with(&[("d", folder())]);
+        fill(&mut live, "d", names(&[("e", folder()), ("x", file(1))]));
+        fill(&mut live, "d/e", names(&[("y", file(1))]));
+        assert_eq!((live.waiting(), work(&mut live)), (0, vec![]));
+        live
+    }
+
+    #[test]
+    fn a_touched_folder_is_listed_again_by_itself() {
+        for (path, listing) in [
+            ("d", names(&[("e", folder()), ("x", file(1))])),
+            ("", names(&[("d", folder())])),
+        ] {
+            let mut live = tree();
+            event(&mut live, path, Change::Touched, folder());
+            let work = work(&mut live);
+            let [Work::List(folder, point)] = work.as_slice() else {
+                panic!("{path:?}: {work:?}");
+            };
+            assert_eq!((folder, live.waiting()), (&system(path), 1));
+            live.listed(folder, *point, listing);
+            assert_eq!((live.next_work(), live.waiting()), (None, 0));
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        }
+    }
+
+    #[test]
+    fn a_new_listing_sends_on_only_what_changed() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        let now = names(&[("e", folder()), ("new", folder())]);
+        fill(&mut live, "d", now);
+        assert_eq!(lists(&mut live), ["d/new"]);
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/new"]);
+
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        fill(&mut live, "d", names(&[("e", file(1))]));
+        assert_eq!(work(&mut live), [Work::Forget(system("d/e"))]);
+        assert_eq!(paths(&live), ["d", "d/e"]);
+    }
+
+    /// So that a folder touched in a loop has one listing on its way and not one for each
+    /// touch. What is on its way may have been read before the last of them.
+    #[test]
+    fn a_touch_while_a_listing_is_awaited_asks_once_more() {
+        for path in ["d", ""] {
+            let listing = || match path {
+                "" => names(&[("d", folder())]),
+                _ => names(&[("e", folder()), ("x", file(1))]),
+            };
+            let mut live = tree();
+            event(&mut live, path, Change::Touched, folder());
+            let first = point(&mut live, path);
+            for _ in 0..3 {
+                event(&mut live, path, Change::Touched, folder());
+            }
+            assert_eq!(work(&mut live), []);
+            live.listed(&system(path), first, listing());
+            assert_eq!(live.waiting(), 1);
+            fill(&mut live, path, listing());
+            assert_eq!((live.waiting(), live.next_work()), (0, None));
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        }
+    }
+
+    #[test]
+    fn a_touch_leaves_a_deep_reading_deep() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Unsure, folder());
+        event(&mut live, "d", Change::Touched, folder());
+        fill(&mut live, "d", names(&[("e", folder())]));
+        assert!(lists(&mut live).contains(&"d/e".into()));
+    }
+
+    /// `f` is refused because `d` may not be entered, and only `d` has an event when that
+    /// is over. The same for a name whose details could not be read, and for a watch.
+    #[test]
+    fn what_was_refused_below_a_touched_folder_is_asked_again() {
+        let refused = || Listing::Refused("no".into());
+        let with_f = || {
+            let mut live = tree();
+            event(&mut live, "d/e/f", Change::Appeared, folder());
+            live
+        };
+        let mut live = with_f();
+        fill(&mut live, "d/e/f", refused());
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d", "d/e/f"]);
+
+        // The refusal is still on its way.
+        let mut live = with_f();
+        let f = point(&mut live, "d/e/f");
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d"]);
+        live.listed(&system("d/e/f"), f, refused());
+        assert_eq!(lists(&mut live), ["d/e/f"]);
+
+        let mut live = tree();
+        let bad = Look::Unreadable("no".into());
+        event(&mut live, "d/e/y", Change::Edited, bad);
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d", "d/e"]);
+
+        let mut live = tree();
+        live.not_watched(&system("d/e"), "no".into());
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d", "d/e"]);
+        assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+    }
+
+    #[test]
+    fn a_touched_folder_that_is_not_open_is_read_in_depth() {
+        for path in ["d", ""] {
+            let mut live = tree();
+            event(&mut live, path, Change::Unsure, folder());
+            fill(&mut live, path, Listing::Refused("no".into()));
+            work(&mut live);
+            event(&mut live, path, Change::Touched, folder());
+            assert_eq!(lists(&mut live), [path]);
+            assert_eq!((live.refused.len(), live.unwatched.len()), (0, 0));
+        }
+    }
+
+    /// Nor does it make a refusal of what is below untrue, or each edit of a folder on
+    /// Windows would walk all that is open below it.
+    #[test]
+    fn an_edit_asks_for_no_listing() {
+        let mut live = tree();
+        event(&mut live, "d/e/f", Change::Appeared, folder());
+        let f = point(&mut live, "d/e/f");
+        for (path, now) in [("d", folder()), ("d/x", file(2)), ("d/e", folder())] {
+            event(&mut live, path, Change::Edited, now);
+        }
+        live.listed(&system("d/e/f"), f, Listing::Refused("no".into()));
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        assert_eq!(live.refused.len(), 1);
+    }
+
+    /// A change came under a name that leads nowhere now, so its folder is `Unsure`.
+    #[test]
+    fn a_change_below_a_name_nobody_knows_is_found_by_reading_below() {
+        let mut live = tree();
+        event(&mut live, "", Change::Unsure, folder());
+        fill(&mut live, "", names(&[("d", folder())]));
+        fill(&mut live, "d", names(&[("e", folder())]));
+        fill(&mut live, "d/e", names(&[("y", file(1)), ("new", file(1))]));
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/new", "d/e/y"]);
     }
 
     #[test]

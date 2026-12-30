@@ -17,6 +17,9 @@
 
 #[path = "windows_calls.rs"]
 mod calls;
+#[cfg(test)]
+#[path = "../../tests/denied/mod.rs"]
+mod denied;
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -332,6 +335,39 @@ mod tests {
         ] {
             assert!(!may_be_short(not.as_ref()), "{not}");
         }
+    }
+
+    /// Only the last part of a path may be missing: a change below a part that is not
+    /// found can be in a folder that is still there under its long name.
+    #[test]
+    fn a_short_name_that_is_gone_touches_its_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let name = format!("kojast-short-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        fs::create_dir_all(root.join("d").join("shut~1"))?;
+        let root = fs::canonicalize(root)?;
+        let (feed, _reader) = Feed::open(&root)?;
+        let shut = denied::Denied::rights(root.join("d").join("shut~1"), "F")?;
+        let mut wrong = Vec::new();
+        for (name, change, folder, expected) in [
+            ("x~1", Change::Appeared, "", Change::Touched),
+            ("x~1", Change::Vanished, "", Change::Touched),
+            (r"d\x~1", Change::Edited, "d", Change::Touched),
+            (r"x~1\f", Change::Appeared, "", Change::Unsure),
+            (r"d\A~1\b\c", Change::Edited, "d", Change::Unsure),
+        ] {
+            let event = feed.event(name.as_ref(), change);
+            if event != Event::Name(folder.into(), expected) {
+                wrong.push((name, event));
+            }
+        }
+        let is_shut = feed.real_name(Path::new(r"d\shut~1")).is_none();
+        let event = feed.event(r"d\shut~1".as_ref(), Change::Edited);
+        drop(shut);
+        fs::remove_dir_all(&root)?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert!(is_shut, "it can be asked");
+        assert_eq!(event, Event::Name("d".into(), Change::Unsure));
+        Ok(())
     }
 
     /// Not a folder, so the system refuses the first read. The reason must come out

@@ -290,6 +290,86 @@ mod tests {
         Ok(())
     }
 
+    /// Does what `live` wants, with a real feed. Returns the folders to be listed.
+    #[cfg(any(target_os = "linux", windows))]
+    fn follow(
+        live: &mut Live,
+        feed: &mut crate::feed::Feed,
+        listers: &Listers,
+    ) -> Result<Vec<PathBuf>, Error> {
+        let mut asked = Vec::new();
+        while let Some(work) = live.next_work() {
+            let failed = |e| Error::io("watch", Path::new(""), e);
+            match work {
+                Work::Forget(folder) => feed.forget(&folder).map_err(failed)?,
+                Work::List(folder, point) => {
+                    feed.watch(&folder).map_err(failed)?;
+                    asked.push(folder.clone());
+                    listers.ask(folder, point)?;
+                }
+            }
+        }
+        Ok(asked)
+    }
+
+    /// C3 of phase three. On Linux both times of the root are set; Windows says nothing of
+    /// that, and there a name like a short one is made in the root and deleted.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_touch_on_the_root_lists_one_folder() -> TestResult {
+        let temp = Temp::new()?;
+        fs::create_dir_all(temp.0.join("d").join("e"))?;
+        let (mut feed, mut reader) = crate::feed::Feed::open(&temp.0)?;
+        let (send, batches) = channel();
+        start(move || while send.send(reader.next()).is_ok() {})?;
+        let (listers, handed) = listers(2, &temp.0)?;
+        let mut live = Live::new();
+        let mut asked = follow(&mut live, &mut feed, &listers)?;
+        let mut marker = false;
+        let mut is_scan = true;
+        while is_scan || !marker || live.waiting() > 0 {
+            if live.waiting() > 0 {
+                let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
+                listers.taken()?;
+                live.listed(&folder, point, listing);
+                asked.extend(follow(&mut live, &mut feed, &listers)?);
+                continue;
+            }
+            if is_scan {
+                is_scan = false;
+                asked.clear();
+                #[cfg(windows)]
+                {
+                    fs::write(temp.0.join("x~1"), "")?;
+                    fs::remove_file(temp.0.join("x~1"))?;
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let now = std::time::SystemTime::now();
+                    let times = fs::FileTimes::new().set_accessed(now).set_modified(now);
+                    fs::File::open(&temp.0)?.set_times(times)?;
+                }
+                fs::write(temp.0.join(".kojast-sync-1"), "")?;
+            }
+            let batch = batches.recv_timeout(LIMIT)??;
+            let mut batch = batch.as_slice();
+            loop {
+                for event in feed.next_events(&mut batch)? {
+                    live.apply(event, |path| look(&temp.0.join(path)));
+                    asked.extend(follow(&mut live, &mut feed, &listers)?);
+                }
+                if batch.is_empty() {
+                    break;
+                }
+            }
+            marker = live.marker.is_some();
+        }
+        let asked = BTreeSet::from_iter(asked);
+        assert_eq!(asked, BTreeSet::from([PathBuf::new()]));
+        assert!(live.entries.contains_key(&Path::new("d").join("e")));
+        Ok(())
+    }
+
     /// Rule 4 of `live.rs`, with real listings held back by hand: all are read before the
     /// changes and handed over after them, the last folder first.
     #[test]

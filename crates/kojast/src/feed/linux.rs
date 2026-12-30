@@ -258,6 +258,90 @@ mod tests {
         assert!(batch.is_empty());
     }
 
+    /// A new folder with the folder `d` in it, removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> io::Result<Self> {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let name = format!("kojast-touch-{}-{n}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(folder.join("d"))?;
+            Ok(Temp(std::fs::canonicalize(folder)?))
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            if let Err(e) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("could not remove {:?}: {e}", self.0);
+            }
+        }
+    }
+
+    /// The events of what `change` does, with the root and `d` watched before it.
+    fn events_of(
+        temp: &Temp,
+        change: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
+        let (mut feed, mut reader) = Feed::open(&temp.0)?;
+        feed.watch(Path::new(""))?;
+        feed.watch(Path::new("d"))?;
+        change(&temp.0)?;
+        let batch = reader.next()?;
+        let mut batch = batch.as_slice();
+        let mut events = Vec::new();
+        while !batch.is_empty() {
+            events.extend(feed.next_events(&mut batch)?);
+        }
+        Ok(events)
+    }
+
+    fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    }
+
+    /// As `touch` does it: both times.
+    fn touch(path: &Path) -> io::Result<()> {
+        let now = std::time::SystemTime::now();
+        let times = std::fs::FileTimes::new()
+            .set_accessed(now)
+            .set_modified(now);
+        std::fs::File::open(path)?.set_times(times)
+    }
+
+    #[test]
+    fn a_touched_folder_is_still_the_same() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let about = |path: &str, change| vec![Event::Name(path.into(), change)];
+        let touched = events_of(&temp, |root| touch(&root.join("d")))?;
+        assert_eq!(touched, about("d", Change::Touched));
+        let touched = events_of(&temp, |root| set_mode(&root.join("d"), 0o750))?;
+        assert_eq!(touched, about("d", Change::Touched));
+        assert_eq!(events_of(&temp, touch)?, about("", Change::Touched));
+        // It cannot be asked.
+        let refused = events_of(&temp, |root| set_mode(&root.join("d"), 0));
+        set_mode(&temp.0.join("d"), 0o700)?;
+        assert_eq!(refused?, about("d", Change::Unsure));
+        Ok(())
+    }
+
+    /// When the event is applied, the path leads to another folder.
+    #[test]
+    fn a_folder_replaced_before_its_event_is_another() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let events = events_of(&temp, |root| {
+            touch(&root.join("d"))?;
+            std::fs::rename(root.join("d"), root.join("e"))?;
+            std::fs::create_dir(root.join("d"))
+        })?;
+        let first = events.first();
+        assert_eq!(first, Some(&Event::Name("d".into(), Change::Unsure)));
+        Ok(())
+    }
+
     /// A real session, recorded by `cargo xtask churn --record`; its `manifest.txt`
     /// says how. The parser must take it apart without a remainder and find the
     /// marker's events last.
