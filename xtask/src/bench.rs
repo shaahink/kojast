@@ -245,7 +245,10 @@ fn unit(unit: &str) -> (&str, f64, usize) {
 }
 
 fn shown(metric: &Metric) -> String {
-    let (_, divided_by, digits) = unit(&metric.unit);
+    let (_, divided_by, mut digits) = unit(&metric.unit);
+    if metric.unit == "ms" && metric.median < 10.0 {
+        digits = 2;
+    }
     format!("{:.digits$}", metric.median / divided_by)
 }
 
@@ -383,7 +386,7 @@ pub(crate) fn compare(first: &str, second: Option<&str>) -> Result<bool> {
         "old: {}, build {subject}\nnew: {}, build new",
         old.run, new.run
     );
-    for record in [&old, &new] {
+    for record in [&old, &new].into_iter().skip(usize::from(second.is_none())) {
         if record.in_use || record.failed > 0 {
             let (run, failed) = (&record.run, record.failed);
             println!(
@@ -574,7 +577,7 @@ ratio = 1.1
         ];
         let said = tables(&targets, &records);
         for line in [
-            "| search_e, ms | 13.0 (9.5) | 61.0 | 2.0 |",
+            "| search_e, ms | 13.0 (9.50) | 61.0 | 2.04 |",
             "| first_scan, s | – | 5.80 | 5.50 |",
             "| memory_after_scan, MiB | – | 1.0 | 1.0 |",
         ] {
@@ -611,6 +614,34 @@ ratio = 1.1
         ] {
             assert!(with_tables(&page, "x\n").is_err(), "accepted: {page}");
         }
+        Ok(())
+    }
+
+    /// The record is of a run on a small made-up tree, as `tools/measure.ps1` wrote it.
+    #[test]
+    fn a_record_that_was_measured_is_read_back() -> Result<()> {
+        let record = parse_record(include_str!("../tests/records/small-tree.json"))?;
+        assert_eq!((record.scenario.as_str(), record.failed), ("code", 0));
+        let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
+        let asked = record.find("search_e", "everything_root");
+        assert!(asked.is_some_and(|m| m.unit == "ms" && m.p99 >= Some(m.median)));
+        // Every target of this scenario has a figure, but for those of later tasks.
+        for (scenario, name) in targets.rows.keys().filter(|(s, _)| s == "code") {
+            let is_later = name.contains("k_changes") || name.contains("m_changes");
+            assert_ne!(
+                record.find(name, "new").is_some(),
+                is_later,
+                "{scenario}.{name}"
+            );
+        }
+        let said = tables(
+            &targets,
+            &[Record {
+                in_use: false,
+                ..record
+            }],
+        );
+        assert!(said.contains("| memory_after_scan, MiB |"), "{said}");
         Ok(())
     }
 }

@@ -82,8 +82,8 @@ def section(title, work):
 
 
 def public(text):
-    """The text without the path of anybody's home folder: a record and a log are public."""
-    return re.sub(r"(?i)([a-z]:)?[\\/]+(users|home)[\\/]+[^\\/\"']+", "~", text)
+    """The text up to the first path under anybody's home folder: a record and a log are public."""
+    return re.sub(r"(?i)([a-z]:)?[\\/]+(users|home)[\\/].*", "(a path under a home folder)", text)
 
 
 def begin(system, results, title, **facts):
