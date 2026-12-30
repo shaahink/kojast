@@ -737,6 +737,9 @@ mod tests {
         Ok((folder, post))
     }
 
+    /// How an engine ended.
+    type How = Result<(), String>;
+
     /// An engine over a new folder that holds the folder `d`, and how it ends. No event
     /// reaches it. `prepare` is called before it starts.
     #[cfg(any(target_os = "linux", windows))]
@@ -744,7 +747,7 @@ mod tests {
         name: &str,
         list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
         prepare: impl FnOnce(&mut Watcher),
-    ) -> Result<(PathBuf, Post, Receiver<Result<(), String>>), Box<dyn Error>> {
+    ) -> Result<(PathBuf, Post, Receiver<How>), Box<dyn Error>> {
         let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("d"))?;
         let disk = fs::canonicalize(&folder)?;
