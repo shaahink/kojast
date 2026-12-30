@@ -172,8 +172,8 @@ $told = @{
     'non-latin'   = @('non_latin=1')
     'ten-million' = @('repeats=1', 'few=1', 'map_every=20')
 }
-# The most memory a part needs, and what must stay free beside it.
-$needed = @{ 'ten-million' = 6e9; 'whole-drive' = 4e9 }
+# The most memory a part needs, with what must stay free beside it.
+$needed = @{ 'ten-million' = 5.5e9; 'whole-drive' = 4e9 }
 
 foreach ($one in $trees) {
     if (-not $Trial -and $needed[$one] -and (Get-FreeMemory) -lt $needed[$one]) {
