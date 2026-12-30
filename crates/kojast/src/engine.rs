@@ -680,6 +680,40 @@ mod tests {
         Ok(())
     }
 
+    /// K74. The index cannot say where such an entry is, so no answer could be right. No
+    /// system lists a name with a separator in it; a mistake in this program could.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn an_entry_that_has_no_place_in_the_index_ends_the_engine() -> TestResult {
+        let name = format!("kojast-misfit-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(&folder)?;
+        let disk = fs::canonicalize(&folder)?;
+        let (mut feed, mut reader) = Feed::open(&disk)?;
+        start(move || while reader.next().is_ok() {})?;
+        feed.watch(Path::new(""))?;
+        let (post, inbox) = Inbox::new();
+        let list_post = post.clone();
+        let list = |_: &Path| Listing::Names(vec![("nowhere/x".into(), seen(Kind::File))]);
+        let hand_over =
+            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
+        let listers = Listers::start_with(1, &disk, list, hand_over)?;
+        let root = Root {
+            shown: folder.clone(),
+            disk,
+        };
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        let (send, ended) = channel();
+        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
+        let ended = ended.recv_timeout(Duration::from_secs(10));
+        drop(post);
+        fs::remove_dir_all(&folder)?;
+        let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
+        let error = error.ok_or("no error")?;
+        assert!(error.contains("nowhere"), "{error}");
+        Ok(())
+    }
+
     /// An engine over a new folder that holds the folder `d`. No event reaches it. `prepare`
     /// is called before it starts.
     #[cfg(any(target_os = "linux", windows))]

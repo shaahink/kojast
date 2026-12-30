@@ -855,6 +855,28 @@ fn what_cannot_be_used_is_an_error_not_an_empty_answer() -> TestResult {
     Ok(())
 }
 
+/// Only a file made by hand can be so (K74). Each has `a`, a file, and one entry more.
+#[test]
+fn a_saved_file_with_an_entry_out_of_place_is_refused() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    save(&index_of(&[("a", 1), ("b", 2)]), &file)?;
+    let whole = fs::read_to_string(&file)?;
+    for (path, expected) in [("c", None), ("a", Some("twice")), ("a/b", Some("folder"))]
+        .into_iter()
+        .chain([("x/b", Some("folder")), ("", Some("folder"))])
+    {
+        fs::write(&file, whole.replace(r#""b""#, &format!("{path:?}")))?;
+        let error = load(&file).err().map(|error| error.to_string());
+        let is_as_expected = match (&error, expected) {
+            (Some(error), Some(why)) => error.contains(why),
+            (error, why) => error.is_none() && why.is_none(),
+        };
+        assert!(is_as_expected, "{path:?}: {error:?}");
+    }
+    Ok(())
+}
+
 /// Files of a tree, `/` between folders. What `tidy` hides of it is in [`CLUTTER`].
 const TREE: &[&str] = &[
     "git/.git/config",
