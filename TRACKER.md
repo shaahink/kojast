@@ -123,14 +123,14 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |
 | Ground | W22 what the cold review left | W34 | done; decisions K57 to K59 by the run |
-| Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | todo |
+| Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | done; decisions K94 to K96 by the run; three readers, and the third found a wrong answer said with confidence in an earlier fix, mended before the merge; the final code had its full gate on Windows and on the hosted machines of both systems, and on Linux nowhere else: the 100 churn seeds there ran before the last ten fixes (`tracker/phase-3/w35.md`); left: X29 and four more named there |
 | Ground | W24a a second experiment in the prototype | W21 | done: 23 records, `reports/Compact index experiment 2.md` |
 | Ground | W24 design note, read twice. **Gate A** | W24a | done: `reports/Design note, the blocks in the product.md`; read by two; Gate A below |
 | Swap | W30 folders the engine cannot follow say so | W23 | todo |
 | Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W38 | todo |
 | Swap | W38 `watch.rs` in three; one protocol module | | done; decisions K85 to K87 by the run; what it leaves for W23 and W39 is in `tracker/phase-3/w38.md` |
 | Swap | W25 the blocks, ported test-first, checked against the map | | done as a module the engine does not use, in `crates/kojast/src/blocks`; W23 moves it; decisions K88 to K91 by the run; before the engine answers from it: X25 to X28, and the timings on the real trees |
-| Swap | W44 the blocks at their usual limits, before the engine uses them | W25 | done: a second random check at 512 entries a block, with no wrong answer and no lost entry in 100 seeds on Windows; one fault in `is_loose` found and mended (K97); order can be checked outside tests; the scan mended (`tracker/phase-3/w44.md`) |
+| Swap | W44 the blocks at their usual limits, before the engine uses them | W25 | done: a second random check at 512 entries a block, with no wrong answer and no lost entry in 100 seeds on Windows and on hosted Linux (run 52691928635); one fault in `is_loose` found and mended (K97); order can be checked outside tests; the scan mended (`tracker/phase-3/w44.md`) |
 | Swap | W43 a pool of our own for searching | W25 | done as a module the engine does not use: 83 lines, `crates/kojast/src/pool.rs`; decisions K92 and K93 by the run; the timings on the real trees are open |
 | Swap | W26a shadow mode: map and blocks side by side in the engine | W23, W25, W43, W44 | todo |
 | Swap | W26b the engine answers from the blocks. **Gate B** | W26a | todo |

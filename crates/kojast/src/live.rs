@@ -26,19 +26,43 @@
 //!    says nothing about names an event has touched since that point. Names no event
 //!    touched are taken from the listing, and names it does not have are removed: a
 //!    name that nothing happened to is in every listing
-//!    (`a_listing_during_changes_has_every_name_that_did_not_change`). In the same
-//!    way, a listing that says the folder may not be listed loses to any later event
-//!    about the folder itself: on Windows that event can be the only sign that it may
-//!    be listed again, and the folder is then asked for once more.
+//!    (`a_listing_during_changes_has_every_name_that_did_not_change`). In the same way,
+//!    a listing that says the folder may not be listed loses to any later event about
+//!    the folder itself: on Windows that event can be the only sign that it may be
+//!    listed again, and the folder is then asked for once more. A refusal also loses to
+//!    a later `Touched` or `Unsure` of a folder above it, because access to that one
+//!    decides too; not to an `Edited` one, or each file made in a folder on Windows,
+//!    which edits it, would have all that waits below asked for twice. **An error that
+//!    is neither "gone" nor a refusal is no listing:** it says nothing about any name.
+//!    What is known stays, and the folder is asked for again, at a new point, three
+//!    times at the most. Then it is given up: closed with all below, as after a refusal,
+//!    but with its entries kept, and named. It is asked for once more by each event
+//!    about it and each touch of a folder above it, and in full after a loss and, one
+//!    time until it is listed, by the next listing of any folder that succeeds. For the
+//!    root there may be none of these, as nothing below it is open, so it is asked for
+//!    again and again (`ask_for_root`), and so is one that was refused or is not watched. The same error for the details of one name: what
+//!    is known of it stays, it is named, and its folder is listed again once, later.
+//!    That listing, or an event, has its details and ends the naming, or it stays named.
+//!    An event whose look failed knows nothing that is newer than a listing. So if its
+//!    folder awaits one, which skips the name, a later one follows, and if a folder is gone
+//!    whose own look had failed, its parent is listed: no event is still to come.
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
 //!    up and made anew, because a moved folder changes the path of every watch below.
 //!    The same is done from the root after the feed has lost events.
+//! 6. **A folder that is still the same is listed again by itself.** Its watch and all
+//!    below it stay. A listed child that is known as a folder is not read again: had it
+//!    become another one, its name would have an event of its own (rules 1 and 2). What
+//!    could not be read or watched below it is asked for again, because the reason may
+//!    have been this folder. A folder that is not open is read again by rule 5 instead:
+//!    there is nothing to keep. After a reading by rule 5 the children are not open, so
+//!    a listing by this rule does not make that reading less deep.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::{Entry, Kind, fault};
 
@@ -46,6 +70,13 @@ use crate::{Entry, Kind, fault};
 /// one and waits until the feed has delivered it (`docs/matches.md`, decision 8).
 /// They are ordinary entries otherwise.
 const MARKER: &str = ".kojast-sync-";
+
+/// How long to wait before a folder whose listing failed is asked for again, each time.
+const PAUSES: [Duration; 3] = [
+    Duration::from_millis(50),
+    Duration::from_millis(250),
+    Duration::from_millis(1000),
+];
 
 /// What a feed can say. Paths are relative to the root; the root itself is empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +97,9 @@ pub enum Change {
     /// It may be another folder, or one that can or cannot be listed now. As
     /// `Appeared`, but no proof that a sync marker was created.
     Unsure,
+    /// It is a folder and still the same one, but its times or access changed, or
+    /// something happened to a name in it and nobody can tell which.
+    Touched,
     /// Contents, size or time changed. A known folder is not read again.
     Edited,
 }
@@ -75,8 +109,10 @@ pub enum Change {
 pub enum Look {
     Nothing,
     Entry(Entry),
-    /// Something is there, but its details cannot be read.
+    /// Something is there, but its details may not be read.
     Unreadable(String),
+    /// An error that says nothing about what is there: what is known stays.
+    Failed(String),
 }
 
 /// What came of listing a folder.
@@ -85,7 +121,10 @@ pub enum Listing {
     Names(Vec<(OsString, Look)>),
     /// There is no such folder now.
     Gone,
+    /// It may not be listed.
     Refused(String),
+    /// An error that says nothing about the folder.
+    Failed(String),
 }
 
 /// What has to be done outside, in this order.
@@ -95,16 +134,50 @@ pub enum Work {
     Forget(PathBuf),
     /// Watch this folder, then list it, and give the listing back with this point.
     List(PathBuf, u64),
+    /// The same, but list it only when this time has passed. Watch it at once.
+    ListLater(PathBuf, u64, Duration),
 }
 
 /// A folder that is being watched.
 struct Open {
     /// The point in the feed its listing belongs to.
     point: u64,
-    /// Until the listing is applied: the names that events have touched since.
+    /// Until the listing is applied: the names that events have touched since. The listing
+    /// skips them, because their events brought newer facts. That is so only if the look
+    /// succeeded. One that failed brought none, so it must also set `later`, or nothing would
+    /// ever say what is there.
     waiting: Option<BTreeSet<OsString>>,
-    /// An event about the folder itself came while its listing was awaited.
+    /// An event about the folder itself came while its listing was awaited. A refusal does
+    /// not stand then.
     touched: bool,
+    /// The point of its last touch, or 0. A refusal of a folder below that was asked for
+    /// before it does not stand either. That folder looks here, so that a touch need not
+    /// look at all that is open below.
+    last_touch: u64,
+    /// The folder was touched while its listing was awaited: one more is to follow.
+    once_more: bool,
+    later: Later,
+    tries: Tries,
+}
+
+/// The listing of a folder that follows, after a pause, when the details of a name in it could
+/// not be read. There is one at a time, however many names fail.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Later {
+    No,
+    /// It is the one that is awaited.
+    Awaited,
+    /// It is to be asked for when the awaited one has come.
+    Owed,
+}
+
+/// How often a folder has failed to be listed. Rule 4.
+#[derive(Clone, Copy, Default)]
+struct Tries {
+    /// Since it was last listed or given up.
+    failed: usize,
+    /// It was given up before, and has had the round that follows a listing that succeeds.
+    is_last_round: bool,
 }
 
 /// The index of one root, and what is still to be done to make it true.
@@ -113,7 +186,8 @@ pub struct Live {
     pub entries: BTreeMap<PathBuf, Entry>,
     pub refused: BTreeMap<PathBuf, String>,
     pub failed: BTreeMap<PathBuf, String>,
-    /// Folders whose changes are not seen. While there is one, nothing is live.
+    /// Folders whose changes are not seen, or that were given up with something known below
+    /// them, which may be old by now. While there is one, nothing is live.
     pub unwatched: BTreeMap<PathBuf, String>,
     /// How many times the feed has lost events.
     pub lost: u64,
@@ -126,6 +200,12 @@ pub struct Live {
     /// The first scan is over: at some moment no folder was waiting to be listed.
     pub scanned: bool,
     open: BTreeMap<PathBuf, Open>,
+    /// Folders that were given up. Each is in `unwatched`, or in `failed` if nothing is
+    /// known below it. None is in `open`. With [`Tries::is_last_round`].
+    given_up: BTreeMap<PathBuf, bool>,
+    /// Those that are asked for once more when a listing succeeds, and perhaps some that
+    /// are no longer given up.
+    owed: BTreeSet<PathBuf>,
     /// How many folders in `open` wait for their listing.
     waiting: usize,
     /// Goes up with every event and every listing asked for, so it orders them.
@@ -166,13 +246,16 @@ impl Live {
             Event::Name(path, change) => (path, change),
             Event::Lost => {
                 self.lost += 1;
+                self.given_up.clear(); // All of it is read as if for the first time.
                 self.read_again(Path::new(""));
                 return;
             }
         };
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-            if change != Change::Edited {
-                self.read_again(Path::new(""));
+            match change {
+                Change::Edited => {}
+                Change::Touched => self.touch(Path::new("")),
+                _ => self.read_again(Path::new("")),
             }
             return;
         };
@@ -188,13 +271,113 @@ impl Live {
         if let Some(touched) = &mut open.waiting
             && !fault::LISTING_WINS
         {
-            touched.insert(name.to_os_string()); // Rule 4.
+            touched.insert(name.to_os_string()); // Rule 4. If the look fails, see below.
         }
         let is_marker = name.as_encoded_bytes().starts_with(MARKER.as_bytes());
         if is_marker && change == Change::Appeared && folder.as_os_str().is_empty() {
             self.marker = Some(name.to_os_string());
         }
-        self.put(&path, look(&path), change != Change::Edited);
+        let was_open = self.open.contains_key(&path);
+        let again = !matches!(change, Change::Edited | Change::Touched);
+        let seen = look(&path);
+        let has_failed = matches!(seen, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
+        let is_new_error = self.put(&path, seen, again);
+        // If it was not open, it is by now, and read again (rule 5).
+        if change == Change::Touched && was_open && self.open.contains_key(&path) {
+            self.touch(&path);
+        }
+        // While a listing is awaited, that one skips the name, so an old error counts too.
+        let is_awaited = |open: &Open| open.waiting.is_some();
+        if is_new_error || has_failed && self.open.get(folder).is_some_and(is_awaited) {
+            self.list_later(folder);
+        }
+    }
+
+    /// Rule 6. `folder` is the same as before, but its times or access changed, or one of
+    /// its names.
+    fn touch(&mut self, folder: &Path) {
+        if fault::TOUCH_IS_NOTHING {
+            return;
+        }
+        if !fault::REFUSAL_BELOW_STANDS {
+            self.ask_for_what_was_refused_below(folder);
+        }
+        self.list_again(folder);
+    }
+
+    /// The reason may have been `folder`, which has changed.
+    fn ask_for_what_was_refused_below(&mut self, folder: &Path) {
+        let is_below = |path: &PathBuf| path != folder;
+        if let Some(open) = self.open.get_mut(folder) {
+            open.last_touch = self.point;
+        }
+        let mut shut = below(&self.refused, folder);
+        shut.extend(below(&self.unwatched, folder));
+        shut.extend(below(&self.given_up, folder));
+        shut.sort();
+        let mut last: Option<PathBuf> = None;
+        for path in shut.into_iter().filter(is_below) {
+            // With one of them all below it is read again.
+            if last.as_ref().is_none_or(|last| !path.starts_with(last)) {
+                self.read_again(&path);
+                last = Some(path);
+            }
+        }
+        let failed = below(&self.failed, folder);
+        let folders = failed.iter().filter_map(|path| path.parent());
+        for path in folders.collect::<BTreeSet<_>>() {
+            // If it is not open, it is about to be read or nothing below it is known.
+            if path.starts_with(folder) && path != folder && self.open.contains_key(path) {
+                self.list_again(path);
+            }
+        }
+    }
+
+    /// Asks for `folder` to be listed and nothing below it; if a listing is awaited, once
+    /// more after that. For one that cannot be kept, the whole of it is read.
+    fn list_again(&mut self, folder: &Path) {
+        match self.open.get_mut(folder) {
+            Some(open) if open.waiting.is_some() => {
+                (open.touched, open.once_more) = (true, true);
+            }
+            // If it is not watched, names in it can have changed without an event.
+            Some(_) if !self.unwatched.contains_key(folder) => {
+                self.ask(folder, Tries::default(), None);
+            }
+            _ => self.read_again(folder),
+        }
+    }
+
+    /// For a name in `folder` whose details could not be read: a listing has them again,
+    /// unless the cause is still there. Always after a pause, so that the cause has time to
+    /// pass and names that go on failing do not have the folder listed without a break.
+    fn list_later(&mut self, folder: &Path) {
+        let Some(open) = self.open.get_mut(folder) else {
+            return; // It is about to be read, or nothing below it is known.
+        };
+        if open.waiting.is_some() {
+            open.later = Later::Owed;
+            return;
+        }
+        if self.unwatched.contains_key(folder) {
+            self.close(folder); // To be watched again too, and read in depth.
+        }
+        self.ask(folder, Tries::default(), PAUSES.last().copied());
+        self.set_later(folder, Later::Awaited);
+    }
+
+    fn set_later(&mut self, folder: &Path, later: Later) {
+        if let Some(open) = self.open.get_mut(folder) {
+            open.later = later;
+        }
+    }
+
+    /// What a new listing of `folder` owes if it takes the place of the last one.
+    fn still_owed(&self, folder: &Path) -> Later {
+        match self.open.get(folder).map(|open| open.later) {
+            None | Some(Later::No) => Later::No,
+            Some(Later::Awaited | Later::Owed) => Later::Owed,
+        }
     }
 
     /// Applies the listing of `folder` that was asked for at `point`.
@@ -208,16 +391,41 @@ impl Live {
         let Some(touched) = open.waiting.take() else {
             return;
         };
-        let is_touched = open.touched;
+        let (is_touched, once_more) = (open.touched, open.once_more);
+        let tries = open.tries;
         self.waiting -= 1;
+        let listing = match listing {
+            Listing::Failed(why) if fault::PASSING_IS_REFUSAL => Listing::Refused(why),
+            listing => listing,
+        };
         match listing {
-            Listing::Names(names) => self.reconcile(folder, &touched, names),
+            Listing::Names(names) => {
+                open.tries = Tries::default();
+                let is_owed = std::mem::replace(&mut open.later, Later::No) == Later::Owed;
+                let has_new_errors = self.reconcile(folder, &touched, names);
+                if is_owed || has_new_errors {
+                    self.list_later(folder); // It does for a touch as well.
+                } else if once_more {
+                    self.list_again(folder);
+                }
+                self.ask_for_what_was_given_up();
+            }
             Listing::Gone if folder.as_os_str().is_empty() => self.root_is_gone = true,
-            // The event that says so is still on its way.
-            Listing::Gone => self.remove(folder),
+            Listing::Gone => {
+                // The event that says what is there now is still on its way, unless its look
+                // has failed. Then only a listing of the parent can say it.
+                let has_failed = self.failed.contains_key(folder);
+                self.remove(folder);
+                if let Some(parent) = folder.parent().filter(|_| has_failed) {
+                    self.list_later(parent);
+                }
+            }
             // Rule 4: it may be listable since that event. Another refusal with no
             // event before it stands, so this does not go on without end.
-            Listing::Refused(_) if is_touched => self.read_again(folder),
+            Listing::Refused(_) if is_touched || self.is_touched_above(folder, point) => {
+                self.read_again(folder);
+            }
+            Listing::Failed(why) => self.not_listed(folder, tries, &why),
             Listing::Refused(why) => {
                 for path in below(&self.entries, folder) {
                     if path != folder {
@@ -225,7 +433,9 @@ impl Live {
                         self.refused.remove(&path);
                     }
                 }
-                self.failed.retain(|path, _| !path.starts_with(folder));
+                // What is wrong with its own details still is.
+                self.failed
+                    .retain(|path, _| path == folder || !path.starts_with(folder));
                 self.close(folder);
                 self.refused.insert(folder.to_path_buf(), why.clone());
                 if folder.as_os_str().is_empty() {
@@ -237,44 +447,136 @@ impl Live {
         self.scanned |= self.waiting == 0;
     }
 
+    /// Whether a folder above `folder` was touched after `point`.
+    fn is_touched_above(&self, folder: &Path, point: u64) -> bool {
+        let above = folder.ancestors().skip(1);
+        above
+            .filter_map(|path| self.open.get(path))
+            .any(|open| open.last_touch > point)
+    }
+
+    /// Rule 4: the listing of `folder` failed, and that says nothing about it.
+    fn not_listed(&mut self, folder: &Path, mut tries: Tries, why: &str) {
+        tries.failed += 1;
+        if tries.failed <= PAUSES.len() {
+            let later = self.still_owed(folder);
+            if self.unwatched.contains_key(folder) {
+                self.close(folder); // To be watched again too, and read in depth.
+            }
+            self.ask(folder, tries, pause_after(tries.failed));
+            self.set_later(folder, later);
+            return;
+        }
+        self.close(folder);
+        let why = format!("could not be listed, asked {} times: {why}", tries.failed);
+        let from = (Bound::Excluded(folder), Bound::Unbounded);
+        let next = self.entries.range::<Path, _>(from).next();
+        let has_below = next.is_some_and(|(path, _)| path.starts_with(folder));
+        // No parent will report that the root can be listed again. And an error of its own
+        // details stays in `failed`: that it can be listed again will not end that one.
+        let is_failed = self.failed.contains_key(folder);
+        let named = match has_below || is_failed || folder.as_os_str().is_empty() {
+            true => &mut self.unwatched,
+            false => &mut self.failed,
+        };
+        named.insert(folder.to_path_buf(), why);
+        self.given_up
+            .insert(folder.to_path_buf(), tries.is_last_round);
+        if !tries.is_last_round {
+            self.owed.insert(folder.to_path_buf());
+        }
+    }
+
+    /// A listing has succeeded, so whatever made others fail may have passed.
+    fn ask_for_what_was_given_up(&mut self) {
+        for folder in std::mem::take(&mut self.owed) {
+            if self.given_up.contains_key(&folder) {
+                self.read_again(&folder);
+                if let Some(open) = self.open.get_mut(&folder) {
+                    open.tries = Tries {
+                        failed: 0,
+                        is_last_round: true,
+                    };
+                }
+            }
+        }
+    }
+
+    /// Whether the root is not watched, for whatever reason, and no listing of it is awaited.
+    /// Then no event can have it asked for, and if it was not listed, nothing below it is
+    /// open and no other listing can.
+    pub fn root_is_left_alone(&self) -> bool {
+        let root = Path::new("");
+        let is_awaited = self.open.get(root).is_some_and(|it| it.waiting.is_some());
+        self.unwatched.contains_key(root) && !is_awaited
+    }
+
+    /// Whether the root was listed, so that only its watch can be missing.
+    pub fn root_is_open(&self) -> bool {
+        self.open.contains_key(Path::new(""))
+    }
+
+    /// Asks for the root anew if it is left alone. To be called now and then while it is.
+    pub fn ask_for_root(&mut self) {
+        if self.root_is_left_alone() {
+            self.read_again(Path::new(""));
+        }
+    }
+
     /// `folder` could not be watched.
     pub fn not_watched(&mut self, folder: &Path, why: String) {
         self.unwatched.insert(folder.to_path_buf(), why);
     }
 
     /// Makes the names directly in `folder` those of its listing, except the ones
-    /// touched by later events (rule 4).
+    /// touched by later events (rule 4). Whether an error came with one that had none.
     fn reconcile(
         &mut self,
         folder: &Path,
         touched: &BTreeSet<OsString>,
         names: Vec<(OsString, Look)>,
-    ) {
+    ) -> bool {
         let listed: BTreeSet<&OsStr> = names.iter().map(|(name, _)| name.as_os_str()).collect();
-        let mut known = below(&self.entries, folder);
-        known.extend(below(&self.failed, folder));
+        let mut known = directly_in(&self.entries, folder);
+        known.extend(directly_in(&self.failed, folder));
         for path in known {
             let Some(name) = path.file_name() else {
                 continue;
             };
-            let is_child = path.parent() == Some(folder);
-            if is_child && !listed.contains(name) && !touched.contains(name) {
+            if !listed.contains(name) && !touched.contains(name) {
                 self.remove(&path);
             }
         }
+        let mut has_new_errors = false;
         for (name, look) in names {
             if !touched.contains(&name) {
-                self.put(&folder.join(name), look, false);
+                has_new_errors |= self.put(&folder.join(name), look, false);
             }
         }
+        has_new_errors
     }
 
     /// Makes the index say what was seen at `path`. With `again`, a folder there is
-    /// read again even if it is known.
-    fn put(&mut self, path: &Path, seen: Look, again: bool) {
+    /// read again even if it is known. Whether that was an error that may pass, and
+    /// nothing was wrong with `path` before.
+    fn put(&mut self, path: &Path, seen: Look, again: bool) -> bool {
         match seen {
             Look::Nothing => self.remove(path),
-            Look::Unreadable(why) => {
+            // Rule 4, for the details of one entry: what was known of it stays, and all that
+            // is below it.
+            Look::Failed(why) if !fault::PASSING_IS_REFUSAL => {
+                // If its listing was given up, that may be all that `failed` says of it.
+                let is_only_listing =
+                    self.given_up.contains_key(path) && !self.unwatched.contains_key(path);
+                let is_new = is_only_listing || !self.failed.contains_key(path);
+                let is_folder = self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder);
+                if is_folder && (again || !self.open.contains_key(path)) {
+                    self.read_again(path);
+                }
+                self.failed.insert(path.to_path_buf(), why);
+                return is_new;
+            }
+            Look::Unreadable(why) | Look::Failed(why) => {
                 self.remove(path);
                 self.failed.insert(path.to_path_buf(), why);
             }
@@ -291,6 +593,7 @@ impl Live {
                 }
             }
         }
+        false
     }
 
     /// Removes `path` and everything below it.
@@ -309,31 +612,74 @@ impl Live {
     /// Asks for `folder` to be watched and listed anew (rule 5). What is known below
     /// it stays until the listings correct it, and nothing is live before that.
     fn read_again(&mut self, folder: &Path) {
+        // Not set back, or a folder that is touched in a loop would never be given up.
+        let open = self.open.get(folder);
+        let mut tries = open.map_or(Tries::default(), |open| open.tries);
+        let mut pause = pause_after(tries.failed);
+        if let Some(is_last_round) = self.given_up.get(folder).copied() {
+            // Once and at once. With four tries for each event, a folder that fails for good
+            // where much happens would keep the index behind.
+            tries = Tries {
+                failed: PAUSES.len(),
+                is_last_round,
+            };
+            pause = None;
+            if !self.unwatched.contains_key(folder) {
+                self.failed.remove(folder);
+            }
+        }
+        let later = self.still_owed(folder);
         self.close(folder);
         self.refused.remove(folder);
-        self.unwatched.remove(folder);
+        self.ask(folder, tries, pause);
+        self.set_later(folder, later);
+    }
+
+    /// Asks for a listing of `folder`, which must not wait for one, at a new point.
+    fn ask(&mut self, folder: &Path, tries: Tries, pause: Option<Duration>) {
         self.point += 1;
         let open = Open {
             point: self.point,
             waiting: Some(BTreeSet::new()),
             touched: false,
+            last_touch: self.open.get(folder).map_or(0, |open| open.last_touch),
+            once_more: false,
+            later: Later::No,
+            tries,
         };
         self.open.insert(folder.to_path_buf(), open);
         self.waiting += 1;
-        let work = Work::List(folder.to_path_buf(), self.point);
-        self.work.push_back(work);
+        let folder = folder.to_path_buf();
+        self.work.push_back(match pause {
+            None => Work::List(folder, self.point),
+            Some(pause) => Work::ListLater(folder, self.point, pause),
+        });
     }
 
-    /// Gives up the watches of `folder` and all below it, and voids their listings.
+    /// Gives up the watches of `folder` and all below it, and voids their listings. Nothing
+    /// there is named as unwatched any more: whoever closes it says what is so now.
     fn close(&mut self, folder: &Path) {
         for path in below(&self.open, folder) {
             if let Some(open) = self.open.remove(&path) {
                 self.waiting -= usize::from(open.waiting.is_some());
             }
-            self.unwatched.remove(&path);
             self.work.push_back(Work::Forget(path));
         }
+        for path in below(&self.unwatched, folder) {
+            self.unwatched.remove(&path);
+        }
+        for path in below(&self.given_up, folder) {
+            self.given_up.remove(&path);
+        }
     }
+}
+
+/// How long to wait before a folder that has failed so many times is asked for again.
+fn pause_after(failed: usize) -> Option<Duration> {
+    failed
+        .checked_sub(1)
+        .and_then(|nth| PAUSES.get(nth))
+        .copied()
 }
 
 /// The keys at or below `path`. They are neighbours, because paths are ordered name
@@ -342,13 +688,44 @@ fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
     map.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
         .map(|(key, _)| key)
         .take_while(|key| key.starts_with(path))
+        .inspect(|_| count_visit())
         .cloned()
         .collect()
 }
 
+/// The keys one below `folder`. All below it are looked at and only these are copied: a
+/// folder that is listed again by itself can have the whole index below it.
+fn directly_in<T>(map: &BTreeMap<PathBuf, T>, folder: &Path) -> Vec<PathBuf> {
+    map.range::<Path, _>((Bound::Excluded(folder), Bound::Unbounded))
+        .map(|(key, _)| key)
+        .take_while(|key| key.starts_with(folder))
+        .inspect(|_| count_visit())
+        .filter(|key| key.parent() == Some(folder))
+        .cloned()
+        .collect()
+}
+
+/// Called for each key that is looked at to find what is below a folder. A test counts them.
+fn count_visit() {
+    #[cfg(test)]
+    tests::VISITS.with(|visits| visits.set(visits.get() + 1));
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// How often [`count_visit`] was called by this test: each has its own thread.
+        pub static VISITS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The visits since this was last called.
+    fn visits() -> usize {
+        VISITS.with(Cell::take)
+    }
 
     fn file(size: u64) -> Look {
         Look::Entry(Entry {
@@ -384,7 +761,9 @@ mod tests {
         let mut lists = BTreeMap::new();
         while let Some(work) = live.next_work() {
             match work {
-                Work::List(folder, point) => drop(lists.insert(folder, point)),
+                Work::List(folder, point) | Work::ListLater(folder, point, _) => {
+                    lists.insert(folder, point);
+                }
                 Work::Forget(folder) => drop(lists.remove(&folder)),
             }
         }
@@ -406,6 +785,744 @@ mod tests {
         let root = point(&mut live, "");
         live.listed(Path::new(""), root, names(listing));
         live
+    }
+
+    /// Everything asked for, as it is.
+    fn work(live: &mut Live) -> Vec<Work> {
+        std::iter::from_fn(|| live.next_work()).collect()
+    }
+
+    /// The folders asked to be listed, in order.
+    fn lists(live: &mut Live) -> Vec<String> {
+        asked(live)
+            .keys()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    /// Lists `path`, which must be asked for.
+    #[track_caller]
+    fn fill(live: &mut Live, path: &str, listing: Listing) {
+        let point = point(live, path);
+        assert!(point > 0, "{path:?} is not asked for");
+        live.listed(&system(path), point, listing);
+    }
+
+    /// `d` with the file `x` and the folder `e`, which has the file `y`; all listed.
+    fn tree() -> Live {
+        let mut live = live_with(&[("d", folder())]);
+        fill(&mut live, "d", names(&[("e", folder()), ("x", file(1))]));
+        fill(&mut live, "d/e", names(&[("y", file(1))]));
+        assert_eq!((live.waiting(), work(&mut live)), (0, vec![]));
+        live
+    }
+
+    #[test]
+    fn a_touched_folder_is_listed_again_by_itself() {
+        for (path, listing) in [
+            ("d", names(&[("e", folder()), ("x", file(1))])),
+            ("", names(&[("d", folder())])),
+        ] {
+            let mut live = tree();
+            event(&mut live, path, Change::Touched, folder());
+            let work = work(&mut live);
+            let point = live.point;
+            assert_eq!(work, [Work::List(system(path), point)]);
+            assert_eq!(live.waiting(), 1);
+            live.listed(&system(path), point, listing);
+            assert_eq!((live.next_work(), live.waiting()), (None, 0));
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        }
+    }
+
+    #[test]
+    fn a_new_listing_sends_on_only_what_changed() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        let now = names(&[("e", folder()), ("new", folder())]);
+        fill(&mut live, "d", now);
+        assert_eq!(lists(&mut live), ["d/new"]);
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/new"]);
+
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        fill(&mut live, "d", names(&[("e", file(1))]));
+        assert_eq!(work(&mut live), [Work::Forget(system("d/e"))]);
+        assert_eq!(paths(&live), ["d", "d/e"]);
+    }
+
+    /// So that a folder touched in a loop has one listing on its way and not one for each
+    /// touch. What is on its way may have been read before the last of them.
+    #[test]
+    fn a_touch_while_a_listing_is_awaited_asks_once_more() {
+        for path in ["d", ""] {
+            let listing = || match path {
+                "" => names(&[("d", folder())]),
+                _ => names(&[("e", folder()), ("x", file(1))]),
+            };
+            let mut live = tree();
+            event(&mut live, path, Change::Touched, folder());
+            let first = point(&mut live, path);
+            for _ in 0..3 {
+                event(&mut live, path, Change::Touched, folder());
+            }
+            assert_eq!(work(&mut live), []);
+            live.listed(&system(path), first, listing());
+            assert_eq!(live.waiting(), 1);
+            fill(&mut live, path, listing());
+            assert_eq!((live.waiting(), live.next_work()), (0, None));
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        }
+    }
+
+    /// A touch comes with every name made in the root, so its cost must not grow with the
+    /// index. Only the one listing that follows many touches looks at all of it.
+    #[test]
+    fn a_touch_looks_at_nothing_below_that_was_not_refused() {
+        const FOLDERS: usize = 1000;
+        let all: Vec<String> = (0..FOLDERS).map(|i| format!("d{i}")).collect();
+        let root: Vec<_> = all.iter().map(|name| (name.as_str(), folder())).collect();
+        let mut live = live_with(&root);
+        for (path, point) in asked(&mut live) {
+            live.listed(&path, point, names(&[]));
+        }
+        assert_eq!(live.waiting(), 0);
+        visits();
+        for _ in 0..FOLDERS {
+            event(&mut live, "", Change::Touched, folder());
+        }
+        assert_eq!(visits(), 0);
+        fill(&mut live, "", names(&root));
+        assert_eq!(visits(), FOLDERS, "once by the listing");
+        fill(&mut live, "", names(&root));
+        assert_eq!((visits(), live.waiting()), (FOLDERS, 0));
+
+        // One that waits is found all the same.
+        event(&mut live, "d7", Change::Unsure, folder());
+        let d7 = point(&mut live, "d7");
+        visits();
+        for _ in 0..FOLDERS {
+            event(&mut live, "", Change::Touched, folder());
+        }
+        assert_eq!(visits(), 0);
+        live.listed(Path::new("d7"), d7, Listing::Refused("no".into()));
+        assert!(lists(&mut live).contains(&"d7".into()));
+        assert!(live.refused.is_empty(), "{:?}", live.refused);
+    }
+
+    /// The folder that was touched may itself have been listed again meanwhile, or failed.
+    #[test]
+    fn a_touch_counts_for_what_waits_below_until_it_is_listed() {
+        for listing in [names(&[("e", folder())]), failed()] {
+            let mut live = tree();
+            event(&mut live, "d/e", Change::Unsure, folder());
+            let e = point(&mut live, "d/e");
+            event(&mut live, "d", Change::Touched, folder());
+            fill(&mut live, "d", listing);
+            live.listed(&system("d/e"), e, Listing::Refused("no".into()));
+            assert!(lists(&mut live).contains(&"d/e".into()));
+            // What is asked for after the touch is refused.
+            let e = live.open[&system("d/e")].point;
+            live.listed(&system("d/e"), e, Listing::Refused("no".into()));
+            assert_eq!(live.refused.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_touch_leaves_a_deep_reading_deep() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Unsure, folder());
+        event(&mut live, "d", Change::Touched, folder());
+        fill(&mut live, "d", names(&[("e", folder())]));
+        assert!(lists(&mut live).contains(&"d/e".into()));
+    }
+
+    /// `f` is refused because `d` may not be entered, and only `d` has an event when that
+    /// is over. The same for a name whose details could not be read, and for a watch.
+    #[test]
+    fn what_was_refused_below_a_touched_folder_is_asked_again() {
+        let refused = || Listing::Refused("no".into());
+        let with_f = || {
+            let mut live = tree();
+            event(&mut live, "d/e/f", Change::Appeared, folder());
+            live
+        };
+        let mut live = with_f();
+        fill(&mut live, "d/e/f", refused());
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d", "d/e/f"]);
+
+        // The refusal is still on its way.
+        let mut live = with_f();
+        let f = point(&mut live, "d/e/f");
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d"]);
+        live.listed(&system("d/e/f"), f, refused());
+        assert_eq!(lists(&mut live), ["d/e/f"]);
+
+        let mut live = tree();
+        let bad = Look::Unreadable("no".into());
+        event(&mut live, "d/e/y", Change::Edited, bad);
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d", "d/e"]);
+
+        let mut live = tree();
+        live.not_watched(&system("d/e"), "no".into());
+        event(&mut live, "d", Change::Touched, folder());
+        assert_eq!(lists(&mut live), ["d", "d/e"]);
+        assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+    }
+
+    #[test]
+    fn a_touched_folder_that_is_not_open_is_read_in_depth() {
+        for path in ["d", ""] {
+            let mut live = tree();
+            event(&mut live, path, Change::Unsure, folder());
+            fill(&mut live, path, Listing::Refused("no".into()));
+            work(&mut live);
+            event(&mut live, path, Change::Touched, folder());
+            assert_eq!(lists(&mut live), [path]);
+            assert_eq!((live.refused.len(), live.unwatched.len()), (0, 0));
+        }
+    }
+
+    /// Nor does it make a refusal of what is below untrue: on Windows each file made in a
+    /// folder edits it.
+    #[test]
+    fn an_edit_asks_for_no_listing() {
+        let mut live = tree();
+        event(&mut live, "d/e/f", Change::Appeared, folder());
+        let f = point(&mut live, "d/e/f");
+        for (path, now) in [("d", folder()), ("d/x", file(2)), ("d/e", folder())] {
+            event(&mut live, path, Change::Edited, now);
+        }
+        live.listed(&system("d/e/f"), f, Listing::Refused("no".into()));
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        assert_eq!(live.refused.len(), 1);
+    }
+
+    /// A change came under a name that leads nowhere now, so its folder is `Unsure`.
+    #[test]
+    fn a_change_below_a_name_nobody_knows_is_found_by_reading_below() {
+        let mut live = tree();
+        event(&mut live, "", Change::Unsure, folder());
+        fill(&mut live, "", names(&[("d", folder())]));
+        fill(&mut live, "d", names(&[("e", folder())]));
+        fill(&mut live, "d/e", names(&[("y", file(1)), ("new", file(1))]));
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/new", "d/e/y"]);
+    }
+
+    fn failed() -> Listing {
+        Listing::Failed("no".into())
+    }
+
+    /// Lets `path` be asked for and fail until it is given up. How many listings it took.
+    fn fail_until_given_up(live: &mut Live, path: &str) -> usize {
+        let mut count = 0;
+        while live.waiting() > 0 && count < 100 {
+            fill(live, path, failed());
+            count += 1;
+        }
+        count
+    }
+
+    /// As [`tree`], but `d/e` was given up after it had been listed once.
+    fn tree_without_e() -> Live {
+        let mut live = tree();
+        event(&mut live, "d/e", Change::Unsure, folder());
+        fail_until_given_up(&mut live, "d/e");
+        assert_eq!(live.unwatched.keys().collect::<Vec<_>>(), [&system("d/e")]);
+        assert_eq!((live.waiting(), live.failed.len()), (0, 0));
+        live
+    }
+
+    /// C4 of phase three.
+    #[test]
+    fn an_error_that_passes_keeps_what_is_below() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Unsure, folder());
+        fill(&mut live, "d", failed());
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        assert_eq!((live.refused.len(), live.waiting()), (0, 1));
+        // What happens while it waits counts, as for any listing.
+        event(&mut live, "d/x", Change::Vanished, Look::Nothing);
+        fill(&mut live, "d", names(&[("e", folder())]));
+        assert_eq!(lists(&mut live), ["d/e"]);
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/y"]);
+        assert!(live.unwatched.is_empty() && live.failed.is_empty());
+    }
+
+    #[test]
+    fn an_error_that_stays_is_asked_four_times_and_named() {
+        for path in ["d", ""] {
+            let mut live = tree();
+            event(&mut live, path, Change::Unsure, folder());
+            assert_eq!(fail_until_given_up(&mut live, path), 4);
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+            let named: Vec<_> = live.unwatched.iter().collect();
+            let why = "could not be listed, asked 4 times: no".to_string();
+            assert_eq!(named, [(&system(path), &why)]);
+            assert!(live.refused.is_empty() && live.failed.is_empty());
+        }
+    }
+
+    /// No event can say that the cause has passed, and no other listing can succeed.
+    #[test]
+    fn a_root_given_up_is_asked_for_until_it_can_be_listed() {
+        let mut live = tree();
+        event(&mut live, "", Change::Touched, folder());
+        assert_eq!(fail_until_given_up(&mut live, ""), 4);
+        assert!(live.root_is_left_alone());
+        for _ in 0..3 {
+            live.ask_for_root();
+            assert!(fail_until_given_up(&mut live, "") > 0);
+            assert!(live.root_is_left_alone() && live.unwatched.len() == 1);
+        }
+        live.ask_for_root();
+        assert!(!live.root_is_left_alone());
+        live.ask_for_root(); // It is asked for already.
+        fill(&mut live, "", names(&[("d", folder())]));
+        fill(&mut live, "d", names(&[("new", file(1))]));
+        assert_eq!((live.waiting(), live.next_work()), (0, None));
+        assert!(live.unwatched.is_empty() && live.failed.is_empty());
+        assert_eq!(paths(&live), ["d", "d/new"]);
+    }
+
+    /// Nor can an event say so of a root that was refused or is not watched, though it was
+    /// listed. It is not asked for twice at a time.
+    #[test]
+    fn a_root_that_is_not_watched_is_asked_for_whatever_the_reason() {
+        let tries: [(Listing, bool); 3] = [
+            (Listing::Refused("no".into()), true),
+            (names(&[("d", folder())]), false),
+            (Listing::Refused("no".into()), false),
+        ];
+        let mut live = tree();
+        event(&mut live, "", Change::Unsure, folder());
+        for (listing, is_watched) in tries {
+            if !is_watched {
+                live.not_watched(Path::new(""), "full".into());
+            }
+            live.ask_for_root();
+            assert_eq!(live.waiting(), 1, "it is awaited already");
+            fill(&mut live, "", listing);
+            if live.waiting() > 0 {
+                fill(&mut live, "d", names(&[]));
+            }
+            assert_eq!((live.waiting(), live.unwatched.len()), (0, 1));
+            live.ask_for_root();
+            assert_eq!(live.waiting(), 1, "nothing else would ask");
+        }
+        fill(&mut live, "", names(&[("new", file(1))]));
+        assert!(live.unwatched.is_empty() && live.refused.is_empty());
+        live.ask_for_root();
+        assert_eq!((paths(&live), live.waiting()), (vec!["new".into()], 0));
+    }
+
+    /// Each pause is longer than the one before, so that a cause has time to pass.
+    #[test]
+    fn a_folder_that_failed_is_asked_for_later_and_later() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        let mut pauses = Vec::new();
+        for _ in 0..4 {
+            for work in work(&mut live) {
+                if let Work::ListLater(_, _, pause) = work {
+                    pauses.push(pause);
+                }
+            }
+            live.listed(&system("d"), live.point, failed());
+        }
+        assert_eq!(pauses.len(), 3);
+        assert!(pauses.is_sorted_by(|a, b| a < b), "{pauses:?}");
+    }
+
+    #[test]
+    fn an_event_asks_anew_for_a_folder_given_up() {
+        for (path, change) in [
+            ("d/e", Change::Edited),
+            ("d/e", Change::Touched),
+            ("d", Change::Touched),
+            ("", Change::Touched),
+        ] {
+            let mut live = tree_without_e();
+            event(&mut live, path, change, folder());
+            let points = asked(&mut live);
+            let e = points.get(&system("d/e")).copied().unwrap_or(0);
+            live.listed(&system("d/e"), e, names(&[("new", file(1))]));
+            assert!(live.unwatched.is_empty(), "{path:?} {:?}", live.unwatched);
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/new", "d/x"]);
+        }
+    }
+
+    /// Nor does its going leave the index degraded.
+    #[test]
+    fn a_folder_given_up_that_goes_is_no_longer_named() {
+        for path in ["d/e", "d"] {
+            let mut live = tree_without_e();
+            event(&mut live, path, Change::Vanished, Look::Nothing);
+            assert!(live.unwatched.is_empty(), "{path:?} {:?}", live.unwatched);
+        }
+        let mut live = tree_without_e();
+        event(&mut live, "d", Change::Unsure, folder());
+        fill(&mut live, "d", Listing::Refused("no".into()));
+        assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+        // And nothing asks for it any more.
+        event(&mut live, "new", Change::Appeared, folder());
+        fill(&mut live, "new", names(&[]));
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+    }
+
+    #[test]
+    fn a_listing_that_succeeds_asks_once_more_for_what_was_given_up() {
+        let mut live = tree_without_e();
+        let succeed = |live: &mut Live, name: &str| {
+            event(live, name, Change::Appeared, folder());
+            fill(live, name, names(&[]));
+        };
+        succeed(&mut live, "one");
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        assert_eq!(live.unwatched.len(), 1);
+        succeed(&mut live, "two");
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        // An event of its own does not give it another round of four.
+        event(&mut live, "d/e", Change::Edited, folder());
+        fail_until_given_up(&mut live, "d/e");
+        succeed(&mut live, "three");
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        // Only that it was listed does, or a loss.
+        event(&mut live, "d/e", Change::Edited, folder());
+        fill(&mut live, "d/e", names(&[]));
+        assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+        event(&mut live, "d/e", Change::Touched, folder());
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        succeed(&mut live, "four");
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        live.apply(Event::Lost, |_| Look::Nothing);
+        fill(&mut live, "", names(&[("d", folder())]));
+        fill(&mut live, "d", names(&[("e", folder())]));
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+    }
+
+    /// Or a folder that fails for good in a busy place would keep the index behind.
+    #[test]
+    fn an_event_about_a_folder_given_up_asks_once_and_at_once() {
+        for (path, change) in [
+            ("d/e", Change::Edited),
+            ("d/e", Change::Unsure),
+            ("d/e", Change::Touched),
+        ] {
+            let mut live = tree_without_e();
+            for _ in 0..3 {
+                event(&mut live, path, change, folder());
+                let point = live.point;
+                assert!(work(&mut live).contains(&Work::List(system("d/e"), point)));
+                live.listed(&system("d/e"), point, failed());
+                assert_eq!((live.waiting(), live.unwatched.len()), (0, 1));
+            }
+        }
+        for above in ["d", ""] {
+            let mut live = tree_without_e();
+            event(&mut live, above, Change::Touched, folder());
+            let e = point(&mut live, "d/e");
+            live.listed(&system("d/e"), e, failed());
+            assert_eq!((live.waiting(), live.unwatched.len()), (1, 1), "{above:?}");
+        }
+        let mut live = tree();
+        event(&mut live, "", Change::Touched, folder());
+        fail_until_given_up(&mut live, "");
+        live.ask_for_root();
+        assert_eq!(fail_until_given_up(&mut live, ""), 1);
+    }
+
+    #[test]
+    fn touches_do_not_keep_a_failing_folder_from_being_named() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        for _ in 0..4 {
+            let d = point(&mut live, "d");
+            event(&mut live, "d", Change::Touched, folder());
+            live.listed(&system("d"), d, failed());
+        }
+        assert_eq!(live.waiting(), 0);
+        assert_eq!(live.unwatched.keys().collect::<Vec<_>>(), [&system("d")]);
+        // The same if each has it read again.
+        let mut live = tree();
+        for _ in 0..4 {
+            event(&mut live, "d", Change::Unsure, folder());
+            fill(&mut live, "d", failed());
+        }
+        assert_eq!((live.waiting(), live.unwatched.len()), (0, 1));
+    }
+
+    #[test]
+    fn a_folder_given_up_with_nothing_below_leaves_the_index_live() {
+        let mut live = tree();
+        event(&mut live, "new", Change::Appeared, folder());
+        assert_eq!(fail_until_given_up(&mut live, "new"), 4);
+        assert_eq!((live.unwatched.len(), live.waiting()), (0, 0));
+        let named: Vec<_> = live.failed.iter().collect();
+        let why = "could not be listed, asked 4 times: no".to_string();
+        assert_eq!(named, [(&system("new"), &why)]);
+        assert!(live.entries.contains_key(&system("new")));
+        event(&mut live, "", Change::Touched, folder());
+        assert!(lists(&mut live).contains(&"new".into()));
+        assert!(live.failed.is_empty(), "{:?}", live.failed);
+    }
+
+    /// The other half of C4: the details of the folder, and not its names.
+    #[test]
+    fn a_passing_error_on_a_known_folder_keeps_what_is_below() {
+        let all = ["d", "d/e", "d/e/y", "d/x"];
+        let error = || Look::Failed("no".into());
+        let mut live = tree();
+        event(&mut live, "d", Change::Edited, error());
+        assert_eq!(
+            (paths(&live), live.failed.len()),
+            (all.map(String::from).to_vec(), 1)
+        );
+        assert_eq!(lists(&mut live), [""]);
+        event(&mut live, "d", Change::Edited, folder());
+        assert!(live.failed.is_empty(), "{:?}", live.failed);
+
+        // It may be another folder, so it is read again.
+        event(&mut live, "d", Change::Appeared, error());
+        assert!(lists(&mut live).contains(&"d".into()));
+        // And if its parent was read in depth, it is not followed until it is.
+        let mut live = tree();
+        event(&mut live, "d", Change::Unsure, folder());
+        fill(&mut live, "d", names(&[("e", error()), ("x", file(1))]));
+        assert_eq!(lists(&mut live), ["d", "d/e"]);
+        assert_eq!(paths(&live), all);
+
+        // A refusal of the details is another thing.
+        let mut live = tree();
+        event(
+            &mut live,
+            "d",
+            Change::Edited,
+            Look::Unreadable("no".into()),
+        );
+        assert_eq!(paths(&live), Vec::<String>::new());
+    }
+
+    /// The same for a file, which has no listing of its own to be asked for. The one of its
+    /// folder is asked for once, later, however often the error comes back.
+    #[test]
+    fn a_passing_error_on_a_file_keeps_it_and_lists_its_folder_once() {
+        let error = || Look::Failed("no".into());
+        let mut live = tree();
+        event(&mut live, "d/x", Change::Edited, error());
+        assert!(paths(&live).contains(&"d/x".into()));
+        assert_eq!(live.failed.keys().collect::<Vec<_>>(), [&system("d/x")]);
+        let point = live.point;
+        let last = PAUSES[PAUSES.len() - 1];
+        assert_eq!(work(&mut live), [Work::ListLater("d".into(), point, last)]);
+        // It has passed.
+        let good = || names(&[("e", folder()), ("x", file(7))]);
+        live.listed(Path::new("d"), point, good());
+        assert_eq!((live.failed.len(), live.waiting()), (0, 0));
+        assert_eq!(live.entries[&system("d/x")].size, Some(7));
+
+        // It has not, and then it stays named, whatever happens to it.
+        event(&mut live, "d/x", Change::Edited, error());
+        fill(&mut live, "d", names(&[("e", folder()), ("x", error())]));
+        event(&mut live, "d/x", Change::Edited, error());
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        assert_eq!((live.failed.len(), paths(&live).len()), (1, 4));
+
+        // In a listing, and of a name that is not known.
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        let bad = || names(&[("e", folder()), ("new", error()), ("x", error())]);
+        fill(&mut live, "d", bad());
+        assert_eq!((live.failed.len(), paths(&live).len()), (2, 4));
+        fill(&mut live, "d", bad());
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+
+        // While the folder waits for its listing, which may have been read before.
+        event(&mut live, "d", Change::Touched, folder());
+        event(&mut live, "d/other", Change::Appeared, error());
+        fill(&mut live, "d", good());
+        assert!(!live.failed.contains_key(&system("d/x")));
+        assert!(live.failed.contains_key(&system("d/other")));
+        fill(&mut live, "d", good());
+        assert_eq!((live.failed.len(), live.waiting()), (0, 0));
+    }
+
+    /// One write to a file is several events on Linux, and each look can fail. None of them
+    /// has brought anything that a listing would have to give way to.
+    #[test]
+    fn a_name_whose_looks_failed_is_had_when_the_error_has_passed() {
+        for events in 1..=3 {
+            let mut live = tree();
+            for _ in 0..events {
+                event(&mut live, "d/x", Change::Edited, Look::Failed("no".into()));
+            }
+            let mut count = 0;
+            while live.waiting() > 0 && count < 10 {
+                fill(&mut live, "d", names(&[("e", folder()), ("x", file(7))]));
+                count += 1;
+            }
+            assert_eq!((live.failed.len(), live.waiting()), (0, 0), "{events}");
+            assert_eq!(live.entries[&system("d/x")].size, Some(7), "{events}");
+        }
+    }
+
+    /// A folder is replaced by a file, and both looks fail. Then no event is still to come
+    /// that says what is there, whichever listing comes first and whatever was named before.
+    #[test]
+    fn a_file_in_the_place_of_a_folder_is_found_though_every_look_failed() {
+        let error = || Look::Failed("no".into());
+        for (is_named, root_first) in [(false, true), (false, false), (true, true), (true, false)] {
+            let mut live = tree();
+            if is_named {
+                event(&mut live, "d", Change::Edited, error());
+                fill(&mut live, "", names(&[("d", error())]));
+                assert_eq!((live.failed.len(), live.waiting()), (1, 0));
+            }
+            event(&mut live, "d", Change::Vanished, error());
+            event(&mut live, "d", Change::Appeared, error());
+            let mut count = 0;
+            while live.waiting() > 0 && count < 10 {
+                let mut all: Vec<_> = asked(&mut live).into_iter().collect();
+                if !root_first {
+                    all.reverse();
+                }
+                for (path, point) in all {
+                    let listing = match path.as_os_str().is_empty() {
+                        true => names(&[("d", file(3))]),
+                        false => Listing::Gone,
+                    };
+                    live.listed(&path, point, listing);
+                }
+                count += 1;
+            }
+            assert_eq!(live.waiting(), 0);
+            assert!(live.failed.is_empty(), "{:?}", live.failed);
+            let kind = live.entries.get(Path::new("d")).map(|entry| entry.kind);
+            assert_eq!(kind, Some(Kind::File), "{is_named} {root_first}");
+        }
+    }
+
+    /// Names that go on failing have their folder listed at a pace, and one listing of it
+    /// at a time.
+    #[test]
+    fn names_that_fail_while_their_folder_waits_ask_for_one_later_listing() {
+        let error = || Look::Failed("no".into());
+        let bad = || {
+            names(&[
+                ("e", folder()),
+                ("x", file(1)),
+                ("a", error()),
+                ("b", error()),
+            ])
+        };
+        let last = PAUSES[PAUSES.len() - 1];
+        let listings = |live: &mut Live| -> Vec<Work> {
+            let mut all = work(live);
+            all.retain(|work| !matches!(work, Work::Forget(_)));
+            all
+        };
+        // First for a folder that waits because of another such name, then of a touch.
+        for (path, change, look) in [
+            ("d/a", Change::Appeared, error()),
+            ("d", Change::Touched, folder()),
+        ] {
+            for is_watched in [true, false] {
+                let mut live = tree();
+                event(&mut live, path, change, look.clone());
+                if !is_watched {
+                    live.not_watched(Path::new("d"), "full".into());
+                }
+                let point = live.point;
+                assert_eq!(listings(&mut live).len(), 1);
+                for name in ["d/a", "d/b", "d/a", "d/b"] {
+                    event(&mut live, name, Change::Edited, error());
+                }
+                assert_eq!((listings(&mut live), live.waiting()), (vec![], 1));
+                live.listed(Path::new("d"), point, bad());
+                let later = Work::ListLater("d".into(), live.point, last);
+                assert_eq!(listings(&mut live), [later], "{path} {is_watched}");
+                // Once is enough while nothing happens.
+                live.listed(Path::new("d"), live.point, bad());
+                let again = listings(&mut live);
+                assert!(!again.iter().any(|work| match work {
+                    Work::List(path, _) | Work::ListLater(path, ..) => path == Path::new("d"),
+                    Work::Forget(_) => false,
+                }));
+                assert_eq!(live.failed.len(), 2);
+            }
+        }
+    }
+
+    /// The later listing is still owed if the one before it is asked for anew or fails.
+    #[test]
+    fn a_later_listing_is_not_forgotten_when_the_folder_is_read_again() {
+        let error = || Look::Failed("no".into());
+        let last = PAUSES[PAUSES.len() - 1];
+        for fails in [false, true] {
+            let mut live = tree();
+            event(&mut live, "d/x", Change::Edited, error());
+            match fails {
+                true => fill(&mut live, "d", failed()),
+                false => event(&mut live, "d", Change::Unsure, folder()),
+            }
+            fill(&mut live, "d", names(&[("x", error())]));
+            let later = Work::ListLater("d".into(), live.point, last);
+            assert!(work(&mut live).contains(&later), "{fails}");
+        }
+    }
+
+    /// Both are wrong with it, and that it can be listed again says nothing of its details.
+    #[test]
+    fn a_folder_given_up_stays_named_for_its_details() {
+        let error = || Look::Failed("no".into());
+        let mut live = live_with(&[("d", folder())]);
+        fill(&mut live, "d", names(&[]));
+        event(&mut live, "d", Change::Edited, error());
+        fill(&mut live, "", names(&[("d", error())]));
+        event(&mut live, "d", Change::Unsure, error());
+        assert_eq!(fail_until_given_up(&mut live, "d"), 4);
+        event(&mut live, "", Change::Touched, folder());
+        fill(&mut live, "d", names(&[]));
+        assert_eq!(live.failed.get(Path::new("d")), Some(&"no".to_string()));
+
+        // Nor does a refusal say anything of them.
+        event(&mut live, "d", Change::Unsure, error());
+        fill(&mut live, "d", Listing::Refused("closed".into()));
+        assert_eq!(live.failed.get(Path::new("d")), Some(&"no".to_string()));
+
+        // And if only its listing was wrong, an error of its details is a new one.
+        let mut live = live_with(&[("d", folder())]);
+        assert_eq!(fail_until_given_up(&mut live, "d"), 4);
+        event(&mut live, "d", Change::Edited, error());
+        assert!(lists(&mut live).contains(&String::new()));
+    }
+
+    /// Neither its details nor its listing can be had. Each listing of its parent has it
+    /// asked for, and that must not have the parent listed again, for ever.
+    #[test]
+    fn a_folder_that_fails_in_both_ways_comes_to_rest() {
+        let error = || Look::Failed("no".into());
+        for inside in [names(&[("x", file(1))]), names(&[])] {
+            let mut live = live_with(&[("d", folder())]);
+            fill(&mut live, "d", inside);
+            event(&mut live, "d", Change::Appeared, error());
+            let mut count = 0;
+            while live.waiting() > 0 && count < 100 {
+                for (path, point) in asked(&mut live) {
+                    let listing = match path.as_os_str().is_empty() {
+                        true => names(&[("d", error())]),
+                        false => failed(),
+                    };
+                    live.listed(&path, point, listing);
+                    count += 1;
+                }
+            }
+            assert!(count < 20, "{count}");
+            assert!(live.failed.contains_key(Path::new("d")));
+        }
     }
 
     #[test]

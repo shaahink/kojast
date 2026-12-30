@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::answer::{Query, search_trusting};
 use crate::feed::{Feed, is_spelled_so};
@@ -26,13 +26,14 @@ use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::protocol::{Following, Problems, Report, Request, State, Taken, Trust, to_line};
-use crate::walk::{is_gone, look};
+use crate::walk::{is_gone, look, not_seen};
 use crate::{Error, Problem, fault, unix_seconds};
 
 pub(crate) enum Message {
     /// A batch from the feed, or why there will be no more.
     Feed(io::Result<Vec<u8>>),
-    Listed(PathBuf, u64, Listing),
+    /// A listing of the folder, or that its lister panicked.
+    Listed(PathBuf, u64, Result<Listing, Error>),
     /// Our own input has ended and all of it is answered, or it broke, or our output. Not
     /// sent by an engine that serves others.
     InputEnded(Result<(), Error>),
@@ -58,6 +59,11 @@ pub(crate) fn question(post: &Post, line: String, bound: usize) -> Option<Vec<u8
     asked.then(|| answer.recv().ok()).flatten()
 }
 
+/// How long a root that is not watched is left alone before it is asked for again. As the
+/// longest pause in `live.rs`: one listing in a second costs next to nothing, and an index
+/// that is no longer right should not wait longer than that once it can be put right.
+const ROOT_PAUSE: Duration = Duration::from_secs(1);
+
 /// Where the root is.
 pub(crate) struct Root {
     /// As answers show it.
@@ -73,6 +79,8 @@ pub(crate) struct Watcher {
     listers: Listers,
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
+    /// Since when the root is left alone, or when it was last asked for since then.
+    root_alone_since: Option<Instant>,
     age: Age,
     /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
     or_else: String,
@@ -97,6 +105,7 @@ impl Watcher {
             live: Live::new(),
             listers,
             unapplied,
+            root_alone_since: None,
             age: Age(started),
             or_else,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
@@ -108,6 +117,7 @@ impl Watcher {
     pub fn serve(&mut self, mut inbox: Inbox<Message, Question>) -> Result<(), Error> {
         self.do_work()?;
         loop {
+            self.ask_for_root()?;
             let begin = Instant::now();
             match inbox.take() {
                 Some(Next::Question(question)) => {
@@ -124,13 +134,13 @@ impl Watcher {
                     self.unapplied.fetch_sub(1, Ordering::SeqCst);
                 }
                 Some(Next::Message(Message::Listed(folder, point, listing))) => {
-                    self.listed(&folder, point, listing)?;
+                    self.listed(&folder, point, listing?)?;
                 }
                 Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
                     // If it is live now, it is until something comes.
                     let state = trust(&self.live, self.unapplied(), 1, ()).state;
-                    let waited = inbox.wait();
+                    let waited = inbox.wait(self.root_alone_since.map(|_| ROOT_PAUSE));
                     waited.map_err(|_| Error::Worker("all of them ended".into()))?;
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
@@ -184,11 +194,17 @@ impl Watcher {
     }
 
     fn watch(&mut self, folder: &Path) {
-        if let Err(e) = self.feed.watch(folder)
+        if let Err(e) = self.try_watch(folder)
             && !is_gone(&e)
         {
             self.live.not_watched(folder, e.to_string());
         }
+    }
+
+    fn try_watch(&mut self, folder: &Path) -> io::Result<()> {
+        #[cfg(test)]
+        tests::fail_on_purpose(&self.root.disk, folder)?;
+        self.feed.watch(folder)
     }
 
     /// Asks for news of the root that the feed does not deliver. An error if it is gone.
@@ -200,6 +216,28 @@ impl Watcher {
             self.do_work()?;
         }
         Ok(())
+    }
+
+    /// While the root is not watched: has it read again when [`ROOT_PAUSE`] has passed. Asked
+    /// at every turn, so neither silence nor many messages can keep it from being done.
+    fn ask_for_root(&mut self) -> Result<(), Error> {
+        if !self.live.root_is_left_alone() {
+            self.root_alone_since = None;
+            return Ok(());
+        }
+        let now = Instant::now();
+        let since = self.root_alone_since.get_or_insert(now);
+        if now.duration_since(*since) < ROOT_PAUSE {
+            return Ok(());
+        }
+        *since = now;
+        // Names in it may have changed unseen, so once it is watched, all of it is read in
+        // depth. That is too much for each second, so the watch is tried by itself first.
+        if self.live.root_is_open() && self.try_watch(Path::new("")).is_err() {
+            return Ok(()); // Named already.
+        }
+        self.live.ask_for_root();
+        self.do_work()
     }
 
     fn do_work(&mut self) -> Result<(), Error> {
@@ -215,6 +253,10 @@ impl Watcher {
                         self.watch(&folder);
                     }
                     self.listers.ask(folder, point)?;
+                }
+                Work::ListLater(folder, point, pause) => {
+                    self.watch(&folder);
+                    self.listers.ask_later(folder, point, pause)?;
                 }
             }
         }
@@ -309,7 +351,7 @@ fn look_for(path: &Path) -> Look {
         Ok(true) => look(path),
         Ok(false) => Look::Nothing,
         Err(e) if is_gone(&e) => Look::Nothing,
-        Err(e) => Look::Unreadable(e.to_string()),
+        Err(e) => not_seen(&e),
     }
 }
 
@@ -351,15 +393,16 @@ mod tests {
     use std::ffi::OsString;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
-    use std::time::Duration;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
 
     use super::{
-        Age, Feed, Listers, Query, Root, State, Taken, Watcher, report, search_trusting, to_line,
-        trust,
+        Age, Feed, Inbox, Listers, Message, Post, Query, Root, State, Taken, Watcher, question,
+        report, search_trusting, to_line, trust,
     };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
@@ -368,6 +411,24 @@ mod tests {
     use crate::{Entry, Hints, Index, Kind, Reply, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
+
+    /// The root of the one engine whose root cannot be watched, and how many more times.
+    static NOT_WATCHED: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
+
+    /// An error if `folder` is the root of that engine. No system can be made to give one
+    /// for a root that can be listed and that the test can put right again.
+    pub fn fail_on_purpose(root: &Path, folder: &Path) -> std::io::Result<()> {
+        if folder == Path::new("")
+            && let Ok(mut not_watched) = NOT_WATCHED.lock()
+            && let Some((of, times)) = not_watched.as_mut()
+            && of.as_path() == root
+            && *times > 0
+        {
+            *times -= 1;
+            return Err(std::io::Error::other("on purpose"));
+        }
+        Ok(())
+    }
 
     fn seen(kind: Kind) -> Look {
         Look::Entry(Entry {
@@ -381,7 +442,7 @@ mod tests {
     fn list(live: &mut Live, folder: &str, listing: Listing) -> TestResult {
         let next = std::iter::from_fn(|| live.next_work()).find_map(|work| match work {
             Work::List(folder, point) => Some((folder, point)),
-            Work::Forget(_) => None,
+            _ => None,
         });
         let (path, point) = next.ok_or("nothing is to be listed")?;
         assert_eq!(path, PathBuf::from(folder));
@@ -556,12 +617,12 @@ mod tests {
         let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
         watcher.do_work()?;
         let (root, point, listing) = listed.recv_timeout(limit)?;
-        watcher.listed(&root, point, listing)?;
+        watcher.listed(&root, point, listing?)?;
 
         let (d, point, listing) = listed.recv_timeout(limit)?;
         assert_eq!(d, Path::new("d"));
         fs::write(disk.join("d").join("new"), "x")?;
-        watcher.listed(&d, point, listing)?;
+        watcher.listed(&d, point, listing?)?;
         // It comes after every earlier change.
         fs::write(disk.join(".kojast-sync-1"), "")?;
         while watcher.live.marker.is_none() {
@@ -570,6 +631,183 @@ mod tests {
         let is_found = watcher.live.entries.contains_key(&d.join("new"));
         fs::remove_dir_all(&folder)?;
         assert!(is_found, "{:?}", watcher.live.entries);
+        Ok(())
+    }
+
+    /// R16 of phase three. Its folder would otherwise wait for ever, and nothing would say
+    /// why. The second lister shows that the others do not cover it up.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_lister_that_panics_ends_the_engine_and_names_the_folder() -> TestResult {
+        let name = format!("kojast-panic-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(folder.join("bad one"))?;
+        fs::create_dir_all(folder.join("good"))?;
+        let disk = fs::canonicalize(&folder)?;
+        let (mut feed, mut reader) = Feed::open(&disk)?;
+        start(move || while reader.next().is_ok() {})?;
+        feed.watch(Path::new(""))?;
+        let (post, inbox) = Inbox::new();
+        let list_post = post.clone();
+        let list = |path: &Path| {
+            assert!(!path.ends_with("bad one"), "on purpose");
+            crate::lister::list(path)
+        };
+        let hand_over =
+            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
+        let listers = Listers::start_with(2, &disk, list, hand_over)?;
+        let root = Root {
+            shown: folder.clone(),
+            disk,
+        };
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        let (send, ended) = channel();
+        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
+        let ended = ended.recv_timeout(Duration::from_secs(30));
+        drop(post); // Until here somebody could still send, so that is not why it ended.
+        fs::remove_dir_all(&folder)?;
+        let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
+        let error = error.ok_or("no error")?;
+        assert!(
+            error.contains("bad one") && error.contains("on purpose"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    /// An engine over a new folder that holds the folder `d`. No event reaches it. `prepare`
+    /// is called before it starts.
+    #[cfg(any(target_os = "linux", windows))]
+    fn engine_without_events(
+        name: &str,
+        list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
+        prepare: impl FnOnce(&mut Watcher),
+    ) -> Result<(PathBuf, Post), Box<dyn Error>> {
+        let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        fs::create_dir_all(folder.join("d"))?;
+        let disk = fs::canonicalize(&folder)?;
+        let (mut feed, mut reader) = Feed::open(&disk)?;
+        start(move || while reader.next().is_ok() {})?;
+        feed.watch(Path::new(""))?;
+        let (post, inbox) = Inbox::new();
+        let list_post = post.clone();
+        let hand_over =
+            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
+        let listers = Listers::start_with(1, &disk, list, hand_over)?;
+        let root = Root {
+            shown: folder.clone(),
+            disk,
+        };
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        prepare(&mut watcher);
+        start(move || drop(watcher.serve(inbox)))?;
+        Ok((folder, post))
+    }
+
+    /// Asks for the status until the state is `state`, for 30 seconds at the most.
+    #[cfg(any(target_os = "linux", windows))]
+    fn wait_for(post: &Post, state: &str) -> Result<Value, Box<dyn Error>> {
+        let limit = Instant::now() + Duration::from_secs(30);
+        loop {
+            let line = "status".to_string();
+            let answer = question(post, line, usize::MAX).ok_or("the engine ended")?;
+            let answer: Value = serde_json::from_slice(&answer)?;
+            if answer["state"] == state {
+                return Ok(answer);
+            }
+            if Instant::now() > limit {
+                return Err(format!("not {state}: {answer}").into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// With no event, and on a disk that is healthy again.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_was_given_up_is_live_again_when_the_cause_has_passed() -> TestResult {
+        let is_failing = Arc::new(AtomicBool::new(true));
+        let fails = Arc::clone(&is_failing);
+        let list = move |path: &Path| match fails.load(Ordering::SeqCst) {
+            true => Listing::Failed("on purpose".into()),
+            false => crate::lister::list(path),
+        };
+        let (folder, post) = engine_without_events("kojast-root-given-up", list, |_| {})?;
+        let named = wait_for(&post, "degraded")?;
+        assert_eq!(named["unwatched_folders"]["count"], 1, "{named}");
+        is_failing.store(false, Ordering::SeqCst);
+        let healthy = wait_for(&post, "live");
+        fs::remove_dir_all(&folder)?;
+        let healthy = healthy?;
+        assert_eq!(
+            (&healthy["status"], &healthy["entries"]),
+            (&json!("complete"), &json!(1))
+        );
+        Ok(())
+    }
+
+    /// Nobody asks anything and nothing arrives, so the owner has to wake by itself. The
+    /// first round of four fails and only that waking can bring a fifth listing. The test
+    /// takes the 1.3 seconds of the round and the second after it: the real pauses are what
+    /// is tested, and it waits for the listing and not for a time.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_was_given_up_is_asked_for_though_nothing_comes() -> TestResult {
+        let (send, listed) = channel();
+        let count = Arc::new(AtomicUsize::new(0));
+        let list = move |path: &Path| {
+            if count.fetch_add(1, Ordering::SeqCst) < 4 {
+                return Listing::Failed("on purpose".into());
+            }
+            drop(send.send(path.to_path_buf())); // The test may have ended.
+            crate::lister::list(path)
+        };
+        let (folder, post) = engine_without_events("kojast-silent-root", list, |_| {})?;
+        let fifth = listed.recv_timeout(Duration::from_secs(30));
+        let healthy = fifth.is_ok().then(|| wait_for(&post, "live"));
+        fs::remove_dir_all(&folder)?;
+        let healthy = healthy.ok_or("the owner slept on")??;
+        assert_eq!(healthy["entries"], 1, "{healthy}");
+        Ok(())
+    }
+
+    /// The root could not be watched and was listed all the same, so it was not given up.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_could_not_be_watched_is_live_when_it_can_be() -> TestResult {
+        let prepare = |watcher: &mut Watcher| {
+            watcher.live.not_watched(Path::new(""), "on purpose".into());
+        };
+        let name = "kojast-unwatched-root";
+        let (folder, post) = engine_without_events(name, crate::lister::list, prepare)?;
+        let healthy = wait_for(&post, "live");
+        fs::remove_dir_all(&folder)?;
+        assert_eq!(healthy?["entries"], 1);
+        Ok(())
+    }
+
+    /// Watching the root fails for the scan and for the next two tries, a second apart. Those
+    /// must not have the tree listed. The first that succeeds has it listed once more, and
+    /// only that makes the index live, so all listings are counted by then.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_still_cannot_be_watched_does_not_have_the_tree_listed() -> TestResult {
+        let (send, listed) = channel();
+        let list = move |path: &Path| {
+            drop(send.send(path.to_path_buf())); // The test may have ended.
+            crate::lister::list(path)
+        };
+        let prepare = |watcher: &mut Watcher| {
+            if let Ok(mut not_watched) = NOT_WATCHED.lock() {
+                *not_watched = Some((watcher.root.disk.clone(), 3));
+            }
+        };
+        let (folder, post) = engine_without_events("kojast-no-root-watch", list, prepare)?;
+        let healthy = wait_for(&post, "live");
+        fs::remove_dir_all(&folder)?;
+        assert_eq!(healthy?["entries"], 1);
+        let is_d: Vec<bool> = listed.try_iter().map(|path| path.ends_with("d")).collect();
+        assert_eq!(is_d, [false, true, false, true], "the root and `d`, twice");
         Ok(())
     }
 
