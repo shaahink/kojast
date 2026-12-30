@@ -37,6 +37,46 @@ fn paths(index: &Index) -> Vec<String> {
     index.rows().map(shown).collect()
 }
 
+/// X35, first point: `Live` says of a folder that was given up either that it may be old or
+/// that it failed, by whether something is known below it.
+#[test]
+fn it_is_known_whether_anything_is_below_a_folder() -> Result<(), Misfit> {
+    for index in tree()? {
+        let has = ["", "d", "d/e", "d/empty", "d/f", "d2", "no"];
+        let has = has.map(|path| index.has_below(path.as_ref()));
+        assert_eq!(has, [true, true, true, false, false, false, false]);
+    }
+    let [map, blocks] = Index::both(Vec::new())?;
+    assert!(!map.has_below("".as_ref()) && !blocks.has_below("".as_ref()));
+    Ok(())
+}
+
+/// X35, second point. A name that is not known stays unknown.
+#[test]
+fn a_name_whose_details_failed_is_kept_as_it_is_known() -> Result<(), Misfit> {
+    let failed = ["e", "new"].map(OsString::from).into();
+    let listed = [("f".into(), entry(Kind::File))].into();
+    for mut index in tree()? {
+        let gone = index.set_children("d".as_ref(), &listed, &BTreeSet::new(), &failed);
+        assert_eq!(gone, Ok(vec!["empty".into()]));
+        assert_eq!(paths(&index), ["d", "d/e", "d/e/x", "d/f", "d2"]);
+    }
+    Ok(())
+}
+
+/// X35, fourth point.
+#[test]
+fn what_went_below_a_refused_folder_is_said() -> Result<(), Misfit> {
+    for mut index in tree()? {
+        assert_eq!(index.clear_below("d2".as_ref()), [""; 0]);
+        assert_eq!(index.clear_below("d".as_ref()), ["e", "empty", "f"]);
+        assert_eq!(paths(&index), ["d", "d2"]);
+        assert_eq!(index.clear_below("".as_ref()), ["d", "d2"]);
+        assert_eq!(index.len(), 0);
+    }
+    Ok(())
+}
+
 /// K74. Both refuse the same, and nothing is changed then.
 #[test]
 fn an_entry_without_its_folder_or_twice_is_a_misfit() -> Result<(), Misfit> {

@@ -318,7 +318,10 @@ mod tests {
             Found::of(Path::new("in"), names.collect())
         };
         let path = Path::new("in").join("d");
-        assert_eq!(of(&[&folder, &folder]).folders(), std::slice::from_ref(&path));
+        assert_eq!(
+            of(&[&folder, &folder]).folders(),
+            std::slice::from_ref(&path)
+        );
         let found = of(&[&folder, &file]);
         assert_eq!((found.entries.len(), found.folders().len()), (1, 0));
         // Gone since, and a refusal that has passed.
