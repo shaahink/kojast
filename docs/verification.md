@@ -46,7 +46,7 @@ These faults were first made by hand in phases one and two. The others made then
 
 ## 3. Measuring
 
-The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `docs/knowledge.md` section 2. Nothing fails on a timing.
+The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `bench/RESULTS.md`. Nothing fails on a timing.
 
 The blocks, which the engine does not use yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
 

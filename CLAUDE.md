@@ -14,7 +14,7 @@ An open-source, cross-platform instant filename search tool modelled on voidtool
 
 - `docs/architecture.md`: what is built, and what is not. `docs/decisions.md`: what is decided, by whom and why; every new decision gets a row there. `docs/matches.md`: what "the index matches the disk" means. `docs/engineering.md`: the code rules and the glossary. `docs/verification.md`: the checks and how to run them. `reports/README.md`: which report still holds.
 - The run edits them to keep them true, in the pull request of the task that changes the code; the owner approves by merging the phase (decision 10 in `TRACKER.md`).
-- `docs/knowledge.md` holds every measured result and lesson so far. After each research or build step, add what was learned, marked as measured, code, claimed or estimate. Correct wrong entries in place.
+- After each research or build step, add what was learned to its one home, marked as measured, code, claimed or estimate. Results: records, and `bench/RESULTS.md` made from them, through `tools/measure.ps1`. What the systems do: `docs/platform-facts.md`, with a fact test. Lessons: `docs/lessons.md`, with their source. Correct wrong entries in place.
 
 **Warnings:**
 

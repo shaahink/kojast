@@ -9,7 +9,7 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 - **Security audit.**
   Exists: the rules on privilege and on pipes that only one user can open (`reports/Design proposal 2026-12-28.md` sections 3 and 4); three `unsafe` blocks waiting for the owner's review (`TRACKER.md`, "For the owner"); W16 adds the first pipe and socket. No audit has been done.
 - **AI-agent friendly.**
-  Exists: agents are named as first-class users (`reports/Design proposal 2026-12-28.md` section 1 and 9; `docs/knowledge.md` section 5c); answers that say whether they are complete, are cut to a limit and give the total (W11, W12). Not done: the trial with a real agent (experiment 5), scopes, the MCP server.
+  Exists: agents are named as first-class users (`reports/Design proposal 2026-12-28.md` section 1 and 9; `reports/Research before the build, 2026-12.md` section 5c); answers that say whether they are complete, are cut to a limit and give the total (W11, W12). Not done: the trial with a real agent (experiment 5), scopes, the MCP server.
 - **Seamless install on all platforms.**
   Exists: nothing. No package, installer or release yet.
 - **Smart update.**
@@ -29,7 +29,7 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 - **Consistency and modularity.**
   Exists: `docs/engineering.md`; the planned split into crates (`reports/Design proposal 2026-12-28.md` section 5), not made yet: the skeleton is one crate.
 - **Look for what people complain about in search on every platform, and their wishes for Everything, its bugs and annoying parts.**
-  Exists: a first round for Everything (`docs/knowledge.md` sections 5b and 5d; `reports/Kojast user needs and scale.md`). Not done: the same for Windows Search, Spotlight, and the Linux tools.
+  Exists: a first round for Everything (`reports/Research before the build, 2026-12.md` sections 5b and 5d; `reports/Kojast user needs and scale.md`). Not done: the same for Windows Search, Spotlight, and the Linux tools.
 - **How it can be more modern, given the rise of AI.**
   Exists: only the agent points above. Open, and worth its own piece of research.
 

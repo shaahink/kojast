@@ -144,7 +144,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 
 ## Figures by task
 
-Generated into `bench/RESULTS.md` from the records, from W21 on. Until then: `docs/knowledge.md` section 2 and `tracker/week-2.md`, "Figures by task", read with the corrections in `tracker/phase-3/findings.md` (D1 to D3).
+Generated into `bench/RESULTS.md` from the records, from W21 on. Before that: the same page, "Before the records", where the corrections D1 to D3 are made, and `tracker/week-2.md`, "Figures by task", read with those corrections in `tracker/phase-3/findings.md`.
 
 ## For the owner
 

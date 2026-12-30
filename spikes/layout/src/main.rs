@@ -1,4 +1,5 @@
-//! Throwaway spike: does the index layout proposed in `docs/knowledge.md`
+//! Throwaway spike: does the index layout proposed in section 3 of
+//! `reports/Research before the build, 2026-12.md`
 //! reach its bytes-per-entry estimate on a real tree, and how fast is a
 //! brute-force substring search over it?
 //!
