@@ -545,16 +545,18 @@ fn tables(targets: &Targets, records: &[Record]) -> String {
     for ((scenario, system), records) in by_scenario {
         let Some(now) = records.last() else { continue };
         let start = records.iter().find(|r| r.commit == targets.phase_start);
-        let with_reference = |r: &&&Record| r.metrics.iter().any(|m| m.subject == "everything");
-        let reference = records.iter().rev().find(with_reference);
+        let reference = now.asked_everything.then_some(now);
         let held = |record: &Record, subject: &str| match record.entries.get(subject) {
             Some(count) => format!("{count} entries"),
             None => "entries not known".into(),
         };
         let _ = writeln!(said, "\n### {scenario}, {system}\n");
+        // From the same record as "Now": two sessions are not one comparison.
         if let Some(r) = reference {
             let (all, root) = (held(r, "everything"), held(r, "everything_root"));
             let _ = writeln!(said, "- Everything: `{}`, {all}, {root} in the root", r.run);
+        } else {
+            said += "- Everything: not asked in the session of \"Now\"\n";
         }
         if let Some(r) = start {
             let _ = writeln!(said, "- Phase's start: `{}`, {}", r.run, held(r, "new"));
@@ -904,6 +906,18 @@ ratio = 1.1
         for other in ["99.0", "98.0", "97.0", "matches_e"] {
             assert!(!said.contains(other), "{other} in\n{said}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn everything_and_now_are_of_one_session() -> Result<()> {
+        let targets = parse_targets(TARGETS)?;
+        let mut later = searched("b", 2.04, 5.5)?;
+        later.asked_everything = false;
+        later.metrics.retain(|m| m.subject == "new");
+        let said = tables(&targets, &[searched("a", 61.0, 5.8)?, later]);
+        assert!(said.contains("| search_e, ms | – | – | 2.04 |"), "{said}");
+        assert!(said.contains("Everything: not asked"), "{said}");
         Ok(())
     }
 

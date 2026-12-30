@@ -18,11 +18,11 @@ import subprocess
 import time
 
 import common
-from common import MANY, MANY_RUNS, QUERIES, RUNS, Failed, Kojast, record, require, say, say_feed, section, times_line
+from common import MANY, MANY_RUNS, QUERIES, RUNS, Kojast, record, require, say, say_feed, section, times_line
 
 NOTHING = "zzqqxxyyzz"
 ONE_SHOT = "cargo.toml"
-PEAK_ROUNDS = 2  # after those with bursts
+ROUNDS = 6  # on a whole drive; bench-compare judges no ratio from fewer samples
 SCANS_ASKED = 2
 CHANGES = 10
 NAMES = {"README": "readme_upper", "": "everything", NOTHING: "no_match"}
@@ -46,7 +46,7 @@ class Session:
         self.memory, self.suspended, self.options = memory, suspended, options
         self.others, self.looks, self.truth = others or {}, looks or {}, truth or {}
         self.commands = commands or {}
-        self.rounds = options.bursts + PEAK_ROUNDS if self.full else 4
+        self.rounds = 2 * options.bursts if self.full else ROUNDS  # with bursts, then with all rows
         self.index_file = os.path.join(options.temporary, f"bench-{os.getpid()}.kojast-index")
 
     def run(self, compare=None):
@@ -61,7 +61,7 @@ class Session:
             for label, look in self.looks.items():
                 for number in range(self.options.bursts):
                     section(f"A BURST OF CHANGES {number + 1}, {label}",
-                            lambda label=label, look=look: self.bursts(label, look))
+                            lambda label=label, look=look: [record(*figure) for figure in self.bursts(label, look)])
         section("QUESTIONS", lambda: self.questions(compare))
         for number in range(SCANS_ASKED):
             for label in in_turn(self.builds, number):
@@ -108,11 +108,15 @@ class Session:
             before = say_feed("after the scan", status)
 
             if self.full and number < self.options.bursts:
-                self.bursts(label, common.look_in(kojast))
+                figures = self.bursts(label, common.look_in(kojast), kojast)
                 after = say_feed("after the bursts", kojast.status(), before)
                 memory = self.say_memory("after the bursts", kojast, after["entries"])
-                record("memory_after_burst", label, "bytes", memory["held"])
-                record("events_lost", label, "count", after["lost"])
+                record("events_lost", label, "count", after["lost"] - before["lost"])
+                if after["lost"] > before["lost"]:
+                    say("  SET ASIDE: the feed lost events, so the root was listed again and these are no figures of a burst")
+                else:
+                    for figure in [*figures, ("memory_after_burst", label, "bytes", memory["held"])]:
+                        record(*figure)
                 common.say_recovery(common.public(self.scratch), self.options.recovery)
                 record("recovery", label, "s", common.recovery(
                     kojast, os.path.join(self.scratch, "recovery-bench"), self.options.recovery, self.suspended,
@@ -129,17 +133,20 @@ class Session:
         say(f"  memory {moment}: {shown}; {memory['held'] / entries:.0f} bytes held per entry, {entries} entries")
         return memory
 
-    def bursts(self, label, look):
-        """Once asked only after the last file, once asked without pause from the first on."""
+    def bursts(self, label, look, kojast=None):
+        """Once asked only after the last file, once asked without pause from the first on. Returns the figures."""
+        figures = []
         for way, throughout in (("asked_after", False), ("asked_throughout", True)):
             say(f"  {self.options.burst} files made in a new folder, then removed; {way.replace('_', ' ')}")
+            if kojast:
+                kojast.wait_until_scanned(every=0.1)  # nothing pending: what is left of before is not timed here
             made, removed, asked = common.burst(label, os.path.join(self.scratch, "burst-bench"), self.options.burst,
                                                 look, throughout)
-            record(f"burst_made_{way}", label, "s", made)
-            record(f"burst_removed_{way}", label, "s", removed)
+            figures += [(f"burst_made_{way}", label, "s", made), (f"burst_removed_{way}", label, "s", removed)]
             if asked:
                 times_line("a question during the changes", asked)
-                record("question_during_burst", label, "ms", asked)
+                figures.append(("question_during_burst", label, "ms", asked))
+        return figures
 
     def questions(self, compare):
         say("All engines are alive and asked in turn. From writing the request until the reply's last byte: the default")
@@ -179,7 +186,10 @@ class Session:
             for label, command in commands.items():
                 command("--json")
                 total, now = json.loads(self.said)["total"], kojasts[label].search(ONE_SHOT)[0]["total"]
-                require(total == now, f"the command of the {label} build counts {total}, its engine {now}")
+                if self.truth:
+                    require(total == now, f"the command of the {label} build counts {total}, its engine {now}")
+                elif total != now:
+                    say(f"  COUNTS DIFFER: the command of the {label} build counts {total}, its engine {now}")
             for label, kojast in kojasts.items():
                 memory = self.say_memory(f"after the questions, {label}", kojast, kojast.status()["entries"])
                 record("memory_after_questions", label, "bytes", memory["held"])
@@ -203,14 +213,17 @@ class Session:
             record(name, label, "ms", samples)
 
     def same_count(self, search, kojasts):
-        """All builds count the same, and what is known of the tree. The disk may change between two questions."""
+        """All builds count the same, and what is known of the tree. A tree in use may change between two questions, so
+        there a difference is said and both counts are in the record; where the truth is known it is a failure."""
         for _ in range(5):
             counts = {label: kojast.search(search)[0]["total"] for label, kojast in kojasts.items()}
             if len({*counts.values(), self.truth.get(search, counts["new"])}) == 1:
                 break
             time.sleep(1)
         else:
-            raise Failed(f"counts differ for {search or '(empty)'}: {counts}, by hand {self.truth.get(search)}")
+            said = f"{search or '(empty)'}: {counts}, five times"
+            require(not self.truth, f"counts differ for {said}, by hand {self.truth.get(search)}")
+            say(f"  COUNTS DIFFER for {said}; the disk is in use, or the builds match differently")
         for label, count in counts.items():
             record("matches_" + name_of(search), label, "count", count)
 

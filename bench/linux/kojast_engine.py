@@ -136,7 +136,8 @@ def main():
         memory = fields_of("/proc/meminfo")
         common.begin("linux", options.results, "Kojast on Linux",
                      tools={"python": platform.python_version(), "kernel": platform.release()},
-                     free_memory=memory["MemAvailable"], burst=options.burst, recovery=options.recovery)
+                     free_memory=memory["MemAvailable"], burst=options.burst, recovery=options.recovery,
+                     bursts=options.bursts)
     common.run["machine"]["memory"] = memory["MemTotal"]
     for label in builds:
         common.subjects[label]["memory_kind"] = "rss_anon"

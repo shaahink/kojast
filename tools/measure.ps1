@@ -10,9 +10,9 @@ line in bench/results/index.jsonl. Nothing that exists is overwritten.
 2. Measure, with nothing else running (a tree of 5,500 entries took 4 minutes, so expect more):
 
      $b = 'target/baseline/7c4512b'
-     pwsh tools/measure.ps1 -Scenario code -Everything -Old $b/kojast.exe -New $b/kojast.exe
+     pwsh tools/measure.ps1 -Scenario code -Bursts 6 -Everything -Old $b/kojast.exe -New $b/kojast.exe
      pwsh tools/measure.ps1 -Scenario whole-drive -Everything -Old $b/kojast.exe -New $b/kojast.exe
-     pwsh tools/measure.ps1 -Scenario linux -Old $b/kojast -New $b/kojast
+     pwsh tools/measure.ps1 -Scenario linux -Bursts 6 -Old $b/kojast -New $b/kojast
 
 3. Judge and report:
 
@@ -41,7 +41,10 @@ Exit codes:  0  measured, and whole
   -Scenario     code, whole-drive (nothing is changed on the disk), linux (the corpus, in the
                 container), linux-few-watches (only what the engine does with 10,000 watches allowed)
   -Everything   the running Everything 1.4 is asked in the same session
-  -Bursts N     rounds with bursts and a loss of events, 2 or 4; as many begin with each build
+  -Bursts N     rounds with bursts and a loss of events, 2, 4, 6 or 8; as many begin with each build.
+                A RUN THAT IS TO JUDGE NEEDS 6: bench-compare judges no ratio from fewer than 6 samples
+                a side. 8 leaves room for a round that is set aside because the feed lost events.
+                On a whole drive there are no bursts, and always 6 rounds
   -Cache unknown  no dropping, no warm-up and no rest: the cache is as it happens to be
   -RunId        in place of date-time-commit-scenario-system
   -Results      another folder than bench/results
@@ -59,7 +62,7 @@ param(
     [Parameter(ParameterSetName = 'Measure')] [switch]$InUse,
     [Parameter(ParameterSetName = 'Measure')] [ValidateRange(0, 600)] [int]$Wait = 0,
     [Parameter(ParameterSetName = 'Measure')] [ValidateSet('warm', 'unknown')] [string]$Cache = 'warm',
-    [Parameter(ParameterSetName = 'Measure')] [ValidateSet(2, 4)] [int]$Bursts = 2,
+    [Parameter(ParameterSetName = 'Measure')] [ValidateSet(2, 4, 6, 8)] [int]$Bursts = 2,
     [Parameter(ParameterSetName = 'Measure')] [ValidatePattern('^[a-z0-9-]+$')] [string]$RunId,
     [Parameter(ParameterSetName = 'Measure')] [string]$Root,
     [Parameter(ParameterSetName = 'Measure')] [string]$Scratch,

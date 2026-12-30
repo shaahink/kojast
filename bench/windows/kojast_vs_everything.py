@@ -174,6 +174,16 @@ def say_apart(apart):
         say(f"  {search or '(empty)':<14} {shown} | {joined:>6}")
 
 
+FAIRNESS = [
+    "Kojast is asked over the standard input of the script's own child, Everything over its library's connection",
+    "the time to connect is in neither figure; what the library sets up for each question is in Everything's",
+    "the 100 rows are sorted by path in Kojast and by name in Everything",
+    "Everything is always asked first, before the builds",
+    "Everything leaves out what is on its exclusion list and Kojast nothing, so the two hold different entries; "
+    "`everything` is over all it holds, `everything_root` limited to the root",
+]
+
+
 def es_program():
     """Chocolatey puts a program in the path that only starts the real one, which takes longer than the search."""
     real = glob.glob(os.path.join(os.environ.get("ChocolateyInstall", "?"), "lib", "*", "tools", "es.exe"))
@@ -223,6 +233,16 @@ class Reference:
         self.library.query(text, 1, None)
         total = self.library.GetTotResults()
         return total, os.path.basename(self.library.path(0)) if total else None, True, None
+
+    def count(self, kojast):
+        """How much each matches over all it holds. No path is read, and nothing is left out for the exclusion list."""
+        say(f"  {'search':<14} {'kojast':>9} {'everything':>11}  difference")
+        for _, search in QUERIES:
+            name = session.name_of(search)
+            ours, theirs = kojast.search(search)[0]["total"], self.library.total(search)
+            say(f"  {search or '(empty)':<14} {ours:>9} {theirs:>11}  {ours - theirs:+d}")
+            record("matches_" + name, "everything", "count", theirs)
+            record("matches_difference_all_" + name, "new", "count", ours - theirs)
 
     def compare(self, kojast):
         """Every search path by path against the new build."""
@@ -277,9 +297,14 @@ def prepare(options, root, scratch):
     reference = Reference(options.dll, root, scratch) if options.everything else None
     tools = {"python": sys.version.split()[0], "windows": platform.version(), **({"everything": reference.version} if reference else {})}
     common.begin("windows", options.results, "Kojast" + " and Everything" * bool(reference), tree=common.public(root),
-                 tools=tools, burst=options.burst, recovery=options.recovery)
+                 tools=tools, burst=options.burst, recovery=options.recovery,
+                 bursts=options.bursts)
     for label in builds:
         common.subjects[label]["memory_kind"] = "private_bytes"
+    if reference:
+        es = es_program()
+        common.run["fairness"] = FAIRNESS + (
+            ["one_command: the es.exe of the path, which may be a launcher that adds its own time"] if es == "es.exe" else [])
     # Keeps the machine awake while this runs, as a video player does; it ends with the process.
     kernel32.SetThreadExecutionState(0x80000000 | 0x00000001 | 0x00000002)
 
@@ -288,14 +313,18 @@ def prepare(options, root, scratch):
         os.makedirs(scratch, exist_ok=True)
         others = {"everything": reference.ask, "everything_root": reference.ask_root} if reference else None
         looks = {"everything": reference.look} if reference else None
-        commands = {"everything": [es_program(), "-n", "100", session.ONE_SHOT]} if reference else None
+        commands = {"everything": [es, "-n", "100", session.ONE_SHOT]} if reference else None
         whole = session.Session(builds, root, scratch, memory_of, suspended, options, others, looks,
                                 commands=commands)
         if reference:
             section("EVERYTHING", reference.describe)
-        # On a whole drive every row of every search would be some gigabytes.
-        whole.run((lambda kojast: section("COUNTS AND PATHS COMPARED", lambda: reference.compare(kojast)))
-                  if reference and whole.full else None)
+
+        def compare(kojast):
+            section("MATCHES, each over all it holds", lambda: reference.count(kojast))
+            if whole.full:  # On a whole drive every row of every search would be some gigabytes.
+                section("COUNTS AND PATHS COMPARED", lambda: reference.compare(kojast))
+
+        whole.run(compare if reference else None)
         say()
         say("MACHINE AFTERWARDS")
         ev.say_state()
