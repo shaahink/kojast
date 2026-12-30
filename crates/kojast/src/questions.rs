@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use kojast_core::{Stop, Stopped, Wanted};
+use kojast_core::{Caller, Stop, Stopped, Wanted};
 
 use crate::answer::search_trusting;
 use crate::engine::Message;
 use crate::pool::Pool;
-use crate::protocol::{Refusal, Request, Taken, to_line, to_line_until};
+use crate::protocol::{Refusal, Request, State, Taken, to_line, to_line_until};
 use crate::snapshot::{Latest, Reading};
 use crate::{Error, Query};
 
@@ -104,7 +104,14 @@ impl Questions {
         };
         let stop = self.stop();
         let index = &snapshot.index;
-        let line = match search_trusting(index, trust, query, &wanted, &self.searchers, &stop) {
+        // While changes wait, the other processors are for whoever applies them: questions
+        // without a pause on all of them made the index right 3 to 4 s later after a burst.
+        let is_catching_up = matches!(trust.state, State::Scanning | State::Behind);
+        let found = match is_catching_up {
+            true => search_trusting(index, trust, query, &wanted, &Caller, &stop),
+            false => search_trusting(index, trust, query, &wanted, &self.searchers, &stop),
+        };
+        let line = match found {
             Ok(found) => to_line_until(&found, bound, &self.or_else, &*stop)?,
             Err(Stopped::Asked) => None,
             Err(why) => return Err(Error::Search(why)),
