@@ -1,20 +1,25 @@
 """
-What the scripts that measure Kojast share: the report, the client of `kojast watch`, the burst of
+What the scripts that measure Kojast share: the log and the record, the client of `kojast watch`, the burst of
 files, the recovery after lost events, the questions during the first scan, and the checks of their
 answers. Standard library only, for Windows and Linux. No function here says a path or a name from
 the measured folder.
 """
 import json
+import math
 import os
+import re
 import shutil
 import statistics
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
-RUNS = 10
+RUNS = 20
+MANY_RUNS = 100  # where the slowest 1% is a target
+MANY = ("e", "zzqqxxyyzz")
 QUERIES = [
     ("selective name", "cargo.toml"),
     ("common word", "readme"),
@@ -33,8 +38,15 @@ BURST = 20_000
 QUIET = 2  # seconds to look on after a burst was found right
 LOOK_EVERY = 0.2  # seconds between two questions for the status, during a recovery and the scan beside it
 
+UNITS = ("ms", "s", "bytes", "count", "bytes_per_entry")
+SCHEMA = 1
+RUN_VARIABLE = "KOJAST_RUN"  # the environment variable in which tools/measure.ps1 says what it knows of the run
+
 lines = []
 failures = []
+run = {}  # the fields of the record but for the figures
+subjects = {}  # "new", "old", "everything": what is known of each, `entries` among it
+figures = {}  # (name, subject) -> (unit, samples), in the order they were first recorded
 
 
 def say(text=""):
@@ -69,21 +81,117 @@ def section(title, work):
         return None
 
 
-def finish(path=None):
-    """Says what failed, writes the report to `path`, and returns the exit code."""
+def public(text):
+    """The text without the path of anybody's home folder: a record and a log are public."""
+    return re.sub(r"(?i)([a-z]:)?[\\/]+(users|home)[\\/]+[^\\/\"']+", "~", text)
+
+
+def begin(system, results, title, **facts):
+    """Starts the run that tools/measure.ps1 has described, and refuses if it has a log or a record already."""
+    require(RUN_VARIABLE in os.environ, "start this through tools/measure.ps1, which checks the machine first")
+    run.update(json.loads(os.environ[RUN_VARIABLE]), system=system, results=results, **facts,
+               script=os.path.relpath(sys.argv[0]).replace("\\", "/"), arguments=[public(text) for text in sys.argv[1:]],
+               started=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    subjects.update(run.pop("subjects"))
+    for path in results_files():
+        require(not os.path.lexists(path), f"{os.path.basename(path)} is there already; nothing is overwritten")
+    say(f"{title}, build {run['commit']}")
     say()
+    say("Counts and timings only. No name or path from below the root is in this file. MiB is 1024 times 1024 bytes.")
+    say(f"run             {run['run']}")
+    say(f"command         {run['script']} {' '.join(run['arguments'])}")
+    for label, facts in subjects.items():
+        say(f"{label:<15} {', '.join(f'{key} {value}' for key, value in facts.items())}")
+    for key in ("started", "scripts_commit", "dirty", "power", "elevated", "in_use"):
+        say(f"{key.replace('_', ' '):<15} {run[key]}")
+
+
+def results_files():
+    return [os.path.join(run["results"], "raw", f"{run['run']}.{kind}") for kind in ("log", "json")]
+
+
+def record(name, subject, unit, samples):
+    """Adds samples to a figure of the record: one number or several. Sizes are in bytes."""
+    samples = list(samples) if isinstance(samples, (list, tuple)) else [samples]
+    known, all_samples = figures.setdefault((name, subject), (unit, []))
+    require(unit in UNITS and unit == known, f"{name} is recorded in {unit}, not in {known}")
+    require(samples, f"{name} has no samples")
+    all_samples += samples
+
+
+def summary(name, subject):
+    """A figure as the record has it. The percentiles are samples (nearest rank), given from 20 samples on."""
+    unit, samples = figures[name, subject]
+    ordered = sorted(samples)
+    facts = {"name": name, "subject": subject, "unit": unit, "n": len(ordered), "median": statistics.median(ordered),
+             "min": ordered[0], "max": ordered[-1]}
+    if len(ordered) >= 20:
+        facts.update((f"p{share}", ordered[math.ceil(len(ordered) * share / 100) - 1]) for share in (95, 99))
+    facts = {key: round(value, 4) if isinstance(value, float) else value for key, value in facts.items()}
+    return facts | {"samples": [round(sample, 4) for sample in samples]}
+
+
+def say_figures():
+    """The medians of all that was recorded, and how the new build stands to the old one."""
+    shown = ["everything", "everything_root", "old", "new"]
+    say()
+    say("FIGURES, medians; the samples are in the record. `ratio` is new over old.")
+    say(f"  {'':<34} {'unit':<15}" + "".join(f" {label:>15}" for label in shown) + f" {'ratio':>6}")
+    for name in dict.fromkeys(name for name, _ in figures):
+        medians = {label: summary(name, label)["median"] for label in shown if (name, label) in figures}
+        unit = next(unit for (other, _), (unit, _) in figures.items() if other == name)
+        by, name_of_unit = (1048576, "MiB") if unit == "bytes" else (1, unit)
+        cells = "".join(f" {medians[label] / by:>15.2f}" if label in medians else f" {'':>15}" for label in shown)
+        ratio = f" {medians['new'] / medians['old']:>6.2f}" if medians.get("old") and "new" in medians else ""
+        say(f"  {name:<34} {name_of_unit:<15}{cells}{ratio}")
+
+
+def finish():
+    """Says what failed; writes the log, the record beside it, and a line in the index. Returns the exit code."""
+    say_figures()
+    run["ended"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    say()
+    say(f"ended           {run['ended']}")
     say(f"SECTIONS THAT FAILED: {len(failures)}{''.join(chr(10) + '  ' + title for title in failures)}")
-    if path:
-        with open(path, "w", encoding="utf-8", newline="\n") as file:
-            file.write("\n".join(lines) + "\n")
+    results = run.pop("results")
+    log, path = (os.path.join(results, "raw", f"{run['run']}.{kind}") for kind in ("log", "json"))
+    whole = {"schema": SCHEMA, **run, "log": os.path.basename(log), "failed": failures, "subjects": subjects,
+             "metrics": [summary(name, subject) for name, subject in figures]}
+    # `x`: a file that is there is an error, also one made since `begin`.
+    with open(log, "x", encoding="utf-8", newline="\n") as file:
+        file.write("\n".join(map(public, lines)) + "\n")
+    with open(path, "x", encoding="utf-8", newline="\n") as file:
+        file.write(as_json(whole) + "\n")
+    line = {key: run[key] for key in ("run", "started", "commit", "scenario", "system", "in_use")}
+    with open(os.path.join(results, "index.jsonl"), "a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps({**line, "failed": len(failures), "record": f"raw/{os.path.basename(path)}"}) + "\n")
+    print(f"record          {os.path.basename(path)}", flush=True)
     return 1 if failures else 0
 
 
-def times_line(label, times):
-    median = statistics.median(times)
-    shown = " ".join(f"{t:.1f}{'*' if t > 1.5 * median else ''}" for t in times)
-    say(f"  {label:<26} median {median:8.1f}  min {min(times):8.1f}  max {max(times):8.1f}   runs {shown}")
-    return median
+def as_json(whole):
+    """One line for each field and for each metric, so that a difference between two records can be read."""
+    metrics = ",\n  ".join(json.dumps(metric) for metric in whole["metrics"])
+    fields = [f"{json.dumps(key)}: {json.dumps(value)}" for key, value in whole.items() if key != "metrics"]
+    return "{" + ",\n ".join([*fields, f'"metrics": [\n  {metrics}]']) + "}"
+
+
+def measure(work):
+    """Runs all of a script, and ends the program with its exit code. What was measured is kept if it stops early."""
+    try:
+        work()
+    except (Failed, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        failures.append("the run itself, which stopped here; what is missing was not measured")
+        say()
+        say(str(error) if isinstance(error, Failed) else f"FAILED: {type(error).__name__}")
+    sys.exit(finish())
+
+
+def times_line(label, times, unit="ms"):
+    ordered = sorted(times)
+    slowest = f"  slowest 1% {ordered[math.ceil(len(times) * 0.99) - 1]:8.2f}" if len(times) >= 20 else ""
+    say(f"  {label:<38} median {statistics.median(times):8.2f}  min {ordered[0]:8.2f}  max {ordered[-1]:8.2f}"
+        f"{slowest}  {unit}, {len(times)} runs")
 
 
 class Kojast:
@@ -141,13 +249,15 @@ class Kojast:
         print(self.errors.read().decode(errors="replace").strip(), flush=True)
         require(False, f"kojast watch ended with exit code {code}; what it said is not repeated here")
 
-    def request(self, search, limit=None, view=None):
+    def request(self, search, limit=None, view=None, sort=None):
         """The answer to a search in whatever state the index is, checked for its shape, and its size in bytes."""
         fields = {"search": search}
         if limit is not None:
             fields["limit"] = limit
         if view is not None:
             fields["view"] = view
+        if sort is not None:
+            fields["sort"] = sort
         reply = self.ask(json.dumps(fields))[0]
         answer = json.loads(reply)
         require("results" in answer, f"kojast watch answered a search with {str(answer.get('error'))[:200]}")
@@ -243,14 +353,17 @@ def scan_faults(answers, entries):
 
 
 def ask_during_scan(program, root, every=1.0):
-    """A `watch` of its own, asked from its first line until the scan is over."""
+    """A `watch` of its own, asked from its first line until the scan is over. Returns the milliseconds that its first
+    answer took."""
     say("A `watch` of its own is started and asked at once and then every second, for everything and for a name that")
     say("does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when")
     say("the answers were there; `total` is of the empty search, so it is what the index held.")
-    answers = []
+    answers, first = [], None
     with Kojast(program, root) as kojast:
         while True:
+            asked = time.perf_counter()
             held, _ = kojast.request("", 1)
+            first = first or (time.perf_counter() - asked) * 1000
             nothing, _ = kojast.request("zzqqxxyyzz", 1)
             answers += [("", held), ("zzqqxxyyzz", nothing)]
             say(f"  {time.perf_counter() - kojast.began:6.2f} s  everything: total {held['total']}, {claims(held)}")
@@ -265,6 +378,7 @@ def ask_during_scan(program, root, every=1.0):
     say(f"  {during} answers during the scan; in the end {status['entries']} entries, {claims(status)}")
     require(not faults, "; ".join(faults))
     say("  Every answer during the scan said `partial` with the reason `scanning`.")
+    return first
 
 
 def make_file(path):
@@ -283,11 +397,39 @@ def remove_file(path):
     raise Failed("a file of the burst could not be removed within 2 s")
 
 
-def burst(label, folder, count, look):
+def while_asking(change, look):
+    """Runs `change`, and meanwhile calls `look` without pause. Returns what `change` returned, and the milliseconds
+    that each question took which was asked before `change` was over."""
+    times, errors, is_over = [], [], threading.Event()
+
+    def ask():
+        try:
+            while not is_over.is_set():
+                began = time.perf_counter()
+                look()
+                times.append((time.perf_counter() - began) * 1000)
+        except BaseException as error:  # raised again below, in the thread that reports
+            errors.append(error)
+
+    asker = threading.Thread(target=ask)
+    asker.start()
+    try:
+        result = change()
+    finally:
+        is_over.set()
+        asker.join()
+    if errors:
+        raise errors[0]
+    return result, times
+
+
+def burst(label, folder, count, look, throughout=False):
     """Makes `count` files in the new folder `folder`, then removes them, and times until `look` has it right.
 
     `look(text)` gives (matches, the first match's file name or None, whether the index says it is up to date, what the
-    answer says of itself or None). One more file, made last, is the marker: changes are reported in their order, so
+    answer says of itself or None). It is asked without pause from the last change on, and with `throughout` from the
+    first one on. Returns the seconds from the last change until it was right, for the files made and for the files
+    removed, and the milliseconds of each question asked during the changes. One more file, made last, is the marker: changes are reported in their order, so
     an index that has it has been told of everything before. Right means the exact count, the marker in it."""
     require(not os.path.lexists(folder), "the folder for the burst is there already")
     stem = f"kojast-burst-{label}-{os.getpid()}-"
@@ -317,8 +459,19 @@ def burst(label, folder, count, look):
         time.sleep(QUIET)
         total, _, _, _ = look(stem)
         require(total == wanted, f"right at first, but {QUIET} s later {total} matches, not {wanted}")
-        return now - began, now - changed
+        return now - changed
 
+    def change(work):
+        def timed():
+            began = time.perf_counter()
+            work()
+            return began, time.perf_counter()
+
+        (began, changed), times = while_asking(timed, lambda: look(stem)) if throughout else (timed(), [])
+        asked.extend(times)
+        return began, changed
+
+    asked, refused = [], 0
     os.makedirs(folder)
     try:
         make(after_removing)  # so that the folder itself is known before the clock starts
@@ -330,23 +483,25 @@ def burst(label, folder, count, look):
             require(time.perf_counter() - began < 60, "the first removed file was not seen within 60 s")
 
         names = [f"{stem}{number:05d}.tmp" for number in range(count)]
-        began = time.perf_counter()
-        for name in names:
-            make(name)
-        make(after_making)
-        made = wait("made", began, time.perf_counter(), count + 1, None)
 
-        began = time.perf_counter()
-        refused = sum(remove_file(os.path.join(folder, name)) for name in [*names, after_making])
-        make(after_removing)
-        removed = wait("removed", began, time.perf_counter(), 1, after_removing)
+        def make_all():
+            for name in [*names, after_making]:
+                make(name)
+
+        def remove_all():
+            nonlocal refused
+            refused = sum(remove_file(os.path.join(folder, name)) for name in [*names, after_making])
+            make(after_removing)
+
+        made = wait("made", *change(make_all), count + 1, None)
+        removed = wait("removed", *change(remove_all), 1, after_removing)
         say(f"  {'':<8} attempts to remove a file that the system refused, and were repeated: {refused}")
     finally:
         shutil.rmtree(folder)
     began = time.perf_counter()
     while look(stem)[0] != 0:
         require(time.perf_counter() - began < 60, "the marker was not seen to go within 60 s")
-    return made, removed
+    return made, removed, asked
 
 
 def look_in(kojast):
@@ -366,7 +521,7 @@ def recovery(kojast, folder, count, held, memory, limit_seconds=600):
 
     `held(pid)` is a context in which the engine does not run; `memory(label, entries)` says what it holds. Below the
     new folder `folder`, `count` files are made while the engine is held, and after them a few known changes, so that
-    their events come after the feed is full. Every name has the same beginning, so one search counts them all, and
+    their events come after the feed is full. Returns the seconds. Every name has the same beginning, so one search counts them all, and
     another gives the paths of the known ones. If the feed lost nothing there is no result."""
     require(not os.path.lexists(folder), "the folder for the burst is there already")
     stem = f"kojast-recovery-{os.getpid()}-"
@@ -453,6 +608,7 @@ def recovery(kojast, folder, count, held, memory, limit_seconds=600):
     finally:
         shutil.rmtree(folder)
     wait_for("the end of the burst's files was", 0)
+    return right
 
 
 def say_recovery(folder, count):
