@@ -1,4 +1,4 @@
-//! `kojast watch --serve`: lets other programs of the same user ask the engine. This
+//! The served engine: lets other programs of the same user ask the engine. This
 //! file has what an engine does for its clients; `ask.rs` is the client's side, and the
 //! system's part of both is in `serve/`.
 //!
@@ -22,34 +22,16 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-
+use crate::Error;
 use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
-use crate::misleading::write_json;
-use crate::watch::{Post, error_line, question, start};
-use crate::{Error, exact_path};
-
-#[cfg(target_os = "linux")]
-#[path = "serve/linux.rs"]
-pub(crate) mod system;
-#[cfg(windows)]
-#[path = "serve/windows.rs"]
-pub(crate) mod system;
-#[cfg(not(any(target_os = "linux", windows)))]
-#[path = "serve/none.rs"]
-pub(crate) mod system;
-#[cfg(windows)]
-#[path = "serve/windows_calls.rs"]
-mod windows_calls;
+use crate::channel::system;
+use crate::engine::{Post, question};
+use crate::protocol::{PROTOCOL, Refusal, Request};
+use crate::threads::start;
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
 #[path = "serve/tests.rs"]
 mod tests;
-
-/// Goes up with every change to a line that a client or an engine sends.
-pub(crate) const PROTOCOL: u32 = 1;
-
-pub(crate) const NOT_TEXT: &str = "the line is not valid UTF-8";
 
 /// How long an engine tries to get the place of one that does not answer.
 const TO_TAKE_OVER: Duration = Duration::from_secs(5);
@@ -88,6 +70,9 @@ pub struct Service {
     pub folder: PathBuf,
     /// The same for every client.
     pub bounds: Bounds,
+    /// Said to a client whose answer is larger than [`Bounds::answer`], right after the
+    /// advice to ask for less: how else to get all of it. May be empty.
+    pub or_else: String,
 }
 
 impl Service {
@@ -101,6 +86,7 @@ impl Service {
         Ok(Service {
             folder: service_folder()?,
             bounds: Bounds::default(),
+            or_else: String::new(),
         })
     }
 }
@@ -109,31 +95,6 @@ impl Service {
 /// folder.
 pub fn service_folder() -> Result<PathBuf, Error> {
     system::folder().map_err(Error::Service)
-}
-
-/// The first line of an engine, on every way in.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Hello {
-    /// The root as its user wrote it, made absolute. For showing.
-    #[serde(with = "exact_path")]
-    pub watching: PathBuf,
-    /// The root as the system resolves it: the same for every way to write it.
-    #[serde(with = "exact_path")]
-    pub resolved: PathBuf,
-    pub protocol: u32,
-}
-
-/// The first line, with its end.
-pub(crate) fn hello(watching: &Path, resolved: &Path, protocol: u32) -> Result<Vec<u8>, Error> {
-    let hello = Hello {
-        watching: watching.into(),
-        resolved: resolved.into(),
-        protocol,
-    };
-    let mut line = Vec::new();
-    write_json(&mut line, &hello).map_err(|e| Error::Service(e.to_string()))?;
-    line.push(b'\n');
-    Ok(line)
 }
 
 /// The right to serve one root, for as long as this lives.
@@ -180,7 +141,7 @@ pub(crate) fn claim(
                  short name"
             )));
         }
-        match ask(folder, Some(resolved), "status", left).answer {
+        match ask(folder, Some(resolved), &Request::status().line(), left).answer {
             Ok(_) => {
                 let why = format!("an engine already serves {watching:?}");
                 return Err(Error::Service(why));
@@ -285,7 +246,7 @@ fn talk(
     write_all(&mut stream, hello, until)?;
     let answer = match read_line(&mut stream, bounds.line, until)? {
         Line::None => return Ok(Owner::There),
-        Line::Wrong(why) => error_line(&why),
+        Line::Wrong(why) => why.line(),
         Line::Text(line) => match question(post, line, bounds.answer) {
             Some(answer) => answer,
             None => return Ok(Owner::Gone),
@@ -329,7 +290,7 @@ fn write_all(stream: &mut system::Stream, mut bytes: &[u8], until: Instant) -> i
 enum Line {
     Text(String),
     /// Not to be answered as a question; this is why.
-    Wrong(String),
+    Wrong(Refusal),
     /// The client has closed its end before the line had one.
     None,
 }
@@ -344,7 +305,7 @@ fn read_line(stream: &mut system::Stream, most: usize, until: Instant) -> io::Re
         let end = room[..length].iter().position(|byte| *byte == b'\n');
         line.extend(&room[..end.unwrap_or(length)]);
         if line.len() > most {
-            return Ok(Line::Wrong(format!("the line is longer than {most} bytes")));
+            return Ok(Line::Wrong(Refusal::LineTooLong(most)));
         }
         if end.is_some() {
             break;
@@ -354,5 +315,5 @@ fn read_line(stream: &mut system::Stream, most: usize, until: Instant) -> io::Re
         }
     }
     let text = String::from_utf8(line);
-    Ok(text.map_or_else(|_| Line::Wrong(NOT_TEXT.into()), Line::Text))
+    Ok(text.map_or(Line::Wrong(Refusal::NotText), Line::Text))
 }

@@ -1,6 +1,6 @@
 //! The parallel walk: lists every folder under a root once and records what it
 //! could not read. It does not follow links and does not watch for changes; what
-//! `watch.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
+//! `engine.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::SystemTime;
 
-use crate::lister::{is_gone, seen};
 use crate::live::Look;
 use crate::{Entry, Error, Index, Kind, Problem, unix_seconds};
 
@@ -182,7 +181,7 @@ fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
 /// The entry for something with this `meta`, which must not be that of a link's target.
 /// A pipe or socket is none of the first three
 /// (`a_socket_or_pipe_is_no_file_no_folder_and_no_link`).
-pub fn entry_of(meta: &fs::Metadata) -> io::Result<Entry> {
+fn entry_of(meta: &fs::Metadata) -> io::Result<Entry> {
     let kind = if meta.is_symlink() {
         Kind::Link
     } else if meta.is_dir() {
@@ -197,6 +196,30 @@ pub fn entry_of(meta: &fs::Metadata) -> io::Result<Entry> {
         size: (kind == Kind::File).then_some(meta.len()),
         modified: unix_seconds(meta.modified()?).map_err(io::Error::other)?,
     })
+}
+
+/// What is at `path` now.
+pub fn look(path: &Path) -> Look {
+    seen(fs::symlink_metadata(path))
+}
+
+/// That nothing is there is an answer and not a problem: by the time an event or a name
+/// is followed up, the file may have gone again.
+pub fn seen(meta: io::Result<fs::Metadata>) -> Look {
+    match meta.and_then(|meta| entry_of(&meta)) {
+        Ok(entry) => Look::Entry(entry),
+        Err(e) if is_gone(&e) => Look::Nothing,
+        Err(e) => Look::Unreadable(e.to_string()),
+    }
+}
+
+/// The path is not there, or something on the way to it is no longer a folder
+/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
+pub fn is_gone(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 /// What goes away between two steps of the walk. Each step is given a disk on which that

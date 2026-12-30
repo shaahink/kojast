@@ -1,5 +1,5 @@
 //! How a path is written in JSON without losing anything, for the index file
-//! and for `--json`. Used through `#[serde(with = "exact_path")]`.
+//! and for answers. Used through `#[serde(with = "exact_path")]`.
 //!
 //! - A path that is valid Unicode is a plain string: `"docs/a.txt"`.
 //! - Any other path is an object holding the raw numbers the system uses:

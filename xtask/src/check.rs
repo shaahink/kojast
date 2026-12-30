@@ -70,7 +70,7 @@ const RULE_FAULTS: [RuleFault; 3] = [
 /// root at once, so there this fault changes nothing.
 const RULE_FAULT_ON_LINUX: RuleFault = RuleFault {
     feature: "deliberate-fault-watches-after-listing",
-    test: "watch::tests::a_file_made_between_a_listing_and_its_use_is_found",
+    test: "engine::tests::a_file_made_between_a_listing_and_its_use_is_found",
 };
 
 /// One line of the summary.

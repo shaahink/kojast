@@ -128,7 +128,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W24 design note, read twice. **Gate A** | W24a | done: `reports/Design note, the blocks in the product.md`; read by two; Gate A below |
 | Swap | W30 folders the engine cannot follow say so | W23 | todo |
 | Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W38 | todo |
-| Swap | W38 `watch.rs` in three; one protocol module | | todo |
+| Swap | W38 `watch.rs` in three; one protocol module | | done; decisions K85 to K87 by the run; what it leaves for W23 and W39 is in `tracker/phase-3/w38.md` |
 | Swap | W25 the blocks, ported test-first, checked against the map | W23 | todo |
 | Swap | W43 a pool of our own for searching | W25 | todo |
 | Swap | W26a shadow mode: map and blocks side by side in the engine | W25, W38, W43 | todo |
