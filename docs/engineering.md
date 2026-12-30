@@ -41,7 +41,7 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | Direct dependencies are on a list, for each of our packages | `packages.rs`: `direct_dependencies_are_listed` |
 | Every package's licence can be met with MIT, Apache-2.0, BSD, ISC, Zlib or Unicode | `packages.rs`: `licences_are_permissive` |
 | `rust-version` is the compiler of `rust-toolchain.toml` | `packages.rs`: `rust_version_is_the_toolchain` |
-| A fact test that a comment names exists | `citations.rs`: `every_test_that_a_comment_names_exists` |
+| A fact test that a comment names exists, on a system the comment's line is built for; a shorter name in backticks is a word of the code | `citations.rs`: `every_test_that_a_comment_names_exists` |
 | Tests pass, and the index matches the disk | Steps "tests", "compare" and "churn", and the last two with a fault that they must find |
 
 A new crate gets a line in `MAY_USE` in `packages.rs`, and its name in the commands at the top of `xtask/src/check.rs`. The lists of files cover all of `crates/` and `xtask/`.

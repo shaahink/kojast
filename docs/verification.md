@@ -19,7 +19,7 @@ It goes on after a red step, prints one line per step at the end, and exits with
 | Check | What it shows | Command |
 |---|---|---|
 | Fact tests | That Linux and Windows behave as the code relies on, asked of the real system | `cargo test --locked -p kojast --test disk_facts --test inotify_facts --test windows_facts --test serve_facts`; for the listing tools `cargo test --locked -p xtask --test listing_facts` |
-| Citations | That every fact test named in a comment exists | `cargo test --locked -p xtask --test citations` |
+| Citations | That every fact test named in a comment exists, on a system that line is built for | `cargo test --locked -p xtask --test citations` |
 | The rules of the code | That the tree keeps the rules listed in `docs/engineering.md` section 2: paths, `unsafe`, `cfg`, dropped errors, dependencies, licences, the compiler | `cargo test --locked -p xtask --test rules --test packages` |
 | The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast --lib live::` |
 | The product as a user meets it | Commands, answers, the engine, its clients | `cargo test --locked -p kojast --test acceptance --test watch --test serve` |
