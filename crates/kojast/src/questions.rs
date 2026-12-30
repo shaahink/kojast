@@ -224,4 +224,21 @@ mod tests {
         assert_eq!(failed, [Stopped::ShareLost.to_string()]);
         Ok(())
     }
+
+    /// As when the owner made the answers. Else one place for clients after the other would
+    /// be lost, and the engine's own input, without a word.
+    #[test]
+    fn a_panic_on_the_thread_that_asks_ends_the_engine() -> Fallible<()> {
+        let (questions, messages) = questions()?;
+        let is_right = messages.try_recv().is_ok(); // Never.
+        let panics = move || assert!(is_right, "on purpose");
+        questions.amid_question.set(panics);
+        let questions = Arc::new(questions);
+        let asks = Arc::clone(&questions);
+        let answer = std::thread::spawn(move || asks.answer("search file", usize::MAX)).join();
+        assert!(answer.is_ok_and(|answer| answer.is_none()));
+        assert!(matches!(messages.try_recv(), Ok(Message::Ended(Err(_)))));
+        assert!(questions.answer("status", usize::MAX).is_none());
+        Ok(())
+    }
 }
