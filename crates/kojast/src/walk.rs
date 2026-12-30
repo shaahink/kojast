@@ -28,6 +28,14 @@ impl Found {
         self.refused.append(&mut other.refused);
         self.failed.append(&mut other.failed);
     }
+
+    /// Adds the name `path`, given what the system says about it.
+    fn add(&mut self, path: PathBuf, meta: io::Result<fs::Metadata>) {
+        match meta.and_then(|meta| entry_of(&meta)) {
+            Ok(entry) => self.entries.push((path, entry)),
+            Err(e) => self.failed.push(problem(&path, &e)),
+        }
+    }
 }
 
 /// Indexes everything under `root`, as the user running this.
@@ -41,14 +49,7 @@ pub fn walk(root: &Path) -> Result<Index, Error> {
     let disk_root = folder_on_disk(root)?;
 
     let mut all = Found::default();
-    // One level of folders at a time, so threads share nothing but a counter.
-    let mut level = vec![PathBuf::new()];
-    while !level.is_empty() {
-        let found = list_level(&disk_root, &level)?;
-        let folders = found.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
-        level = folders.map(|(path, _)| path.clone()).collect();
-        all.append(found);
-    }
+    list_below(&disk_root, vec![PathBuf::new()], &mut all)?;
 
     #[cfg(feature = "deliberate-fault-drops-every-hundredth-entry")]
     drop_every_hundredth(&mut all.entries);
@@ -76,6 +77,18 @@ pub fn folder_on_disk(root: &Path) -> Result<PathBuf, Error> {
         return Err(Error::io("index", root, why));
     }
     Ok(disk_root)
+}
+
+/// Lists the folders of `level`, which are known already, and everything below them.
+fn list_below(root: &Path, mut level: Vec<PathBuf>, all: &mut Found) -> Result<(), Error> {
+    // One level of folders at a time, so threads share nothing but a counter.
+    while !level.is_empty() {
+        let found = list_level(root, &level)?;
+        let folders = found.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
+        level = folders.map(|(path, _)| path.clone()).collect();
+        all.append(found);
+    }
+    Ok(())
 }
 
 /// The deliberate fault described in `Cargo.toml`: exactly one entry in a hundred,
@@ -140,10 +153,7 @@ fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
         // (`a_listing_has_the_final_size_and_time_of_a_closed_file`) and can be old for
         // others (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`,
         // `a_write_through_one_hard_link_is_reported_under_that_name_only`).
-        match item.metadata().and_then(|meta| entry_of(&meta)) {
-            Ok(entry) => found.entries.push((path, entry)),
-            Err(e) => found.failed.push(problem(&path, &e)),
-        }
+        found.add(path, item.metadata());
     }
     Ok(found)
 }
@@ -172,5 +182,60 @@ fn problem(path: &Path, error: &io::Error) -> Problem {
     Problem {
         path: path.to_path_buf(),
         error: error.to_string(),
+    }
+}
+
+/// What goes away between two steps of the walk. Each step is given a disk on which that
+/// has happened already, so nothing has to happen in time.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A path in the temp folder where nothing is.
+    fn nowhere(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("kojast-walk-{name}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn a_folder_that_vanished_before_it_was_listed_is_gone() -> TestResult {
+        let root = nowhere("folder");
+        fs::create_dir(&root)?;
+        let folder = Entry {
+            kind: Kind::Folder,
+            size: None,
+            modified: 0,
+        };
+        let mut all = Found::default();
+        all.entries.push(("kept".into(), folder));
+        all.entries.push(("gone".into(), folder));
+        fs::create_dir(root.join("kept"))?;
+        let listed = list_below(&root, vec!["kept".into(), "gone".into()], &mut all);
+        fs::remove_dir_all(&root)?;
+        listed?;
+        assert!(all.refused.is_empty(), "{:?}", all.refused);
+        let paths: Vec<_> = all.entries.iter().map(|(path, _)| path).collect();
+        assert_eq!(paths, [Path::new("kept")]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_entry_that_vanished_before_it_was_read_is_gone() {
+        let mut found = Found::default();
+        found.add("gone".into(), fs::symlink_metadata(nowhere("entry")));
+        assert!(found.failed.is_empty(), "{:?}", found.failed);
+        assert!(found.entries.is_empty());
+        // What is there and cannot be read is still admitted.
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        found.add("shut".into(), Err(denied));
+        assert_eq!(found.failed.len(), 1);
+    }
+
+    #[test]
+    fn a_root_that_vanished_before_it_was_listed_is_an_error() {
+        let mut all = Found::default();
+        let listed = list_below(&nowhere("root"), vec![PathBuf::new()], &mut all);
+        assert!(listed.is_err(), "{:?}", all.refused);
     }
 }
