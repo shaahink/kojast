@@ -2,8 +2,9 @@
 //! load it, and search it by name.
 //!
 //! What the index must hold is defined in `docs/matches.md`. The engine answers from
-//! a map of paths. The compact index (`blocks`) and the pool are in the crate and
-//! checked against that map, and the engine does not use them yet.
+//! a map of paths. The index, the search in it and the rules that keep it true are in
+//! `kojast-core`, and so is the compact index (`blocks`). That and the pool are checked,
+//! and the engine does not use them yet.
 
 mod answer;
 mod ask;

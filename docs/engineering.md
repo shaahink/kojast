@@ -19,7 +19,7 @@ Status: written on 2026-12-28 and followed since; brought up to date on 2026-12-
 10. **Few dependencies, all permissive.** Each one is listed with its reason.
 11. **Untrusted bytes are parsed defensively.** Disk records, index files and protocol frames can all be malformed. Parsers return errors, never panic, and are fuzzed.
 
-Not there yet: `kojast-core` (5) comes with task W23. The `Source` trait and its simulator (6, 8), the helper (7), roots granted to a client (2), budgets that fail the build (3) and fuzzing (11) are not built. Platform code sits in `feed/` and `serve/`, with one module per system.
+Not there yet: the `Source` trait and its simulator (6, 8), the helper (7), roots granted to a client (2), budgets that fail the build (3) and fuzzing (11) are not built. Platform code sits in `feed/` and `serve/`, with one module per system.
 
 ## 2. Code rules
 
@@ -30,11 +30,11 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | Rule | Check |
 |---|---|
 | Formatting is `rustfmt` defaults | Step "format": `cargo fmt --check` |
-| No warnings in `kojast` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings` |
+| No warnings in `kojast`, `kojast-core` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings` |
 | No `unwrap`, `expect`, `panic!`, `todo!` or `dbg!` outside tests | Step "lints": `clippy::unwrap_used` and its like, denied in `Cargo.toml` |
 | Every `unsafe` block has a `// SAFETY:` comment | Step "lints": `clippy::undocumented_unsafe_blocks` |
 | Public items have a comment | Step "lints": `missing_docs` |
-| `unsafe` only in the files of a list | `rules.rs`: `unsafe_only_in_listed_files`; and `unsafe_code`, denied in `Cargo.toml` |
+| `unsafe` only in the files of a list | `rules.rs`: `unsafe_only_in_listed_files`; and `unsafe_code`, denied in `Cargo.toml` and forbidden in `kojast-core` |
 | `cfg` for a system only in the files of a list | `rules.rs`: `cfg_for_a_system_only_in_listed_files` |
 | In product code, `.ok()`, `unwrap_or_default()`, `let _ =` and `drop(...)` of what a call returns have a comment `// Dropped:` that says why, on the line or alone on the line before | `rules.rs`: `what_is_dropped_says_why` |
 | The library names no option of the command line; `main.rs` gives it the words | `rules.rs`: `the_library_names_no_option_of_the_command_line` |
@@ -50,7 +50,7 @@ A new crate gets a line in `MAY_USE` in `packages.rs`, and its name in the comma
 
 Not checked yet:
 
-- `kojast-core` has no I/O, no threads and no dependency on a system: the crate comes with task W23, and its line in `MAY_USE` then says what it may use.
+- `kojast-core` has no I/O and starts no threads outside its tests: by review. That it depends on nothing of a system is checked, by its line in `MAY_USE`.
 - What the comment of a public item says: `missing_docs` sees only that there is one.
 - An error dropped in another way, as with `drop(name)` of a result that has a name.
 - That the documents are true: section 4, by review.
@@ -92,14 +92,14 @@ Not checked yet:
 
 ## 3. Dependencies
 
-What the product and `xtask` use. Adding one needs a line here saying why the standard library is not enough.
+What the product and `xtask` use; `kojast-core` may use `serde` and `memchr` and nothing else. Adding one needs a line here saying why the standard library is not enough.
 
 | Crate | Why |
 |---|---|
-| `serde`, `serde_json` | Protocol, `--json` output and the saved file. `xtask` uses `serde_json` only |
+| `serde`, `serde_json` | Protocol, `--json` output and the saved file. `xtask` uses `serde_json` only, `kojast-core` `serde` only (K77) |
 | `rustix` | Linux system calls with safe wrappers |
 | `windows-sys` | Windows system calls |
-| `memchr` | SIMD byte and substring search, for the names of the compact index (`docs/decisions.md`, K46). `serde_json` already brings it |
+| `memchr` | SIMD byte and substring search, for the names of the compact index (`docs/decisions.md`, K46). `serde_json` already brings it. `kojast-core` only |
 
 Considered, not used:
 

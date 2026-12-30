@@ -26,7 +26,7 @@ These are goals. What an answer can say today is in section 6.
 
 ## 3. The parts
 
-Two crates. `kojast` is the product, a library and a program. `xtask` holds the checks (`docs/verification.md`) and does not depend on `kojast`: the oracle must share no code with what it judges.
+Three crates. `kojast` is the product, a library and a program. `kojast-core` is the part of it that decides and touches nothing: the index, the search in it, the view and the live rules. It has no `unsafe`, no input or output, no threads, and no dependency on a system; `kojast` gives it what it needs, and other programs use `kojast` only. `xtask` holds the checks (`docs/verification.md`) and depends on neither: the oracle must share no code with what it judges.
 
 The program has three commands:
 
@@ -34,51 +34,61 @@ The program has three commands:
 - `kojast watch` indexes a folder in memory, follows its changes and answers questions. This is the engine.
 - `kojast search` asks a running engine, or searches a saved file.
 
+The modules of `crates/kojast-core/src`:
+
+| Module | Does |
+|---|---|
+| `index.rs` | The index: a sorted map from path to kind, size and modified time, with the folders that refused and the entries that failed |
+| `search.rs` | Searching the map: what is asked for, which entries match, how many, and their order. Knows nothing of the protocol |
+| `view.rs` | What a view hides, with the table of the rules |
+| `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
+| `fault.rs` | The deliberate faults in those rules, all off |
+| `exact_path.rs` | How a path is written in JSON without loss |
+| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Checked against the map, and not used by the engine yet (section 10). Its trait `Threads` says who does the shares of a search |
+
 The modules of `crates/kojast/src`:
 
 | Module | Does |
 |---|---|
 | `main.rs` | The command line: reads arguments, calls the library, prints |
-| `index.rs` | The index: a sorted map from path to kind, size and modified time, with the folders that refused and the entries that failed |
 | `walk.rs` | The walk of `kojast index`: 8 threads, no links followed, no changes followed |
-| `store.rs`, `exact_path.rs` | The saved file; how a path is written in JSON without loss |
+| `store.rs` | The saved file: writing the index and reading it back |
 | `watch.rs` | Puts an engine together: opens the feed, starts the threads, and joins the modules below |
 | `engine.rs` | The loop that owns the index: takes messages and questions, does the input and output that `live.rs` asks for, finds the answers |
 | `protocol.rs` | What an engine and a client say to each other, as types for both: the first line, the requests, the answers, how far they can be trusted, the errors; and how each becomes a line |
 | `console.rs` | The conversation on the engine's own standard input and output |
-| `live.rs` | The rules about what is newer than what. Data in, decisions out: no files, no threads |
 | `lister.rs` | The threads that list folders for the engine. One that panics ends the engine with an error that names the folder |
 | `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
 | `inbox.rs` | Whose turn it is: questions, or events and listings |
 | `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |
-| `answer.rs`, `view.rs` | Searching, the answer as text for people, what a view hides |
+| `answer.rs` | What was found together with how far it can be trusted, and the answer as text for people |
 | `serve.rs` | What an engine does for other programs |
 | `ask.rs` | The client's side of `serve.rs` |
 | `channel.rs`, `serve/` | What both sides need from the system: a pipe on Windows, a socket on Linux, "not built" elsewhere |
 | `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
-| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Ported and checked against the map, and not used by the engine yet (section 10) |
-| `pool.rs` | A few threads of our own that do the shares of one search at a time (K75, K92, K93). Checked by its own tests, and not used by the engine yet |
+| `pool.rs` | A few threads of our own that do the shares of one search at a time: the second `Threads` (K75, K92, K93). It is here because the core starts no threads. Checked by its own tests, and not used by the engine yet |
 
-Who uses whom. Each line uses only what stands in lines below it, so there is no circle:
+Who uses whom; `core` is `kojast-core`, which uses nothing of `kojast`. Each line uses only what stands in lines below it, so there is no circle:
 
 ```
 main      uses watch, ask, answer, walk, store
-watch     uses serve, console, engine, lister, feed, inbox, protocol, channel, walk, threads
+watch     uses serve, console, engine, lister, feed, inbox, protocol, channel, walk, threads, core
 serve     uses ask, engine (to pose a question), protocol, channel, threads
 ask       uses protocol, channel, walk, threads
 console   uses engine (to pose a question), protocol, threads
-engine    uses answer, protocol, lister, feed, inbox, live, walk
-lister    uses walk, live, threads
-answer    uses protocol, view, index
-protocol  uses view, index
-walk      uses live, index
-feed      uses live
+engine    uses answer, protocol, lister, feed, inbox, walk, core
+lister    uses walk, threads, core
+answer    uses protocol, core
+protocol  uses core
+walk      uses core
+feed      uses core
 channel   uses serve/
-live, view, store use index
+store     uses core
+pool      uses threads, core
 ```
 
-Left out: `error.rs`, `fault.rs`, `misleading.rs` and `exact_path.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
+In the core, `live`, `view` and `exact_path` do not use each other; `search` uses `view`, and `blocks` uses `view` and `search`. Left out: `error.rs` and `misleading.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
 
 `unsafe` is in two files, `feed/windows_calls.rs` and `serve/windows_calls.rs`, behind safe functions.
 
@@ -99,7 +109,7 @@ Questions have a queue of their own. After a question, events and listings get a
 
 ## 5. Events are hints
 
-An event is a reason to look at the disk, never a fact. What goes into the index is what is on the disk when the event is applied. The six ordering rules, among them that a folder is watched before it is listed and that a listing loses to any later event, name by name, are the opening comment of `crates/kojast/src/live.rs`, with the fact test for each platform behaviour they rely on. They are not copied here.
+An event is a reason to look at the disk, never a fact. What goes into the index is what is on the disk when the event is applied. The six ordering rules, among them that a folder is watched before it is listed and that a listing loses to any later event, name by name, are the opening comment of `crates/kojast-core/src/live.rs`, with the fact test for each platform behaviour they rely on. They are not copied here.
 
 - **Lost events:** if a feed says that it lost some, the whole root is listed again. Old entries stay until the listings correct them, and the state is `behind` meanwhile.
 - **Linux** needs one watch per folder. A folder that cannot be watched, as when the system's limit is reached, is named, and the state is `degraded`.
@@ -147,7 +157,7 @@ A plain walk of the system drive without admin rights takes a median of 21.5 s, 
 
 ## 10. Next: the compact index
 
-Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). The design is `reports/Design note, the blocks in the product.md` (task W24). The blocks are in the tree as `crates/kojast/src/blocks`, checked against the map after each of many random changes (task W25, `docs/verification.md` section 2); the engine still answers from the map. Task W23 adds a crate, `kojast-core`, for the index, the search, the view and the live rules.
+Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). The design is `reports/Design note, the blocks in the product.md` (task W24). The blocks are in the tree as `crates/kojast-core/src/blocks`, checked against the map after each of many random changes (task W25, `docs/verification.md` section 2); the engine still answers from the map. The crate `kojast-core` is there since the first half of task W23. Its second half puts a boundary in front of the index, so that nothing outside knows how entries are kept; today `Index.entries` is a public map.
 
 ## 11. Not built, kept as proposal
 
