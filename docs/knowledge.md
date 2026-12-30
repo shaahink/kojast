@@ -8,7 +8,7 @@ This file held every result, fact and lesson of phases one and two. On 2026-12-3
 | 1. Verdict of the tool trials | `reports/Research before the build, 2026-12.md`, section 1 |
 | 2. What was measured | `bench/RESULTS.md`, "Before the records", corrected. New figures: records, through `tools/measure.ps1` |
 | 3. The development machine as one data point | the research report, section 3 |
-| 4. Lessons by area | `docs/lessons.md`, shortened and corrected; in full in the research report, section 4 |
+| 4. Lessons by area | `docs/lessons.md`, shortened and corrected |
 | 5. Targets that would beat everything measured | deleted: `bench/targets.toml` has the targets |
 | 5a. Product direction | `docs/decisions.md`, K1 to K4 |
 | 5b. User feedback on Everything | the research report, section 5b |
@@ -240,96 +240,6 @@ Full report: `reports/Kojast user needs and scale.md`; notes in `research_notes/
 - **Every platform's built-in search failed quietly**: scope was narrowed to contain cost, and then files that exist could not be found with no explanation.
 - **Competitors moved in 2026** [claimed]: Windows Search began matching inside filenames; Raycast says it ships its own filename indexer on Mac and Windows, reading the NTFS file table. "Faster than the built-in search" has an expiry date; Linux coverage, completeness, an open protocol and visible honesty remain distinctive.
 - **Agents:** the dangerous failure is a false "nothing found"; needs are status, small capped answers, scope, ignore rules at query time, aggregates and "changed since". None of this is tested with an agent yet.
-
-## 5e. Listing tools as an oracle
-
-All [measured] on 2026-12-29, Windows 11 NTFS with `cmd` and PowerShell 7.6.4, and Docker image `ifs-bench:tools` on ext4 with GNU find 4.9.0. Asserted by `cargo test --locked -p xtask --test listing_facts` unless marked.
-
-- **`dir /s` silently skips what is inside a folder named with a trailing dot.** `cmd /c dir /s /b /a C:\R` lists `trail.` but not `trail.\inside`, exit 0; `dir /s /b /a \\?\C:\R` lists both.
-- **`find -printf %T@` is not a plain decimal before 1970.** After `touch -d '1969-12-31 23:59:58.5Z' f`, `find f -printf %T@` prints `-2.5000000000`; `stat -c %.9Y f` prints `-1.500000000`. The number before the point is the second rounded down, and the rest is added to it.
-- **`find` quotes a refused folder without loss only under `LC_ALL=C`**: `find: '/r/\330\263 it\'s\n\377': Permission denied`, exit 1. Under a UTF-8 locale the quote marks change and an apostrophe is not escaped [one manual run].
-- **`cmd /u /c dir /s /b /al` on a tree without links** prints "File Not Found" on stderr and exits 1, the same as for a folder it may not list or that is missing. With `/a` an empty folder is exit 0 and prints nothing.
-- **`dir` and .NET list paths over 260 units** when the root is in the `\\?\` form (measured with `LongPathsEnabled=1` only), and .NET's text encoders replace an unpaired 16-bit unit.
-
-## 5f. What inotify really does
-
-All [measured] on 2026-12-29 in Docker image `ifs-bench:tools`, ext4, kernel 6.6.87.2 (WSL2), by `cargo test --locked -p kojast --test inotify_facts`, which asserts each of them.
-
-- **Events of all folders come in the order of the changes.** 8,000 events over 20 folders, made by one program, arrived in exactly that order.
-- **An overflow is one event with watch number -1, placed after the last event that was kept.** What came before it is complete, everything after it until the queue is read is lost, and new events then arrive normally. The queue held 16,384 here (`/proc/sys/fs/inotify/max_queued_events`).
-- **Setting only the modified time is reported as `MODIFY`; setting the access time with it is `ATTRIB`.** Changing a file's length is a `MODIFY` at once, while the file is still open.
-- **A watch belongs to the folder, not to its path.** It follows a rename, and watching the folder again under its new path gives the same number. After a watch is removed the next one gets a higher number.
-- **A rename onto an existing file reports no delete** for the file that was replaced.
-- **A change of access to a folder is reported twice**, by its parent with the name and by the folder's own watch without one. A folder that may not be read cannot be watched.
-- **A folder says nothing when a folder above it is moved.** Its watch goes on, so a program has to ask whether the path still leads to it, for example by device and inode number.
-- **The creation and the closing of one file can come in two reads.** Whoever sees a marker file created has all earlier changes, but its own `CLOSE_WRITE` may still be on its way [seen in a log of `kojast watch`, 3 of 38 rounds; not asserted].
-- **Watching a folder again that is watched already keeps the events that wait; removing the watch and adding it again loses them** for a program that no longer knows the old number. Kojast did the second at its start, so a change in the first moments could be in the index and yet never come through the feed.
-- **Equal events in a row are joined only while unread**: two writes are one `MODIFY`, but a write after a read is a new one.
-- **An event arrives when the change is already on the disk**, and changes by eight threads at once come in the order of each thread and before a later one.
-- **A test that changes a tree during a scan needs folders that take long to list.** With only small folders, a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 seeds went red [one series each, `cargo xtask churn` against a product broken by hand].
-
-## 5g. What ReadDirectoryChangesW really does
-
-All [measured] on 2026-12-29 on Windows 11, build 10.0.26300.10253, NTFS, not admin, by `cargo test --locked -p kojast --test windows_facts`, which asserts each of them unless marked. One handle on the root, everything below included, 64 KB reads.
-
-- **Opening the folder captures nothing; the first read does.** A folder made after the handle was opened and before the first read was issued is never reported. From the first read on, changes between two reads are kept. A plain read cannot say when it has been issued; an overlapped one can.
-- **An overflow is a successful read of zero bytes**, with no error code. Code that loops over the bytes of a buffer drops it silently. What is kept between reads has the size of the first read's buffer; a larger later one does not help. The feed goes on by itself after that read.
-- **Names come as the program that made the change spelled them, if that was the short 8.3 form**, and this holds for every folder on the way: `ALONGF~1\ALONGF~1.TEX`, never the long names. Another case is put right by the system.
-- **After a rename from `a` to `A`, the old name still finds the file.** To know whether an entry is gone, its exact name must be asked for: `GetFinalPathNameByHandleW` gives it, also for a link itself and for the one hard link that was opened.
-- **A rename within a folder is an old and a new name in one read; a move to another folder is a removal and an addition.** Either is one event (or pair) for a whole tree.
-- **After the pair of a renamed folder, Windows Server 2025 also reports the new name as "modified"** (build 10.0.26100, hosted runner, 3 of 3 runs, https://github.com/shaahink/kojast/actions/runs/52436928363 and https://github.com/shaahink/kojast/actions/runs/52438645664). Windows 11 build 10.0.26300 does not (190 of 190 runs). A renamed file had no such event on either. Cause not looked into.
-- **Nothing is said about the root itself**: not that it was moved, nor that its access changed. The feed of a moved root goes on. A deleted root ends the read with "Access is denied".
-- **A change of access to a folder is only "modified"**, like any other change to it.
-- **Names below a folder that the user cannot list are reported.**
-- **A new junction is "added" and then "modified"**; in between it is an empty folder.
-- **A folder cannot be renamed while anything below it is open**, even if opened with no access rights and all sharing. So an indexer that looks at files makes other programs' renames fail with "Access is denied" now and then: in 13 of 50 churn runs of 200 changes each, 32 refusals in all, each gone when tried again [`cargo xtask churn --seed N --ops 200`, N from 11 to 60; not asserted].
-- **Most of what arrives says only that something was modified.** In the recorded session that is 1,503 of 1,756 records, 1,229 of them for names two levels below the root, mostly folders made shortly before the watching began [`tests/golden/windows/feed.bin`; not asserted, cause not looked into].
-- **Closing a file is not always reported**, but then nothing changed since the last event about it: in 18 orders of writing, setting time or length, asking and closing, the size and time seen by path at the last event were the final ones. A plain write to an open file can stay unreported until the file is closed or somebody asks about it.
-- **A listing that is old about an open file is always followed by an event about it.** In 258 orders of writing, setting time or length, asking, renaming and a second handle, each followed by a listing, no listing stayed wrong without an event after it. And a listing taken after the last event of a name has its final size (300 files made while the feed was read). So a scan need not open every file. Not tried: writing through a file mapped into memory.
-- **The first look at a new folder is reported once**, as a change to it; more looks are not. This may be the cause of the many modified folders above [inference].
-- **A denial of listing makes `icacls` touch what is directly in the folder too**: each child is reported as modified, the root itself is not.
-- **Short names made by the system** have at most eight units with `~` and a number at the end, and an extension of at most three (310 names tried).
-- **A file that another program opened for itself alone can still be asked for its name and size.** One that denies everything cannot, but its folder's listing names it.
-
-## 5h. Files and folders in general
-
-All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locked -p kojast --test disk_facts`.
-
-- **A deleted name can be used again at once on Windows**, even while the file or folder is still open (deleted by Rust's standard library, NTFS, Windows 11).
-- **An open file's size in its folder's listing is old on NTFS** until somebody asks for the file by its path, or it is closed.
-- **Names that did not change are in every listing** taken while two threads create, rename and delete others in the same folder of 3,000: no counterexample in 200 listings per run.
-- **A rename over an existing file is seen as one step** by a program that reads it all the time, on both systems.
-- **A path below what is now a file** is "not a directory" on Linux and "not found" on Windows.
-
-## 5i. GitHub's hosted runners
-
-All [measured] on 2026-12-29 in run https://github.com/shaahink/kojast/actions/runs/52436928363: two attempts on Windows, one on Linux and macOS.
-
-| | Linux | Windows | macOS |
-|---|---|---|---|
-| Image | `ubuntu-26.04`, 20261214.36.1, kernel 7.0.0-1024-azure | `windows-2025` (with VS 2026), 20261213.340.1, build 10.0.26100 | `macos-26` (arm64), 26.7.3 |
-| User | `runner`, uid 1001, not root | `runneradmin`, elevated (High Mandatory Level); the backup and restore rights are held but disabled | `runner`, uid 501, in group admin |
-| Temp folder | `/tmp` and `RUNNER_TEMP`, both ext4 | `TEMP` on C:, spelled with a short name (`RUNNER~1`); `RUNNER_TEMP` on D:; both NTFS | `RUNNER_TEMP`; the data volume is APFS |
-| Whole job | 37 s | 78 s and 66 s | 28 s, after 10 min in the queue |
-| Test step | 12 s | 36 s | none |
-
-- **Elevation does not get in the way of the unreadable-folder tests on Windows.** They deny listing to Everyone, and that refuses an elevated administrator too while the backup right is disabled.
-- **Windows Server 2025 reports one more event for a renamed folder** than Windows 11 does: see 5g.
-- **A macOS runner is not always to be had.** The wait was about 10 minutes in two of five runs and seconds in two; in the fifth, 52443563634, GitHub gave up after 15 minutes ("The job was not acquired by Runner of type hosted", with a notice about capacity for macOS arm64) and the run was red without the job having started. Run again, it began at once and was green.
-- Windows here has `LongPathsEnabled=1`, as the development machine has.
-
-## 5j. Pipes, sockets and held files, for asking a running engine
-
-All [measured] on 2026-12-29 on the systems of 5f and 5g, by `cargo test --locked -p kojast --test serve_facts`, as an ordinary user. No second account was used.
-
-- **A named pipe whose access list names somebody else refuses its own maker**, with error 5. A pipe cannot be given an owner we are not (1307), so a foreign server can only be imitated by comparing with another user.
-- **A pipe is "busy" (231), not free, between two clients**: after a disconnect, until the server waits again. A client has to try again.
-- **What a client has not read when the server disconnects is lost.** So the server has to wait until the client closes.
-- **A client that came and went before the server waited** gives the server error 232 at its next wait; after a disconnect the pipe works on.
-- **A server that dies in the middle of an answer looks like an ordinary end** to the client, on both systems. Only a missing end of line shows it.
-- **A file held for writing on Windows, shared for reading only,** can be read by others and not be held twice. But who tests whether it is held, holds it for a moment, so an engine has to try more than once.
-- **`flock` goes with its process; a socket's name does not:** connecting to what is left is refused.
-- **On Linux, a client that closes with something unread** gives the other end "connection reset" and not an ordinary end (seen in a test, no fact test of its own).
 
 ## 6. Reusable MIT-licensed code
 
