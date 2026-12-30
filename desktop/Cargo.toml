@@ -27,16 +27,20 @@ undocumented_unsafe_blocks = "deny"
 
 # Each with its reason; the list is repeated in `README.md`.
 [dependencies]
-# The window. OpenGL (`glow`), not wgpu: the lighter of the two in memory. No persistence,
-# no screen reader, no web links. `clipboard` is what copies a path; `system_fonts` finds
-# an installed font for names in a script that the built-in fonts lack.
-eframe = { version = "0.38", default-features = false, features = ["glow", "clipboard", "default_fonts", "system_fonts", "x11", "wayland"] }
+# The widgets and their layout.
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+# Draws what egui lays out, on the processor, and shows it in a window of winit; only what
+# changed is drawn. It takes the place of eframe with OpenGL, whose graphics driver alone
+# held some 55 MB in the window's process (finding X81). `clipboard` is what copies a path.
+egui_cpu = { version = "0.1", default-features = false, features = ["std", "winit", "clipboard"] }
+# Finds an installed font for a name in a script that the built-in fonts lack. The fonts
+# of the system are listed when such a name is first shown, not before.
+egui_system_font_provider = "0.38"
 # The table that lays out only the rows in view.
 egui_extras = { version = "0.38", default-features = false }
 # The client's side of an engine that serves (`ask`), and the types of a row and a problem.
 kojast = { path = "../crates/kojast" }
-# Writes the pictures that a script takes of the window. Already built: eframe reads the
-# window's icon with it.
+# Writes the pictures that a script takes of the window.
 png = "0.18"
 # The engine's lines are JSON.
 serde = { version = "1", features = ["derive"] }

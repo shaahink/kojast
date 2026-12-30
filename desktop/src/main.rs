@@ -22,7 +22,8 @@
 //! | `worker.rs` | The thread that talks to the engine |
 //! | `window.rs`, `window/` | The window itself: what is drawn, and the keys |
 //!
-//! Drawn by egui through `eframe`, with OpenGL. Nothing is painted while nothing changes.
+//! Laid out by egui and drawn on the processor by `egui_cpu`, without a graphics driver.
+//! Nothing is drawn while nothing changes, and then only what changed.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod answers;
@@ -40,28 +41,19 @@ mod script;
 mod window;
 mod worker;
 
-use eframe::egui;
-
-fn main() -> eframe::Result {
+fn main() -> Result<(), egui_cpu::AppError> {
     let args = args::parse(std::env::args_os().skip(1));
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Kojast")
-            .with_inner_size([1180.0, 720.0])
-            .with_min_inner_size([640.0, 360.0]),
-        renderer: eframe::Renderer::Glow,
-        // A frame is given to the system when it is drawn, without waiting for the
-        // display's next refresh: else every answer would wait for the frame of its key
-        // to be shown first. The window paces its frames itself (`pace::frame_waits`).
-        glow_options: eframe::egui_glow::GlowConfiguration {
-            vsync: false,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Kojast",
-        options,
-        Box::new(move |creation| Ok(Box::new(window::Window::new(creation, args)))),
-    )
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("Kojast")
+        .with_inner_size([1180.0, 720.0])
+        .with_min_inner_size([640.0, 360.0]);
+    let config = egui_cpu::Config::new().with_viewport_builder(viewport);
+    // Made once: the closure is asked for the window when the system is ready for one.
+    let mut args = Some(args);
+    egui_cpu::run_app(config, move |ctx| {
+        let args = args
+            .take()
+            .unwrap_or_else(|| Err("the window was made twice".into()));
+        window::Window::new(&ctx, args)
+    })
 }

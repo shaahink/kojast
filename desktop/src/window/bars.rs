@@ -1,7 +1,7 @@
 //! The bar at the top, with the search box and what the answer under it is; the bar at
 //! the bottom, with the state of the index in one line; and the page of help.
 
-use eframe::egui::{self, Align, Label, Layout, RichText, TextEdit, Ui};
+use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 use kojast::View;
 
 use super::look::{self, Tone};

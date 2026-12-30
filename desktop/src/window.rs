@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Key, Modifiers, Ui};
+use egui::{Key, Modifiers, Ui};
 use kojast::View;
 
 use crate::answers::Trust;
@@ -132,9 +132,6 @@ pub struct Window {
     arrived: Vec<News>,
     /// When the frame before this one began.
     last_frame: Instant,
-    /// The script has done something that no frame has read yet. Without a frame the
-    /// system's keys wait too, but a script would press the next one on top.
-    played_unseen: bool,
 }
 
 /// A picture of the window, and the file it is for.
@@ -159,8 +156,8 @@ struct Keys {
 impl Window {
     /// Opens the window and starts the thread that talks to the engine. If the command
     /// line names a folder, an engine is found or started for it at once.
-    pub fn new(creation: &eframe::CreationContext<'_>, args: Result<Args, String>) -> Self {
-        look::set(&creation.egui_ctx);
+    pub fn new(ctx: &egui::Context, args: Result<Args, String>) -> Self {
+        look::set(ctx);
         let (mut message, args) = match args {
             Ok(args) => (None, args),
             Err(why) => (Some(why), Args::default()),
@@ -187,7 +184,7 @@ impl Window {
         let (wish, wishes) = channel();
         let (tell, news) = channel();
         let stopper = Stopper::default();
-        let (ctx, for_child) = (creation.egui_ctx.clone(), stopper.clone());
+        let (ctx, for_child) = (ctx.clone(), stopper.clone());
         let worker = Worker {
             wishes,
             news: tell,
@@ -251,7 +248,6 @@ impl Window {
             pictures: channel(),
             arrived: Vec::new(),
             last_frame: Instant::now(),
-            played_unseen: false,
         };
         if args.root.is_some() && window.message.is_none() {
             window.start();
@@ -568,11 +564,10 @@ fn engine_beside_this_program() -> PathBuf {
     beside.filter(|path| path.is_file()).unwrap_or(name.into())
 }
 
-impl eframe::App for Window {
-    /// The script, if there is one, presses its keys before the frame looks at any.
-    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        // A frame that only a moving pointer, a wheel or an animation asked for keeps
-        // its distance from the one before; a key, a click and news do not wait.
+impl Window {
+    /// A frame that only a moving pointer, a wheel or an animation asked for keeps its
+    /// distance from the one before; a key, a click and news do not wait.
+    fn keep_distance(&mut self, ctx: &egui::Context) {
         self.arrived.extend(self.news.try_iter());
         let presses = |event: &egui::Event| {
             use egui::Event::{
@@ -589,7 +584,7 @@ impl eframe::App for Window {
         };
         let is_pressing = !self.arrived.is_empty()
             || self.drawn.is_some()
-            || raw_input.events.iter().any(presses);
+            || ctx.input(|input| input.events.iter().any(presses));
         if let Some(wait) = pace::frame_waits(self.last_frame.elapsed(), is_pressing) {
             // News ends the wait, since it is pressing.
             match self.news.recv_timeout(wait) {
@@ -599,11 +594,10 @@ impl eframe::App for Window {
             }
         }
         self.last_frame = Instant::now();
-        self.write_pictures();
-        if self.player.is_none() || self.played_unseen {
-            // What the script did last has not been through a frame yet.
-            return;
-        }
+    }
+
+    /// The script, if there is one, presses its keys before the frame looks at any.
+    fn play(&mut self, ctx: &egui::Context) {
         // With an engine it begins when the first list is there: before that the search
         // box may not have the keyboard yet. On the pages without an engine nothing is
         // ever settled, and a script can only wait, take a picture and quit.
@@ -617,10 +611,9 @@ impl eframe::App for Window {
         let Some(player) = &mut self.player else {
             return;
         };
-        let keys_before = raw_input.events.len();
-        let (command, next) = player.play(is_settled, &mut raw_input.events);
-        self.played_unseen =
-            command.is_some() || next == Next::Frame || raw_input.events.len() > keys_before;
+        let mut keys = Vec::new();
+        let (command, next) = player.play(is_settled, &mut keys);
+        ctx.input_mut(|input| input.events.append(&mut keys));
         self.command = command;
         match next {
             Next::Frame => ctx.request_repaint(),
@@ -629,30 +622,22 @@ impl eframe::App for Window {
             Next::Over => self.player = None,
         }
     }
+}
 
-    /// Runs before every frame, and in place of one while nothing of the window is seen:
-    /// then nothing is drawn, and the news is still taken, so that it does not pile up.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.arrived.extend(self.news.try_iter());
-        self.take_news(ctx);
-        self.look_at_attention(ctx);
-        // A script plays whether or not the window is seen. Its keys are read by a frame,
-        // and the time to the screen is taken by one, so while nothing of the window is
-        // seen those frames are asked for by name; nothing else is drawn then.
-        let needs_a_frame =
-            self.played_unseen || self.first_drawn.is_some() || self.drawn.is_some();
-        if self.player.is_some() && self.attention == Attention::Hidden && needs_a_frame {
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-            ctx.request_repaint();
-        }
-    }
-
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+impl egui_cpu::App for Window {
+    /// One frame. It also runs while nothing of the window is seen, ten times a second at
+    /// most and only when something asked for it: nothing is drawn then, and the news is
+    /// still taken, so that it does not pile up.
+    fn ui(&mut self, ui: &mut Ui, _backend: &mut egui_cpu::Backend) {
         let now = Instant::now();
-        self.played_unseen = false;
         let ctx = ui.ctx().clone();
+        self.keep_distance(&ctx);
+        self.write_pictures();
+        self.play(&ctx);
+        self.take_news(&ctx);
+        self.look_at_attention(&ctx);
         // The frame before this one drew a list for the first time, and has been given
-        // to the display since: that is when its rows were on the screen.
+        // to the system since: that is when its rows were on the screen.
         if let Some((serial, key_at)) = self.drawn.take() {
             let took = now.saturating_duration_since(key_at);
             self.figures.shown_after(took);
@@ -759,7 +744,7 @@ impl eframe::App for Window {
         }
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, _ctx: &egui::Context) {
         // The thread ends when the wishes end, and its engine with it: an engine of the
         // window's own ends by itself when its input ends. One that does not, or does not
         // answer while the thread waits for it, is ended after a while.

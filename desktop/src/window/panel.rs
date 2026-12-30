@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use eframe::egui::{self, Label, RichText, Ui};
+use egui::{Label, RichText, Ui};
 use kojast::Problems;
 
 use super::look::{self, Tone};

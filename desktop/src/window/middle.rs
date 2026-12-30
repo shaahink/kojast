@@ -2,7 +2,7 @@
 //! the question for a folder, the reason there is no engine, the engine's refusal of a
 //! search, or that nothing matches.
 
-use eframe::egui::{self, Align, Label, Layout, RichText, TextEdit, Ui};
+use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 
 use super::look::{self, Tone};
 use super::{Phase, Window, table};

@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::Path;
 
-use eframe::egui::ColorImage;
+use egui::ColorImage;
 
 /// Writes `image` to a new file at `path`.
 pub fn write(path: &Path, image: &ColorImage) -> io::Result<()> {

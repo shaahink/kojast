@@ -1,7 +1,7 @@
 //! The list of rows: a table that lays out only the rows in view, whatever their number.
 
-use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{self, Align, FontId, Label, Layout, RichText, Sense, Ui};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Align, FontId, Label, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
 use super::look::{self, ROW, TEXT};

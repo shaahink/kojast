@@ -1,7 +1,11 @@
 //! How the window looks: sizes, the two colour schemes, and the small signs that are
 //! drawn and not taken from a font. The window follows the system's light or dark theme.
 
-use eframe::egui::{self, Color32, Sense, Stroke, Ui};
+use std::sync::{Arc, OnceLock};
+
+use egui::epaint::text::{FallbackRequest, FontProvider};
+use egui::{Color32, Sense, Stroke, Ui};
+use egui_system_font_provider::SystemFontProvider;
 use kojast::Kind;
 
 /// The height of a row of the list.
@@ -45,8 +49,17 @@ pub fn mark(ui: &Ui) -> Color32 {
     }
 }
 
-/// Sets the sizes and both colour schemes, once.
+/// Sets the fonts, the sizes and both colour schemes, once.
 pub fn set(ctx: &egui::Context) {
+    // A name in a script that the built-in fonts lack is drawn with a font of the system.
+    // Its fonts are listed when the first such name is shown: that takes a moment once,
+    // and memory from then on, which a window that never shows one does not pay.
+    let system: OnceLock<SystemFontProvider> = OnceLock::new();
+    ctx.add_font_provider(Arc::new(move |request: &FallbackRequest<'_>| {
+        system
+            .get_or_init(SystemFontProvider::new)
+            .font_for(request)
+    }));
     ctx.all_styles_mut(|style| {
         style.interaction.selectable_labels = false;
         // A cursor that blinks draws two frames a second for as long as the window is
