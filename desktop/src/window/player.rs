@@ -1,0 +1,170 @@
+//! Plays a script of key presses into the window, to measure it the same way twice. The
+//! keys go in where the system's own would, before the window looks at its input, so the
+//! search box and the list treat them as typed.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{Event, Key, Modifiers};
+
+use crate::listing::By;
+use crate::script::{Column, Pressed, Step};
+
+/// What a script asks of the window that is no key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Empty the search box.
+    Clear,
+    /// Choose the view; `true` is tidy.
+    View(bool),
+    /// Choose a column.
+    Order(By),
+    /// Ask for more rows.
+    More,
+    /// Open or close the panel about the index.
+    Index,
+    /// Close the window.
+    Quit,
+}
+
+/// When the player wants to go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// At the next frame.
+    Frame,
+    /// After so long.
+    After(Duration),
+    /// When news of the engine has been shown.
+    News,
+    /// Never: the script is over.
+    Over,
+}
+
+/// A script, and how far it has been played.
+pub struct Player {
+    steps: Vec<Step>,
+    at: usize,
+    began: Instant,
+    /// What is left of a text that is typed a character at a time.
+    typing: VecDeque<char>,
+    waits_until: Option<Instant>,
+    waits_for_answer: bool,
+}
+
+impl Player {
+    /// From its first step.
+    pub fn new(steps: Vec<Step>) -> Self {
+        Player {
+            steps,
+            at: 0,
+            began: Instant::now(),
+            typing: VecDeque::new(),
+            waits_until: None,
+            waits_for_answer: false,
+        }
+    }
+
+    /// Plays on at the beginning of a frame: adds key presses to `events`, and gives what
+    /// else the window is to do and when to call again. `is_settled`: the answer to what
+    /// is in the search box is on the screen and nothing is on its way.
+    pub fn play(&mut self, is_settled: bool, events: &mut Vec<Event>) -> (Option<Command>, Next) {
+        // A script whose steps take no time, repeated, must not hold up the frame.
+        for _ in 0..=self.steps.len() {
+            if let Some(until) = self.waits_until {
+                let now = Instant::now();
+                if now < until {
+                    return (None, Next::After(until - now));
+                }
+                self.waits_until = None;
+            }
+            if self.waits_for_answer || !self.typing.is_empty() {
+                if !is_settled {
+                    return (None, Next::News);
+                }
+                self.waits_for_answer = false;
+                if let Some(letter) = self.typing.pop_front() {
+                    events.push(Event::Text(letter.to_string()));
+                    return (None, Next::Frame);
+                }
+            }
+            let Some(step) = self.steps.get(self.at).cloned() else {
+                return (None, Next::Over);
+            };
+            self.at += 1;
+            let command = match step {
+                Step::Type(text) => {
+                    self.typing = text.chars().collect();
+                    continue;
+                }
+                Step::Burst(text) => {
+                    events.push(Event::Text(text));
+                    return (None, Next::Frame);
+                }
+                Step::Key(pressed) => {
+                    let (key, modifiers) = key_of(pressed);
+                    for pressed in [true, false] {
+                        events.push(Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers,
+                        });
+                    }
+                    return (None, Next::Frame);
+                }
+                Step::Answer => {
+                    self.waits_for_answer = true;
+                    continue;
+                }
+                Step::Wait(ms) => {
+                    self.waits_until = Some(Instant::now() + Duration::from_millis(ms));
+                    continue;
+                }
+                Step::Repeat(seconds) => {
+                    if self.began.elapsed() < Duration::from_secs(seconds) {
+                        self.at = 0;
+                    }
+                    continue;
+                }
+                Step::Clear => Command::Clear,
+                Step::View(is_tidy) => Command::View(is_tidy),
+                Step::Order(column) => Command::Order(match column {
+                    Column::Path => By::Path,
+                    Column::Name => By::Name,
+                    Column::Size => By::Size,
+                    Column::Modified => By::Modified,
+                }),
+                Step::More => Command::More,
+                Step::Index => Command::Index,
+                Step::Quit => Command::Quit,
+            };
+            return (Some(command), Next::Frame);
+        }
+        (None, Next::Frame)
+    }
+}
+
+fn key_of(pressed: Pressed) -> (Key, Modifiers) {
+    match pressed {
+        Pressed::Enter => (Key::Enter, Modifiers::NONE),
+        Pressed::Escape => (Key::Escape, Modifiers::NONE),
+        Pressed::Backspace => (Key::Backspace, Modifiers::NONE),
+        Pressed::Up => (Key::ArrowUp, Modifiers::NONE),
+        Pressed::Down => (Key::ArrowDown, Modifiers::NONE),
+        Pressed::PageUp => (Key::PageUp, Modifiers::NONE),
+        Pressed::PageDown => (Key::PageDown, Modifiers::NONE),
+        Pressed::Home => (Key::Home, with_ctrl()),
+        Pressed::End => (Key::End, with_ctrl()),
+        Pressed::F5 => (Key::F5, Modifiers::NONE),
+    }
+}
+
+/// Ctrl held down, as the system reports it where Ctrl is the key for commands.
+fn with_ctrl() -> Modifiers {
+    Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    }
+}

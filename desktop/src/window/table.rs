@@ -1,0 +1,205 @@
+//! The list of rows: a table that lays out only the rows in view, whatever their number.
+
+use std::path::Path;
+
+use eframe::egui::text::{LayoutJob, TextFormat};
+use eframe::egui::{self, Align, FontId, Label, Layout, RichText, Sense, Ui};
+use egui_extras::{Column, TableBuilder};
+
+use super::look::{self, ROW, TEXT};
+use crate::format;
+use crate::listing::By;
+use crate::query;
+use crate::worker::List;
+
+/// What can be done with a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Open it with its program.
+    Open,
+    /// Show it in its folder.
+    Reveal,
+    /// Copy its whole path.
+    CopyPath,
+    /// Copy its name.
+    CopyName,
+    /// Copy the path of its folder.
+    CopyFolder,
+}
+
+/// What the person did to the table in one frame.
+#[derive(Default)]
+pub struct Done {
+    /// A row was clicked.
+    pub pick: Option<usize>,
+    /// Something is to be done with a row.
+    pub act: Option<(usize, Act)>,
+    /// The title of a column was clicked.
+    pub order: Option<By>,
+    /// The last row that was laid out, if any was.
+    pub last_in_view: Option<usize>,
+}
+
+/// Where the table is to be scrolled to before it is drawn.
+#[derive(Default)]
+pub struct Scroll {
+    /// A row to bring into view.
+    pub bring: Option<usize>,
+    /// Back to the first row.
+    pub to_top: bool,
+}
+
+const TITLES: [(&str, By, &str); 4] = [
+    (
+        "Name",
+        By::Name,
+        "By name: arranged by this window, when it holds every match",
+    ),
+    ("Folder", By::Path, "By path: the order of the engine"),
+    (
+        "Size",
+        By::Size,
+        "Largest first: the order of the engine. Smallest first: arranged by this window, \
+         when it holds every match",
+    ),
+    (
+        "Modified",
+        By::Modified,
+        "By time: arranged by this window, when it holds every match",
+    ),
+];
+
+/// Draws the rows of `list`. `words` are those of its search, to mark them in the names.
+pub fn show(
+    ui: &mut Ui,
+    list: &List,
+    words: &[String],
+    picked: Option<usize>,
+    scroll: Scroll,
+) -> Done {
+    let mut done = Done::default();
+    let zone = format::local();
+    let mut table = TableBuilder::new(ui)
+        .sense(Sense::click())
+        .striped(false)
+        .auto_shrink(false)
+        .animate_scrolling(false)
+        .cell_layout(Layout::left_to_right(Align::Center))
+        .column(
+            Column::initial(380.0)
+                .at_least(140.0)
+                .resizable(true)
+                .clip(true),
+        )
+        .column(Column::remainder().at_least(140.0).clip(true))
+        .column(Column::exact(88.0))
+        .column(Column::exact(132.0));
+    if let Some(row) = scroll.bring {
+        table = table.scroll_to_row(row, None);
+    }
+    if scroll.to_top {
+        table = table.vertical_scroll_offset(0.0);
+    }
+    let table = table.header(24.0, |mut header| {
+        for (title, by, meaning) in TITLES {
+            header.col(|ui| {
+                let button = egui::Button::new(RichText::new(title).small()).frame(false);
+                if ui.add(button).on_hover_text(meaning).clicked() {
+                    done.order = Some(by);
+                }
+                if by == list.order.by {
+                    look::arrow(ui, list.order.descending);
+                }
+            });
+        }
+    });
+    table.body(|body| {
+        body.rows(ROW, list.listing.len(), |mut row| {
+            let at = row.index();
+            let Some(entry) = list.listing.row(at) else {
+                return;
+            };
+            done.last_in_view = Some(at);
+            row.set_selected(picked == Some(at));
+            let (name, folder) = format::parts(&entry.path);
+            row.col(|ui| {
+                look::icon(ui, entry.entry.kind);
+                ui.add(Label::new(marked(ui, &name, words)).truncate());
+            });
+            row.col(|ui| {
+                let folder = shown_folder(&list.root, &folder);
+                ui.add(Label::new(RichText::new(folder).weak()).truncate());
+            });
+            row.col(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.weak(entry.entry.size.map(format::size).unwrap_or_default());
+                });
+            });
+            row.col(|ui| {
+                ui.weak(format::when(entry.entry.modified, &zone));
+            });
+            let response = row.response();
+            if response.clicked() || response.secondary_clicked() {
+                done.pick = Some(at);
+            }
+            if response.double_clicked() {
+                done.act = Some((at, Act::Open));
+            }
+            response.context_menu(|ui| {
+                let items = [
+                    ("Open", "Enter", Act::Open),
+                    ("Show in folder", "Ctrl+Enter", Act::Reveal),
+                    ("Copy path", "Ctrl+C", Act::CopyPath),
+                    ("Copy name", "Ctrl+Shift+C", Act::CopyName),
+                    ("Copy folder", "", Act::CopyFolder),
+                ];
+                for (title, keys, what) in items {
+                    let item = egui::Button::new(title).shortcut_text(keys);
+                    if ui.add(item).clicked() {
+                        done.act = Some((at, what));
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
+    done
+}
+
+/// The folder of a row as it is shown: below the root, with nothing in it that misleads.
+fn shown_folder(root: &Path, folder: &str) -> String {
+    let whole = if folder.is_empty() {
+        root.to_string_lossy().into_owned()
+    } else {
+        root.join(folder).to_string_lossy().into_owned()
+    };
+    format::plain(&whole).into_owned()
+}
+
+/// The name with the words of the search marked in it. A name with a character that is
+/// written out is shown without marks, since their places are those of the name itself.
+fn marked(ui: &Ui, name: &str, words: &[String]) -> LayoutJob {
+    let plain = TextFormat::simple(FontId::proportional(TEXT), ui.visuals().text_color());
+    let mark = TextFormat {
+        background: look::mark(ui),
+        ..plain.clone()
+    };
+    let mut job = LayoutJob::default();
+    let shown = format::plain(name);
+    if shown != name {
+        job.append(&shown, 0.0, plain);
+        return job;
+    }
+    let mut at = 0;
+    for range in query::marks(name, words) {
+        let (Some(before), Some(hit)) = (name.get(at..range.start), name.get(range.clone()))
+        else {
+            break;
+        };
+        job.append(before, 0.0, plain.clone());
+        job.append(hit, 0.0, mark.clone());
+        at = range.end;
+    }
+    job.append(name.get(at..).unwrap_or_default(), 0.0, plain);
+    job
+}
