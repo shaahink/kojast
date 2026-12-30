@@ -2,10 +2,10 @@
 //! any other program could do it. Its answers are read here and in `index_dump.rs`,
 //! not with the product's own types.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -44,38 +44,104 @@ pub struct Status {
 #[derive(Debug)]
 pub struct NeverQuiet(pub Status);
 
+/// More than a pipe and a reader's buffer hold together, on either system.
+const FULL: usize = 1 << 20;
+
+/// A `kojast watch` that cannot list its first folder yet: it writes its first line before
+/// that, and nobody takes the line, because its output is a pipe that is full.
+pub struct Held {
+    watcher: Watcher,
+    output: PipeReader,
+    lines: Sender<std::io::Result<String>>,
+}
+
+impl Held {
+    /// Asks two times for the status and lets the scan begin when the first of them is
+    /// certain to be in the queue of the index. Questions there go before listings
+    /// (`crates/kojast/src/inbox.rs`), so the first answer is given during the scan.
+    pub fn ask_first(mut self) -> Result<Watcher> {
+        let mut commands = self.watcher.commands.take().ok_or("kojast was stopped")?;
+        // The program asks one line before it reads the next, so once most of the second
+        // has been taken the first was asked. What follows the space means nothing.
+        let lines = format!("status\nstatus {}\n", " ".repeat(FULL));
+        let (send, written) = channel();
+        thread::spawn(move || send.send(commands.write_all(lines.as_bytes()).map(|()| commands)));
+        let written = written.recv_timeout(LIMIT);
+        self.watcher.commands = Some(written.map_err(|_| "kojast watch does not read")??);
+        self.release()
+    }
+
+    /// Takes the output, and returns when the program says that the root is watched, which
+    /// is before it lists the first folder.
+    fn release(self) -> Result<Watcher> {
+        let Held {
+            watcher,
+            output,
+            lines,
+        } = self;
+        thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                // The empty ones are ours, see `start_held`.
+                if !line.as_ref().is_ok_and(String::is_empty) && lines.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        let hello = watcher.answer()?;
+        if !hello.starts_with(r#"{"watching":"#) {
+            return Err(format!("kojast watch began with {hello:?}").into());
+        }
+        Ok(watcher)
+    }
+}
+
 impl Watcher {
     /// Starts watching `root`. Returns when the program says that the root is watched,
     /// which is before it lists the first folder.
+    #[cfg(test)]
     pub fn start(kojast: &Path, root: &Path, record: Option<&Path>) -> Result<Self> {
+        let (output, out) = std::io::pipe()?;
+        Watcher::spawn(kojast, root, record, output, out)?.release()
+    }
+
+    /// Starts watching `root` and holds the first scan until [`Held::ask_first`].
+    pub fn start_held(kojast: &Path, root: &Path, record: Option<&Path>) -> Result<Held> {
+        let (mut output, out) = std::io::pipe()?;
+        let mut filler = out.try_clone()?;
+        // Ends when all of it is read, or with an error when nobody will read it.
+        thread::spawn(move || filler.write_all(&vec![b'\n'; FULL]));
+        // The first byte is there, so this write came before any of the program. The rest
+        // of it fills the pipe, and there is no room before somebody reads on.
+        output.read_exact(&mut [0])?;
+        Watcher::spawn(kojast, root, record, output, out)
+    }
+
+    fn spawn(
+        kojast: &Path,
+        root: &Path,
+        record: Option<&Path>,
+        output: PipeReader,
+        out: PipeWriter,
+    ) -> Result<Held> {
         let mut command = Command::new(kojast);
         command.args(["watch", "--root"]).arg(root);
         if let Some(file) = record {
             command.arg("--record-feed").arg(file);
         }
-        let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = command.spawn()?;
+        let mut child = command.stdin(Stdio::piped()).stdout(out).spawn()?;
         let commands = child.stdin.take();
-        let output = child.stdout.take().ok_or("kojast has no output")?;
-        let (send, answers) = channel();
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines() {
-                if send.send(line).is_err() {
-                    return;
-                }
-            }
-        });
+        let (lines, answers) = channel();
         let watcher = Watcher {
             child,
             commands,
             answers,
             markers: 0,
         };
-        let hello = watcher.answer()?;
-        if !hello.starts_with(r#"{"watching":"#) {
-            return Err(format!("kojast watch began with {hello:?}").into());
-        }
-        Ok(watcher)
+        Ok(Held {
+            watcher,
+            output,
+            lines,
+        })
     }
 
     /// Sends a command without waiting. Answers come in the order of the commands.

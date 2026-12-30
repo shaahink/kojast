@@ -63,25 +63,31 @@ fn change_and_compare(
         .as_ref()
         .map(|(folder, _)| folder.join("feed.bin"));
     let root = as_typed(tree.root())?;
-    let mut watcher = Watcher::start(kojast, &root, feed_file.as_deref())?;
+    let held = Watcher::start_held(kojast, &root, feed_file.as_deref())?;
 
     // The first half as fast as possible, while the first scan runs. The status is
     // asked for after each change, but the answers are read later, so that the index
-    // gets no time to catch up.
+    // gets no time to catch up. The scan is held until the first change is made and the
+    // first question asked, so at least that one falls into it. It can come before the
+    // root is watched; the others come after that, and race with the scan.
     let (during, after) = script.ops.split_at(script.ops.len() / 2);
-    for op in during {
+    let (first, others) = during.split_first().ok_or("too few changes")?;
+    first.run(&mut tree, &mut outside)?;
+    let mut watcher = held.ask_first()?;
+    for op in others {
         op.run(&mut tree, &mut outside)?;
         watcher.send("status")?;
     }
-    let mut in_scan = 0;
-    for _ in during {
+    if watcher.status_answer()?.state != "scanning" {
+        return Err("the first scan was not held, so a change during it was not tested".into());
+    }
+    watcher.status_answer()?; // The second question was asked with the first.
+    let mut in_scan = 1;
+    for _ in others {
         in_scan += usize::from(watcher.status_answer()?.state == "scanning");
     }
     println!("churn seed {}, {} changes", options.seed, script.ops.len());
     println!("  {in_scan} changes were made before the first scan was finished");
-    if in_scan == 0 {
-        return Err("no change was made during the first scan, so that case was not tested".into());
-    }
     // The second half on an index that is live.
     let live = match watcher.wait_until_live()? {
         Ok(status) => status,
@@ -600,7 +606,7 @@ mod tests {
     }
 
     /// The tree is empty, so its scan takes less time than one change. If the scan were not
-    /// held, "no change was made during the first scan" would end nearly every round.
+    /// held, nearly every round would end with an error.
     #[test]
     fn a_change_is_made_during_the_first_scan_however_fast_it_is() -> Result<()> {
         for _ in 0..10 {

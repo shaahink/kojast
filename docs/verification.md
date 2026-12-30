@@ -29,7 +29,7 @@ It goes on after a red step, prints one line per step at the end, and exits with
 
 **Compare** builds a fixture with the awkward cases (links, junctions, a loop of links, hard links, open files, folders that refuse, odd names) and takes three lists of it: what the test driver made, what the system's own tools list (`find`; `dir` and .NET), and what Kojast has. The driver is checked against the system's tools first; if they disagree, the fault is in the test or the platform, and the exit code is 2, not 1. `xtask` does not use the `kojast` library, so the two share no code and no mistake in it.
 
-**Churn** makes a tree and changes it from a seed: the first half while the first scan runs, the rest on a live index. Then it writes a marker file, waits until the marker has come through the feed and nothing is pending, and compares the same three ways. A red seed can be run again: the seed alone decides the changes. A red result is never retried.
+**Churn** makes a tree and changes it from a seed: the first half while the first scan runs, the rest on a live index. The scan is held until the first change is made and the first question asked, so at least one change always falls into it. Then it writes a marker file, waits until the marker has come through the feed and nothing is pending, and compares the same three ways. A red seed can be run again: the seed alone decides the changes. A red result is never retried.
 
 **The faulted variants** are builds of Kojast that are wrong on purpose. For compare, the walk drops every hundredth entry; it must be found. For churn, the engine ignores every fiftieth event; at least 5 of the 10 seeds must find it, because a seed can miss it by chance. Such a build is not possible by accident (`crates/kojast/Cargo.toml`).
 
