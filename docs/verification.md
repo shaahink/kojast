@@ -12,7 +12,7 @@ How we know that the index is right: the checks that exist, as of the start of p
 
 It goes on after a red step, prints one line per step at the end, and exits with 1 if any was red.
 
-**CI** (`.github/workflows/ci.yml`) runs the quick gate on hosted Linux and Windows machines, for pull requests and for pushes to `main` and `phase-*`. The Linux job also checks that the code compiles for macOS. Weekly, and when started by hand, a job on a real Mac compiles, walks a tree of six entries and searches the saved index. The faulted steps are not run on CI.
+**CI** (`.github/workflows/ci.yml`) runs the quick gate on hosted Linux and Windows machines, for pull requests and for pushes to `main` and `phase-*`. The Linux job also checks that the code compiles for macOS. Weekly, and when started by hand, a job on a real Mac compiles, walks a tree of six entries and searches the saved index. The job `nightly` runs the full gate on both systems and then the integration tests of `kojast` 20 times, once a night on `main` and when started by hand on any branch (`gh workflow run ci.yml --ref BRANCH`).
 
 ## 2. The checks
 
@@ -20,6 +20,7 @@ It goes on after a red step, prints one line per step at the end, and exits with
 |---|---|---|
 | Fact tests | That Linux and Windows behave as the code relies on, asked of the real system | `cargo test --locked -p kojast --test disk_facts --test inotify_facts --test windows_facts --test serve_facts`; for the listing tools `cargo test --locked -p xtask --test listing_facts` |
 | Citations | That every fact test named in a comment exists | `cargo test --locked -p xtask --test citations` |
+| The rules of the code | That the tree keeps the rules listed in `docs/engineering.md` section 2: paths, `unsafe`, `cfg`, dropped errors, dependencies, licences, the compiler | `cargo test --locked -p xtask --test rules --test packages` |
 | The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast --lib live::` |
 | The product as a user meets it | Commands, answers, the engine, its clients | `cargo test --locked -p kojast --test acceptance --test watch --test serve` |
 | Compare | That the index of `kojast index` equals the disk, three ways | `cargo xtask compare ROOT`, with ROOT empty or missing |
@@ -51,4 +52,3 @@ The section is that of `reports/Verification proposal 2026-12-28.md`.
 - A standing comparison of counts with Everything and plocate; the bench scripts compare counts when they are run (2.6)
 - Generated trees of 100,000, 10 million and 30 million entries, one of long unique names and one of non-Latin names (3.1)
 - One JSON record per measurement and a command that fails on a regression: task W21 (3.4)
-- A nightly full gate on CI: task W34
