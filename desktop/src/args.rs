@@ -55,7 +55,14 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> (Args, Option<String>
     let mut args = Args::default();
     match read(words, &mut args) {
         Ok(()) => (args, None),
-        Err(why) => (Args::default(), Some(why)),
+        Err(why) => {
+            let script = args.script.take();
+            let only_the_script = Args {
+                script,
+                ..Args::default()
+            };
+            (only_the_script, Some(why))
+        }
     }
 }
 
