@@ -80,6 +80,8 @@ pub enum Step {
     Clear,
     /// Wait for the answer to what is in the box.
     Answer,
+    /// Wait until the engine says that its first scan is over.
+    Scanned,
     /// Wait so many milliseconds.
     Wait(u64),
     /// Choose the view; `true` is tidy.
@@ -235,6 +237,7 @@ mod tests {
                     click 120 48.5\n\
                     rightclick 300 200\n\
                     wheel 900 400 -12\n\
+                    scanned\n\
                     quit\n";
         let expected = vec![
             Step::Type("tax 2026".into()),
@@ -264,6 +267,7 @@ mod tests {
                 at: (900.0, 400.0),
                 lines: -12.0,
             },
+            Step::Scanned,
             Step::Quit,
         ];
         assert_eq!(parse(text), Ok(expected));

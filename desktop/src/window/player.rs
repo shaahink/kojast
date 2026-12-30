@@ -156,6 +156,7 @@ impl Player {
                     });
                     return (None, Next::Frame);
                 }
+                Step::Scanned => continue,
                 Step::Answer => {
                     self.waits_for_answer = true;
                     continue;
