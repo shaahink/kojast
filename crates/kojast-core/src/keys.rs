@@ -4,11 +4,23 @@ use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
+/// Something with paths for keys, in their order.
+pub trait Sorted {
+    /// The keys from `path` on.
+    fn keys_from<'a>(&'a self, path: &Path) -> impl Iterator<Item = &'a PathBuf>;
+}
+
+impl<T> Sorted for BTreeMap<PathBuf, T> {
+    fn keys_from<'a>(&'a self, path: &Path) -> impl Iterator<Item = &'a PathBuf> {
+        let from = (Bound::Included(path), Bound::Unbounded);
+        self.range::<Path, _>(from).map(|(key, _)| key)
+    }
+}
+
 /// The keys at or below `path`. They are neighbours, because paths are ordered name
 /// by name.
-pub fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
-    map.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
-        .map(|(key, _)| key)
+pub fn below(map: &impl Sorted, path: &Path) -> Vec<PathBuf> {
+    map.keys_from(path)
         .take_while(|key| key.starts_with(path))
         .inspect(|_| count_visit())
         .cloned()
@@ -17,9 +29,9 @@ pub fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
 
 /// The keys one below `folder`. All below it are looked at and only these are copied: a
 /// folder that is listed again by itself can have the whole index below it.
-pub fn directly_in<T>(map: &BTreeMap<PathBuf, T>, folder: &Path) -> Vec<PathBuf> {
-    map.range::<Path, _>((Bound::Excluded(folder), Bound::Unbounded))
-        .map(|(key, _)| key)
+pub fn directly_in(map: &impl Sorted, folder: &Path) -> Vec<PathBuf> {
+    map.keys_from(folder)
+        .skip_while(|key| *key == folder)
         .take_while(|key| key.starts_with(folder))
         .inspect(|_| count_visit())
         .filter(|key| key.parent() == Some(folder))

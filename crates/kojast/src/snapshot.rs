@@ -5,7 +5,6 @@
 //! A change is known from the moment its batch is read from the feed ([`Latest::raise`]) or a
 //! look at the root finds it. It counts as unapplied until a snapshot that has it is published.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -71,7 +70,7 @@ impl Snapshot {
     }
 }
 
-fn problems(all: &BTreeMap<PathBuf, String>, most: usize) -> Problems {
+fn problems(all: &ProblemsByPath, most: usize) -> Problems {
     let problem = |(path, error): (&PathBuf, &String)| Problem {
         path: path.clone(),
         error: error.clone(),
@@ -116,6 +115,15 @@ pub(crate) struct Reading {
     /// The last moment at which the index was live, and the present one.
     pub taken_at: i64,
     pub now: i64,
+}
+
+impl Reading {
+    /// Whether changes wait to be applied. Then the other processors are for whoever applies
+    /// them, and a search has one thread (`docs/decisions.md`, K142).
+    pub fn is_catching_up(&self) -> bool {
+        let state = self.snapshot.trust(self.unapplied, 1, ()).state;
+        matches!(state, State::Scanning | State::Behind)
+    }
 }
 
 impl Held {
