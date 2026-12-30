@@ -855,6 +855,21 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// X35, fourth point: what was refused below it is not in the index any more.
+    #[test]
+    fn a_refusal_ends_the_naming_of_what_was_refused_below() -> Result<(), Misfit> {
+        for mut live in both_with(&[("d", folder())])? {
+            fill(&mut live, "d", names(&[("e", folder())]));
+            fill(&mut live, "d/e", names(&[("f", folder())]));
+            fill(&mut live, "d/e/f", Listing::Refused("no".into()));
+            live.take_event(Event::Name("d".into(), Change::Unsure), |_| folder());
+            fill(&mut live, "d", Listing::Refused("no".into()));
+            assert_eq!(live.refused.keys().collect::<Vec<_>>(), [Path::new("d")]);
+            assert_eq!((paths(&live), live.waiting()), (vec!["d".into()], 0));
+        }
+        Ok(())
+    }
+
     /// A name that is made again while the folder is read can be in its listing twice.
     #[test]
     fn the_last_that_a_listing_says_of_a_name_counts() -> Result<(), Misfit> {
