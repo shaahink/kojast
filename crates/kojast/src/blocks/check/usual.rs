@@ -780,3 +780,31 @@ fn the_blocks_agree_with_the_map_at_the_usual_limits_at_length() -> Result<(), S
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
     run_all(&extent, (threads as u64 / 2).max(1))
 }
+
+/// Trees of 1 to 700 entries, put in as they are sorted and in no order, with one change
+/// since the scan: only the bytes can make them loose, and both answers are met.
+#[test]
+fn a_small_tree_is_loose_when_the_rule_says_so() -> Result<(), String> {
+    let mut counts = Counts::default();
+    for is_sorted in [true, false] {
+        let mut random = Random(9);
+        let mut both = Both::new();
+        for i in 0..700 {
+            let i = if is_sorted {
+                i
+            } else {
+                random.below(1_000_000)
+            };
+            let path = PathBuf::from(format!("file {i:07}.txt"));
+            both.put(&path, some_entry(&mut random))?;
+            both.end_scan()?;
+            both.put(&path, some_entry(&mut random))?;
+            both.compare_looseness(true, &mut counts)?;
+        }
+    }
+    let of = |what| counts.sums.get(what).copied().unwrap_or(0);
+    let loose = of("loose by the bytes alone");
+    println!("{:?}", counts.sums);
+    assert!((100..1200).contains(&loose), "{loose} were loose");
+    Ok(())
+}

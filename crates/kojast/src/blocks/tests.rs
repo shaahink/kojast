@@ -269,6 +269,17 @@ fn it_is_loose_after_many_changes_or_with_much_room_unused() -> Result<(), Misfi
     Ok(())
 }
 
+/// Packing a small tree would give nothing back: its one block is as small as it can be.
+#[test]
+fn a_small_tree_that_is_packed_is_not_loose() -> Result<(), Misfit> {
+    let rows = |size| ["a", "b", "c"].map(|name| row(name, file(size))).to_vec();
+    let mut blocks = Blocks::from_rows(rows(1))?;
+    blocks.put("a".as_ref(), file(2))?;
+    assert_eq!(blocks.bytes(), Blocks::from_rows(rows(2))?.bytes());
+    assert!(!blocks.is_loose());
+    Ok(())
+}
+
 #[test]
 fn a_depth_that_cannot_be_is_found() -> Result<(), Misfit> {
     let limits = Limits::USUAL;
