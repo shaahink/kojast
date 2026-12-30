@@ -911,6 +911,40 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Such a folder was closed, or was never known. Named all the same it would be read again
+    /// by the next touch above it, and what is in it has no folder in the index: the only way
+    /// found to a [`Misfit`] on a disk without odd names.
+    #[test]
+    fn a_folder_that_is_not_open_is_not_named_as_unwatched() -> Result<(), Misfit> {
+        for mut live in both_with(&[("d", folder())])? {
+            fill(&mut live, "d", names(&[]));
+            live.not_watched(&system("gone/x"), "no".into());
+            assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+            event(&mut live, "", Change::Touched, folder());
+            assert_eq!(lists(&mut live), [""]);
+        }
+        Ok(())
+    }
+
+    /// Nothing else would say that it is gone, so the index would never be live again. It is
+    /// made by hand: no way to it is known.
+    #[test]
+    fn a_name_without_an_entry_is_forgotten_whole_when_a_listing_lacks_it() -> Result<(), Misfit> {
+        for is_open in [false, true] {
+            for mut live in both_with(&[("x", Look::Failed("no".into()))])? {
+                match is_open {
+                    true => live.read_again(Path::new("x")),
+                    false => drop(live.unwatched.insert("x".into(), "no".into())),
+                }
+                fill(&mut live, "", names(&[]));
+                assert!(live.failed.is_empty(), "{:?}", live.failed);
+                assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+                assert_eq!(live.waiting(), 0, "open: {is_open}");
+            }
+        }
+        Ok(())
+    }
+
     /// X35, fifth point. No disk has such a name, but the blocks can say of it that it is too
     /// long, so it shows that an event passes a misfit on as a listing does.
     #[test]
