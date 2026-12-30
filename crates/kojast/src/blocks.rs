@@ -29,6 +29,8 @@ mod words;
 #[cfg(test)]
 mod check;
 #[cfg(test)]
+mod fault;
+#[cfg(test)]
 mod model;
 #[cfg(test)]
 mod random;
@@ -372,6 +374,8 @@ impl Blocks {
 
     /// Puts an entry in before the one at a place.
     fn insert(&mut self, place: Place, folder: &[u8], depth: u16, name: Name, entry: Entry) {
+        #[cfg(test)]
+        let depth = depth.saturating_sub(fault::is_on(fault::Fault::WrongDepth).into());
         let (mut block, mut at) = place;
         let limits = self.limits;
         let has_room = |block: &Block| block.has_room(limits, 1, name.len());
@@ -405,6 +409,11 @@ impl Blocks {
     /// Makes two blocks of one; the second begins with the entry at `at`.
     fn split(&mut self, block: usize, at: usize) {
         let old = Arc::clone(&self.list[block]);
+        #[cfg(test)]
+        let at = match fault::is_on(fault::Fault::SplitElsewhere) {
+            true => (at + 1).min(old.len() - 1),
+            false => at,
+        };
         let halves = [0..at, at..old.len()].map(|range| {
             let mut half = Block::default();
             half.first = old.path(range.start, (0, &old.first));

@@ -14,6 +14,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::fault::{self, Fault};
 use super::model::{Model, Reply};
 use super::path::odd_names;
 use super::random::Random;
@@ -65,7 +66,7 @@ fn some_names() -> Vec<OsString> {
 const NAME_BYTES_LEAST: usize = 100;
 
 /// Some are in no single name but in two names that can stand side by side ("ba").
-const TEXTS: [&str; 24] = [
+const TEXTS: [&str; 25] = [
     "zqxj",
     "",
     "e",
@@ -79,6 +80,7 @@ const TEXTS: [&str; 24] = [
     "a b",
     "\"a b\"",
     "aa .",
+    "tx READ txt me .t",
     "xy",
     "\u{c4}",
     "\u{e4} TXT",
@@ -251,7 +253,8 @@ fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), 
 
 fn answer(blocks: &Blocks, query: &Query) -> Result<Reply, String> {
     let stop: Stop = Arc::new(|| false);
-    let hits = blocks.search(&Wanted::new(query), &Caller, &stop);
+    let what = Wanted::new(query).map_err(|why| format!("{query:?}: {why:?}"))?;
+    let hits = blocks.search(&what, &Caller, &stop);
     let hits = hits.map_err(|why| format!("{query:?}: {why:?}"))?;
     Ok(Reply {
         total: hits.total(),
@@ -298,6 +301,7 @@ fn compare(
         compare_rows(given.rows.into_iter(), &expected.rows)
             .map_err(|why| format!("{query:?}: {why}"))?;
         counts.answers += 1;
+        counts.hidden += expected.hidden;
     }
     Ok(())
 }
@@ -309,6 +313,8 @@ type Snapshot = (Blocks, Vec<Row>, Vec<(Query<'static>, Reply)>, usize);
 struct Counts {
     changes: usize,
     answers: usize,
+    /// Matches that the view `tidy` has hidden.
+    hidden: usize,
     snapshots: usize,
     packings: usize,
     most_entries: usize,
@@ -407,9 +413,46 @@ fn run_all(seeds: RangeInclusive<u64>, steps: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// What the gate runs, in some seconds.
+const SEEDS: RangeInclusive<u64> = 1..=10;
+const STEPS: usize = 60;
+
 #[test]
 fn the_blocks_agree_with_the_map() -> Result<(), String> {
-    run_all(1..=10, 60)
+    run_all(SEEDS, STEPS)
+}
+
+/// A check that finds nothing says something only if it finds a fault that is there.
+#[track_caller]
+fn assert_found(fault: Fault) {
+    let found = fault::with(fault, || run_all(SEEDS, STEPS));
+    println!("{fault:?} is found: {found:?}");
+    assert!(found.is_err(), "{fault:?} is not found");
+}
+
+#[test]
+fn a_wrong_depth_is_found() {
+    assert_found(Fault::WrongDepth);
+}
+
+#[test]
+fn a_match_across_two_names_is_found() {
+    assert_found(Fault::MatchAcrossNames);
+}
+
+#[test]
+fn a_split_at_the_wrong_place_is_found() {
+    assert_found(Fault::SplitElsewhere);
+}
+
+#[test]
+fn a_capital_lost_is_found() {
+    assert_found(Fault::CapitalLost);
+}
+
+#[test]
+fn a_listing_that_removes_a_touched_name_is_found() {
+    assert_found(Fault::TouchedIsRemoved);
 }
 
 /// On request, see the top of this file.

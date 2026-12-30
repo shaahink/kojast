@@ -10,7 +10,7 @@ use memchr::memmem::Finder;
 
 use super::block::Block;
 use super::tidy::{self, Hidden};
-use super::words::words;
+use super::words::{TooManyWords, words};
 use super::{Blocks, Place, bits, rows_of};
 use crate::{Query, Row, Sort, View};
 
@@ -67,10 +67,10 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    pub fn new(query: &Query) -> Self {
-        let words = words(query.text);
+    pub fn new(query: &Query) -> Result<Self, TooManyWords> {
+        let words = words(query.text)?;
         let ready = |word: &String| Finder::new(word).into_owned();
-        Wanted {
+        Ok(Wanted {
             words: words.iter().map(ready).collect(),
             sort: query.sort,
             most: match query.limit {
@@ -78,7 +78,7 @@ impl Wanted {
                 limit => limit,
             },
             view: query.view,
-        }
+        })
     }
 }
 
@@ -238,7 +238,6 @@ impl Blocks {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::super::Misfit;
     use super::super::tests::{file, tree};
     use super::*;
 
@@ -319,6 +318,7 @@ mod tests {
                         view,
                         ..query(text)
                     });
+                    let what = what.map_err(|e| format!("{e:?}"))?;
                     let stopped = |why| format!("{why:?}");
                     let one = blocks.search(&what, &Caller, &go_on()).map_err(stopped)?;
                     for threads in [Many(2), Many(5), Many(100)] {
@@ -335,10 +335,11 @@ mod tests {
     }
 
     #[test]
-    fn a_search_that_is_stopped_or_loses_a_share_gives_no_answer() -> Result<(), Misfit> {
-        let blocks = Blocks::from_rows(tree(4, 1000))?;
+    fn a_search_that_is_stopped_or_loses_a_share_gives_no_answer() -> Result<(), String> {
+        let blocks = Blocks::from_rows(tree(4, 1000)).map_err(|e| format!("{e:?}"))?;
         for view in [View::All, View::Tidy] {
             let what = Wanted::new(&Query { view, ..query("e") });
+            let what = what.map_err(|e| format!("{e:?}"))?;
             let lost = blocks.search(&what, &Lost, &go_on());
             assert_eq!(lost.err(), Some(Stopped::ShareLost));
 

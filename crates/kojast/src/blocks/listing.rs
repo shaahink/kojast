@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use super::block::Name;
+#[cfg(test)]
+use super::fault;
 use super::{Blocks, Misfit, Place, Swap, depth_below, path};
 use crate::{Entry, Kind};
 
@@ -53,7 +55,10 @@ impl Blocks {
                 swap_at(&mut swaps, place, place).run.push(ready(new)?);
             }
             while keep.next_if(|kept| **kept < *name).is_some() {}
-            if keep.peek().is_some_and(|kept| **kept == *name) {
+            let is_touched = keep.peek().is_some_and(|kept| **kept == *name);
+            #[cfg(test)]
+            let is_touched = is_touched && !fault::is_on(fault::Fault::TouchedIsRemoved);
+            if is_touched {
                 // It stays, and what is new after it does not go in with what is before it.
                 place = next;
                 continue;

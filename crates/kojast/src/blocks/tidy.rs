@@ -194,9 +194,9 @@ fn is_name(block: &Block, at: usize, wanted: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Limits;
     use super::super::search::{Caller, Wanted};
     use super::super::tests::{file, folder, row};
-    use super::super::{Limits, Misfit};
     use super::*;
     use crate::{Kind, Query, Sort, View};
 
@@ -224,7 +224,7 @@ mod tests {
     /// Every rule, in blocks of every small size, so that a folder, what hides it and what
     /// is in it are in different blocks.
     #[test]
-    fn tidy_hides_across_the_borders_of_blocks() -> Result<(), Misfit> {
+    fn tidy_hides_across_the_borders_of_blocks() -> Result<(), String> {
         let link = crate::Entry {
             kind: Kind::Link,
             ..folder()
@@ -265,7 +265,7 @@ mod tests {
                 ..Limits::USUAL
             };
             let all = rows.map(|(path, entry, _)| row(path, entry)).to_vec();
-            let blocks = Blocks::with_limits(limits, all)?;
+            let blocks = Blocks::with_limits(limits, all).map_err(|e| format!("{e:?}"))?;
             let query = Query {
                 text: "",
                 sort: Sort::Path,
@@ -274,11 +274,14 @@ mod tests {
                 problems: 0,
             };
             let go_on: Stop = std::sync::Arc::new(|| false);
-            let what = Wanted::new(&query);
+            let what = Wanted::new(&query).map_err(|e| format!("{e:?}"))?;
             let hits = blocks.search(&what, &Caller, &go_on);
-            let hits = hits.map(|hits| (hits.rows().collect(), hits.hidden()));
-            let hidden = rows.len() - expected.len();
-            assert_eq!(hits, Ok((expected.clone(), hidden)), "blocks of {entries}");
+            let hits = hits.map_err(|e| format!("{e:?}"))?;
+            assert!(
+                hits.rows().eq(expected.iter().cloned()),
+                "blocks of {entries}"
+            );
+            assert_eq!(hits.hidden(), rows.len() - expected.len());
         }
         Ok(())
     }

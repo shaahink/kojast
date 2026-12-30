@@ -16,6 +16,8 @@ use std::ops::Range;
 use memchr::memchr;
 use memchr::memmem::Finder;
 
+#[cfg(test)]
+use super::fault;
 use super::{Limits, bits, path};
 use crate::{Entry, Kind};
 
@@ -74,6 +76,12 @@ impl<'a> Name<'a> {
         }
         if is_odd {
             upper.fill(0);
+        }
+        #[cfg(test)]
+        if fault::is_on(fault::Fault::CapitalLost)
+            && let Some(word) = upper.iter_mut().find(|word| **word != 0)
+        {
+            *word &= *word - 1;
         }
         Some(Name {
             exact,
@@ -405,7 +413,10 @@ impl Block {
                 at += 1;
             }
             let name = self.bytes_of(at..at + 1);
-            if next + needle.len() > name.end {
+            let is_across = next + needle.len() > name.end;
+            #[cfg(test)]
+            let is_across = is_across && !fault::is_on(fault::Fault::MatchAcrossNames);
+            if is_across {
                 from = next + 1; // It runs over into the next name.
                 continue;
             }
