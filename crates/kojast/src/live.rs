@@ -1100,28 +1100,22 @@ mod tests {
             (paths(&live), live.failed.len()),
             (all.map(String::from).to_vec(), 1)
         );
-        assert_eq!((live.next_work(), live.waiting()), (None, 0));
+        assert_eq!(lists(&mut live), [""]);
         event(&mut live, "d", Change::Edited, folder());
         assert!(live.failed.is_empty(), "{:?}", live.failed);
 
         // It may be another folder, so it is read again.
         event(&mut live, "d", Change::Appeared, error());
-        assert_eq!(lists(&mut live), ["d"]);
+        assert!(lists(&mut live).contains(&"d".into()));
         // And if its parent was read in depth, it is not followed until it is.
         let mut live = tree();
         event(&mut live, "d", Change::Unsure, folder());
         fill(&mut live, "d", names(&[("e", error()), ("x", file(1))]));
-        assert_eq!(lists(&mut live), ["d/e"]);
+        assert_eq!(lists(&mut live), ["d", "d/e"]);
         assert_eq!(paths(&live), all);
 
-        // Of a file, or of a name that is not known, nothing is kept.
+        // A refusal of the details is another thing.
         let mut live = tree();
-        event(&mut live, "d/x", Change::Edited, error());
-        event(&mut live, "new", Change::Appeared, error());
-        assert_eq!(
-            (paths(&live), live.failed.len()),
-            (vec!["d".into(), "d/e".into(), "d/e/y".into()], 2)
-        );
         event(
             &mut live,
             "d",
@@ -1129,6 +1123,75 @@ mod tests {
             Look::Unreadable("no".into()),
         );
         assert_eq!(paths(&live), Vec::<String>::new());
+    }
+
+    /// The same for a file, which has no listing of its own to be asked for. The one of its
+    /// folder is asked for once, later, however often the error comes back.
+    #[test]
+    fn a_passing_error_on_a_file_keeps_it_and_lists_its_folder_once() {
+        let error = || Look::Failed("no".into());
+        let mut live = tree();
+        event(&mut live, "d/x", Change::Edited, error());
+        assert!(paths(&live).contains(&"d/x".into()));
+        assert_eq!(live.failed.keys().collect::<Vec<_>>(), [&system("d/x")]);
+        let point = live.point;
+        let last = PAUSES[PAUSES.len() - 1];
+        assert_eq!(work(&mut live), [Work::ListLater("d".into(), point, last)]);
+        // It has passed.
+        let good = || names(&[("e", folder()), ("x", file(7))]);
+        live.listed(Path::new("d"), point, good());
+        assert_eq!((live.failed.len(), live.waiting()), (0, 0));
+        assert_eq!(live.entries[&system("d/x")].size, Some(7));
+
+        // It has not, and then it stays named, whatever happens to it.
+        event(&mut live, "d/x", Change::Edited, error());
+        fill(&mut live, "d", names(&[("e", folder()), ("x", error())]));
+        event(&mut live, "d/x", Change::Edited, error());
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        assert_eq!((live.failed.len(), paths(&live).len()), (1, 4));
+
+        // In a listing, and of a name that is not known.
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        let bad = || names(&[("e", folder()), ("new", error()), ("x", error())]);
+        fill(&mut live, "d", bad());
+        assert_eq!((live.failed.len(), paths(&live).len()), (2, 4));
+        fill(&mut live, "d", bad());
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+
+        // While the folder waits for its listing, which may have been read before.
+        event(&mut live, "d", Change::Touched, folder());
+        event(&mut live, "d/other", Change::Appeared, error());
+        fill(&mut live, "d", good());
+        assert!(!live.failed.contains_key(&system("d/x")));
+        assert!(live.failed.contains_key(&system("d/other")));
+        fill(&mut live, "d", good());
+        assert_eq!((live.failed.len(), live.waiting()), (0, 0));
+    }
+
+    /// Neither its details nor its listing can be had. Each listing of its parent has it
+    /// asked for, and that must not have the parent listed again, for ever.
+    #[test]
+    fn a_folder_that_fails_in_both_ways_comes_to_rest() {
+        let error = || Look::Failed("no".into());
+        for inside in [names(&[("x", file(1))]), names(&[])] {
+            let mut live = live_with(&[("d", folder())]);
+            fill(&mut live, "d", inside);
+            event(&mut live, "d", Change::Appeared, error());
+            let mut count = 0;
+            while live.waiting() > 0 && count < 100 {
+                for (path, point) in asked(&mut live) {
+                    let listing = match path.as_os_str().is_empty() {
+                        true => names(&[("d", error())]),
+                        false => failed(),
+                    };
+                    live.listed(&path, point, listing);
+                    count += 1;
+                }
+            }
+            assert!(count < 20, "{count}");
+            assert!(live.failed.contains_key(Path::new("d")));
+        }
     }
 
     #[test]
