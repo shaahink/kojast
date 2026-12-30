@@ -243,7 +243,7 @@ pub fn some_text(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> Str
     let mut names = entries.keys().skip(skip);
     let mut next = || {
         let name = names.next().and_then(|path| path.file_name());
-        let name = name.unwrap_or_default().to_string_lossy();
+        let name = name.unwrap_or(OsStr::new("")).to_string_lossy();
         name.chars().collect::<Vec<char>>()
     };
     let (name, after) = (next(), next());

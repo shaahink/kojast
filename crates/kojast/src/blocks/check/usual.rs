@@ -388,7 +388,7 @@ fn change(
     }
     let old = random.pick(&paths).to_path_buf();
     // The folder of any entry: a large one more likely than a small one.
-    let folder_of_old = old.parent().map(Path::to_path_buf).unwrap_or_default();
+    let folder_of_old = old.parent().map_or_else(PathBuf::new, Path::to_path_buf);
     let is_folder = |path: &&&PathBuf| {
         let entry = both.model.entries().get(**path);
         entry.is_some_and(|entry| entry.kind == Kind::Folder)
@@ -449,7 +449,7 @@ fn change(
             let mut folders = folders
                 .into_iter()
                 .filter(|path| !path.as_os_str().is_empty());
-            let folder = folders.next().unwrap_or_default(); // The root is no entry.
+            let folder = folders.next().unwrap_or("again".into()); // The root is no entry.
             let listed = both.children(&folder);
             both.put(
                 &folder,
@@ -675,8 +675,8 @@ fn look_up(random: &mut Random, both: &Both, counts: &mut Counts) -> Result<(), 
     let entries = both.model.entries();
     for _ in 0..4 {
         let known = entries.keys().nth(random.below(entries.len().max(1)));
-        let known = known.cloned().unwrap_or_default();
-        let near = varied(random, known.file_name().unwrap_or_default());
+        let known = known.cloned().unwrap_or("none".into());
+        let near = varied(random, known.file_name().unwrap_or(OsStr::new("")));
         for path in [known.with_file_name(near), known.join("a"), known] {
             let (given, expected) = (both.blocks.get(&path), entries.get(&path).copied());
             if given != expected {
