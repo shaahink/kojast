@@ -51,7 +51,7 @@ struct RuleFault {
 }
 
 /// Found on every system.
-const RULE_FAULTS: [RuleFault; 5] = [
+const RULE_FAULTS: [RuleFault; 6] = [
     RuleFault {
         feature: "deliberate-fault-listing-wins-over-events",
         test: "live::tests::a_listing_loses_to_a_later_delete",
@@ -71,6 +71,10 @@ const RULE_FAULTS: [RuleFault; 5] = [
     RuleFault {
         feature: "deliberate-fault-refusal-below-stands",
         test: "live::tests::what_was_refused_below_a_touched_folder_is_asked_again",
+    },
+    RuleFault {
+        feature: "deliberate-fault-passing-error-is-a-refusal",
+        test: "live::tests::an_error_that_passes_keeps_what_is_below",
     },
 ];
 

@@ -217,7 +217,10 @@ pub fn seen(meta: io::Result<fs::Metadata>) -> Look {
 
 /// What an error says about the name whose details were asked for.
 pub fn not_seen(error: &io::Error) -> Look {
-    Look::Unreadable(error.to_string())
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => Look::Unreadable(error.to_string()),
+        _ => Look::Failed(error.to_string()),
+    }
 }
 
 /// The path is not there, or something on the way to it is no longer a folder

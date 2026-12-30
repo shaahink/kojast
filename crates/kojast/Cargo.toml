@@ -30,6 +30,7 @@ deliberate-fault-void-listing-counts = []
 deliberate-fault-touched-folder-is-not-listed = []
 deliberate-fault-refusal-below-stands = []
 deliberate-fault-every-folder-is-the-same = []
+deliberate-fault-passing-error-is-a-refusal = []
 
 [dependencies]
 # Substring search over the names of the compact index (`src/blocks`).

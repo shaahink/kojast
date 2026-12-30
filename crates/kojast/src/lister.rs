@@ -10,13 +10,14 @@
 #[path = "../tests/denied/mod.rs"]
 pub(crate) mod denied;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::live::Listing;
@@ -39,6 +40,8 @@ pub fn usual_count() -> usize {
 /// They end when this is dropped or nobody wants their listings any more.
 pub struct Listers {
     ask: Sender<(PathBuf, u64)>,
+    /// To the thread that keeps what is not due yet, with the time from which it is.
+    later: Sender<(Instant, (PathBuf, u64))>,
     /// Holds one thing for each listing that was handed over and not taken yet.
     room: Receiver<()>,
 }
@@ -69,12 +72,17 @@ impl Listers {
                 }
             })?;
         }
-        Ok(Listers { ask, room })
+        let (later, kept) = channel();
+        let due = ask.clone();
+        start(move || pass_on_when_due(&kept, &due))?;
+        Ok(Listers { ask, later, room })
     }
 
-    /// The same, but it is listed only when `pause` has passed. Never waits.
-    pub fn ask_later(&self, folder: PathBuf, point: u64, _pause: Duration) -> Result<(), Error> {
-        self.ask(folder, point)
+    /// As [`Listers::ask`], but it is listed only when `pause` has passed. No lister waits
+    /// for that meanwhile.
+    pub fn ask_later(&self, folder: PathBuf, point: u64, pause: Duration) -> Result<(), Error> {
+        let kept = self.later.send((Instant::now() + pause, (folder, point)));
+        kept.map_err(|_| Error::Worker("the listers ended".into()))
     }
 
     /// Asks for `folder` to be listed. Never waits.
@@ -88,6 +96,29 @@ impl Listers {
     pub fn taken(&self) -> Result<(), Error> {
         let taken = self.room.recv();
         taken.map_err(|_| Error::Worker("the listers ended".into()))
+    }
+}
+
+/// Keeps what comes until its time and passes it on then, the earliest first. Ends when
+/// nothing more can come, and what is not due is then dropped.
+fn pass_on_when_due(kept: &Receiver<(Instant, (PathBuf, u64))>, due: &Sender<(PathBuf, u64)>) {
+    let mut waiting: BTreeMap<Instant, Vec<(PathBuf, u64)>> = BTreeMap::new();
+    loop {
+        let next = match waiting.first_key_value() {
+            None => kept.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some((time, _)) => kept.recv_timeout(time.saturating_duration_since(Instant::now())),
+        };
+        match next {
+            Ok((time, folder)) => waiting.entry(time).or_default().push(folder),
+            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {
+                for folder in waiting.pop_first().into_iter().flat_map(|(_, f)| f) {
+                    if due.send(folder).is_err() {
+                        return; // The listers broke, and `ask` says so.
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -124,18 +155,21 @@ fn list(folder: &Path) -> Listing {
     }
 }
 
-/// What an error says about the folder that was to be listed.
+/// What an error says about the folder that was to be listed. Only a refusal by access is
+/// one (`a_folder_that_may_not_be_listed_says_permission_denied`).
 fn not_listed(error: &io::Error) -> Listing {
-    Listing::Refused(error.to_string())
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => Listing::Refused(error.to_string()),
+        _ => Listing::Failed(error.to_string()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::denied::Denied;
     use super::*;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::RecvTimeoutError;
 
     use crate::live::{Change, Event, Live, Look, Work};
     use crate::walk::{look, not_seen};

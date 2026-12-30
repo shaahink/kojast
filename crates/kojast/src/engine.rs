@@ -26,7 +26,7 @@ use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::protocol::{Following, Problems, Report, Request, State, Taken, Trust, to_line};
-use crate::walk::{is_gone, look};
+use crate::walk::{is_gone, look, not_seen};
 use crate::{Error, Problem, fault, unix_seconds};
 
 pub(crate) enum Message {
@@ -209,12 +209,16 @@ impl Watcher {
                     let forgotten = self.feed.forget(&folder);
                     forgotten.map_err(|e| Error::io("stop watching", &folder, e))?;
                 }
-                Work::List(folder, point) | Work::ListLater(folder, point, _) => {
+                Work::List(folder, point) => {
                     // Rule 3 of `live.rs`: first watch, then list.
                     if !fault::WATCHED_LAST {
                         self.watch(&folder);
                     }
                     self.listers.ask(folder, point)?;
+                }
+                Work::ListLater(folder, point, pause) => {
+                    self.watch(&folder);
+                    self.listers.ask_later(folder, point, pause)?;
                 }
             }
         }
@@ -309,7 +313,7 @@ fn look_for(path: &Path) -> Look {
         Ok(true) => look(path),
         Ok(false) => Look::Nothing,
         Err(e) if is_gone(&e) => Look::Nothing,
-        Err(e) => Look::Unreadable(e.to_string()),
+        Err(e) => not_seen(&e),
     }
 }
 
