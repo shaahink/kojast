@@ -16,7 +16,7 @@ use kojast::{Entry, Kind};
 use rayon::prelude::*;
 
 use crate::ask::{Answer, Ask, Row, Text};
-use crate::block::Block;
+use crate::block::{Block, Columns};
 use crate::blocks::{Blocks, Dead};
 use crate::change::Change;
 use crate::path::{self, SEP};
