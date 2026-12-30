@@ -136,10 +136,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
                 });
             }
             Some("--limit") if !options_ended => {
+                // Dropped: why it is no number. The error below says what is wanted.
                 let number = value()?.to_str().and_then(|text| text.parse().ok());
                 limit = Some(number.ok_or("--limit takes a whole number, 0 for all")?);
             }
             Some("--problems") if !options_ended => {
+                // Dropped: why it is no number. The error below says what is wanted.
                 let number = value()?.to_str().and_then(|text| text.parse().ok());
                 problems = Some(number.ok_or("--problems takes a whole number, 0 for all")?);
             }

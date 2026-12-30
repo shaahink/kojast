@@ -167,6 +167,7 @@ impl Feed {
     /// (`a_file_that_is_open_for_one_program_alone_can_be_asked_about`).
     fn real_name(&self, path: &Path) -> Option<OsString> {
         let real = open_to_ask(&self.root.join(path)).and_then(|file| path_of(&file));
+        // Dropped: why it has no name now. `event` then has its folder read again.
         real.ok()?.file_name().map(OsStr::to_os_string)
     }
 
@@ -223,7 +224,7 @@ impl Reader {
         let read = self.changes.read(ROOM, begun.clone());
         if let (Err(e), Some(begun)) = (&read, begun) {
             let same = e.raw_os_error().map(io::Error::from_raw_os_error);
-            // Heard only if the read never began; the error itself is returned.
+            // Dropped: heard only if the read never began; the error itself is returned.
             let _ = begun.send(Err(same.unwrap_or_else(|| e.kind().into())));
         }
         read
@@ -246,8 +247,11 @@ impl Record {
 
     fn split(batch: &mut &[u8]) -> Option<Self> {
         let (head, after) = batch.split_at_checked(HEAD)?;
+        // Dropped: nothing. Four bytes always fit.
         let number = |at: usize| Some(u32::from_ne_bytes(head.get(at..at + 4)?.try_into().ok()?));
+        // Dropped: why it does not fit. `take` returns an error for it.
         let next = usize::try_from(number(0)?).ok()?;
+        // Dropped: the same.
         let length = usize::try_from(number(8)?).ok()?;
         let (name, _) = after.split_at_checked(length)?;
         if length == 0 || length % 2 != 0 {
@@ -265,8 +269,10 @@ impl Record {
         }
         *batch = rest;
         let units = name
-            .chunks_exact(2)
-            .map(|u| u16::from_ne_bytes([u[0], u[1]]));
+            .as_chunks()
+            .0
+            .iter()
+            .map(|unit| u16::from_ne_bytes(*unit));
         Some(Record {
             action: number(4)?,
             name: OsString::from_wide(&units.collect::<Vec<_>>()),

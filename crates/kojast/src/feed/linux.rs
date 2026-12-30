@@ -79,6 +79,7 @@ impl Feed {
     /// drop what has happened in between, see `forget`.
     pub fn watch(&mut self, folder: &Path) -> io::Result<()> {
         let watch = inotify::add_watch(&self.queue, self.root.join(folder), MASK);
+        // Dropped: nothing. The error is returned below, after the old watch has ended.
         if watch.ok() != self.watches.get(folder).copied() {
             self.forget(folder)?; // It was for another folder, or there is none now.
         }
@@ -134,6 +135,7 @@ impl Feed {
         if has(ReadFlags::IGNORED) {
             // Not ended by us, or it would have no paths any more. Normally the folder
             // was deleted and its parent says so too; the root has no parent.
+            // Dropped: we ended this watch ourselves, so it has no paths and nothing to say.
             let paths = self.paths.remove(&record.watch).unwrap_or_default();
             for path in &paths {
                 self.watches.remove(path);
@@ -218,9 +220,11 @@ impl<'a> Record<'a> {
 
     fn split(batch: &mut &'a [u8]) -> Option<Self> {
         let (head, rest) = batch.split_at_checked(HEAD)?;
+        // Dropped: nothing. Four bytes always fit.
         let number = |at: usize| head.get(at..at + 4)?.try_into().ok();
         let watch = i32::from_ne_bytes(number(0)?);
         let mask = u32::from_ne_bytes(number(4)?);
+        // Dropped: why it does not fit. `take` returns an error for it.
         let length = usize::try_from(u32::from_ne_bytes(number(12)?)).ok()?;
         let (name, rest) = rest.split_at_checked(length)?;
         let end = name.iter().position(|b| *b == 0).unwrap_or(length);
