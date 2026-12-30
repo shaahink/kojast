@@ -562,10 +562,10 @@ pub fn folder_with(wanted: usize, blocks: &Blocks) -> (Vec<u8>, usize) {
         });
     }
     open.into_iter().for_each(|folder| close(folder, seen));
-    assert!(
-        !best.0.is_empty(),
-        "no folder has {wanted} entries below it"
-    );
+    if best.0.is_empty() {
+        assert!(wanted > 1, "no folder has anything below it");
+        return folder_with(wanted / 2, blocks); // No folder is so large.
+    }
     best
 }
 
