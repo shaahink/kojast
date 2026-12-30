@@ -126,7 +126,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
-    use crate::live::{Change, Event, Live, Look, Work};
+    use crate::live::{Change, Event, Live, Work};
     use crate::walk::look;
     use crate::{Entry, Kind};
 
@@ -204,7 +204,7 @@ mod tests {
         let Listing::Names(names) = list(&temp.0) else {
             return Err("not listed".into());
         };
-        let [(name, Look::Entry(entry))] = names.as_slice() else {
+        let [(name, crate::live::Look::Entry(entry))] = names.as_slice() else {
             return Err(format!("{names:?}").into());
         };
         assert_eq!((name.to_str(), entry.kind), (Some("open"), Kind::File));
