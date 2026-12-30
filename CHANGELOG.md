@@ -8,6 +8,8 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 - A file name with characters that change direction, are invisible or control a terminal can no longer be shown as another name. The text output quotes and escapes it; JSON has them as `\uXXXX`, with the same value.
 - `kojast index` no longer counts a folder or file that was deleted while it ran as a problem, which made the index `partial`. If the root itself goes away meanwhile it is an error, and no index is saved.
+- `kojast watch` no longer names a folder in `unwatched_folders` that it had already given up by the time the system refused to watch it.
+- A name that could not be read, and was named for it, is forgotten altogether once a listing of its folder lacks it. It could stay in `unwatched_folders` and keep the answer `partial`.
 
 ### Changed
 

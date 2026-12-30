@@ -287,6 +287,7 @@ pub(crate) fn compare_near(map: &Map, blocks: &Blocks, path: &Path) -> Result<us
     same(&blocks.len(), &map.len())?;
     Ok(count)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
