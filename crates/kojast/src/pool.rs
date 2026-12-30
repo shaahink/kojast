@@ -267,6 +267,40 @@ mod tests {
     }
 
     #[test]
+    fn small_questions_call_different_threads() -> Result<()> {
+        in_time("small_questions_call_different_threads", || {
+            let pool = Arc::new(Pool::new(3)?);
+            // More rounds than threads, so the turn comes round to the first again.
+            for _ in 0..3 {
+                let (begun, open) = (Arc::new(Barrier::new(3)), Arc::new(Barrier::new(3)));
+                let other = {
+                    let (pool, begun, open) = (pool.clone(), begun.clone(), open.clone());
+                    thread::spawn(move || {
+                        pool.share_out(2, move |i| {
+                            begun.wait();
+                            open.wait();
+                            i
+                        })
+                    })
+                };
+                // One thread of the pool is held. The two shares meet, so one thread alone
+                // cannot do both: it takes the thread that is free.
+                begun.wait();
+                let both = Barrier::new(2);
+                let parts = pool.share_out(2, move |_| {
+                    both.wait();
+                    thread::current().id()
+                });
+                let parts = parts.ok_or("a share was lost")?;
+                assert_ne!(parts[0], parts[1]);
+                open.wait();
+                assert_eq!(other.join().ok(), Some(Some(vec![0, 1])));
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
     fn with_one_processor_no_thread_is_started() -> Result<()> {
         in_time("with_one_processor", || {
             for threads in [0, 1] {
