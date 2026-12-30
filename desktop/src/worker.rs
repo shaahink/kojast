@@ -231,6 +231,8 @@ struct Wanted {
 
 /// What is known of the list that was made last.
 struct Made {
+    /// The state that the list's own answer gave.
+    state: State,
     marker: Option<Marker>,
     at: Instant,
     cost: Duration,
@@ -350,9 +352,12 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                 match self.status(engine, problems, attention, &own) {
                     Ok(()) => {
                         let renews = made.as_ref().is_some_and(|made| {
-                            let change = match made.marker != engine.marker {
-                                true => Change::Index,
-                                false => Change::None,
+                            let scan_is_over = made.state == State::Scanning
+                                && engine.state.as_ref().is_some_and(|now| now != &made.state);
+                            let change = match (scan_is_over, made.marker != engine.marker) {
+                                (true, _) => Change::ScanOver,
+                                (false, true) => Change::Index,
+                                (false, false) => Change::None,
                             };
                             (self.tempo.renews)(change, made.at.elapsed(), made.cost, attention)
                         });
@@ -534,7 +539,8 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             (Some(_), _) => (Listing::as_sent(rows), order),
         };
         read += arranging.elapsed();
-        engine.state = Some(trust.state.clone());
+        let state = trust.state.clone();
+        engine.state = Some(state.clone());
         let timing = Timing {
             waited,
             round_trip,
@@ -573,6 +579,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             made,
         })));
         Ok(Some(Made {
+            state,
             marker: engine.marker.clone(),
             at: made,
             cost: round_trip + read,

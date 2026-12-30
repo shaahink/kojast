@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 use egui::{Key, Modifiers, Ui};
 use kojast::View;
 
-use crate::answers::Trust;
 use crate::args::{Args, Connect};
 use crate::figures::Figures;
 use crate::health::{self, Losses};
@@ -96,8 +95,6 @@ pub struct Window {
     no_more: Option<String>,
     unanswered: Option<String>,
     seen: Option<Box<Seen>>,
-    /// The newest of what a status and a list said.
-    trust: Option<Trust>,
     health: Health,
     figures: Figures,
 
@@ -228,7 +225,6 @@ impl Window {
             no_more: None,
             unanswered: None,
             seen: None,
-            trust: None,
             health: Health::default(),
             figures: Figures::default(),
             picked: None,
@@ -276,7 +272,7 @@ impl Window {
         // be waiting for it.
         self.stopper.stop();
         self.phase = Phase::Connecting;
-        (self.engine, self.seen, self.trust) = (None, None, None);
+        (self.engine, self.seen) = (None, None);
         (self.list, self.refused, self.unanswered) = (None, None, None);
         self.health = Health::default();
         self.started = Some(start.clone());
@@ -371,7 +367,6 @@ impl Window {
             self.health.engine_share = share(seen.engine, before.engine);
             self.health.window_share = share(seen.window, before.window);
         }
-        self.trust = Some(report.trust.clone());
         self.unanswered = None;
         self.seen = Some(seen);
     }
@@ -398,7 +393,6 @@ impl Window {
             self.waiting_since = None;
         }
         self.words = query::words(&list.asked.text);
-        self.trust = Some(list.trust.clone());
         (self.refused, self.unanswered) = (None, None);
         self.list = Some(list);
     }

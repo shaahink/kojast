@@ -144,13 +144,15 @@ fn result_line(window: &Window, ui: &mut Ui) {
     });
 }
 
-/// The lines that are there only when there is something to say: that the answer comes
-/// from an index that is not whole, that the engine does not answer, and what of the text
+/// The lines that are there only when there is something to say: that the list comes
+/// from an index that was not whole, that the engine does not answer, and what of the text
 /// the engine takes as plain letters.
 fn warnings(window: &mut Window, ui: &mut Ui) {
     let warn = look::tone(ui, Tone::Warn);
     let mut opens_panel = false;
-    if let Some(trust) = &window.trust
+    // Of the list on the screen, by its own answer: a later status may say otherwise of
+    // the index, and is in the bar at the bottom.
+    if let Some(trust) = window.list.as_ref().map(|list| &list.trust)
         && trust.completeness != Completeness::Complete
     {
         let reasons: Vec<String> = trust
@@ -158,10 +160,7 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
             .iter()
             .map(|word| says::reason(word, trust))
             .collect();
-        let text = format!(
-            "Partial: this list can miss names or hold old ones. {}",
-            reasons.join(" ")
-        );
+        let text = format!("This list is partial. {}", reasons.join(" "));
         let label = Label::new(RichText::new(text).color(warn))
             .truncate()
             .sense(egui::Sense::click());

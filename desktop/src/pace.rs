@@ -55,11 +55,19 @@ pub enum Change {
 /// it took `cost` from the question to the rows.
 ///
 /// A list that took long is renewed seldom: at most a twentieth of the time goes to it.
+/// One that was answered during the first scan is renewed the moment the scan is over:
+/// it is short of names, and says "partial" of an index that may be whole by now.
 /// A window of which nothing is seen renews nothing, and does when it is seen again.
 pub fn renews(change: Change, since: Duration, cost: Duration, attention: Attention) -> bool {
-    change != Change::None
-        && attention != Attention::Hidden
-        && since >= (cost * 20).max(Duration::from_secs(1))
+    if attention == Attention::Hidden {
+        return false;
+    }
+    match change {
+        Change::None => false,
+        Change::Index => since >= (cost * 20).max(Duration::from_secs(1)),
+        // Once in the life of an engine, so its cost is not weighed.
+        Change::ScanOver => true,
+    }
 }
 
 impl Attention {
