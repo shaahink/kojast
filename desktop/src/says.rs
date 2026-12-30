@@ -304,11 +304,12 @@ mod tests {
         for (word, text) in [
             (
                 "scanning",
-                "The first scan is not over: 1,208 folders and batches of events wait.",
+                "The first scan is not over, so names are still missing: 1,208 folders and \
+                 batches of events wait.",
             ),
             (
                 "behind",
-                "The index is behind: 1,208 folders and batches of events wait.",
+                "The index is behind the disk: 1,208 folders and batches of events wait.",
             ),
             (
                 "degraded",
