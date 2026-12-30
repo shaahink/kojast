@@ -53,6 +53,9 @@ pub struct Feed {
 
 pub struct Reader {
     queue: Arc<OwnedFd>,
+    /// What one read can fill. Each batch gets a copy of its own bytes only, because any
+    /// number of batches can wait to be applied.
+    buffer: Vec<u8>,
 }
 
 impl Feed {
@@ -62,6 +65,7 @@ impl Feed {
         let queue = Arc::new(queue.map_err(|e| failed(e.into()))?);
         let reader = Reader {
             queue: Arc::clone(&queue),
+            buffer: vec![0; 64 * 1024],
         };
         let feed = Feed {
             root: root.to_path_buf(),
@@ -217,14 +221,10 @@ impl Reader {
     /// Waits for changes. A read gives whole records only
     /// (`a_read_gives_whole_events_or_none`).
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
-        let mut buffer = vec![0; 64 * 1024];
         loop {
-            match rustix::io::read(&self.queue, &mut buffer) {
+            match rustix::io::read(&self.queue, &mut self.buffer) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-                Ok(length) => {
-                    buffer.truncate(length);
-                    return Ok(buffer);
-                }
+                Ok(length) => return Ok(self.buffer[..length].to_vec()),
                 Err(Errno::INTR) => {}
                 Err(e) => return Err(e.into()),
             }

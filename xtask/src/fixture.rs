@@ -312,8 +312,26 @@ impl Driver {
         Ok(())
     }
 
+    /// Changes a folder that stays the same one, so that a feed has to look at it again. On
+    /// Linux its times are set. On Windows that is not enough, and a name like a short one is
+    /// made in it and deleted (`feed/windows.rs` in `crates/kojast`).
+    pub fn touch_folder(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
+        let folder = self.root.join(path.as_ref());
+        #[cfg(windows)]
+        {
+            File::create_new(folder.join("x~1"))?;
+            fs::remove_file(folder.join("x~1"))?;
+        }
+        #[cfg(unix)]
+        {
+            let now = std::time::SystemTime::now();
+            let times = fs::FileTimes::new().set_accessed(now).set_modified(now);
+            File::open(folder)?.set_times(times)?;
+        }
+        Ok(())
+    }
+
     /// Gives back what [`Driver::deny_listing`] took.
-    #[cfg(test)]
     pub fn allow_listing(&mut self, path: impl AsRef<OsStr>) -> Result<()> {
         let path = path.as_ref();
         set_listable(&self.root.join(path), true)?;

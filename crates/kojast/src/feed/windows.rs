@@ -210,7 +210,8 @@ pub fn is_spelled_so(path: &Path) -> io::Result<bool> {
 /// Whether a name has the form of the short names that Windows makes: eight units and
 /// an extension of three, with `~` and a number at the end of the first part
 /// (`a_short_name_made_by_the_system_has_a_tilde_and_a_number`). One set by hand can look
-/// different, and is not recognised.
+/// different (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`), and is
+/// not recognised: a change made through it is missed, and nothing says so.
 fn may_be_short(name: &OsStr) -> bool {
     let units: Vec<u16> = name.encode_wide().collect();
     let mut parts = units.split(|unit| *unit == u16::from(b'.'));
