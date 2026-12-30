@@ -19,6 +19,7 @@ mod on_a_real_tree {
     use std::path::{Path, PathBuf};
     use std::process::{Child, ChildStdin, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
     use std::time::{Duration, Instant};
 
     /// How long an answer may take, and anything else that is certain to come.
@@ -26,23 +27,32 @@ mod on_a_real_tree {
 
     /// The lines of a `kojast watch`, read with a limit, so that a lost answer ends the test
     /// that waits for it and not the whole run.
-    struct Answers(Box<dyn BufRead + Send>);
+    struct Answers(Receiver<std::io::Result<String>>);
 
     impl Answers {
         fn of(out: impl Read + Send + 'static) -> Self {
-            Answers(Box::new(BufReader::new(out)))
+            let (send, answers) = channel();
+            std::thread::spawn(move || {
+                let mut lines = BufReader::new(out).lines();
+                while lines.next().is_some_and(|line| send.send(line).is_ok()) {}
+            });
+            Answers(answers)
         }
 
         /// `None` if it has ended.
-        fn next(&mut self) -> Result<Option<String>, Box<dyn Error>> {
+        fn next(&self) -> Result<Option<String>, Box<dyn Error>> {
             self.within(LIMIT)
         }
 
-        fn within(&mut self, _limit: Duration) -> Result<Option<String>, Box<dyn Error>> {
-            Ok(self.0.as_mut().lines().next().transpose()?)
+        fn within(&self, limit: Duration) -> Result<Option<String>, Box<dyn Error>> {
+            match self.0.recv_timeout(limit) {
+                Ok(line) => Ok(Some(line?)),
+                Err(RecvTimeoutError::Disconnected) => Ok(None),
+                Err(RecvTimeoutError::Timeout) => Err(format!("no answer in {limit:?}").into()),
+            }
         }
 
-        fn json(&mut self) -> Result<serde_json::Value, Box<dyn Error>> {
+        fn json(&self) -> Result<serde_json::Value, Box<dyn Error>> {
             Ok(serde_json::from_str(&self.next()?.ok_or("it ended")?)?)
         }
     }
@@ -51,7 +61,7 @@ mod on_a_real_tree {
     #[test]
     fn an_answer_that_does_not_come_is_an_error() -> TestResult {
         let (silent, out) = std::io::pipe()?;
-        let (send, ended) = std::sync::mpsc::channel();
+        let (send, ended) = channel();
         std::thread::spawn(move || {
             let answer = Answers::of(silent).within(Duration::from_millis(1));
             send.send(answer.map_err(|e| e.to_string()))
@@ -118,7 +128,7 @@ mod on_a_real_tree {
                 if status.contains(&format!(r#""state":"{state}""#)) {
                     return Ok(());
                 }
-                if start.elapsed() > Duration::from_secs(30) {
+                if start.elapsed() > LIMIT {
                     return Err(format!("never {state}: {status}").into());
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -128,7 +138,7 @@ mod on_a_real_tree {
         fn error_when_it_ends(&mut self) -> Result<String, Box<dyn Error>> {
             let start = Instant::now();
             while self.child.try_wait()?.is_none() {
-                if start.elapsed() > Duration::from_secs(30) {
+                if start.elapsed() > LIMIT {
                     return Err("it does not end".into());
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -281,7 +291,7 @@ mod on_a_real_tree {
             .ask("status")?
             .contains(&format!(r#""entries":{total},"#))
         {
-            assert!(start.elapsed() < Duration::from_secs(30));
+            assert!(start.elapsed() < LIMIT);
         }
         // 0 as the default, should it be chosen, sends all.
         let rows = if DEFAULT_LIMIT == 0 {
@@ -357,7 +367,7 @@ mod on_a_real_tree {
             if status["marker"] == marker && status["state"] == "live" {
                 return Ok(());
             }
-            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+            assert!(start.elapsed() < LIMIT, "{status}");
         }
     }
 
@@ -396,7 +406,7 @@ mod on_a_real_tree {
             let ended = kojast::watch(&root, None, BufReader::new(later), out);
             ended.map_err(|e| e.to_string())
         });
-        let mut answers = Answers::of(answers);
+        let answers = Answers::of(answers);
         answers.next()?.ok_or("no first line")?;
         let start = Instant::now();
         loop {
@@ -405,7 +415,7 @@ mod on_a_real_tree {
             if status["marker"] == ".kojast-sync-1" && status["state"] == "live" {
                 break;
             }
-            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+            assert!(start.elapsed() < LIMIT, "{status}");
         }
         drop(commands);
         watch.join().map_err(|_| "it panicked")??;
@@ -658,7 +668,7 @@ mod on_a_real_tree {
 
     /// An output that takes nothing before the first question is in the queue.
     struct HeldOutput<W> {
-        queued: Option<std::sync::mpsc::Receiver<()>>,
+        queued: Option<Receiver<()>>,
         out: W,
     }
 
@@ -682,7 +692,7 @@ mod on_a_real_tree {
     fn a_search_during_the_first_scan_says_so_and_a_later_one_is_complete() -> TestResult {
         let folder = Folder(new_folder()?);
         let root = folder.0.join("root");
-        let (send, queued) = std::sync::mpsc::channel();
+        let (send, queued) = channel();
         let (later, mut commands) = std::io::pipe()?;
         let (answers, out) = std::io::pipe()?;
         let watch = std::thread::spawn(move || {
@@ -698,7 +708,7 @@ mod on_a_real_tree {
             let ended = kojast::watch(&root, None, BufReader::new(commands), out);
             ended.map_err(|e| e.to_string())
         });
-        let mut answers = Answers::of(answers);
+        let answers = Answers::of(answers);
         assert!(answers.json()?["watching"].is_string());
         assert_held(&answers.json()?);
 
@@ -713,7 +723,7 @@ mod on_a_real_tree {
                 break;
             }
             assert_eq!(later["status"], "partial", "{later}");
-            assert!(start.elapsed() < Duration::from_secs(30), "{later}");
+            assert!(start.elapsed() < LIMIT, "{later}");
         }
         drop(commands);
         watch.join().map_err(|_| "it panicked")??;
@@ -768,7 +778,7 @@ mod on_a_real_tree {
         drop(commands);
 
         answers.read_exact(&mut vec![0; filled])?;
-        let mut answers = Answers::of(answers);
+        let answers = Answers::of(answers);
         let hello = answers.json()?;
         assert!(hello["watching"].is_string(), "{hello}");
         let answer = answers.json()?;
@@ -838,7 +848,7 @@ mod on_a_real_tree {
         let record_end = fs::File::from(std::os::windows::io::OwnedHandle::from(record_end));
         let (commands_end, mut commands) = std::io::pipe()?;
         let (answers, answers_end) = std::io::pipe()?;
-        let mut answers = Answers::of(answers);
+        let answers = Answers::of(answers);
         let watched = root.clone();
         let watch = std::thread::spawn(move || {
             let commands = BufReader::new(commands_end);
@@ -854,7 +864,7 @@ mod on_a_real_tree {
         ask("")?;
         let start = Instant::now();
         while ask("status")?["state"] != "live" {
-            assert!(start.elapsed() < Duration::from_secs(30));
+            assert!(start.elapsed() < LIMIT);
         }
 
         for n in 0..1000 {
@@ -874,7 +884,7 @@ mod on_a_real_tree {
             if status["lost"] != 0 && status["state"] == "live" {
                 break;
             }
-            assert!(start.elapsed() < Duration::from_secs(30), "{status}");
+            assert!(start.elapsed() < LIMIT, "{status}");
         }
         let answer = ask("search")?;
         let results = answer["results"].as_array().ok_or("no results")?;
@@ -886,7 +896,7 @@ mod on_a_real_tree {
         fs::write(root.join("later"), "x")?;
         let start = Instant::now();
         while ask("search later")?["results"].as_array().map(Vec::len) != Some(1) {
-            assert!(start.elapsed() < Duration::from_secs(30));
+            assert!(start.elapsed() < LIMIT);
         }
         drop(ask);
         drop(commands);
