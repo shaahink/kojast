@@ -43,6 +43,9 @@
 //!    again and again (`ask_for_root`). The same error for the details of one name: what
 //!    is known of it stays, it is named, and its folder is listed again once, later.
 //!    That listing, or an event, has its details and ends the naming, or it stays named.
+//!    An event whose look failed knows nothing that is newer than a listing. So if its
+//!    folder awaits one, which skips the name, a later one follows, and if a folder is gone
+//!    whose own look had failed, its parent is listed: no event is still to come.
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
 //!    up and made anew, because a moved folder changes the path of every watch below.
@@ -139,7 +142,10 @@ pub enum Work {
 struct Open {
     /// The point in the feed its listing belongs to.
     point: u64,
-    /// Until the listing is applied: the names that events have touched since.
+    /// Until the listing is applied: the names that events have touched since. The listing
+    /// skips them, because their events brought newer facts. That is so only if the look
+    /// succeeded. One that failed brought none, so it must also set `later`, or nothing would
+    /// ever say what is there.
     waiting: Option<BTreeSet<OsString>>,
     /// An event about the folder itself came while its listing was awaited. A refusal does
     /// not stand then.
@@ -150,7 +156,19 @@ struct Open {
     last_touch: u64,
     /// The folder was touched while its listing was awaited: one more is to follow.
     once_more: bool,
+    later: Later,
     tries: Tries,
+}
+
+/// The listing of a folder that follows, after a pause, when the details of a name in it could
+/// not be read. There is one at a time, however many names fail.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Later {
+    No,
+    /// It is the one that is awaited.
+    Awaited,
+    /// It is to be asked for when the awaited one has come.
+    Owed,
 }
 
 /// How often a folder has failed to be listed. Rule 4.
@@ -253,7 +271,7 @@ impl Live {
         if let Some(touched) = &mut open.waiting
             && !fault::LISTING_WINS
         {
-            touched.insert(name.to_os_string()); // Rule 4.
+            touched.insert(name.to_os_string()); // Rule 4. If the look fails, see below.
         }
         let is_marker = name.as_encoded_bytes().starts_with(MARKER.as_bytes());
         if is_marker && change == Change::Appeared && folder.as_os_str().is_empty() {
@@ -261,12 +279,16 @@ impl Live {
         }
         let was_open = self.open.contains_key(&path);
         let again = !matches!(change, Change::Edited | Change::Touched);
-        let is_new_error = self.put(&path, look(&path), again);
+        let seen = look(&path);
+        let has_failed = matches!(seen, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
+        let is_new_error = self.put(&path, seen, again);
         // If it was not open, it is by now, and read again (rule 5).
         if change == Change::Touched && was_open && self.open.contains_key(&path) {
             self.touch(&path);
         }
-        if is_new_error {
+        // While a listing is awaited, that one skips the name, so an old error counts too.
+        let is_awaited = |open: &Open| open.waiting.is_some();
+        if is_new_error || has_failed && self.open.get(folder).is_some_and(is_awaited) {
             self.list_later(folder);
         }
     }
@@ -326,16 +348,35 @@ impl Live {
         }
     }
 
-    /// For a name in `folder` whose details could not be read: the next listing has them
-    /// again, unless the cause is still there. Once is enough, or a name that fails for good
-    /// would keep the index behind.
+    /// For a name in `folder` whose details could not be read: a listing has them again,
+    /// unless the cause is still there. Always after a pause, so that the cause has time to
+    /// pass and names that go on failing do not have the folder listed without a break.
     fn list_later(&mut self, folder: &Path) {
-        match self.open.get_mut(folder) {
-            Some(open) if open.waiting.is_some() => open.once_more = true,
-            Some(_) if !self.unwatched.contains_key(folder) => {
-                self.ask(folder, Tries::default(), PAUSES.last().copied());
-            }
-            _ => self.read_again(folder),
+        let Some(open) = self.open.get_mut(folder) else {
+            return; // It is about to be read, or nothing below it is known.
+        };
+        if open.waiting.is_some() {
+            open.later = Later::Owed;
+            return;
+        }
+        if self.unwatched.contains_key(folder) {
+            self.close(folder); // To be watched again too, and read in depth.
+        }
+        self.ask(folder, Tries::default(), PAUSES.last().copied());
+        self.set_later(folder, Later::Awaited);
+    }
+
+    fn set_later(&mut self, folder: &Path, later: Later) {
+        if let Some(open) = self.open.get_mut(folder) {
+            open.later = later;
+        }
+    }
+
+    /// What a new listing of `folder` owes if it takes the place of the last one.
+    fn still_owed(&self, folder: &Path) -> Later {
+        match self.open.get(folder).map(|open| open.later) {
+            None | Some(Later::No) => Later::No,
+            Some(Later::Awaited | Later::Owed) => Later::Owed,
         }
     }
 
@@ -360,17 +401,25 @@ impl Live {
         match listing {
             Listing::Names(names) => {
                 open.tries = Tries::default();
+                let is_owed = std::mem::replace(&mut open.later, Later::No) == Later::Owed;
                 let has_new_errors = self.reconcile(folder, &touched, names);
-                if once_more {
+                if is_owed || has_new_errors {
+                    self.list_later(folder); // It does for a touch as well.
+                } else if once_more {
                     self.list_again(folder);
-                } else if has_new_errors {
-                    self.list_later(folder);
                 }
                 self.ask_for_what_was_given_up();
             }
             Listing::Gone if folder.as_os_str().is_empty() => self.root_is_gone = true,
-            // The event that says so is still on its way.
-            Listing::Gone => self.remove(folder),
+            Listing::Gone => {
+                // The event that says what is there now is still on its way, unless its look
+                // has failed. Then only a listing of the parent can say it.
+                let has_failed = self.failed.contains_key(folder);
+                self.remove(folder);
+                if let Some(parent) = folder.parent().filter(|_| has_failed) {
+                    self.list_later(parent);
+                }
+            }
             // Rule 4: it may be listable since that event. Another refusal with no
             // event before it stands, so this does not go on without end.
             Listing::Refused(_) if is_touched || self.is_touched_above(folder, point) => {
@@ -384,7 +433,9 @@ impl Live {
                         self.refused.remove(&path);
                     }
                 }
-                self.failed.retain(|path, _| !path.starts_with(folder));
+                // What is wrong with its own details still is.
+                self.failed
+                    .retain(|path, _| path == folder || !path.starts_with(folder));
                 self.close(folder);
                 self.refused.insert(folder.to_path_buf(), why.clone());
                 if folder.as_os_str().is_empty() {
@@ -408,10 +459,12 @@ impl Live {
     fn not_listed(&mut self, folder: &Path, mut tries: Tries, why: &str) {
         tries.failed += 1;
         if tries.failed <= PAUSES.len() {
+            let later = self.still_owed(folder);
             if self.unwatched.contains_key(folder) {
                 self.close(folder); // To be watched again too, and read in depth.
             }
             self.ask(folder, tries, pause_after(tries.failed));
+            self.set_later(folder, later);
             return;
         }
         self.close(folder);
@@ -419,8 +472,10 @@ impl Live {
         let from = (Bound::Excluded(folder), Bound::Unbounded);
         let next = self.entries.range::<Path, _>(from).next();
         let has_below = next.is_some_and(|(path, _)| path.starts_with(folder));
-        // No parent will report that the root can be listed again.
-        let named = match has_below || folder.as_os_str().is_empty() {
+        // No parent will report that the root can be listed again. And an error of its own
+        // details stays in `failed`: that it can be listed again will not end that one.
+        let is_failed = self.failed.contains_key(folder);
+        let named = match has_below || is_failed || folder.as_os_str().is_empty() {
             true => &mut self.unwatched,
             false => &mut self.failed,
         };
@@ -502,7 +557,10 @@ impl Live {
             // Rule 4, for the details of one entry: what was known of it stays, and all that
             // is below it.
             Look::Failed(why) if !fault::PASSING_IS_REFUSAL => {
-                let is_new = !self.failed.contains_key(path);
+                // If its listing was given up, that may be all that `failed` says of it.
+                let is_only_listing =
+                    self.given_up.contains_key(path) && !self.unwatched.contains_key(path);
+                let is_new = is_only_listing || !self.failed.contains_key(path);
                 let is_folder = self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder);
                 if is_folder && (again || !self.open.contains_key(path)) {
                     self.read_again(path);
@@ -562,9 +620,11 @@ impl Live {
                 self.failed.remove(folder);
             }
         }
+        let later = self.still_owed(folder);
         self.close(folder);
         self.refused.remove(folder);
         self.ask(folder, tries, pause);
+        self.set_later(folder, later);
     }
 
     /// Asks for a listing of `folder`, which must not wait for one, at a new point.
@@ -576,6 +636,7 @@ impl Live {
             touched: false,
             last_touch: self.open.get(folder).map_or(0, |open| open.last_touch),
             once_more: false,
+            later: Later::No,
             tries,
         };
         self.open.insert(folder.to_path_buf(), open);
