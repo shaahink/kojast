@@ -49,3 +49,10 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 ## From the run of 2026-12-29
 
 - **Steadier measurements.** In order of value for cost: measure the old and the new engine alternately in one session and report the ratio; a frozen tree in place of the live code folder; a machine that does nothing else. Shared cloud machines are noisier than this laptop for timings, so they help with variations (sizes, file systems, cold and warm cache), not with steadiness. Worth building once the compact index is tuned against Everything's 15 ms, where a wobble of a fifth hides real effects.
+
+## 2026-12-30, from the owner, during the second run of phase three
+
+- **"Once we sorted out edge cases and had solid engine with compact index and good performant test cases we can go for a specific round of deeper optimisation."**
+  Exists: the records of W21's command and `bench/targets.toml`, which say where the product stands; the timings of the blocks by themselves. Seen so far as worth a look: the first scan (a walk on several threads), searches in the `tidy` view (the slowest kind), what the engine holds beside the entries (W27), eight clients at once (X16), names that are not ASCII (X17). In the list for the next phase.
+- **"Would it make sense that to later turn this tool into a general scoped performant cross platform filetool for agents? Or a tool on top of that for same idea either."**
+  Exists: agents as first-class users in the design; answers that say whether they are complete, are cut to a limit and give the total; the marker an engine keeps, from which "what changed since I last looked" could be answered. Not built: search below a folder (W29), the saved index for a start without a scan (W31), macOS, an MCP server, the trial with a real agent. The orchestrator's view, asked for: a layer on top, not a wider engine; contents of files stay with tools made for that.
