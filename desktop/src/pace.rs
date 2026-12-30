@@ -50,6 +50,19 @@ pub fn renews(changed: bool, since: Duration, cost: Duration, attention: Attenti
     changed && attention != Attention::Minimized && since >= (cost * 20).max(Duration::from_secs(1))
 }
 
+/// The least time between the beginnings of two frames that nothing pressing asked for.
+pub const FRAME_EVERY: Duration = Duration::from_millis(8);
+
+/// How long a frame waits before it begins, `since` the one before began. The window does
+/// not wait for the display between frames, so that rows are drawn the moment they
+/// arrive; this is what keeps a moving pointer, a turning wheel or an animation from
+/// drawing a thousand frames a second. A frame that a key, a click or news of the engine
+/// asked for `is_pressing` and never waits.
+pub fn frame_waits(since: Duration, is_pressing: bool) -> Option<Duration> {
+    let _ = (since, is_pressing);
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +109,21 @@ mod tests {
         assert!(renews(true, ms(8000), ms(400), Focused));
         // Nobody sees it.
         assert!(!renews(true, ms(60_000), ms(2), Minimized));
+    }
+
+    #[test]
+    fn a_frame_that_something_pressing_asked_for_never_waits() {
+        for since in [0, 1, 7, 8, 500] {
+            assert_eq!(frame_waits(Duration::from_millis(since), true), None);
+        }
+    }
+
+    #[test]
+    fn other_frames_keep_their_distance() {
+        let waits = |since| frame_waits(Duration::from_millis(since), false);
+        assert_eq!(waits(0), Some(FRAME_EVERY));
+        assert_eq!(waits(3), Some(Duration::from_millis(5)));
+        assert_eq!(waits(8), None);
+        assert_eq!(waits(2000), None);
     }
 }
