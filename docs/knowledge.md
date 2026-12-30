@@ -24,26 +24,10 @@ This file held every result, fact and lesson of phases one and two. On 2026-12-3
 | 7. Not yet known | the research report, section 7 |
 | 8. Where the evidence is | below |
 
-**Still below, until it is moved:**
+## Where the evidence is
 
-## 8. Where the evidence is
-
-| What | Where |
-|---|---|
-| Literature and web research report | `reports/Everything search open source alternative.md` |
-| Notes behind that report | `research_notes/Everything search open source alternative/` |
-| Source-reading notes per tool | `research_notes/Hands-on tool trials/` |
-| Windows results log | `bench/results/windows-2026-12-28.log` |
-| Linux results log | `bench/results/linux-2026-12-28.log` |
-| Everything's query round trips: script and raw output | `bench/windows/everything_ipc.py`, `bench/results/raw/w9-everything-ipc-windows-2026-12-29.log` |
-| Kojast's engine: scripts for `C:\Code` beside Everything, a whole drive, and Linux; raw output | `bench/common.py`, `bench/windows/kojast_vs_everything.py`, `bench/windows/kojast_whole_drive.py`, `bench/linux/kojast_engine.sh`; `bench/results/raw/engine-w*` |
-| Windows elevated benchmark script | `bench/windows/elevated_bench.ps1` |
-| Linux scripts and image | `bench/linux/` (`Dockerfile`, `make_corpus.py`, `baseline.sh`, `tools.sh`, `followup.sh`) |
-| Name statistics script | `bench/corpus_stats.py` |
-| Layout prototype and its results | `spikes/layout/`, `bench/results/layout-spike-2026-12-28.log` |
-
-The project folder was renamed from `instant-file-search` to `kojast` on 2026-12-28; the Docker names keep the old `ifs-` prefix.
-
-Outside this folder: Docker volumes `ifs-corpus` (the recreated file tree, names only, no content) and `ifs-build`, and images `ifs-bench:base` and `ifs-bench:tools`. They are kept so our own tool can be measured against the same tree.
-
-Three estimates in the earlier research report are now replaced by measurements: Windows first index (it said 1 to 5 s per million; measured 3.4 s for 2.5M with a raw read, 14 to 48 s for the others), Linux walk (it said 0.2 to 2 s warm; measured 0.6 s), and bytes per entry (it said 50 to 60; the name statistics support that).
+- **Web and literature research:** `reports/Everything search open source alternative.md`, its notes in `research_notes/Everything search open source alternative/`; notes per tool from reading sources in `research_notes/Hands-on tool trials/`.
+- **Logs of the tool trials:** `bench/results/windows-2026-12-28.log` (script `bench/windows/elevated_bench.ps1`), `bench/results/linux-2026-12-28.log` (`bench/linux/`). Everything's round trips: `bench/windows/everything_ipc.py`. Names: `bench/corpus_stats.py`.
+- **Kojast's engine:** `tools/measure.ps1`; records and logs in `bench/results/raw/`. **First prototype:** `spikes/layout/`, `bench/results/layout-spike-2026-12-28.log`.
+- **Outside this folder:** Docker volumes `ifs-corpus` (the recreated file tree, names only) and `ifs-build`, images `ifs-bench:base` and `ifs-bench:tools`, kept to measure against the same tree. The `ifs-` prefix is from the folder's name before 2026-12-28, `instant-file-search`.
+- **Estimates of the first research report since measured:** a first index on Windows (said 1 to 5 s per million; 3.4 s for 2.5 million with a raw read, 14 to 48 s for the others) and a warm walk on Linux (said 0.2 to 2 s; 0.6 s). Its 50 to 60 bytes per entry was backed by arithmetic only.
