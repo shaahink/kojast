@@ -2,11 +2,15 @@
 //! after each of them every entry and every answer of a fixed set of questions must be the
 //! same. Blocks are tiny here, so that nearly every change meets a border between blocks,
 //! and often their limit of name bytes is what fills them. Every fifth seed has a larger
-//! tree and blocks of more than 64 entries, and every third has deep paths.
+//! tree and blocks of more than 64 entries, and every third has deep paths. The limits
+//! that the product uses are met by the second check, in `check/usual.rs`.
 //!
 //! The ordinary tests run a few seeds. The full check, 100 seeds of 200 steps, is run on
 //! request; its command is in `docs/verification.md`, section 2. `KOJAST_CHECK_SEEDS` and
 //! `KOJAST_CHECK_STEPS` give other numbers.
+
+mod made_up;
+mod usual;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -18,7 +22,7 @@ use super::fault::{self, Fault};
 use super::model::{Model, Reply};
 use super::path::odd_names;
 use super::random::Random;
-use super::search::{Caller, Stop, Wanted};
+use super::search::{Caller, Stop, Threads, Wanted};
 use super::{Blocks, Limits};
 use crate::{Entry, Kind, Query, Row, Sort, View};
 
@@ -251,10 +255,10 @@ fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), 
     }
 }
 
-fn answer(blocks: &Blocks, query: &Query) -> Result<Reply, String> {
+fn answer(blocks: &Blocks, query: &Query, threads: &impl Threads) -> Result<Reply, String> {
     let stop: Stop = Arc::new(|| false);
     let what = Wanted::new(query).map_err(|why| format!("{query:?}: {why:?}"))?;
-    let hits = blocks.search(&what, &Caller, &stop);
+    let hits = blocks.search(&what, threads, &stop);
     let hits = hits.map_err(|why| format!("{query:?}: {why:?}"))?;
     Ok(Reply {
         total: hits.total(),
@@ -290,7 +294,7 @@ fn compare(
         return Err(format!("the number of entries is {is} and not {should}"));
     }
     for (query, expected) in answers {
-        let given = answer(blocks, query)?;
+        let given = answer(blocks, query, &Caller)?;
         let numbers = (given.total, given.hidden);
         if numbers != (expected.total, expected.hidden) {
             let should = (expected.total, expected.hidden);
@@ -459,11 +463,17 @@ fn a_listing_that_removes_a_touched_name_is_found() {
 #[test]
 #[ignore = "takes too long for the gate"]
 fn the_blocks_agree_with_the_map_at_length() -> Result<(), String> {
+    let (seeds, steps) = asked_for(100, 200)?;
+    run_all(seeds, steps)
+}
+
+/// The seeds and steps that the environment names, or these.
+fn asked_for(seeds: u64, steps: u64) -> Result<(RangeInclusive<u64>, usize), String> {
     let number = |name: &str, usual: u64| match std::env::var(name) {
         Ok(text) => text.parse().map_err(|why| format!("{name}: {why}")),
         Err(_) => Ok(usual),
     };
-    let steps = number("KOJAST_CHECK_STEPS", 200)?;
+    let steps = number("KOJAST_CHECK_STEPS", steps)?;
     let steps = usize::try_from(steps).map_err(|why| why.to_string())?;
-    run_all(1..=number("KOJAST_CHECK_SEEDS", 100)?, steps)
+    Ok((1..=number("KOJAST_CHECK_SEEDS", seeds)?, steps))
 }

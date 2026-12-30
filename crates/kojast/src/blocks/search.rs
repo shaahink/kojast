@@ -235,7 +235,7 @@ impl Blocks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::super::tests::{file, tree};
@@ -256,7 +256,7 @@ mod tests {
     }
 
     /// So many threads that do their shares in turn, the last first.
-    struct Many(usize);
+    pub struct Many(pub usize);
 
     impl Threads for Many {
         fn count(&self) -> usize {
