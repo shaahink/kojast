@@ -1,6 +1,6 @@
 # Kojast
 
-An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Early stage: a command-line tool and library in `crates/kojast` (walk, live changes on Linux and Windows, an engine other programs can ask) on a core without I/O in `crates/kojast-core` (the index, search, the live rules, and the compact index, which the engine does not answer from yet) with its checks in `xtask`, beside the research, the benchmarks, throwaway prototypes in `spikes/`, and the documents. The compact index is the work of phase three.
+An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Early stage: a command-line tool and library in `crates/kojast` (walk, live changes on Linux and Windows, an engine other programs can ask) on a core without I/O in `crates/kojast-core` (the compact index, search and the live rules) with its checks in `xtask`, beside the research, the benchmarks, throwaway prototypes in `spikes/`, and the documents. The compact index is the work of phase three; since task W26b the engine answers from it.
 
 - **Branches:** `main` is the owner's and only the owner merges into it. Work lands on the phase branch named in `TRACKER.md`. The repository is public: nothing from the owner's disk (file names, paths under the home folder) goes into a tracked file.
 

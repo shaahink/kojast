@@ -13,6 +13,8 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 ### Changed
 
+- **A search takes milliseconds, and the engine a third of the memory.** `kojast watch`, `kojast index` and `kojast search --saved` hold the index in a new, compact form. Answers, their order and the saved file are the same as before.
+- A name of more than 60,000 bytes, or an entry in more than 65,535 folders, is an error that ends `kojast watch` and `kojast index`, and a saved index with one is refused. No system has such names; a file changed by hand can.
 - **An error that is not a refusal no longer counts as one.** If a folder cannot be read for another reason than missing access (a passing input or output error, a path that is too long), what the index held below it stays, the folder is named in `unwatched_folders` and the answer is `partial`. If the details of one name cannot be read, the name stays and is named in `failed_entries`. Both were `denied` before, and the entries were removed. The engine asks again by itself.
 - A change of a folder's own times or rights no longer makes `kojast watch` read everything below it again: the folder is listed by itself, and only what differs is read.
 - `kojast watch` ends with an error if one of its listing threads fails; it went on with a folder that was never listed.

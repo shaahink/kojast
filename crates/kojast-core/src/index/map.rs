@@ -1,6 +1,7 @@
 //! The naive index: a sorted map from path to entry, and the search that looks at every
 //! one. It is simple enough to be believed, so the blocks are checked against it
-//! (`model.rs`). The map and `tidy.rs` go there when the engine answers from the blocks.
+//! (`model.rs`). The product holds it in shadow mode only. The map and `tidy.rs` go there when
+//! they leave the product (task W26d).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};

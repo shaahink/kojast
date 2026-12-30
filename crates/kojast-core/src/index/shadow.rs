@@ -485,7 +485,7 @@ mod tests {
                 both.put(&new(i), file(7))?;
             }
             assert!(both.is_loose(), "after a 32nd of 7,237");
-            assert_eq!(both.pack_some(4)?, false, "it has 15 blocks or more");
+            assert!(!both.pack_some(4)?, "it has 15 blocks or more");
             both.put(&new(227), file(7))?;
             assert!(both.is_loose(), "it is not done");
             let mut steps = 1;

@@ -2,9 +2,9 @@
 //! load it, and search it by name.
 //!
 //! What the index must hold is defined in `docs/matches.md`. The index, the search in it and
-//! the rules that keep it true are in `kojast-core`, and so is the compact index, `Blocks`. The
-//! engine does not answer from that yet: its `Index` is a map of paths, and in shadow mode
-//! (`shadow.rs`, for the checks only) both.
+//! the rules that keep it true are in `kojast-core`. The entries are in the compact index there,
+//! `Blocks`; in shadow mode (`shadow.rs`, for the checks only) also in a map of paths, which
+//! they are compared with.
 
 mod answer;
 mod ask;

@@ -1,6 +1,6 @@
 # Kojast architecture
 
-What is built, as of the start of phase three (2026-12-29). Why it is so is in `docs/decisions.md`. The design of 2026-12-28, most of which is not built, is `reports/Design proposal 2026-12-28.md`; "the proposal" below means that file. Marks are those of `docs/lessons.md`.
+What is built, as of phase three (2026-12-30). Why it is so is in `docs/decisions.md`. The design of 2026-12-28, most of which is not built, is `reports/Design proposal 2026-12-28.md`; "the proposal" below means that file. Marks are those of `docs/lessons.md`.
 
 ## 1. What Kojast is
 
@@ -39,15 +39,15 @@ The modules of `crates/kojast-core/src`:
 | Module | Does |
 |---|---|
 | `entry.rs` | What the index knows of one path, and what is said of one that could not be read |
-| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: today in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it). In shadow mode, a build for the checks, in the map and in the blocks, which are compared after each change (`shadow.rs`). An entry without its folder is a `Misfit`, which ends the engine (K74) |
+| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: in the blocks. In shadow mode, a build for the checks, in the blocks and in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it), which are compared after each change (`shadow.rs`); tests and timings can also hold the map alone. An entry without its folder, or with a name longer than a block, is a `Misfit`, which ends the engine (K74, K88) |
 | `search.rs`, `words.rs` | What a search is for (`Wanted`), which names match, how a text is taken apart, how a search is stopped, and the trait `Threads`: who does its shares. Knows nothing of the protocol |
 | `view.rs` | What a view hides, with the table of the rules |
 | `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
 | `fault.rs` | The deliberate faults in those rules, all off |
 | `exact_path.rs` | How a path is written in JSON without loss |
-| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Checked against the map; the engine does not answer from them yet (section 10) |
+| `blocks.rs`, `blocks/` | **The compact index:** blocks of entries in path order, changed in place. The engine, `kojast index` and `kojast search --saved` hold their entries in it (section 10) |
 | `keys.rs` | What is below a folder, in anything sorted by path |
-| `model.rs` | Test support: the map as what the blocks are checked against. It stays when the map leaves the product |
+| `model.rs` | Test support: the map as what the blocks are checked against. It stays when the map leaves the product (W26d) |
 
 The modules of `crates/kojast/src`:
 
@@ -71,7 +71,7 @@ The modules of `crates/kojast/src`:
 | `shadow.rs` | Shadow mode, in builds for `cargo xtask` only: has the engine hold both indexes and ends it when they differ (`docs/verification.md`, section 2) |
 | `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
-| `pool.rs` | A few threads of our own that do the shares of one search at a time: the second `Threads` (K75, K92, K93). It is here because the core starts no threads. The engine searches through one for a single thread, itself, as the map has no shares; in shadow mode through one for up to eight |
+| `pool.rs` | A few threads of our own that do the shares of one search at a time: the second `Threads` (K75, K92, K93). It is here because the core starts no threads |
 
 Who uses whom; `core` is `kojast-core`, which uses nothing of `kojast`. Each line uses only what stands in lines below it, so there is no circle:
 
@@ -103,9 +103,10 @@ In the core, `live` uses `index`, `index` uses `search` and `view`, and so does 
 
 | Thread | How many | Does |
 |---|---|---|
-| Owner | 1 | Applies events and listings, answers questions, turns each answer into bytes. Never waits for whoever asked |
+| Owner | 1 | Applies events and listings, answers questions, turns each answer into bytes. Never waits for whoever asked. Packs the index, a step at a time, when nothing waits for it |
 | Feed reader | 1 | Waits for the system's next batch of changes and passes it on |
 | Listers | up to 8, fewer on a smaller machine | List folders. At most 64 finished listings wait to be taken |
+| Searchers | one fewer than listers | Do the shares of a search together with the owner, which waits for them (`pool.rs`) |
 | Own input and output | 2; none with `--serve` at a terminal | Read commands from standard input, write answers to standard output |
 | Clients | 8 with `--serve` | Each serves one other program at a time, with deadlines |
 | Complaints | 1 with `--serve` | Says on standard error what broke, once |
@@ -160,13 +161,18 @@ Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of 
 
 A plain walk of the system drive without admin rights takes a median of 21.5 s, five runs, none known to be cold; 105 folders refused [measured, `reports/Research before the build, 2026-12.md` 5d]. The engine's figures are in `bench/RESULTS.md`.
 
-## 10. Next: the compact index
+## 10. The compact index
 
-Phase three replaces the map by small blocks (`docs/decisions.md`, K31). The design is `reports/Design note, the blocks in the product.md`, and its words are:
+The design is `reports/Design note, the blocks in the product.md` (`docs/decisions.md`, K31, K60 to K83), and its words are:
 
 The index is a list of blocks in path order, each with some hundred entries in columns. An entry has a depth and no parent: its parent is the nearest entry before it that is one less deep, so all below a folder is one run. A change rewrites one block. A search goes over the names, side by side in lower case; a path is built only for a row that is sent. A copy of the list is a snapshot, which questions read while changes go on. Nothing outside the module `index` of `kojast-core` knows how entries are kept.
 
-**Built so far:** the boundary, in front of the map: the engine answers from the map. The blocks beside it, with the same functions, checked against the map after each of many random changes, a listing by the engine's own rule for it (`docs/verification.md`, section 2). In shadow mode the engine holds both, makes every change to both and compares them, and asks both every question (`docs/verification.md`, section 2). **Next:** the engine answers from the blocks (W26b).
+- **The engine answers from the blocks,** and a saved file, whose format has not changed, is read into them.
+- **During the first scan** each listing is one change of the blocks. When no folder waits to be listed any more, the depths of all entries are checked, and only then is the scan over: a wrong depth is a wrong path, so it is an error that ends the engine, and no answer has said `complete` by then (`live.rs`, `see_if_scanned`; K125).
+- **Packing:** when the owner has nothing else to do, it asks whether the index is loose: it holds more than 1.3 times what it would if packed, or was changed as often as it has entries (K61). Then it writes 32 blocks anew, takes what has come meanwhile, and goes on when it is idle again. So a question waits for one such step at the most. An engine that is never idle is not packed; that costs memory, never a right answer (K124).
+- **Not built yet:** answers from a snapshot, off the owner thread (W26c); answers written as they are made, so an answer for all rows is still made whole in memory (W26d).
+
+The blocks are checked against the map in the tests of the core and, in shadow mode, in the running engine (`docs/verification.md`, section 2).
 
 ## 11. Not built, kept as proposal
 
