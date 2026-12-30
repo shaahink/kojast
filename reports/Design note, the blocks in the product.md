@@ -1,6 +1,6 @@
 # Design note: the blocks in the product (W24)
 
-2026-12-30. **Pass one:** a figure to come is written `[W24a: part, tree: metric, subject]`, on Windows unless it says Linux; "both trees" are `C:\Code` and `C:\`. W17 means `bench/results/raw/compact-index-w17-repeat-*.log`. Lines are of commit `d9d4fbe`. The owner is the engine's thread that owns the index.
+2026-12-30. Figures are medians from `bench/results/raw/2026-12-30-*-b5e1dcd-prototype-<part>-<tree>-<system>.json`, cited as part: metric, "subject". `code` is `C:\Code` (700,455 entries) and `drive` is `C:\` (record `whole-drive`, 2,770,735), both on Windows; `corpus` is on Linux (1,146,498). Memory is private bytes per entry of the index alone. Lines of code are of commit `d9d4fbe`. The owner is the engine's thread that owns the index.
 
 ## 1. The boundary (W23)
 
@@ -21,6 +21,8 @@ impl Index {
         keep: &BTreeSet<OsString>) -> Result<Vec<OsString>, Misfit>;
     pub fn search(&self, what: &Wanted, threads: &impl Threads, // `threads`: from W25
         until: Option<Instant>) -> Result<Hits<'_>, Stopped>;   // `until`: from W26c
+    /// W25. Checks all depths; from here on changes are counted for `is_loose`.
+    pub fn scan_is_over(&mut self) -> Result<(), Misfit>;
     pub fn is_loose(&self) -> bool;                             // W25: time to pack
     pub fn pack_some(&mut self, blocks: usize) -> Result<bool, Misfit>; // W25: true = done
     pub fn snapshot(&self) -> Snapshot;                         // W26c: derefs to `&Index`
@@ -39,7 +41,7 @@ pub trait Threads {                                             // the core star
 pub enum Misfit { NoFolder(PathBuf), Twice(PathBuf) }
 ```
 
-- **`Misfit`:** a map takes `x/a` without `x`; blocks would show it under a wrong path. `live.rs` never does this, so its `apply` and `listed` pass the error on and the engine ends.
+- **`Misfit`:** a map takes `x/a` without `x`; blocks would show it under a wrong path. `live.rs` never does this; if it did, the engine would end.
 - **`listed` is a map** because a listing can name a thing twice. Today the last one counts; the prototype would hold both or panic.
 
 | The product touches the map | Now by |
@@ -54,22 +56,21 @@ pub enum Misfit { NoFolder(PathBuf), Twice(PathBuf) }
 | `index.rs:74, 92-119` (`store.rs`), `walk.rs:71` | `rows`, `from_rows` |
 | Tests in `watch.rs`, `live.rs`, `lister.rs`, `acceptance.rs` | `get`, `rows`, `put` |
 
-W23 must also give the made-up trees of `acceptance.rs:454-457` their folders, and let the fault that drops every hundredth entry drop files only: a folder dropped alone is a `Misfit`.
-
 ## 2. The points
 
 | Point | Decided, by which figure | The next task |
 |---|---|---|
-| **Block** | As the prototype, unless one buffer lowers memory after 500,000 changes by a tenth and slows `e` by less than a fifth, on both trees. `[W24a: changes-memory, both trees: index_alone_per_entry_after_500000_changes, "blocks" and "one buffer of 16 KB", "of 8 KB"]` `[W24a: changes-questions, both trees: median of question_e_after_500000_changes, the same]` | **If not:** ten buffers a block, 512 entries, 60,000 name bytes. **If so:** the better of the two sizes, 1,024 entries, unpacked into one block that `Index` keeps for it. Either way W25 keeps the wide sizes sorted, and a change of an entry keeps flag bits it does not know |
-| **Names** | Lower case and a bit per capital; others whole beside them. `[W24a: fill, non-latin: index_alone_per_entry_packed, "blocks, by listing"]` | W25: turning bytes into a path without `unsafe` needs `cfg` in one core file, listed in `rules.rs` |
-| **Listing** | One change. Blocks rewritten if nothing changed: `[W24a: listed-again, both trees: whole_tree_unchanged_blocks_rewritten, "blocks, one change"]` | W25 |
+| **Block** | As the prototype. One buffer had to lower memory after 500,000 changes by a tenth, and raises it: `code` 67.6, with 16 KB 81.4, with 8 KB 93.2; `drive` 68.4, 90.3, 103.3 (changes-memory: `index_alone_per_entry_after_500000_changes`). `e` is no faster with it: 1.45, 1.54, 1.66 ms; 5.86, 6.42, 7.11 (changes-questions: `question_e_after_500000_changes`) | W25: ten buffers a block, 512 entries, 60,000 name bytes. The wide sizes are kept sorted, and a change of an entry keeps flag bits it does not know |
+| **Names** | Lower case and a bit per capital; others whole beside them. The `code` tree in other scripts: 79.5 packed against 54.9, 77.7 against 46.7 not packed (fill, `non-latin`). **It stays so in this phase:** all in one buffer saves 1.3 | W40 reports it, without a must. W25: turning bytes into a path without `unsafe` needs `cfg` in one core file |
+| **Listing** | One change. Nothing changed, no block rewritten, on all three trees (listed-again: `whole_tree_unchanged_blocks_rewritten`, "blocks, one change"). `drive` is filled in 4.0 s, name by name in 14.0 (fill: `fill_time`) | W25 |
 | **Who answers** | The owner; from W26c the client's thread, from a snapshot | W26c: `status` too; then `inbox.rs` goes |
 | **`complete`** | "All the feed has delivered is applied" | W38: in the protocol's text |
-| **Threads** | Our own pool if under 150 lines (146 in the prototype) and its slowest 1% is at most 20 ms on `C:\Code`, on `C:\` 40, or 50 for `e` by size; else `rayon`. `[W24a: threads, both trees: p99 of question_no_match_one_client, question_e_one_client, question_e_by_size_one_client, "our own pool"]` | W26b builds it in `kojast`: one thread needs 21.9 ms for `e` on `C:\` (W17). One processor: the caller's thread |
-| **Packing** | Once after the first scan; then at 1.3 times a fresh packing. **That does not see the growth:** after 500,000 changes the structures were at 1.09 times, private memory at 78.5 against 59.2 bytes (W17, `C:\Code`). `[W24a: changes-memory, both trees: structures_per_entry_ and index_alone_per_entry_, each after_2000000_changes and packed_after_changes, "blocks"]` | `is_loose` is also true after as many changes as half the entries. The owner packs at most 10 ms at a time between messages: `[W24a: fill, whole-drive: pack_time over blocks_filled, "blocks, by listing"]` ms a block. Each time depths are checked: up by one at most, only after a folder; else `Misfit` |
-| **Refused, failed, unwatched** | Side tables by path. 105 refused on `C:\` (W15) | W26c copies a table for a snapshot only if it changed: unwatched can be 134,743 |
+| **Threads** | Our own pool: 146 lines (`pool.rs`, module `own`) where 150 are allowed, and its slowest 1% is inside the must (20 ms; `drive` 40, by size 50). No match, `e`, `e` by size: `code` 0.46, 1.39, 2.38 ms; `drive` 2.12, 5.70, 8.54 (threads: p99 of `question_*_one_client`, "our own pool"). | W26b builds it in `kojast`. One thread misses the must on `drive`: `e` 24.3 ms, by size 33.6 (questions: "blocks, packed, one thread"). One processor: the caller's thread |
+| **Packing after the scan** | **None,** against the plan's rule: it raises memory, `code` 46.7 to 54.9, `drive` 50.7 to 55.3, `corpus` 39.9 to 45.9 (fill: `index_alone_per_entry_filled`, `_packed`, "blocks, by listing"). Questions hardly need it: on `drive`, filled name by name, the slowest takes 7.73 ms, packed 6.98 | W26b: `scan_is_over` checks the depths instead: up by one at most, only after a folder; else `Misfit` |
+| **Packing later** | At 1.3 times a fresh packing, **which does not see the growth:** after two million changes the structures are at 1.07 (`code`) and 1.08 (`drive`). Packing then took memory from 82.6 to 69.9, 69.7 to 65.8, but on `corpus` 71.4 to 72.5 (changes-memory: `_after_2000000_changes`, `_packed_after_changes`, "blocks") | `is_loose` is also true after as many changes as there are entries. That number is chosen, not measured; W40 judges it. The owner packs 32 blocks at a time between messages: 0.12 ms a block on `drive`, 0.34 on `non-latin` (fill: `pack_time` over `blocks_filled`), so 11 ms at most, and checks their depths |
+| **Refused, failed, unwatched** | Side tables by path. 105 refused on `C:\` (`engine-w15-whole-drive-2026-12-29.log`) | W26c copies a table for a snapshot only if it changed: with few watches on Linux 134,743 are unwatched |
 | **`open`** | A flag bit of the entry; more only for folders that wait | W27 |
-| **Linux watches** | One table of parent, watch and name, with two hash tables: at most 54 bytes and the name per folder [estimate]. `[W24a: fill, corpus, Linux: folders, entries_filled, name_length]` | W27; a watch can stand for two paths for a moment |
+| **Linux watches** | One table of parent, watch and name, with two hash tables: at most 54 bytes and the name per folder [estimate]. With 144,740 folders and names of 21 bytes (fill, `corpus`: `folders`, `name_length`) that is 9.5 bytes per entry | W27; a watch can stand for two paths for a moment |
 | **View, order** | Inside `search`. `tidy` takes a round of its own to find what is hidden | W25: shares sort, the caller merges |
 | **Rows** | By path, `Hits` keeps which blocks have matches and finds the rows again; by size, 16 bytes a match | W25, so that W26d leaves the index alone |
 | **Bound of an answer** | One buffer of 256 KB. An answer that outgrows it is first counted, on the same snapshot | W26d: over 32 MB a client gets today's error line before any byte of the answer |
@@ -101,7 +102,7 @@ The owner publishes when its queue is empty, else 20 ms after the last time; unt
 | Trust data and age | W26c |
 | Deadline; bound of an answer | W26c; W26d |
 
-**W26a** cannot compare 650,000 entries after each of 83,560 listings. After a change it compares what the change named, all below it, and the count; everything when the scan or a burst ends; and every answer.
+**W26a** cannot compare 700,455 entries after each of 88,810 listings. After a change it compares what the change named, all below it, and the count; everything when the scan or a burst ends; and every answer.
 
 ## 5. Text for `docs/architecture.md`, section 10
 
@@ -109,15 +110,31 @@ The owner publishes when its queue is empty, else 20 ms after the last time; unt
 
 ## 6. Gate A
 
-| On both trees | Go | Go, "must" missed | No go | Measured |
+| | `code` | `drive` | Go | No go |
 |---|---|---|---|---|
-| Slowest median of the eight standard questions | at most 20 ms | | over 1.5 times Everything's | `[W24a: questions, both trees: median of each question_*, "blocks, packed"]` |
-| Private bytes per entry, index alone, filled in scan order, packed | at most 65 | to 80 | over 80 | `[W24a: fill, both trees: index_alone_per_entry_packed, "blocks, by listing"]` |
+| Slowest median of the eight questions, `e` by size (questions: `question_e_by_size`, "blocks, packed") | 2.10 ms | 6.98 ms | at most 20 ms | over 1.5 times Everything's |
+| Filled in scan order and packed (fill: `index_alone_per_entry_packed`, "blocks, by listing") | 54.9 | 55.3 | at most 65 | over 80 |
+| The same, not packed: what the product will hold (`_filled`) | 46.7 | 50.7 | | |
 
-- If one buffer is chosen, its own subjects are read.
-- Everything takes 14 ms for no match and 13 for `e` (`plan.md`), so the stop is 21 and 19.5 ms. The plan has no figure for the other questions.
-- The rule leaves out a question over 20 ms but not over the stop. It is read like memory between 65 and 80.
-- Records that must exist: scan order with and without packing, Linux, ten million entries, non-Latin names, eight clients, three ways of threads. `[W24a: names of these records]`
-- **Stop rule:** on no go the blocks are not built into the product; the run goes on with W22, W30, W34 to W38 and closes.
+**Verdict: go, by point 2 of the gate,** with no "must" missed. Filled name by name and packed, the highest reading, is 57.6 and 62.9: also go. Every question is under 19.5 ms, 1.5 times what Everything takes for `e` (`plan.md`).
 
-**Verdict:** `[W24a: both figures, and what the rule says]`
+Still open, or not measured:
+
+- **Point 1:** the record of ten million entries: being measured. The others exist. `threads-corpus-linux` says `in_use`, so it decides nothing; those of Windows are quiet.
+- **Point 4:** the two readers.
+- Everything was not asked in this session. Questions on an index filled by listing and not packed were not timed. All changes began on a packed index. The questions ran on `rayon`; in `threads` our own pool is no slower at the median.
+- **Stop rule:** in the column "No go" the blocks are not built into the product. Neither figure is there.
+
+## 7. Changes to the plan that follow
+
+- **W24, row "Packing":** "Not after the first scan. Afterwards when the structures hold more than 1.3 times what a fresh packing would, or after as many changes as there are entries; by ranges of 32 blocks, never holding a question more than 20 ms."
+- **W23, Do, add:** "(5) The trees made by hand in `acceptance.rs` get the folders they lack, and the deliberate fault drops every hundredth file, not entry. (6) An entry without its folder is an error, `Misfit`, which `live.rs` passes on and which ends the engine."
+- **W23, Do (1), add:** "One file of the core turns bytes into paths and has `cfg` for a system; it is on the list in `rules.rs`."
+- **W25, Do (4), add:** "a check of all depths without packing". **Do (6):** strike "below a folder"; W29 brings it.
+- **W25, Do, add:** "A change of an entry keeps the flag bits it does not know. A query has at most 64 words, else an error."
+- **W25, Done when,** the timing: "on one thread, within 1.5 times the prototype's 'blocks, packed, one thread' in the `questions` records. `tidy` and the order by time have no figure there and no target: they are timed against the map and may not be slower."
+- **W26a, Do:** "compares after each change what the change named, all below it, and the number of entries; everything when the scan or a burst ends; and every answer." **Gate B, point 2,** "compared after every change", is read so.
+- **W26b, Do:** instead of "the index is packed once after the first scan": "the depths are checked after the first scan, and the index is packed when it is loose. The pool of our own is built here, in `kojast`, as the first commit. A client can ask for the order by time." **Expected:** about 500 lines.
+- **W26c, Do, add:** "A search stops after 5 s. `inbox.rs` goes." **Done when, add:** "the cost of publishing, and the memory held by snapshots, are measured."
+- **W27, Done when, add:** "Beside the index at most 11.6 bytes per entry may be left on the whole drive: it holds 68.4 of the 80 after 500,000 changes."
+- **W40, Do, add:** "the soak with and without packing by the number of changes, on both systems; if it gains nothing, that trigger goes. The non-Latin tree is reported without a must."
