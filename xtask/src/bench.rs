@@ -122,10 +122,6 @@ fn parse_record(text: &str) -> Result<Record> {
     if record["schema"].as_u64() != Some(SCHEMA) {
         return Err(format!("a record of schema {}, not {SCHEMA}", record["schema"]).into());
     }
-    let word = |value: &Value, key: &str| {
-        let word = value[key].as_str().map(String::from);
-        word.ok_or(format!("a record without `{key}`"))
-    };
     let mut entries = BTreeMap::new();
     for (subject, facts) in record["subjects"].as_object().ok_or("no `subjects`")? {
         for (key, name) in [("entries", ""), ("entries_root", "_root")] {
@@ -222,7 +218,8 @@ fn exit_code(decides: bool, is_within: bool) -> u8 {
     }
 }
 
-/// A line of `bench/results/index.jsonl`.
+/// A line of `bench/results/index.jsonl`. With `"kind": "prototype"` its record is of the
+/// experiment in `spikes/live-index`, which is no session and has other fields.
 #[derive(Clone, Debug)]
 struct Line {
     run: String,
@@ -231,19 +228,46 @@ struct Line {
     is_prototype: bool,
 }
 
+fn word(value: &Value, key: &str) -> Result<String> {
+    let word = value[key].as_str().map(String::from);
+    Ok(word.ok_or(format!("no `{key}`"))?)
+}
+
 fn parse_line(text: &str) -> Result<Line> {
-    let line: Value = serde_json::from_str(text)?;
-    let word = |key: &str| line[key].as_str().unwrap_or_default().to_string();
+    let line: Value = serde_json::from_str(text).map_err(|e| format!("index.jsonl: {e}"))?;
+    let is_prototype = match &line["kind"] {
+        Value::Null => false,
+        kind if kind == "prototype" => true,
+        kind => return Err(format!("index.jsonl: a record of the kind {kind}").into()),
+    };
+    let word = |key| word(&line, key).map_err(|e| format!("index.jsonl: a line with {e}"));
     Ok(Line {
-        run: word("run"),
-        commit: word("commit"),
-        record: word("record"),
-        is_prototype: false,
+        run: word("run")?,
+        commit: word("commit")?,
+        record: word("record")?,
+        is_prototype,
     })
 }
 
-fn record_of(_line: &Line, text: &str) -> Result<Option<Record>> {
-    parse_record(text).map(Some)
+/// The record of a line, if it is of a session; an error if it is not what the line says.
+/// What tells the two apart is `part`: only the prototype's script measures in parts.
+fn record_of(line: &Line, text: &str) -> Result<Option<Record>> {
+    let value: Value = serde_json::from_str(text)?;
+    let named = (word(&value, "run")?, word(&value, "commit")?);
+    if named != (line.run.clone(), line.commit.clone()) {
+        return Err("the run or the commit is not that of its line in index.jsonl".into());
+    }
+    match (line.is_prototype, value.get("part").is_some()) {
+        (true, true) => {
+            for key in ["started", "system"] {
+                word(&value, key)?;
+            }
+            Ok(None)
+        }
+        (false, false) => parse_record(text).map(Some),
+        (true, false) => Err("a session's record, and its line says prototype".into()),
+        (false, true) => Err("a prototype's record, and its line does not say so".into()),
+    }
 }
 
 /// The records without a line in the index, and the lines without a record or given twice.
@@ -487,25 +511,36 @@ pub(crate) fn report(check: bool) -> Result<bool> {
     let mut indexed = Vec::new();
     // Only added to, so its lines are in the order of the runs.
     for line in read(&results.join("index.jsonl"))?.lines() {
-        let line: Value = serde_json::from_str(line)?;
-        let name = line["record"].as_str().ok_or("a line without `record`")?;
-        indexed.push(name.to_string());
+        indexed.push(parse_line(line)?);
     }
     let mut on_disk = Vec::new();
     for item in fs::read_dir(results.join("raw"))? {
         let name = item?.file_name().to_string_lossy().into_owned();
         on_disk.extend(name.ends_with(".json").then(|| format!("raw/{name}")));
     }
-    let unmatched = unmatched(&indexed, &on_disk);
+    let names: Vec<String> = indexed.iter().map(|line| line.record.clone()).collect();
+    let unmatched = unmatched(&names, &on_disk);
     if !unmatched.is_empty() {
         println!("bench/results: {}", unmatched.join("; "));
         return Ok(false);
     }
-    let records = indexed.iter().map(|name| read_record(&results.join(name)));
-    let records: Vec<Record> = records.collect::<Result<_>>()?;
+    let mut records = Vec::new();
+    for line in &indexed {
+        let text = read(&results.join(&line.record))?;
+        records.extend(record_of(line, &text).map_err(|e| format!("{}: {e}", line.record))?);
+    }
+    let prototypes = indexed.iter().filter(|line| line.is_prototype).count();
     let path = bench.join("RESULTS.md");
     let page = read(&path)?;
-    let current = with_tables(&page, &tables(&targets, &records))?;
+    let mut said = tables(&targets, &records);
+    if prototypes > 0 {
+        let _ = writeln!(
+            said,
+            "\n{prototypes} records of a prototype are in `results/raw/` too and have no row here: \
+             see `reports/Compact index experiment 2.md`."
+        );
+    }
+    let current = with_tables(&page, &said)?;
     let is_current = page == current;
     if check || is_current {
         let said = if is_current {
@@ -513,7 +548,10 @@ pub(crate) fn report(check: bool) -> Result<bool> {
         } else {
             "OUT OF DATE"
         };
-        println!("bench/RESULTS.md is {said}, {} records", records.len());
+        println!(
+            "bench/RESULTS.md is {said}, {} records and {prototypes} of a prototype",
+            records.len()
+        );
         return Ok(is_current);
     }
     fs::write(&path, current)?;

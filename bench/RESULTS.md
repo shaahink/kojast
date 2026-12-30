@@ -8,4 +8,6 @@ they are made in `../tools/measure.ps1`. Records marked in use, or with a sectio
 <!-- bench-report: begin. Written by `cargo xtask bench-report`. -->
 
 No record yet.
+
+23 records of a prototype are in `results/raw/` too and have no row here: see `reports/Compact index experiment 2.md`.
 <!-- bench-report: end -->
