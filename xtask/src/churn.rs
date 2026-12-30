@@ -599,6 +599,31 @@ mod tests {
         })
     }
 
+    /// The tree is empty, so its scan takes less time than one change. If the scan were not
+    /// held, "no change was made during the first scan" would end nearly every round.
+    #[test]
+    fn a_change_is_made_during_the_first_scan_however_fast_it_is() -> Result<()> {
+        for _ in 0..10 {
+            in_workspace(|workspace| {
+                let folder = |name: &str| Op::Folder(name.into());
+                let script = Script {
+                    before: Vec::new(),
+                    ops: vec![folder("during"), folder("after")],
+                };
+                let options = Options {
+                    seed: 0,
+                    ops: script.ops.len(),
+                    with_fault: false,
+                    record: None,
+                };
+                let verdict = change_and_compare(workspace, kojast()?, &options, &script)?;
+                assert_eq!(verdict, Verdict::Match);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn kept_seeds_stay_green() -> Result<()> {
         for seed in KEPT_SEEDS {
