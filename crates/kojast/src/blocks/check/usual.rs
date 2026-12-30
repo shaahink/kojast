@@ -344,6 +344,7 @@ impl Both {
             counts.add("loose by the bytes alone", usize::from(is_loose));
             is_loose
         } else {
+            counts.add("few changes, bytes not looked at", 1);
             return Ok(());
         };
         if given == expected {
@@ -469,14 +470,14 @@ fn change(
                 let blocks = *random.pick(&[1, 1, 2, 5, 32]);
                 both.pack_some(blocks, counts)?;
             }
-            Ok(("packing some", old))
+            Ok(("packing some", PathBuf::new())) // Any block may be written.
         }
         68..71 => {
             while {
                 both.pack_some(1 + random.below(8), counts)?;
                 both.is_packing
             } {}
-            Ok(("packing to the end", old))
+            Ok(("packing to the end", PathBuf::new()))
         }
         71..74 => {
             both.end_scan()?;
@@ -748,7 +749,7 @@ fn run_all(extent: &Extent, threads: u64) -> Result<(), String> {
     let (sums, most) = (&counts.sums, &counts.most);
     println!(
         "check at the usual limits, seeds {:?} of {} steps, no difference. Compared after \
-         every step: the blocks near the change, the order of all entries, {} questions by \
+         every step: the blocks near the change, the order of all entries, {} made-up questions by \
          one thread and in shares. After every {}th step and the last: every entry and {} \
          more questions in {THREADS:?} threads. In all {sums:?}; at most {most:?}",
         extent.seeds, extent.steps, extent.asked, extent.whole_every, extent.asked_whole,
