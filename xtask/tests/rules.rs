@@ -220,6 +220,8 @@ fn what_is_dropped_says_why() -> Result<()> {
 }
 
 /// Its users are other programs too, and only `main.rs` knows what its options are called.
+/// This looks for options, `--` and a letter, and for nothing else: the library may name a
+/// command, as `goes_on` in `watch.rs` does with `kojast search`.
 #[test]
 fn the_library_names_no_option_of_the_command_line() -> Result<()> {
     let names_one = |line: &str| {
