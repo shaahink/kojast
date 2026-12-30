@@ -18,7 +18,7 @@ It goes on after a red step, prints one line per step at the end, and exits with
 
 | Check | What it shows | Command |
 |---|---|---|
-| Fact tests | That Linux and Windows behave as the code relies on, asked of the real system | `cargo test --locked -p kojast --test disk_facts --test inotify_facts --test windows_facts --test serve_facts`; for the listing tools `cargo test --locked -p xtask --test listing_facts` |
+| Fact tests | That Linux and Windows behave as the code relies on, asked of the real system | `cargo test --locked -p kojast --test disk_facts --test inotify_facts --test windows_facts --test serve_facts --test map_facts`; for the listing tools `cargo test --locked -p xtask --test listing_facts` |
 | Citations | That every fact test named in a comment exists, on a system that line is built for | `cargo test --locked -p xtask --test citations` |
 | The rules of the code | That the tree keeps the rules listed in `docs/engineering.md` section 2: paths, `unsafe`, `cfg`, dropped errors, dependencies, licences, the compiler | `cargo test --locked -p xtask --test rules --test packages` |
 | The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast-core --lib live::` |
@@ -54,7 +54,7 @@ These faults were first made by hand in phases one and two. The others made then
 - *In the feed of Windows* (`tracker/week-1.md`, W4, with the test that saw each): `watch` does not wait for the first read; an empty batch is dropped; any spelling of a name is accepted; short names are taken as they are; lost access is not asked for; a moved root is not asked for; access to the root is not asked for.
 - *In the engine and its clients* (`tracker/week-2.md`, W16, "Faults put in on purpose", and the three checks taken out after its review): 23, in `serve.rs`, `ask.rs`, `inbox.rs` and `watch.rs`, which W38 has split since.
 
-**Known to be wrong,** with the state still `live`: on Linux a file changed only through a shared memory map keeps its old time (X61), and a file system mounted over a watched folder brings no event (W30); on Windows a change made through a short name that was set by hand is missed, and the state stays `live` (X29; pinned by `a_change_through_a_short_name_set_by_hand_is_missed`, which is ignored in the gate; what Windows reports is in `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`). `tracker/week-1.md` has it under "relied on", with a reason that is not so: an ordinary user can set one.
+**Known to be wrong,** with the state still `live`: on Linux a file changed through a shared memory map keeps its old time until the map is gone, and on overlayfs after that too, until its next event or the next listing of its folder (X61; decisions 6 and 11 in `docs/matches.md`; `a_change_through_a_map_is_reported_when_the_map_is_gone`, `a_change_through_a_map_on_overlayfs_is_not_reported`), and a file system mounted over a watched folder brings no event (W30); on Windows a change made through a short name that was set by hand is missed, and the state stays `live` (X29; pinned by `a_change_through_a_short_name_set_by_hand_is_missed`, which is ignored in the gate; what Windows reports is in `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`). `tracker/week-1.md` has it under "relied on", with a reason that is not so: an ordinary user can set one.
 
 **Relied on and not tested** is listed where it was found: `tracker/week-1.md` under W5, and `reports/Design note, asking the running engine.md`, section 10.
 

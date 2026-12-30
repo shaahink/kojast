@@ -31,7 +31,7 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 ### Known
 
-- On Linux, a file that is changed only through a shared memory map keeps its old time of change in the index, and the answer still says `complete`: the system reports no such change (`tracker/phase-3/findings.md`, X61). So it was before this phase.
+- On Linux, a file that is changed through a shared memory map keeps its old time of change in the index while it is mapped, and the answer still says `complete`: the system reports the change only when the map is gone. On overlayfs, the file system inside containers, it never does if the descriptor was closed before the change: the old time stays until something else happens to the file, or its folder is listed again (`docs/matches.md`, decisions 6 and 11). So it was before this phase.
 - On Linux, a file system mounted over a folder that is watched brings no event: what it holds is not in the index until the folder is listed again, and the answer still says `complete` (task W30).
 - On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (`tracker/phase-3/findings.md`, X25).
 - On Windows, a change made through a short name that was set by hand (`fsutil file setshortname`) is missed, and the answer still says `complete` (`tracker/phase-3/findings.md`, X29).

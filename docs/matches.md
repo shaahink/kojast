@@ -1,6 +1,6 @@
 # What "the index matches the disk" means
 
-Status: approved by the owner on 2026-12-29. W3 and W4 implement this page; changing what counts as a difference means changing this page first. Marks: **[measured]** on the owner's Windows 11 machine (NTFS, no admin) or in the Docker image (ext4), output in `tracker/week-1.md` under W1. The fact tests F1 to F8 are in the last section.
+Status: approved by the owner on 2026-12-29; decision 11 and the memory map in decision 6 were added by the run on 2026-12-30 (K131). W3 and W4 implement this page; changing what counts as a difference means changing this page first. Marks: **[measured]** on the owner's Windows 11 machine (NTFS, no admin) or in the Docker image (ext4), output in `tracker/week-1.md` under W1. The fact tests F1 to F8 are in the last section.
 
 ## The claim
 
@@ -8,7 +8,7 @@ For a root that is live with no pending changes (defined below), seen as the use
 
 1. The list of (path, kind) in the index equals the list on disk, except below folders that could not be listed.
 2. The list of folders that could not be listed is the same on both sides.
-3. Size and modified time are equal for every regular file, apart from the two exemptions below.
+3. Size and modified time are equal for every regular file, apart from the three exemptions below (decisions 5, 6 and 11).
 
 **Zero differences** means zero of each: missing, extra or duplicate path, wrong kind, wrong size, wrong time, wrong unlisted folder. The compare prints all these counts and the number of exempt files. It runs once: a red result is never retried.
 
@@ -52,6 +52,10 @@ Without `/u`, `dir` turns names it cannot print into `?`; with it, even an unpai
 **Decision 6: a file the driver holds open for writing must match on path and kind, but is exempt from size and time.** On NTFS the folder listing can lag the real size (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`), and a plain write that nobody looks at can go unreported until the file is closed (`a_write_to_an_open_file_can_go_unreported_until_it_is_closed`). Setting the length or time, or anyone asking about the file, gets it reported while it is open, and then the closing can be silent. Alternative: require the current size, which Windows does not reliably offer without opening each file.
 
 The exemption ends at close: after the next marker the file must match fully. The final compare of a churn run is made with every handle closed, so it has no open-file exemptions.
+
+On Linux a shared memory map that can be written keeps its file open, also after the descriptor is closed: the time of change moves with the write, nothing is reported, and the closing comes when the last map is gone. Only then does this exemption end (`a_change_through_a_map_is_reported_when_the_map_is_gone` [measured], ext4).
+
+**Decision 11: on Linux, a file on overlayfs that was changed through a shared memory map after the descriptor it was mapped from was closed is exempt from the time of change, until the next event about the file or the next listing of its folder by the index.** Path, kind and size must match. There the closing is reported with the descriptor, before the change, and nothing after it (`a_change_through_a_map_on_overlayfs_is_not_reported` [measured], kernel 6.6.87.2), so an index cannot know. The state stays `live`. The compare needs no rule for it: it refuses overlayfs (decision 10), and churn maps no file. Alternative: ask for the time of every file again and again, or look for maps in `/proc`, which shows an ordinary user only his own programs and a map only while it is there; both cost a pass over everything and still leave a gap.
 
 ## Folders that could not be listed
 
