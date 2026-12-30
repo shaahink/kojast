@@ -125,6 +125,21 @@ impl Block {
         self.names.len()
     }
 
+    /// Whether each column has as much as there are entries, or bytes of names.
+    pub fn has_even_columns(&self) -> bool {
+        let of_entries = [
+            self.depths.len(),
+            self.sizes.len(),
+            self.times.len(),
+            self.flags.len(),
+        ];
+        let last = self.ends.last().copied().map_or(0, usize::from);
+        of_entries.iter().all(|len| *len == self.len())
+            && self.ends.is_sorted()
+            && last == self.names.len()
+            && self.upper.len() == last.div_ceil(64)
+    }
+
     /// Whether `entries` more with names of `name_bytes` in all still fit.
     pub fn has_room(&self, limits: Limits, entries: usize, name_bytes: usize) -> bool {
         self.len() + entries <= limits.entries && self.names.len() + name_bytes <= limits.name_bytes
@@ -132,6 +147,14 @@ impl Block {
 
     /// Changes everything about an entry but its name, and the flags this does not know.
     pub fn set(&mut self, at: usize, entry: Entry) {
+        #[cfg(test)]
+        let entry = match entry.size {
+            Some(size) if fault::is_on(fault::Fault::SizeCut) => Entry {
+                size: Some(size & u64::from(u32::MAX)),
+                ..entry
+            },
+            _ => entry,
+        };
         let size = u32::try_from(entry.size.unwrap_or(0)).ok(); // Dropped: it is wide then.
         let time = u32::try_from(entry.modified).ok(); // Dropped: it is wide then.
         // A size on something that is no file has no column either.
@@ -189,6 +212,11 @@ impl Block {
             .extend(odd_names.map(|(at, name)| (moved(*at), name.clone())));
     }
 
+    #[cfg(test)]
+    pub fn drop_odd_name(&mut self) {
+        self.odd_names.pop();
+    }
+
     /// Gives back the room that growing has left over.
     pub fn shrink(&mut self) {
         self.first.shrink_to_fit();
@@ -218,10 +246,16 @@ impl Block {
             + self.odd_names.iter().map(|(_, name)| name.len()).sum::<usize>()
     }
 
+    /// What a block takes however few entries it has.
+    pub fn fixed_bytes(&self) -> usize {
+        let counts = 2 * size_of::<usize>(); // In front of it in its `Arc`.
+        size_of::<Block>() + counts + self.first.len()
+    }
+
     /// What [`Block::bytes`] would be of these entries, without room left over, in a
     /// block that is full.
     pub fn bytes_if_packed(&self, limits: Limits) -> usize {
-        let of_block = size_of::<Block>() + 2 * size_of::<usize>() + self.first.len();
+        let of_block = self.fixed_bytes();
         // By the limit that is nearer: that is the one a full block meets.
         let by_count = of_block * self.len() / limits.entries;
         let by_names = of_block * self.name_bytes() / limits.name_bytes;
@@ -401,6 +435,8 @@ impl Block {
         let needle = first.needle();
         let (mut from, mut at) = (0, 0);
         loop {
+            #[cfg(test)]
+            fault::count_look();
             let rest = &self.names[from..];
             let next = match needle {
                 [byte] => memchr(*byte, rest),
@@ -416,14 +452,12 @@ impl Block {
             let is_across = next + needle.len() > name.end;
             #[cfg(test)]
             let is_across = is_across && !fault::is_on(fault::Fault::MatchAcrossNames);
-            if is_across {
-                from = next + 1; // It runs over into the next name.
-                continue;
-            }
             let name_bytes = &self.names[name.clone()];
-            if others.iter().all(|word| word.find(name_bytes).is_some()) {
+            if !is_across && others.iter().all(|word| word.find(name_bytes).is_some()) {
                 bits::set(found, at);
             }
+            // Also after a match that runs over into the next name: this was the first one
+            // in the name, and any later one runs over too.
             from = name.end;
         }
     }
@@ -588,6 +622,26 @@ mod tests {
     }
 
     #[test]
+    fn a_column_that_is_too_short_or_too_long_is_seen() {
+        let block = block(&[(0, b"a", file(1)), (0, b"b", file(2))]);
+        assert!(block.has_even_columns());
+        let faults: [fn(&mut Block); 7] = [
+            |block| block.depths.truncate(1),
+            |block| block.sizes.push(0),
+            |block| block.times.truncate(1),
+            |block| block.flags.truncate(1),
+            |block| block.names.push(b'c'),
+            |block| block.upper.clear(),
+            |block| block.ends[0] = 3,
+        ];
+        for (i, make) in faults.iter().enumerate() {
+            let mut wrong = block.clone();
+            make(&mut wrong);
+            assert!(!wrong.has_even_columns(), "fault {i}");
+        }
+    }
+
+    #[test]
     fn a_name_too_long_for_a_block_is_refused() {
         assert!(Name::new(&vec![b'a'; LIMITS.name_bytes], LIMITS).is_some());
         assert!(Name::new(&vec![b'a'; LIMITS.name_bytes + 1], LIMITS).is_none());
@@ -673,6 +727,26 @@ mod tests {
         assert_eq!(found(&block, &[]), [0, 1, 2, 3]);
         assert_eq!(found(&Block::default(), &["a"]), [0; 0]);
         assert_eq!(found(&Block::default(), &[]), [0; 0]);
+    }
+
+    /// `Stop` is asked between blocks only, so one block must not take long whatever is
+    /// looked for. Here a match begins at nearly every byte, and nearly all run over the
+    /// end of a name.
+    #[test]
+    fn a_block_is_looked_at_no_more_often_than_it_has_names() {
+        let names: Vec<_> = (1..=240).map(|length| vec![b'a'; length]).collect();
+        let entries: Vec<_> = names.iter().map(|name| (0, &name[..], file(1))).collect();
+        let block = block(&entries);
+        for length in [2, 100, 240, 241, 5000] {
+            let word = "a".repeat(length);
+            // Name `i` has `i + 1` letters.
+            let expected: Vec<usize> = (length - 1..240).collect();
+            let looks = fault::looks(|| assert_eq!(found(&block, &[&word]), expected));
+            assert!(
+                looks <= names.len() + 1,
+                "{looks} looks for {length} letters"
+            );
+        }
     }
 
     #[test]

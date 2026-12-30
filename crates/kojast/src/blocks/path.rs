@@ -250,6 +250,34 @@ mod tests {
         );
     }
 
+    /// Finding X25 in `tracker/phase-3/findings.md`: a disk written by Linux can hold such a
+    /// name, and Windows reads it as a drive. An event's path is taken and a listing is
+    /// refused, so the two disagree. Task W30 closes it: the engine then records such a name
+    /// as failed before it gets here. Until then this pins what the blocks do.
+    #[cfg(windows)]
+    #[test]
+    fn a_name_like_a_drive_is_put_but_not_listed() -> Result<(), String> {
+        use super::super::tests::{file, folder, row};
+        use super::super::{Blocks, Misfit};
+        let blocks = Blocks::from_rows(vec![row("x", folder())]);
+        let mut blocks = blocks.map_err(|why| format!("{why:?}"))?;
+        let then = blocks.clone();
+
+        let path = Path::new(r"x\a:b");
+        assert_eq!(blocks.put(path, file(1)), Ok(None));
+        assert_eq!(blocks.get(path), Some(file(1)));
+        let rows = [row("x", folder()), row(path, file(1))];
+        assert!(blocks.rows().eq(rows));
+
+        let mut blocks = then;
+        let listed = [("a:b".into(), file(1))].into();
+        let given = blocks.set_children("x".as_ref(), &listed, &Default::default());
+        // Even the path in the error has lost its folder: joined, the name replaces it.
+        assert_eq!(given, Err(Misfit::NoFolder("a:b".into())));
+        assert!(blocks.rows().eq([row("x", folder())]));
+        Ok(())
+    }
+
     #[test]
     fn the_case_of_a_name_counts_as_on_the_system() {
         assert!(is_same_name(b".DS_Store", ".DS_Store"));

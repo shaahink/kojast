@@ -41,6 +41,12 @@ impl Blocks {
             None => Err(Misfit::TooLong(folder.join(path::to_os(name.to_vec())))),
         };
 
+        #[cfg(test)]
+        let end = match fault::is_on(fault::Fault::SecondBlockForgotten) {
+            true => end.min((place.0 + 1, 0)),
+            false => end,
+        };
+
         // The names known, listed and touched are each in order, so one pass meets them all.
         let mut listed = names.into_iter().peekable();
         let mut keep = keep.iter().map(|name| name.as_encoded_bytes()).peekable();

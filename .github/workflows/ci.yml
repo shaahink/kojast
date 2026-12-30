@@ -93,13 +93,17 @@ jobs:
       matrix:
         os: [ubuntu-26.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The gate, full
         run: cargo xtask check
+      # 100 seeds of 200 steps for each of the two checks; the gate runs a few seeds only.
+      - name: The blocks against the map, in full
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --release -p kojast --lib blocks::check -- --ignored --nocapture
       # A test that fails now and then shows itself here and not in a pull request.
       # In PowerShell on both systems. Under the Bash of Git for Windows these tests were
       # red in every run (52648239766): a folder that this user may not list could be

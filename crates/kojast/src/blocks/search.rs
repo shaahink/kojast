@@ -184,6 +184,11 @@ impl Blocks {
         let parts = self.look_at_all(threads, stop, move |at, block, part: &mut Part| {
             part.look(at, block, &shared, &hidden);
         })?;
+        #[cfg(test)]
+        let parts = match super::fault::is_on(super::fault::Fault::SharesReversed) {
+            true => parts.into_iter().rev().collect(),
+            false => parts,
+        };
         let mut hits = Hits {
             blocks: self,
             total: parts.iter().map(|part| part.total).sum(),
@@ -235,7 +240,7 @@ impl Blocks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::super::tests::{file, tree};
@@ -256,7 +261,7 @@ mod tests {
     }
 
     /// So many threads that do their shares in turn, the last first.
-    struct Many(usize);
+    pub struct Many(pub usize);
 
     impl Threads for Many {
         fn count(&self) -> usize {

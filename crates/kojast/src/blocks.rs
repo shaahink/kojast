@@ -85,6 +85,22 @@ pub enum Misfit {
     TooLong(PathBuf),
 }
 
+/// What is wrong with blocks whose parts do not agree: a fault in this module, and never
+/// one of the rows or changes it was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unsound {
+    /// The block with this number is empty or over its limits, or its columns are not all
+    /// of one length.
+    Count(usize),
+    /// This entry is deeper than it can be where it stands.
+    Depth(PathBuf),
+    /// The block with this number says that its first entry has this path. By the entries
+    /// before it and its own name it has another.
+    First(usize, PathBuf),
+    /// This entry does not come after the one before it.
+    Order(PathBuf),
+}
+
 /// A place among the entries: block, then entry in it. The place after the last entry is
 /// that of a block after the last.
 type Place = (usize, usize);
@@ -251,6 +267,9 @@ impl Blocks {
         }
         let blocks = self.list.iter();
         let packed: usize = blocks.map(|b| b.bytes_if_packed(self.limits)).sum();
+        // Each block counted as if it were full, but the last one packed is not. Without that
+        // a tree of some ten entries would be loose after every change.
+        let packed = packed + self.list.last().map_or(0, |last| last.fixed_bytes());
         changes >= self.len() || self.bytes() * 10 > packed * 13
     }
 
@@ -304,6 +323,46 @@ impl Blocks {
                 return Err(Misfit::NoFolder(path::to_os(path).into()));
             }
             before = last_of(block);
+        }
+        Ok(())
+    }
+
+    /// Whether all that must hold after every change does hold: the counts, the depths, the
+    /// first path of each block and the order. Goes over every entry, so it is not to be
+    /// asked after each change of a large index.
+    pub(crate) fn is_sound(&self) -> Result<(), Unsound> {
+        for (at, block) in self.list.iter().enumerate() {
+            let is_within = block.has_room(self.limits, 0, 0);
+            if block.is_empty() || !is_within || !block.has_even_columns() {
+                return Err(Unsound::Count(at));
+            }
+        }
+        // The path as it follows from the entries before, whatever the blocks say of it.
+        let (mut path, mut before) = (Vec::new(), Vec::new());
+        let mut most = 0;
+        for (at, block) in self.list.iter().enumerate() {
+            for i in 0..block.len() {
+                let depth = block.depth(i);
+                std::mem::swap(&mut path, &mut before);
+                path.clear();
+                path.extend_from_slice(path::first_names(&before, depth));
+                if depth > 0 {
+                    path.push(path::SEPARATOR);
+                }
+                path.extend(block.name(i));
+                let shown = || PathBuf::from(path::to_os(path.clone()));
+                if depth > most {
+                    return Err(Unsound::Depth(shown()));
+                }
+                if i == 0 && block.first != path {
+                    let first = path::to_os(block.first.clone());
+                    return Err(Unsound::First(at, first.into()));
+                }
+                if path::compare(&before, &path).is_ge() {
+                    return Err(Unsound::Order(shown()));
+                }
+                most = depth + usize::from(block.is_folder(i));
+            }
         }
         Ok(())
     }
@@ -498,6 +557,12 @@ impl Blocks {
             let list = self.blocks_mut();
             let next = list.remove(at);
             let block = Arc::make_mut(&mut list[before]);
+            #[cfg(test)]
+            if fault::is_on(fault::Fault::JoinLosesOne) {
+                let all = std::mem::take(block);
+                block.first.clone_from(&all.first);
+                block.add(&all, 0..all.len() - 1);
+            }
             block.add(&next, 0..next.len());
             block.shrink();
         }

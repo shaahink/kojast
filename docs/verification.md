@@ -12,7 +12,7 @@ How we know that the index is right: the checks that exist, as of the start of p
 
 It goes on after a red step, prints one line per step at the end, and exits with 1 if any was red.
 
-**CI** (`.github/workflows/ci.yml`) runs the quick gate on hosted Linux and Windows machines, for pull requests and for pushes to `main` and `phase-*`. The Linux job also checks that the code compiles for macOS. Weekly, and when started by hand, a job on a real Mac compiles, walks a tree of six entries and searches the saved index. The job `nightly` runs the full gate on both systems and then the integration tests of `kojast` 20 times, once a night on `main` and when started by hand on any branch (`gh workflow run ci.yml --ref BRANCH`).
+**CI** (`.github/workflows/ci.yml`) runs the quick gate on hosted Linux and Windows machines, for pull requests and for pushes to `main` and `phase-*`. The Linux job also checks that the code compiles for macOS. Weekly, and when started by hand, a job on a real Mac compiles, walks a tree of six entries and searches the saved index. The job `nightly` runs the full gate on both systems, then the two random checks of the blocks in full, and then the integration tests of `kojast` 20 times, once a night on `main` and when started by hand on any branch (`gh workflow run ci.yml --ref BRANCH`).
 
 ## 2. The checks
 
@@ -23,6 +23,7 @@ It goes on after a red step, prints one line per step at the end, and exits with
 | The rules of the code | That the tree keeps the rules listed in `docs/engineering.md` section 2: paths, `unsafe`, `cfg`, dropped errors, dependencies, licences, the compiler | `cargo test --locked -p xtask --test rules --test packages` |
 | The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast --lib live::` |
 | The blocks against the map | That the compact index of `crates/kojast/src/blocks` holds the same entries and gives the same answers as the map after each of many random changes; five faults switched on in test code are each found | a few seeds in the ordinary tests; 100 seeds of 200 steps with `cargo test --release -p kojast --lib blocks::check -- --ignored --nocapture`, other numbers with `KOJAST_CHECK_SEEDS` and `KOJAST_CHECK_STEPS` |
+| The blocks at the usual limits | The same with blocks of 512 entries and 60,000 name bytes, made-up names of up to about 250 bytes, folders of several thousand children, and answers in several shares. Near the change after every step, everything after every tenth; its last line says what was compared how often. Six more faults are each found | two seeds in the ordinary tests; 100 seeds of 200 steps with `cargo test --release -p kojast --lib blocks::check::usual -- --ignored --nocapture`, other numbers as in the row above. The command of the row above runs both |
 | The product as a user meets it | Commands, answers, the engine, its clients | `cargo test --locked -p kojast --test acceptance --test watch --test serve` |
 | Compare | That the index of `kojast index` equals the disk, three ways | `cargo xtask compare ROOT`, with ROOT empty or missing |
 | Churn | That the index of `kojast watch` equals the disk after changes made while it ran | `cargo xtask churn --seed N --ops 200` |
