@@ -83,6 +83,11 @@ impl<'a> Name<'a> {
         {
             *word &= *word - 1;
         }
+        #[cfg(test)]
+        let lower = match is_odd && fault::is_on(fault::Fault::OddTextWrong) {
+            true => vec![b'?'; lower.len()],
+            false => lower,
+        };
         Some(Name {
             exact,
             lower,

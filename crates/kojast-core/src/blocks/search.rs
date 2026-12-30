@@ -169,7 +169,7 @@ impl Blocks {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::super::tests::{file, tree};
@@ -211,7 +211,7 @@ pub(super) mod tests {
     }
 
     /// Loses the last share.
-    struct Lost;
+    pub struct Lost;
 
     impl Threads for Lost {
         fn count(&self) -> usize {

@@ -290,8 +290,12 @@ pub(crate) fn compare_near(map: &Map, blocks: &Blocks, path: &Path) -> Result<us
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::blocks::fault::{self, Fault};
+    use crate::blocks::search::tests::Lost;
     use crate::blocks::tests::{file, folder, tree};
     use crate::model::go_on;
     use crate::{Caller, Query, Sort, View};
@@ -392,6 +396,38 @@ mod tests {
             let said = both.difference().ok_or("no difference")?;
             assert!(said.contains("txtf"), "{said}");
         }
+        Ok(())
+    }
+
+    /// X60: the map has an answer, so that the blocks have none is not for the caller alone.
+    #[test]
+    fn an_answer_that_only_the_blocks_lack_is_a_difference() -> Result {
+        let both = shadow(Compared::Near)?;
+        let query = Query {
+            text: "txt",
+            sort: Sort::Path,
+            limit: 5,
+            view: View::All,
+            problems: 0,
+        };
+        let what = Wanted::new(&query).map_err(|why| why.to_string())?;
+        let found = both.search(&what, &Lost, &go_on());
+        assert_eq!(found.map(|hits| hits.total).ok(), Some(7000));
+        let said = both.difference().ok_or("no difference")?;
+        assert!(said.contains("txt"), "{said}");
+
+        // One that was stopped has not answered wrongly: the map is done here, the blocks not.
+        let both = shadow(Compared::Near)?;
+        let asked = Arc::new(AtomicUsize::new(0));
+        let stop_after = |most: usize| -> Stop {
+            let asked = Arc::clone(&asked);
+            Arc::new(move || asked.fetch_add(1, Ordering::Relaxed) >= most)
+        };
+        let done = both.map.search(&what, &stop_after(usize::MAX)).is_ok();
+        let by_map = asked.swap(0, Ordering::Relaxed);
+        assert!(done && both.search(&what, &Caller, &stop_after(by_map)).is_err());
+        assert!(asked.load(Ordering::Relaxed) > by_map);
+        assert_eq!(both.difference(), None);
         Ok(())
     }
 
