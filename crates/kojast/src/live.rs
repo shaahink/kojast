@@ -37,7 +37,8 @@
 //!    a new point, three times at the most. Then it is given up: closed with all below, as
 //!    after a refusal, but with its entries kept, and named. It is asked for anew by an
 //!    event about it, a touch of a folder above it, a loss, and once by the next listing of
-//!    any folder that succeeds.
+//!    any folder that succeeds. For the root there may be none of these, as nothing below it
+//!    is open, so it is asked for again and again (`ask_for_root`).
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
 //!    up and made anew, because a moved folder changes the path of every watch below.
@@ -178,7 +179,7 @@ pub struct Live {
     given_up: BTreeMap<PathBuf, ()>,
     /// Those that are asked for once more when a listing succeeds, and perhaps some that
     /// are no longer given up.
-    owed: Vec<PathBuf>,
+    owed: BTreeSet<PathBuf>,
     /// How many folders in `open` wait for their listing.
     waiting: usize,
     /// Goes up with every event and every listing asked for, so it orders them.
@@ -392,7 +393,7 @@ impl Live {
         named.insert(folder.to_path_buf(), why);
         self.given_up.insert(folder.to_path_buf(), ());
         if !tries.is_last_round {
-            self.owed.push(folder.to_path_buf());
+            self.owed.insert(folder.to_path_buf());
         }
     }
 
@@ -415,7 +416,11 @@ impl Live {
     }
 
     /// Asks for the root anew if it was given up. To be called now and then while it is.
-    pub fn ask_for_root(&mut self) {}
+    pub fn ask_for_root(&mut self) {
+        if self.root_is_given_up() {
+            self.read_again(Path::new(""));
+        }
+    }
 
     /// `folder` could not be watched.
     pub fn not_watched(&mut self, folder: &Path, why: String) {

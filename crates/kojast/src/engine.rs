@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::answer::{Query, search_trusting};
 use crate::feed::{Feed, is_spelled_so};
@@ -59,6 +59,11 @@ pub(crate) fn question(post: &Post, line: String, bound: usize) -> Option<Vec<u8
     asked.then(|| answer.recv().ok()).flatten()
 }
 
+/// How long a root that was given up is left alone before it is asked for again. As the
+/// longest pause in `live.rs`: one listing in a second costs next to nothing, and an index
+/// that is no longer right should not wait longer than that once it can be put right.
+const ROOT_PAUSE: Duration = Duration::from_secs(1);
+
 /// Where the root is.
 pub(crate) struct Root {
     /// As answers show it.
@@ -74,6 +79,8 @@ pub(crate) struct Watcher {
     listers: Listers,
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
+    /// Since when the root is given up, or when it was last asked for since then.
+    given_up_since: Option<Instant>,
     age: Age,
     /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
     or_else: String,
@@ -98,6 +105,7 @@ impl Watcher {
             live: Live::new(),
             listers,
             unapplied,
+            given_up_since: None,
             age: Age(started),
             or_else,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
@@ -109,6 +117,7 @@ impl Watcher {
     pub fn serve(&mut self, mut inbox: Inbox<Message, Question>) -> Result<(), Error> {
         self.do_work()?;
         loop {
+            self.ask_for_root()?;
             let begin = Instant::now();
             match inbox.take() {
                 Some(Next::Question(question)) => {
@@ -131,7 +140,7 @@ impl Watcher {
                 None => {
                     // If it is live now, it is until something comes.
                     let state = trust(&self.live, self.unapplied(), 1, ()).state;
-                    let waited = inbox.wait();
+                    let waited = inbox.wait(self.given_up_since.map(|_| ROOT_PAUSE));
                     waited.map_err(|_| Error::Worker("all of them ended".into()))?;
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
@@ -201,6 +210,23 @@ impl Watcher {
             self.do_work()?;
         }
         Ok(())
+    }
+
+    /// While the root is given up: has it listed again when [`ROOT_PAUSE`] has passed. Asked
+    /// at every turn, so neither silence nor many messages can keep it from being done.
+    fn ask_for_root(&mut self) -> Result<(), Error> {
+        if !self.live.root_is_given_up() {
+            self.given_up_since = None;
+            return Ok(());
+        }
+        let now = Instant::now();
+        let since = self.given_up_since.get_or_insert(now);
+        if now.duration_since(*since) < ROOT_PAUSE {
+            return Ok(());
+        }
+        *since = now;
+        self.live.ask_for_root();
+        self.do_work()
     }
 
     fn do_work(&mut self) -> Result<(), Error> {

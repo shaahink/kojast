@@ -11,7 +11,7 @@
 //! after the last look at the questions. It must not be lost, or the owner would sleep
 //! over that question: it makes the next waiting end at once.
 
-use std::sync::mpsc::{Receiver, RecvError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 /// What the owner takes next.
@@ -133,11 +133,18 @@ impl<M, Q> Inbox<M, Q> {
     }
 
     /// Waits until there may be something to take. To be called when [`Self::take`] gave
-    /// nothing. It may end for nothing. An error if nobody can send any more.
-    pub fn wait(&mut self) -> Result<(), RecvError> {
-        if !std::mem::take(&mut self.is_woken) {
-            self.held = self.messages.recv()?;
+    /// nothing. It may end for nothing, and does after `most`, if that is given. An error if
+    /// nobody can send any more.
+    pub fn wait(&mut self, most: Option<Duration>) -> Result<(), RecvError> {
+        if std::mem::take(&mut self.is_woken) {
+            return Ok(());
         }
+        self.held = match most.map(|most| self.messages.recv_timeout(most)) {
+            None => self.messages.recv()?,
+            Some(Ok(message)) => message,
+            Some(Err(RecvTimeoutError::Timeout)) => None,
+            Some(Err(RecvTimeoutError::Disconnected)) => return Err(RecvError),
+        };
         Ok(())
     }
 }
@@ -281,13 +288,13 @@ mod tests {
             let other = post.clone();
             let sent =
                 std::thread::spawn(move || if turn { other.ask('a') } else { other.send(1) });
-            assert!(inbox.wait().is_ok());
+            assert!(inbox.wait(None).is_ok());
             assert!(sent.join().is_ok_and(|sent| sent));
             let expected = if turn { Question('a') } else { Message(1) };
             assert_eq!(all(&mut inbox), [expected]);
         }
         drop(post);
-        assert!(inbox.wait().is_err());
+        assert!(inbox.wait(None).is_err());
     }
 
     /// [`Inbox::take`] looks for a question and then for a message. Here one comes between
@@ -300,7 +307,7 @@ mod tests {
         assert_eq!(inbox.message(), None::<i32>);
         let (done, waited) = channel();
         std::thread::spawn(move || {
-            let woken = inbox.wait().is_ok();
+            let woken = inbox.wait(None).is_ok();
             done.send((woken, inbox.take()))
         });
         let limit = std::time::Duration::from_secs(30);
