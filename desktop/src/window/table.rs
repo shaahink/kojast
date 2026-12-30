@@ -36,6 +36,8 @@ pub struct Done {
     pub order: Option<By>,
     /// The last row that was laid out, if any was.
     pub last_in_view: Option<usize>,
+    /// The line between name and folder was dragged: the name's new share of their width.
+    pub share: Option<f32>,
 }
 
 /// Where the table is to be scrolled to before it is drawn.
@@ -46,6 +48,14 @@ pub struct Scroll {
     /// Back to the first row.
     pub to_top: bool,
 }
+
+/// The widths of the columns of the size and of the time, in points.
+const SIZE: f32 = 88.0;
+const MODIFIED: f32 = 132.0;
+/// Name and folder are no narrower than this, while the window has the room.
+const NARROWEST: f32 = 140.0;
+/// The height of the titles.
+const TITLE: f32 = 24.0;
 
 const TITLES: [(&str, By, &str); 4] = [
     (
@@ -73,38 +83,39 @@ const TITLES: [(&str, By, &str); 4] = [
 ];
 
 /// Draws the rows of `list`. `words` are those of its search, to mark them in the names.
+/// `share` is the name's part of the width it has together with the folder.
 pub fn show(
     ui: &mut Ui,
     list: &List,
     words: &[String],
     picked: Option<usize>,
     scroll: Scroll,
+    share: f32,
 ) -> Done {
     let mut done = Done::default();
     let zone = format::local();
+    // The widths are set anew in every frame, from what the table may use now: a table
+    // that keeps a width from frame to frame is cut when the window gets narrower.
+    let corner = ui.cursor().min;
+    let rest = ui.available_width() - ui.spacing().scroll.allocated_width() - SIZE - MODIFIED;
+    let (name, folder) = shares(rest, share);
     let mut table = TableBuilder::new(ui)
         .sense(Sense::click())
         .striped(false)
         .auto_shrink(false)
         .animate_scrolling(false)
         .cell_layout(Layout::left_to_right(Align::Center))
-        // The name and the folder share what the two narrow columns leave.
-        .column(
-            Column::remainder()
-                .at_least(140.0)
-                .resizable(true)
-                .clip(true),
-        )
-        .column(Column::remainder().at_least(140.0).clip(true))
-        .column(Column::exact(88.0))
-        .column(Column::exact(132.0));
+        .column(Column::exact(name).clip(true))
+        .column(Column::exact(folder).clip(true))
+        .column(Column::exact(SIZE))
+        .column(Column::exact(MODIFIED));
     if let Some(row) = scroll.bring {
         table = table.scroll_to_row(row, None);
     }
     if scroll.to_top {
         table = table.vertical_scroll_offset(0.0);
     }
-    let table = table.header(24.0, |mut header| {
+    let table = table.header(TITLE, |mut header| {
         for (title, by, meaning) in TITLES {
             header.col(|ui| {
                 let button = egui::Button::new(RichText::new(title).small()).frame(false);
@@ -172,6 +183,18 @@ pub fn show(
             });
         });
     });
+    // The line between the two titles can be dragged.
+    let line = egui::Rect::from_min_size(
+        egui::pos2(corner.x + name - 4.0, corner.y),
+        egui::vec2(8.0, TITLE),
+    );
+    let handle = ui.interact(line, ui.scope_id().with("name and folder"), Sense::drag());
+    if handle.hovered() || handle.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if handle.dragged() && rest > 0.0 {
+        done.share = Some((name + handle.drag_delta().x) / rest);
+    }
     done
 }
 
@@ -205,8 +228,11 @@ fn marked(ui: &Ui, name: &str, words: &[String]) -> LayoutJob {
 /// The widths of the name and of the folder, which share `rest`: what the table may use
 /// less the two narrow columns. `share` is the name's part of it, as the person set it.
 pub fn shares(rest: f32, share: f32) -> (f32, f32) {
-    let _ = share;
-    (rest, rest)
+    let rest = rest.max(0.0);
+    let least = NARROWEST.min(rest / 2.0);
+    let share = if share.is_finite() { share } else { 0.5 };
+    let name = (rest * share).clamp(least, rest - least);
+    (name, rest - name)
 }
 
 #[cfg(test)]

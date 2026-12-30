@@ -114,6 +114,8 @@ pub struct Window {
     /// The same, one frame later: that frame has been given to the display.
     drawn: Option<(u64, Instant)>,
 
+    /// The name's share of the width that name and folder have together.
+    name_share: f32,
     is_panel_open: bool,
     is_help_open: bool,
     names_all_problems: bool,
@@ -254,6 +256,7 @@ impl Window {
             waiting_since: None,
             first_drawn: None,
             drawn: None,
+            name_share: 0.5,
             is_panel_open: false,
             is_help_open: false,
             names_all_problems: false,
@@ -727,9 +730,11 @@ impl egui_cpu::App for Window {
             .frame(bar(ui, 5))
             .show(ui, |ui| bars::bottom(self, ui));
         if self.is_panel_open {
+            // The table keeps room for its columns beside the panel.
+            let widest = (ui.available_width() - 520.0).clamp(320.0, 640.0);
             egui::Panel::right("index")
                 .default_size(400.0)
-                .size_range(320.0..=640.0)
+                .size_range(320.0..=widest)
                 .resizable(true)
                 .frame(bar(ui, 10))
                 .show(ui, |ui| panel::show(self, ui));

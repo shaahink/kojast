@@ -149,11 +149,21 @@ fn list(window: &mut Window, ui: &mut Ui) {
     let scroll = std::mem::take(&mut window.scroll);
     let done = ui
         .with_layout(Layout::top_down(Align::Min), |ui| {
-            table::show(ui, list, &window.words, window.picked, scroll)
+            table::show(
+                ui,
+                list,
+                &window.words,
+                window.picked,
+                scroll,
+                window.name_share,
+            )
         })
         .inner;
     if let Some(at) = done.pick {
         window.picked = Some(at);
+    }
+    if let Some(share) = done.share {
+        window.name_share = share;
     }
     if let Some(by) = done.order {
         window.choose(by);

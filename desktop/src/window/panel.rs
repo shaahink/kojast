@@ -266,10 +266,13 @@ fn problems(window: &mut Window, seen: &Seen, ui: &mut Ui) {
         let list_of = egui::CollapsingHeader::new(header).default_open(true);
         list_of.show(ui, |ui| {
             ui.add(Label::new(RichText::new(meaning).weak()).wrap());
-            // Only the rows in view are laid out: a drive can have thousands.
+            // Only the rows in view are laid out: a drive can have thousands. A long path is
+            // scrolled to, sideways: a line that widened the panel pushed it over the table.
             let height = ui.text_style_height(&egui::TextStyle::Body);
-            egui::ScrollArea::vertical()
+            egui::ScrollArea::both()
                 .id_salt(name)
+                .auto_shrink([false, true])
+                .min_scrolled_height(150.0)
                 .max_height(150.0)
                 .show_rows(ui, height, list.first.len(), |ui, rows| {
                     for problem in list.first.get(rows).unwrap_or_default() {
@@ -312,15 +315,20 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
                   is the process's alone. In use: what of all its memory is in real memory \
                   now (the working set, or the resident set).";
     let of = |usage: &Usage| {
-        let mut text = format!(
-            "{} private · {} in use",
+        // The most it ever was stands beside the figure it is the most of.
+        let most = |peak: Option<u64>| match peak {
+            Some(peak) => format!(" (at most {})", format::size(peak)),
+            None => String::new(),
+        };
+        let (private, resident) = match usage.peak_private {
+            Some(_) => (most(usage.peak_private), String::new()),
+            None => (String::new(), most(usage.peak_resident)),
+        };
+        format!(
+            "{}{private} private · {}{resident} in use",
             format::size(usage.private),
             format::size(usage.resident)
-        );
-        if let Some(peak) = usage.peak_private.or(usage.peak_resident) {
-            text += &format!(" · peak {}", format::size(peak));
-        }
-        text
+        )
     };
     let share = |share: Option<(Duration, Duration)>| match share {
         Some((busy, of)) => format!(
