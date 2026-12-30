@@ -28,6 +28,9 @@ type Call = Box<dyn FnOnce() + Send>;
 pub struct Pool {
     /// One for each thread. With one for all, the threads would wake one after the other.
     helpers: Vec<Sender<Call>>,
+    /// How many calls went out, which says whose turn is next. Were the first always called
+    /// first, small questions asked at once would all wait for it while the others sleep.
+    called: AtomicUsize,
 }
 
 impl Pool {
@@ -39,7 +42,10 @@ impl Pool {
             start(move || calls.into_iter().for_each(|call| call()))?;
             helpers.push(helper);
         }
-        Ok(Pool { helpers })
+        Ok(Pool {
+            helpers,
+            called: AtomicUsize::new(0),
+        })
     }
 }
 
@@ -89,7 +95,9 @@ impl Threads for Pool {
             next: AtomicUsize::new(0),
             done,
         });
-        for helper in self.helpers.iter().take(count.saturating_sub(1)) {
+        let calls = count.saturating_sub(1).min(self.helpers.len());
+        let turn = self.called.fetch_add(calls, Ordering::Relaxed) % self.helpers.len().max(1);
+        for helper in self.helpers.iter().cycle().skip(turn).take(calls) {
             let question = Arc::downgrade(&question);
             let call = move || {
                 if let Some(question) = question.upgrade() {
@@ -296,6 +304,14 @@ mod tests {
                 open.wait();
                 assert_eq!(other.join().ok(), Some(Some(vec![0, 1])));
             }
+            // The turn is now at the last thread, and a question for all calls the first too.
+            assert_eq!(pool.share_out(2, |i| i), Some(vec![0, 1]));
+            let all = Barrier::new(3);
+            let parts = pool.share_out(3, move |i| {
+                all.wait();
+                i
+            });
+            assert_eq!(parts, Some(vec![0, 1, 2]));
             Ok(())
         })
     }
