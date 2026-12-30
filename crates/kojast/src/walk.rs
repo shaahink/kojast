@@ -296,6 +296,35 @@ mod tests {
         Ok(())
     }
 
+    /// A listing that is read while names change can have one twice. The last counts, as for
+    /// the engine.
+    #[test]
+    fn a_doubled_name_counts_once_and_a_doubled_folder_is_walked_once() {
+        let entry = |kind| {
+            Look::Entry(Entry {
+                kind,
+                size: None,
+                modified: 0,
+            })
+        };
+        let (file, folder) = (entry(Kind::File), entry(Kind::Folder));
+        let of = |looks: &[&Look]| {
+            let names = looks.iter().map(|look| ("d".into(), (*look).clone()));
+            Found::of(Path::new("in"), names.collect())
+        };
+        let path = Path::new("in").join("d");
+        assert_eq!(of(&[&folder, &folder]).folders(), [path.clone()]);
+        let found = of(&[&folder, &file]);
+        assert_eq!((found.entries.len(), found.folders().len()), (1, 0));
+        // Gone since, and a refusal that has passed.
+        let denied = Look::Unreadable("no".into());
+        assert_eq!(of(&[&file, &Look::Nothing]).entries, []);
+        let found = of(&[&file, &denied]);
+        assert_eq!((found.entries.len(), found.failed.len()), (0, 1));
+        let found = of(&[&denied, &file]);
+        assert_eq!((found.entries.len(), found.failed.len()), (1, 0));
+    }
+
     #[test]
     fn an_entry_that_vanished_before_it_was_read_is_gone() {
         let mut found = Found::default();
