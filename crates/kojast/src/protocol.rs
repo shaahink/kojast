@@ -186,8 +186,7 @@ impl Problems {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
-    /// No [`Reason`] applies: every folder was listed and every entry read, and an
-    /// index that follows the disk is [`State::Live`].
+    /// No [`Reason`] applies. What that promises, and what not, is at [`Trust::status`].
     Complete,
     /// Something may be missing; the reasons say why.
     Partial,
@@ -204,7 +203,8 @@ pub enum State {
     Behind,
     /// Some folders cannot be watched, so changes in them are not seen.
     Degraded,
-    /// Every change the feed has delivered is in the index.
+    /// None of the above: followed, and nothing waits. For what that is worth, see
+    /// [`Trust::status`].
     Live,
     /// Loaded from a file and followed by nobody: true for the time it was taken.
     Saved,
@@ -243,6 +243,14 @@ pub(crate) struct Following {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Trust<T> {
     /// Whether anything may be missing.
+    ///
+    /// `complete` promises this: every folder was listed, every entry read, and all that
+    /// the feed has delivered is applied. It does not promise that all that is on the disk
+    /// is in the index. The system may not have delivered a change yet, and the engine
+    /// cannot know of it. So a client that makes a file and asks at once can get `complete`
+    /// without that file. One that needs its own change asks again. For a saved index it
+    /// says that the walk saw everything, and nothing of what changed since.
+    /// (`docs/decisions.md`, K54.)
     pub status: Status,
     /// How the index relates to the disk.
     pub state: State,

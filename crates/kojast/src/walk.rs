@@ -1,6 +1,6 @@
 //! The parallel walk: lists every folder under a root once and records what it
 //! could not read. It does not follow links and does not watch for changes; what
-//! `watch.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
+//! `engine.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

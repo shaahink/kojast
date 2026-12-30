@@ -1,4 +1,4 @@
-//! The threads that list folders for `watch.rs`. They only read the disk: a finished
+//! The threads that list folders for `engine.rs`. They only read the disk: a finished
 //! listing is handed over with the point it was asked for with, and `live.rs` decides
 //! what of it still counts.
 //!
