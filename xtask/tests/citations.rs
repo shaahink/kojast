@@ -74,17 +74,12 @@ fn tests_in(text: &str) -> Vec<String> {
     found
 }
 
-#[test]
-fn every_test_that_a_comment_names_exists() -> Result<()> {
-    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut files = Vec::new();
-    for folder in ["crates", "xtask"] {
-        sources(&top.join(folder), &mut files)?;
-    }
+/// How many citations and tests there are, and what is wrong with them.
+fn judge(files: &[(PathBuf, String)]) -> (usize, usize, Vec<String>) {
     let tests: BTreeSet<String> = files.iter().flat_map(|(_, text)| tests_in(text)).collect();
 
     let (mut count, mut wrong) = (0, Vec::new());
-    for (file, text) in &files {
+    for (file, text) in files {
         let is_facts = file.to_string_lossy().ends_with("_facts.rs");
         for name in tests_in(text)
             .iter()
@@ -105,12 +100,22 @@ fn every_test_that_a_comment_names_exists() -> Result<()> {
             }
         }
     }
+    (count, tests.len(), wrong)
+}
+
+#[test]
+fn every_test_that_a_comment_names_exists() -> Result<()> {
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for folder in ["crates", "xtask"] {
+        sources(&top.join(folder), &mut files)?;
+    }
+    let (count, tests, wrong) = judge(&files);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // Neither side was missed altogether.
     assert!(
-        count > 50 && tests.len() > 100,
-        "{count} citations, {} tests",
-        tests.len()
+        count > 50 && tests > 100,
+        "{count} citations, {tests} tests"
     );
     println!("{count} citations, all of tests that exist");
     Ok(())
@@ -123,4 +128,72 @@ fn citations_and_tests_are_told_from_other_text() {
     let text = "#[test]\nfn a() {}\nfn b() {}\n#[cfg(unix)]\n#[test]\n#[ignore]\nfn c() {}\n\
                 // #[test]\nfn d() {}\n#[test]\n#[cfg(windows)]\n    fn e() -> X {";
     assert_eq!(tests_in(text), ["a", "e"]);
+}
+
+/// Files with made-up tests, for each system and for both. In `more`, `%` stands for `//`, or
+/// this file would have comments that cite them.
+fn with(more: &[(&str, &str)]) -> Vec<(PathBuf, String)> {
+    let test = |name: &str| format!("#[test]\nfn {name}() {{}}\n");
+    let linux = format!(
+        "#![cfg(target_os = \"linux\")]\n{}",
+        test("only_linux_has_this")
+    );
+    let parts = format!(
+        "#[cfg(windows)]\nmod a {{\n{}}}\n#[cfg(not(any(test, windows)))]\n{}{}",
+        test("only_windows_has_this"),
+        test("also_only_on_linux"),
+        test("on_both"),
+    );
+    let made = [
+        ("t/linux.rs", linux.as_str()),
+        ("t/parts.rs", parts.as_str()),
+    ];
+    let all = made.iter().chain(more);
+    all.map(|(file, text)| (file.into(), text.replace('%', "//")))
+        .collect()
+}
+
+#[test]
+fn a_citation_of_a_test_of_the_other_system_is_wrong() {
+    let modules = "#[cfg(windows)]\n#[path = \"sys/w.rs\"]\nmod system;\n\
+                   #[cfg(target_os = \"linux\")]\nmod l;\n";
+    let both =
+        "% `only_linux_has_this`, `only_windows_has_this`, `also_only_on_linux`, `on_both`\n";
+    // A file is built where the line is that takes it in, and what it takes in as well.
+    let outer = "#[path = \"../sys/calls.rs\"]\nmod calls;\n";
+    let own = "#![cfg(windows)]\n% `only_linux_has_this`\n% `only_windows_has_this`\n";
+    // The comment above an item belongs to it, and the one after it does not.
+    let part = "%/ `only_linux_has_this`\n#[cfg(windows)]\nfn a() {\n    \
+                % `only_linux_has_this`\n}\n% `only_linux_has_this`\n";
+    let files = with(&[
+        ("s/lib.rs", modules),
+        ("s/any.rs", both),
+        ("s/sys/w.rs", outer),
+        ("s/sys/calls.rs", both),
+        ("s/l.rs", "% `only_windows_has_this`\n"),
+        ("s/own.rs", own),
+        ("s/part.rs", part),
+    ]);
+    let (.., wrong) = judge(&files);
+    let expected = [
+        "s/sys/calls.rs:1: only_linux_has_this is a test of another system",
+        "s/sys/calls.rs:1: also_only_on_linux is a test of another system",
+        "s/l.rs:1: only_windows_has_this is a test of another system",
+        "s/own.rs:2: only_linux_has_this is a test of another system",
+        "s/part.rs:1: only_linux_has_this is a test of another system",
+        "s/part.rs:4: only_linux_has_this is a test of another system",
+    ];
+    assert_eq!(wrong, expected);
+}
+
+#[test]
+fn a_short_name_that_nothing_has_is_wrong() {
+    let text = "% `on_both`, `a_field`, `in_text`, `no_such`, `no_more` and `no_more`\n\
+                % `word`, `_`, `not_a_name()`\nlet a_field = \"in_text\";\n";
+    let (.., wrong) = judge(&with(&[("s/any.rs", text)]));
+    let nothing = ["no_such", "no_more", "no_more"];
+    assert_eq!(
+        wrong,
+        nothing.map(|name| format!("s/any.rs:1: nothing has the name {name}"))
+    );
 }
