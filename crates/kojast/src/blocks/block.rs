@@ -125,6 +125,21 @@ impl Block {
         self.names.len()
     }
 
+    /// Whether each column has as much as there are entries, or bytes of names.
+    pub fn has_even_columns(&self) -> bool {
+        let of_entries = [
+            self.depths.len(),
+            self.sizes.len(),
+            self.times.len(),
+            self.flags.len(),
+        ];
+        let last = self.ends.last().copied().map_or(0, usize::from);
+        of_entries.iter().all(|len| *len == self.len())
+            && self.ends.is_sorted()
+            && last == self.names.len()
+            && self.upper.len() == last.div_ceil(64)
+    }
+
     /// Whether `entries` more with names of `name_bytes` in all still fit.
     pub fn has_room(&self, limits: Limits, entries: usize, name_bytes: usize) -> bool {
         self.len() + entries <= limits.entries && self.names.len() + name_bytes <= limits.name_bytes
@@ -591,6 +606,26 @@ mod tests {
         let mut copy = Block::default();
         copy.add(&block, 0..2);
         assert_eq!(copy.flags, block.flags);
+    }
+
+    #[test]
+    fn a_column_that_is_too_short_or_too_long_is_seen() {
+        let block = block(&[(0, b"a", file(1)), (0, b"b", file(2))]);
+        assert!(block.has_even_columns());
+        let faults: [fn(&mut Block); 7] = [
+            |block| block.depths.truncate(1),
+            |block| block.sizes.push(0),
+            |block| block.times.truncate(1),
+            |block| block.flags.truncate(1),
+            |block| block.names.push(b'c'),
+            |block| block.upper.clear(),
+            |block| block.ends[0] = 3,
+        ];
+        for (i, make) in faults.iter().enumerate() {
+            let mut wrong = block.clone();
+            make(&mut wrong);
+            assert!(!wrong.has_even_columns(), "fault {i}");
+        }
     }
 
     #[test]

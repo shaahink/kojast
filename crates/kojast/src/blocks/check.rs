@@ -373,7 +373,7 @@ fn run(seed: u64, steps: usize, counts: &mut Counts) -> Result<(), String> {
         let rows: Vec<Row> = model.rows().collect();
         let answers: Vec<_> = questions.iter().map(|q| (*q, model.answer(q))).collect();
         compare(&blocks, &rows, &answers, counts).map_err(context)?;
-        blocks.is_sound().map_err(context)?;
+        blocks.is_sound().map_err(|why| context(why.into()))?;
         for _ in 0..3 {
             let path = change_path(&change).join(random.pick(&shape.names));
             if blocks.get(&path) != model.entries().get(&path).copied() {

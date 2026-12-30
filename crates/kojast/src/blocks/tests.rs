@@ -33,28 +33,9 @@ pub fn rewritten(then: &Blocks, now: &Blocks) -> usize {
     now.list.iter().filter(is_new).count()
 }
 
-impl Blocks {
-    /// What must hold after every change, besides what is in it.
-    pub fn is_sound(&self) -> Result<(), String> {
-        let mut before: Option<Vec<u8>> = None;
-        for (i, block) in self.list.iter().enumerate() {
-            let is_within = block.has_room(self.limits, 0, 0);
-            if block.is_empty() || !is_within {
-                return Err(format!("block {i} has {} entries", block.len()));
-            }
-            for at in 0..block.len() {
-                let path = block.path(at, (0, &block.first));
-                if path::names(&path).count() != block.depth(at) + 1 {
-                    return Err(format!("the depth of entry {at} in block {i}"));
-                }
-                if before.is_some_and(|before| path::compare(&before, &path).is_ge()) {
-                    return Err(format!("the order at entry {at} in block {i}"));
-                }
-                before = Some(path);
-            }
-        }
-        self.check_depths(0..self.list.len())
-            .map_err(|why| format!("{why:?}"))
+impl From<Unsound> for String {
+    fn from(why: Unsound) -> Self {
+        format!("{why:?}")
     }
 }
 
@@ -306,6 +287,76 @@ fn a_depth_that_cannot_be_is_found() -> Result<(), Misfit> {
     Ok(())
 }
 
+/// A folder, and the entries of a block: depth, name and what it is.
+type Given<'a> = (&'a str, &'a [(u16, &'a str, Entry)]);
+
+/// Blocks with these entries as they are, right or wrong; the first path of
+/// each block is that of its first name in the folder given.
+fn as_given(blocks: &[Given]) -> Blocks {
+    let limits = Limits::USUAL;
+    let mut list = Vec::new();
+    for (folder, entries) in blocks {
+        let mut block = Block::default();
+        for (depth, name, entry) in *entries {
+            if let Some(name) = Name::new(name.as_bytes(), limits) {
+                block.push(*depth, &name, *entry);
+            }
+        }
+        block.first = path::join(folder.as_bytes(), entries[0].1.as_bytes());
+        list.push(Arc::new(block));
+    }
+    Blocks {
+        list: Arc::new(list),
+        ..Blocks::default()
+    }
+}
+
+#[test]
+fn what_is_wrong_with_unsound_blocks_is_named() {
+    let (f, d) = (file(1), folder());
+    let below = |folder: &str, name: &str| Path::new(folder).join(name);
+    fn given(blocks: &[Given]) -> Result<(), Unsound> {
+        as_given(blocks).is_sound()
+    }
+    assert_eq!(given(&[]), Ok(()));
+    let right: [(&str, &[_]); 2] = [("", &[(0, "a", d), (1, "b", f)]), ("a", &[(1, "c", f)])];
+    assert_eq!(given(&right), Ok(()));
+
+    // In one block, twice the same, across two blocks, and below the separator: `a b` is
+    // after all that is in `a`.
+    let order = |name: &str| Err(Unsound::Order(name.into()));
+    assert_eq!(given(&[("", &[(0, "b", f), (0, "a", f)])]), order("a"));
+    assert_eq!(given(&[("", &[(0, "a", f), (0, "a", f)])]), order("a"));
+    assert_eq!(
+        given(&[("", &[(0, "b", f)]), ("", &[(0, "a", f)])]),
+        order("a")
+    );
+    let entries = [(0, "a b", f), (0, "a", d), (1, "c", f)];
+    assert_eq!(given(&[("", &entries)]), order("a"));
+
+    // Another name, and the right name in another folder.
+    let mut blocks = as_given(&right);
+    Arc::make_mut(&mut blocks.blocks_mut()[1]).first = path::join(b"a", b"d");
+    let first = |path| Err(Unsound::First(1, path));
+    assert_eq!(blocks.is_sound(), first(below("a", "d")));
+    assert_eq!(
+        given(&[right[0], ("b", right[1].1)]),
+        first(below("b", "c"))
+    );
+
+    let depth = Err(Unsound::Depth(below("a", "b")));
+    assert_eq!(given(&[("", &[(0, "a", f), (1, "b", f)])]), depth);
+    assert_eq!(given(&[("", &[(0, "a", f)]), ("a", &[(1, "b", f)])]), depth);
+
+    // No entry, and more than the limits allow.
+    let mut blocks = as_given(&right);
+    blocks.blocks_mut()[1] = Arc::default();
+    assert_eq!(blocks.is_sound(), Err(Unsound::Count(1)));
+    let mut blocks = as_given(&right);
+    blocks.limits.entries = 1;
+    assert_eq!(blocks.is_sound(), Err(Unsound::Count(0)));
+}
+
 fn names<T>(names: &[(&str, T)]) -> BTreeMap<OsString, T>
 where
     T: Copy,
@@ -400,7 +451,7 @@ fn a_listing_gives_back_what_is_gone_or_no_folder_now() -> Result<(), String> {
         row("e/1", file(1)),
     ];
     assert_eq!(left, expected);
-    blocks.is_sound()
+    Ok(blocks.is_sound()?)
 }
 
 #[test]

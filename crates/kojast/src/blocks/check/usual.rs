@@ -593,7 +593,7 @@ fn run(seed: u64, extent: &Extent, counts: &mut Counts) -> Result<(), String> {
 
         let is_whole = step % extent.whole_every == 0 || step + 1 == extent.steps;
         both.compare_near(&path, counts).map_err(context)?;
-        both.blocks.is_sound().map_err(context)?;
+        both.blocks.is_sound().map_err(|why| context(why.into()))?;
         if is_whole {
             both.compare_whole(counts).map_err(context)?;
             for _ in 0..extent.asked_whole {
