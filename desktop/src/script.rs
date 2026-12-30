@@ -64,7 +64,7 @@ pub enum Column {
 }
 
 /// One step of a script.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// Press each character and wait for its answer.
     Type(String),
@@ -90,6 +90,13 @@ pub enum Step {
     Repeat(u64),
     /// Write what the window draws to this file, as a PNG picture.
     Shot(String),
+    /// Click at this place, counted in points from the top left of the window.
+    Click {
+        /// Across and down.
+        at: (f32, f32),
+        /// With the right button.
+        is_right: bool,
+    },
     /// Close the window.
     Quit,
 }
@@ -190,6 +197,8 @@ mod tests {
                     repeat 600\n\
                     key F1\n\
                     shot pictures/after the search.png\n\
+                    click 120 48.5\n\
+                    rightclick 300 200\n\
                     quit\n";
         let expected = vec![
             Step::Type("tax 2026".into()),
@@ -207,6 +216,14 @@ mod tests {
             Step::Repeat(600),
             Step::Key(Pressed::F1),
             Step::Shot("pictures/after the search.png".into()),
+            Step::Click {
+                at: (120.0, 48.5),
+                is_right: false,
+            },
+            Step::Click {
+                at: (300.0, 200.0),
+                is_right: true,
+            },
             Step::Quit,
         ];
         assert_eq!(parse(text), Ok(expected));

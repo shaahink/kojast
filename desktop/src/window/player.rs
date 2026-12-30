@@ -128,6 +128,10 @@ impl Player {
                     }
                     return (None, Next::Frame);
                 }
+                Step::Click { at, is_right } => {
+                    let _ = (at, is_right);
+                    return (None, Next::Frame);
+                }
                 Step::Answer => {
                     self.waits_for_answer = true;
                     continue;
