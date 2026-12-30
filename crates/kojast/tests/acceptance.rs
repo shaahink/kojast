@@ -468,6 +468,24 @@ fn search_matches_part_of_the_name_in_any_case() {
     assert_eq!(search(&index, "", Sort::Path, 0, 0).results.len(), 4);
 }
 
+/// As the engine does: a word left out would give more than was asked for.
+#[test]
+fn more_than_64_words_are_an_error_for_a_saved_index_too() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    save(&index_of(&[("a", 1)]), &file)?;
+    for (count, code) in [(64, 0), (65, 1)] {
+        let words = String::from_iter((0..count).map(|n| format!("w{n:02} ")));
+        let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+        let program = program.args(["search", &words, "--index-file"]);
+        let output = program.arg(&file).output()?;
+        assert_eq!(output.status.code(), Some(code), "{count}: {output:?}");
+        let said = String::from_utf8(output.stderr)?;
+        assert_eq!(said.contains("more than 64 words"), code == 1, "{said}");
+    }
+    Ok(())
+}
+
 #[test]
 fn sort_by_size_puts_the_largest_first() {
     let mut index = index_of(&[("a", 1), ("b", 30), ("c", 30), ("d", 200)]);
