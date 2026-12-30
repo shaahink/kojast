@@ -50,6 +50,8 @@ The scripts are in `bench/`, their raw output in `bench/results/raw/`, the resul
 
 The blocks, which the engine does not use yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
 
+The same blocks are asked through the pool of threads, 200 times for each of three questions, by `cargo test --release -p kojast --lib pool::tests::the_time -- --ignored --nocapture`, with the same `KOJAST_INDEX_FILE`; it prints the median and the slowest 1%.
+
 The targets are in `bench/targets.toml`. One command measures a scenario and leaves one record, `tools/measure.ps1` (its arguments and exit codes are at its head); `cargo xtask bench-compare` judges a record against the targets, and against Everything where it was asked in the same session; `cargo xtask bench-report` writes `bench/RESULTS.md` from the records, and the gate's step `bench records` is red when a record and the page disagree.
 
 ## 4. Planned, not built

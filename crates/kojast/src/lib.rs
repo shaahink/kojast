@@ -19,6 +19,7 @@ mod index;
 mod lister;
 mod live;
 mod misleading;
+mod pool;
 mod protocol;
 mod serve;
 mod store;
