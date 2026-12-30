@@ -9,8 +9,9 @@ use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -18,7 +19,8 @@ use serde_json::{Value, json};
 type Fallible<T> = Result<T, Box<dyn Error>>;
 type TestResult = Fallible<()>;
 
-const LIMIT: Duration = Duration::from_secs(60);
+/// How long an answer may take, and anything else that is certain to come.
+const LIMIT: Duration = Duration::from_secs(30);
 
 #[cfg(windows)]
 const PLACE: &str = "LOCALAPPDATA";
@@ -90,9 +92,41 @@ fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
+/// The lines of a `kojast watch`.
+struct Answers(BufReader<Box<dyn Read + Send>>);
+
+impl Answers {
+    fn of(out: impl Read + Send + 'static) -> Self {
+        Answers(BufReader::new(Box::new(out)))
+    }
+
+    /// `None` if it has ended.
+    fn within(&mut self, _limit: Duration) -> Fallible<Option<String>> {
+        let mut line = String::new();
+        self.0.read_line(&mut line)?;
+        Ok(Some(line).filter(|line| !line.is_empty()))
+    }
+}
+
+/// Nothing is ever said here, so no limit is too short.
+#[test]
+fn an_answer_that_does_not_come_is_an_error() -> TestResult {
+    let (silent, out) = std::io::pipe()?;
+    let (send, ended) = channel();
+    std::thread::spawn(move || {
+        let answer = Answers::of(silent).within(Duration::from_millis(1));
+        send.send(answer.map_err(|e| e.to_string()))
+    });
+    let answer = ended.recv_timeout(LIMIT);
+    drop(out);
+    let answer = answer.map_err(|_| "it waits without a limit")?;
+    assert!(answer.is_err(), "{answer:?}");
+    Ok(())
+}
+
 struct Engine {
     child: Child,
-    answers: BufReader<ChildStdout>,
+    answers: Answers,
     hello: String,
 }
 
@@ -109,10 +143,10 @@ impl Engine {
         let answers = child.stdout.take().ok_or("no output")?;
         let mut engine = Engine {
             child,
-            answers: BufReader::new(answers),
+            answers: Answers::of(answers),
             hello: String::new(),
         };
-        engine.answers.read_line(&mut engine.hello)?;
+        engine.hello = engine.answer()?;
         Ok(engine)
     }
 
@@ -129,9 +163,12 @@ impl Engine {
     fn tell_raw(&mut self, line: &str) -> Fallible<String> {
         let input = self.child.stdin.as_mut().ok_or("no input")?;
         writeln!(input, "{line}")?;
-        let mut answer = String::new();
-        self.answers.read_line(&mut answer)?;
-        Ok(answer)
+        self.answer()
+    }
+
+    /// Empty if it has ended.
+    fn answer(&mut self) -> Fallible<String> {
+        Ok(self.answers.within(LIMIT)?.unwrap_or_default())
     }
 
     fn settle(&mut self, root: &Path) -> TestResult {
