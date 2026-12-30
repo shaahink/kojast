@@ -8,30 +8,9 @@ Every task ends with `tracker/phase-3/wNN.md`: what was done, the commits, the c
 
 ## Targets
 
-Proposed by the review; W24a's measurements may tighten them, never loosen a "must" without a line for the owner. From W21 on they live in `bench/targets.toml` and this table is deleted.
+They are in `bench/targets.toml`, one row per scenario and metric, with the figures at the close of phase two in comments (W21; the table that stood here is in commit `7c4512b`). W24a's measurements may tighten them, never loosen a "must" without a line for the owner.
 
 `C:\Code` has about 650,000 entries, the whole drive 2.7 million. Everything's figures are over all it holds (1.19 million entries); limited to `C:\Code` it holds 102,673 of them, so each ratio is stated with both counts.
-
-| | Everything | Close of phase two | Must | Stretch |
-|---|---|---|---|---|
-| No match, connected client, `C:\Code` | 14 ms (10 ms limited to the root) | 61 ms | 10 ms, and no slower than Everything in the session | 2 ms |
-| `e`, first 100 rows | 13 ms | 66 ms | the same | 4 ms |
-| No match; `e`: whole drive | not measured | 309 ms; not measured | 20 ms; 20 ms | 5 ms; 10 ms |
-| `e` by size, whole drive | not measured | not measured | 25 ms | 12 ms |
-| The slowest 1% of each of the above | not measured | not measured | twice the median's must | twice its stretch |
-| `status`, round trip (the floor) | not measured | not measured | measured | 1 ms |
-| One command, whole program run | 230 ms | 72 ms | 40 ms | 20 ms |
-| Private bytes per entry after the scan, Windows | 108 (110.6 on 1.15 million, see D2) | 264 | 80 | 60 |
-| after 500,000 scattered changes, with packing | not measured | not measured | 80, judged after W27 | 65 |
-| over two million changes | not measured | not measured | under 5% growth in the second half | flat |
-| Anonymous memory per entry, Linux; kernel memory of the watches apart | not measured | 333 | at most 1.25 times the Windows figure at the close; reported, it stops nothing | 90 |
-| First scan in `watch`, old against new in one session | | 5.8 s | ratio at most 1.1 | 0.8 |
-| Right after a burst of 20,000 files, asked all the time | 1.1 s | 6.6 to 7.2 s | 3.3 s after W26c, 1.5 s after W28 | 1.1 s |
-| A question during a burst, slowest 1% | not measured | not measured | 50 ms | 10 ms |
-| The first answer during a scan | not measured | about 295 ms, informal | 100 ms | 20 ms |
-| Peak working set, all rows asked for | 419 MB | 326 MB | 1.25 times what it holds at rest | 1.1 times |
-| Right again after a loss of events | | 7.8 s, a first scan 5.65 s | 1.1 first scans | 1.0 |
-| Ten million made-up entries: `e`; bytes per entry | | | 50 ms; 80 | 25 ms; 60 |
 
 **Corrected estimate** (D1): the engine holds about 28 bytes per entry beside the entries today, not 16. So a whole engine on blocks is about 70 to 73 after a sorted build, and 88 to 91 after 500,000 changes with packing, until W27 makes the 28 smaller. Conditions: Windows, a sorted build, nothing re-measured.
 

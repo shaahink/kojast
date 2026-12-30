@@ -1,0 +1,264 @@
+# The targets, one row per scenario and metric: [scenario.metric], named as in the records.
+# `cargo xtask bench-compare` and `bench-report` read this file. Only this much of TOML is
+# understood: a header, `key = number`, `key = "text"`, and comments.
+#
+#   must, stretch          the median, in the metric's own unit; sizes in bytes
+#   must_p99, stretch_p99  the slowest 1% (the 99th percentile)
+#   ratio                  new over old, at most. Over it is red; from fewer than 6 samples a
+#                          side it is not judged
+#   stop_of, stop          THE STOP RULE of TRACKER.md, gates A and B: the median over that of
+#                          Everything over all it holds, in the same record, at most. Over it is
+#                          red, and so is a figure that is missing where Everything was asked;
+#                          where it was not asked the record does not decide. Every question that
+#                          the session asks of both has it
+#   stretch_ratio          new over old, hoped for; said, never red
+#   of, must_of, stretch_of  the median over that of `of` in the same record, at most;
+#                          `of` is "everything", or another metric of the same subject.
+#                          Everything has two figures, over all it holds and limited to the
+#                          root: the harder of the two counts
+#
+# The ratio of 1.2 is the rule in TRACKER.md: worse by more than a fifth is not merged until
+# the cause is named. A "must" is never loosened without a line for the owner.
+# The close of phase two is given in comments, from tracker/week-2.md, with Everything beside it.
+
+# The records of this commit are "the phase's start" in bench/RESULTS.md.
+phase_start = "7c4512b"
+
+# C:\Code, about 650,000 entries. Everything answers over all it holds, 1.19 million; limited to
+# this folder it holds 102,673, so its figures are read with both counts.
+
+[code.search_no_match] # 61 ms; Everything 14, limited to the root 10
+stop_of = "everything"
+stop = 1.5
+must = 10
+stretch = 2
+must_p99 = 20
+stretch_p99 = 4
+of = "everything"
+must_of = 1.0
+ratio = 1.2
+
+[code.search_e] # 66 ms; Everything 13
+stop_of = "everything"
+stop = 1.5
+must = 10
+stretch = 4
+must_p99 = 20
+stretch_p99 = 8
+of = "everything"
+must_of = 1.0
+ratio = 1.2
+
+# The other questions that both are asked: only the stop rule.
+
+[code.search_e_by_size]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_cargo_toml]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_readme]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_readme_upper]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_test]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_index]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_rs]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_json]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_co]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_package_json]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_everything]
+stop_of = "everything"
+stop = 1.5
+
+[code.status] # the floor of a round trip; its must is only that it is measured
+stretch = 1
+
+[code.one_command] # 72 ms; Everything's es.exe 230
+must = 40
+stretch = 20
+ratio = 1.2
+
+[code.memory_per_entry] # 264; Everything 108
+must = 80
+stretch = 60
+ratio = 1.2
+
+[code.memory_per_entry_after_500k_changes] # with packing; judged after W27
+must = 80
+stretch = 65
+
+[code.memory_after_2m_changes] # growth in the second half of two million changes
+of = "memory_after_1m_changes"
+must_of = 1.05
+stretch_of = 1.0
+
+[code.first_scan] # 5.8 s
+ratio = 1.1
+stretch_ratio = 0.8
+
+# After a burst of 20,000 files. The figures of phase two, 6.6 to 7.2 s and Everything's 1.1 s, were
+# asked without pause from the last file on, which is `asked_after` here. 3.3 s after W26c, 1.5 s
+# after W28.
+[code.burst_made_asked_throughout]
+must = 3.3
+stretch = 1.1
+ratio = 1.2
+
+[code.burst_made_asked_after]
+must = 3.3
+stretch = 1.1
+ratio = 1.2
+
+[code.question_during_burst]
+must_p99 = 50
+stretch_p99 = 10
+
+[code.first_answer_during_scan] # about 295 ms, informal
+must = 100
+stretch = 20
+
+[code.peak_resident_all_rows] # 326 MiB; Everything 419
+of = "resident_after_scan"
+must_of = 1.25
+stretch_of = 1.1
+ratio = 1.2
+
+[code.recovery] # 7.8 s, where a first scan took 5.65
+of = "first_scan"
+must_of = 1.1
+stretch_of = 1.0
+ratio = 1.2
+
+# The whole drive, 2.7 million entries.
+
+[whole-drive.search_no_match] # 309 ms
+stop_of = "everything"
+stop = 1.5
+must = 20
+stretch = 5
+must_p99 = 40
+stretch_p99 = 10
+ratio = 1.2
+
+[whole-drive.search_e]
+stop_of = "everything"
+stop = 1.5
+must = 20
+stretch = 10
+must_p99 = 40
+stretch_p99 = 20
+ratio = 1.2
+
+[whole-drive.search_e_by_size]
+stop_of = "everything"
+stop = 1.5
+must = 25
+stretch = 12
+must_p99 = 50
+stretch_p99 = 24
+ratio = 1.2
+
+# The other questions that both are asked: only the stop rule.
+
+[whole-drive.search_cargo_toml]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_readme]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_readme_upper]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_test]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_index]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_rs]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_json]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_co]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_package_json]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_everything]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.status]
+stretch = 1
+
+[whole-drive.memory_per_entry] # 282
+must = 80
+stretch = 60
+ratio = 1.2
+
+[whole-drive.first_scan] # 29.3 s with a warm cache
+ratio = 1.1
+stretch_ratio = 0.8
+
+# The corpus in the container, 1.15 million entries. Its must for memory is 1.25 times the figure of
+# Windows at the close; it is reported and stops nothing, so there is no ratio.
+
+[linux.memory_per_entry] # 333, anonymous memory; what the kernel holds for the watches is not in it
+stretch = 90
+
+[linux.search_no_match]
+ratio = 1.2
+
+[linux.search_e]
+ratio = 1.2
+
+[linux.first_scan]
+ratio = 1.1
+stretch_ratio = 0.8
+
+# Ten million made-up entries (W40).
+
+[ten-million.search_e]
+must = 50
+stretch = 25
+
+[ten-million.memory_per_entry]
+must = 80
+stretch = 60

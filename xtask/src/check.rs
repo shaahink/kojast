@@ -38,6 +38,7 @@ enum Run {
         seed: u64,
         with_fault: bool,
     },
+    BenchRecords,
     /// One unit test of `kojast`, built with a fault that it must find.
     Rule(RuleFault),
 }
@@ -118,6 +119,11 @@ fn steps(quick: bool) -> Vec<Step> {
         let rules: Vec<_> = rules.into_iter().map(Run::Rule).collect();
         steps.push(step("rules, faulted", fault_found(rules.len()), rules));
     }
+    steps.push(step(
+        "bench records",
+        Wanted::Clean,
+        vec![Run::BenchRecords],
+    ));
     steps
 }
 
@@ -200,6 +206,7 @@ impl std::fmt::Display for Run {
             Run::Churn { seed, with_fault } => {
                 write!(f, "churn --seed {seed} {}", fault(with_fault))
             }
+            Run::BenchRecords => write!(f, "bench-report --check"),
             Run::Rule(RuleFault { feature, test }) => write!(f, "{test} with {feature}"),
         }
     }
@@ -243,6 +250,7 @@ impl Run {
                 args.extend(with_fault.then(|| FAULT.into()));
                 exit_of(Command::new(this).args(args))
             }
+            Run::BenchRecords => exit_of(Command::new(this).args(["bench-report", "--check"])),
             Run::Rule(RuleFault { feature, test }) => {
                 let beside = this.parent().ok_or("this program is in no folder")?;
                 let run = |more: &[&str]| {
@@ -335,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn the_full_gate_has_eight_steps_and_the_quick_one_five() {
+    fn the_full_gate_has_nine_steps_and_the_quick_one_six() {
         let churn = |seeds: std::ops::RangeInclusive<u64>, with_fault| -> Vec<Run> {
             seeds.map(|seed| Run::Churn { seed, with_fault }).collect()
         };
@@ -350,6 +358,7 @@ mod tests {
             "churn",
             "churn, faulted",
             "rules, faulted",
+            "bench records",
         ];
         assert_eq!(names, expected);
         assert_eq!(full[4].runs, [Run::Compare { with_fault: true }]);
@@ -360,7 +369,17 @@ mod tests {
 
         let quick = steps(true);
         let names: Vec<&str> = quick.iter().map(|step| step.name).collect();
-        assert_eq!(names, ["format", "lints", "tests", "compare", "churn"]);
+        assert_eq!(
+            names,
+            [
+                "format",
+                "lints",
+                "tests",
+                "compare",
+                "churn",
+                "bench records"
+            ]
+        );
         assert_eq!(quick[4].runs, churn(1..=1, false));
         assert!(quick.iter().all(|step| step.wanted == Wanted::Clean));
     }

@@ -1,5 +1,6 @@
 //! Developer commands for Kojast, run as `cargo xtask`.
 
+mod bench;
 mod check;
 mod churn;
 mod compare;
@@ -24,13 +25,17 @@ usage: cargo xtask check [--quick]
        cargo xtask compare ROOT [--with-deliberate-fault]
        cargo xtask churn --seed N [--ops 200] [--with-deliberate-fault]
                          [--record DIR --note TEXT]
+       cargo xtask bench-report [--check]
+       cargo xtask bench-compare OLD NEW
+       cargo xtask bench-compare RUN
 
 check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
 last two again with the deliberate fault, which must be found: by compare, and by
 churn with at least 5 of the 10 seeds. Then each rule of the live index is broken by
-itself, and the test that guards it must be red. It goes on after a red step, prints
-one line per step at the end, and exits with 0 if all passed and 1 if not. --quick
-leaves out the faulted steps and runs churn with seed 1 only.
+itself, and the test that guards it must be red. Last comes bench-report --check. It
+goes on after a red step, prints one line per step at the end, and exits with 0 if all
+passed and 1 if not. --quick leaves out the faulted steps and runs churn with seed 1
+only.
 
 compare builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what
@@ -46,6 +51,18 @@ every system. It prints the changes if anything goes wrong.
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
 
+bench-report writes the tables in bench/RESULTS.md from the records that
+tools/measure.ps1 wrote; with --check it writes nothing and exits with 1 if they are
+out of date, or if a record and the lines of index.jsonl do not go together.
+bench-compare takes two records, each a file or a run id, or one, and then compares the
+two builds measured in it, old and new. A missed target is said and is not red.
+exit codes of bench-compare:
+          0  every ratio of new to old is within its limit in bench/targets.toml
+          1  one is not, or was not measured at least twice on each side
+          2  the records decide nothing: in use, disturbed, a trial, a failed section,
+             or taken under different conditions
+          3  they could not be read
+
 exit codes of compare and churn:
           0  the index matches the disk
           1  product fault: the index does not match the disk, or never came to rest
@@ -56,9 +73,21 @@ exit codes of compare and churn:
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 enum Command {
-    Check { quick: bool },
-    Compare { root: PathBuf, with_fault: bool },
+    Check {
+        quick: bool,
+    },
+    Compare {
+        root: PathBuf,
+        with_fault: bool,
+    },
     Churn(churn::Options),
+    BenchReport {
+        check: bool,
+    },
+    BenchCompare {
+        first: String,
+        second: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -73,6 +102,12 @@ fn main() -> ExitCode {
         Command::Check { quick } => return ExitCode::from(u8::from(!check::run(quick))),
         Command::Compare { root, with_fault } => {
             ("all fixtures".to_string(), compare_in(&root, with_fault))
+        }
+        Command::BenchReport { check } => {
+            return bench_exit(bench::report(check).map(|is_good| u8::from(!is_good)));
+        }
+        Command::BenchCompare { first, second } => {
+            return bench_exit(bench::compare(&first, second.as_deref()));
         }
         Command::Churn(options) => (format!("churn seed {}", options.seed), churn::run(&options)),
     };
@@ -93,6 +128,16 @@ fn main() -> ExitCode {
     }
 }
 
+fn bench_exit(outcome: Result<u8>) -> ExitCode {
+    match outcome {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            ExitCode::from(3)
+        }
+    }
+}
+
 fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
     if command == "check" {
@@ -100,6 +145,20 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
             (None, _) => Ok(Command::Check { quick: false }),
             (Some(only), None) if only == "--quick" => Ok(Command::Check { quick: true }),
             _ => Err("check takes nothing but --quick".into()),
+        };
+    }
+    if command == "bench-report" || command == "bench-compare" {
+        let words: Option<Vec<String>> = args.map(|arg| arg.into_string().ok()).collect();
+        let words = words.ok_or("a name that is not Unicode")?;
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        return match (command == "bench-report", words.as_slice()) {
+            (true, []) => Ok(Command::BenchReport { check: false }),
+            (true, ["--check"]) => Ok(Command::BenchReport { check: true }),
+            (false, [first, rest @ ..]) if rest.len() < 2 => Ok(Command::BenchCompare {
+                first: first.to_string(),
+                second: rest.first().map(ToString::to_string),
+            }),
+            _ => Err("bench-report takes --check, bench-compare one or two records".into()),
         };
     }
     let (mut root, mut with_fault) = (None, false);
