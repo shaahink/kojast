@@ -13,6 +13,8 @@ pub enum Fault {
     SplitElsewhere,
     /// One upper-case letter of a name is lost.
     CapitalLost,
+    /// A name that is kept as it is on the disk beside the text for searches has the wrong text.
+    OddTextWrong,
     /// A listing removes a name that an event has touched since.
     TouchedIsRemoved,
     /// Joining two blocks loses the last entry of the first one.

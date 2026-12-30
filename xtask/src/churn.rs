@@ -52,7 +52,9 @@ pub fn run(options: &Options) -> Result<Verdict> {
         (None, false) => &[],
         (None, true) => &[index_dump::IGNORES_EVENTS],
         (Some(_), false) => &[index_dump::SHADOW],
-        (Some(_), true) => &[index_dump::SHADOW, index_dump::BLOCKS_KEEP],
+        // Entries are wrong in one, and only answers in the other.
+        (Some(_), true) if options.seed % 2 == 1 => &[index_dump::SHADOW, index_dump::BLOCKS_KEEP],
+        (Some(_), true) => &[index_dump::SHADOW, index_dump::BLOCKS_HIDE],
     })?;
     let name = format!("kojast-churn-{}-{}", options.seed, std::process::id());
     let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
@@ -68,7 +70,7 @@ pub fn run_in(workspace: &mut Workspace, kojast: &Path, options: &Options) -> Re
         // The engine has said where, on stderr.
         Err(e) if e.is::<Differs>() => {
             println!("churn seed {}: {e}", options.seed);
-            Ok(Verdict::ProductFault)
+            Ok(Verdict::Differs)
         }
         ran => ran,
     };

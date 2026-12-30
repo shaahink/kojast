@@ -83,6 +83,11 @@ impl<'a> Name<'a> {
         {
             *word &= *word - 1;
         }
+        #[cfg(test)]
+        let lower = match is_odd && fault::is_on(fault::Fault::OddTextWrong) {
+            true => vec![b'?'; lower.len()],
+            false => lower,
+        };
         Some(Name {
             exact,
             lower,
@@ -303,6 +308,11 @@ impl Block {
         };
         let plain = plain.map(|i| self.names[i] ^ u8::from(bits::is_set(&self.upper, i)) << 5);
         odd.iter().copied().chain(plain)
+    }
+
+    /// Whether searches read what they should for this name, which is as it is on the disk.
+    pub fn is_searched_as(&self, at: usize, name: &[u8]) -> bool {
+        self.names[self.bytes_of(at..at + 1)] == path::lower(name)
     }
 
     pub fn entry(&self, at: usize) -> Entry {

@@ -357,6 +357,30 @@ fn what_is_wrong_with_unsound_blocks_is_named() {
     assert_eq!(blocks.is_sound(), Err(Unsound::Count(0)));
 }
 
+/// X59: rows come from the name as it is on the disk, and searches read another text.
+#[test]
+fn a_wrong_text_for_searches_is_unsound() -> Result<(), Misfit> {
+    let mut names = path::odd_names();
+    names.push("\u{c4}rger".into());
+    for name in names {
+        let text = Err(Unsound::Text(name.clone().into()));
+        let rows = vec![
+            row("a", file(1)),
+            Row {
+                path: name.into(),
+                entry: file(1),
+            },
+        ];
+        assert_eq!(Blocks::from_rows(rows.clone())?.is_sound(), Ok(()));
+        let wrong = fault::with(fault::Fault::OddTextWrong, || {
+            Blocks::from_rows(rows.clone())
+        })?;
+        assert_eq!(wrong.rows().collect::<Vec<_>>(), rows);
+        assert_eq!(wrong.is_sound(), text);
+    }
+    Ok(())
+}
+
 fn names<T>(names: &[(&str, T)]) -> BTreeMap<OsString, T>
 where
     T: Copy,

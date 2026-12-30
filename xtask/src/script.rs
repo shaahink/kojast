@@ -159,6 +159,30 @@ enum Node {
     Held,
 }
 
+/// The names of new folders and files, which are used again and again. Some have capitals,
+/// letters that are not ASCII, or are what the view `tidy` hides, with the file it wants
+/// beside `target`. No two differ in case only: on Windows they would be one.
+const FOLDERS: [&str; 8] = [
+    "d0",
+    "d1",
+    "d6",
+    "Read Me",
+    "\u{d6}l",
+    "node_modules",
+    ".git",
+    "target",
+];
+const FILES: [&str; 8] = [
+    "f0",
+    "f1",
+    "f2",
+    "f3",
+    "Read Me.TXT",
+    "\u{c4}rger",
+    "\u{444}\u{430}\u{439}\u{43b}",
+    "Cargo.toml",
+];
+
 /// The folder most changes happen in, so that they meet each other. It stays.
 const BUSY: &str = "busy";
 
@@ -215,6 +239,8 @@ impl Writer {
             folders.push(format!("{BUSY}/d{n}"));
             folders.push(format!("{BUSY}/d{n}/d{}", (n + 1) % 6));
         }
+        let hidden = ["node_modules", ".git", "target"];
+        folders.extend(hidden.map(|name| format!("{BUSY}/{name}")));
         for bulk in 0..40 {
             folders.push(format!("bulk{bulk}"));
             folders.extend((0..30).map(|n| format!("bulk{bulk}/d{n}")));
@@ -225,12 +251,18 @@ impl Writer {
             self.note(&op);
             ops.push(op);
             for _ in 0..1 + self.random.below(3) {
-                if let Some(path) = self.free_name(&folder, 'f') {
+                if let Some(path) = self.free_name(&folder, &FILES) {
                     let op = self.file(path);
                     self.note(&op);
                     ops.push(op);
                 }
             }
+        }
+        let beside = format!("{BUSY}/Cargo.toml");
+        if !self.inside.contains_key(&beside) {
+            let op = self.file(beside);
+            self.note(&op);
+            ops.push(op);
         }
         for wide in 0..WIDE {
             let folder = Op::Folder(format!("wide{wide}"));
@@ -248,10 +280,10 @@ impl Writer {
     fn change(&mut self) -> Option<Op> {
         match self.random.below(108) {
             0..17 => {
-                let path = self.new_name('f')?;
+                let path = self.new_name(&FILES)?;
                 Some(self.file(path))
             }
-            17..31 => Some(Op::Folder(self.new_name('d')?)),
+            17..31 => Some(Op::Folder(self.new_name(&FOLDERS)?)),
             31..41 => {
                 let path = self.file_that(|node| matches!(node, Node::File | Node::Linked))?;
                 let more = 1 + self.random.below(5000) as u64;
@@ -264,7 +296,7 @@ impl Writer {
             51..55 => self.folder_to_move(false).map(Op::DeleteFolder),
             55..68 => {
                 let from = self.file_that(|node| node != Node::Folder)?;
-                let to = self.name_near(&from, 'f')?;
+                let to = self.name_near(&from, &FILES)?;
                 Some(Op::Rename { from, to })
             }
             68..73 => {
@@ -275,7 +307,7 @@ impl Writer {
             }
             73..86 => {
                 let from = self.folder_to_move(false)?;
-                let to = self.name_near(&from, 'd')?;
+                let to = self.name_near(&from, &FOLDERS)?;
                 (!is_at_or_below(&to, &from)).then_some(Op::Rename { from, to })
             }
             86..89 => {
@@ -287,16 +319,16 @@ impl Writer {
             89..93 => {
                 let names: Vec<&String> = self.outside.keys().collect();
                 let from = self.random.pick(&names)?.clone();
-                let to = self.new_name('d')?;
+                let to = self.new_name(&FOLDERS)?;
                 Some(Op::MoveIn { from, to })
             }
             93..95 => {
                 let existing = self.file_that(|node| matches!(node, Node::File | Node::Linked))?;
-                let new = self.new_name('f')?;
+                let new = self.new_name(&FILES)?;
                 Some(Op::HardLink { existing, new })
             }
             95..97 => {
-                let path = self.new_name('f')?;
+                let path = self.new_name(&FILES)?;
                 let size = self.random.below(5000) as u64;
                 Some(Op::Hold { path, size })
             }
@@ -357,21 +389,21 @@ impl Writer {
     }
 
     /// A free name in some folder.
-    fn new_name(&mut self, letter: char) -> Option<String> {
+    fn new_name(&mut self, names: &[&str]) -> Option<String> {
         let folder = self.choose(|_, node| node == Node::Folder)?;
-        self.free_name(&folder, letter)
+        self.free_name(&folder, names)
     }
 
     /// A free name for something to be renamed to: half the time in its own folder.
-    fn name_near(&mut self, path: &str, letter: char) -> Option<String> {
+    fn name_near(&mut self, path: &str, names: &[&str]) -> Option<String> {
         match path.rsplit_once('/') {
-            Some((folder, _)) if self.random.below(2) == 0 => self.free_name(folder, letter),
-            _ => self.new_name(letter),
+            Some((folder, _)) if self.random.below(2) == 0 => self.free_name(folder, names),
+            _ => self.new_name(names),
         }
     }
 
-    fn free_name(&mut self, folder: &str, letter: char) -> Option<String> {
-        let path = format!("{folder}/{letter}{}", self.random.below(8));
+    fn free_name(&mut self, folder: &str, names: &[&str]) -> Option<String> {
+        let path = format!("{folder}/{}", names[self.random.below(names.len())]);
         (!self.inside.contains_key(&path)).then_some(path)
     }
 
@@ -449,7 +481,7 @@ mod tests {
     fn a_seed_always_gives_the_same_script() {
         let script = write(1, 200);
         let text = text(&script.before) + &text(&script.ops);
-        assert_eq!(hash(&text), 17_093_653_752_022_661_250, "{text}");
+        assert_eq!(hash(&text), 8_814_338_387_489_639_163, "{text}");
     }
 
     #[test]

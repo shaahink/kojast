@@ -305,6 +305,7 @@ impl Watcher {
 fn watch(kojast: &Path, root: &Path, record: Option<&Path>) -> Command {
     let mut command = Command::new(kojast);
     command.args(["watch", "--root"]).arg(root);
+    command.env("KOJAST_SHADOW", "everything"); // Whatever the shell says.
     if let Some(file) = record {
         command.arg("--record-feed").arg(file);
     }

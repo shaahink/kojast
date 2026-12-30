@@ -12,7 +12,8 @@ blocks (docs/verification.md, section 2):
   pwsh tools/gate.ps1 -Shadow tree [-Root C:\Code]
 
 "tree" is one scan and one burst. On Windows of -Root, which must hold this repository, as the
-files of the burst are made below its folder target; on Linux of the corpus.
+files of the burst are made below its folder target; on Linux of the corpus. -Quick is for the
+gate only.
 #>
 param(
     [ValidateSet('windows', 'linux', 'both')] [string]$System = 'both',

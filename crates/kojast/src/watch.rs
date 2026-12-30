@@ -145,7 +145,11 @@ fn run(
         }
         (Err(e), None) => return Err(e),
     }
-    watcher.serve(inbox)
+    let ended = watcher.serve(inbox);
+    // First: an error can have come of a difference.
+    #[cfg(feature = "shadow-mode")]
+    crate::shadow::agreed(&watcher.live)?;
+    ended
 }
 
 /// What is said when our own input or output is lost and clients can still ask.

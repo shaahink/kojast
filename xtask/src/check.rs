@@ -19,9 +19,9 @@ type Exit = Option<i32>;
 enum Wanted {
     /// Every run finds nothing wrong: exit code 0.
     Clean,
-    /// At least this many runs find the deliberate fault, exit code 1, and the others
-    /// find nothing. A run that could not judge at all, any other code, is red.
-    FaultFound { at_least: usize },
+    /// At least this many runs find the deliberate fault, which is this exit code, and the
+    /// others find nothing. A run that ends with any other code is red.
+    FaultFound { at_least: usize, exit: i32 },
 }
 
 /// One program to run.
@@ -147,7 +147,8 @@ fn steps(quick: bool) -> Vec<Step> {
         (1..=seeds).map(run).collect()
     };
     let step = |name, wanted, runs| Step { name, wanted, runs };
-    let fault_found = |at_least| Wanted::FaultFound { at_least };
+    let fault_found = |at_least| Wanted::FaultFound { at_least, exit: 1 };
+    let difference_found = |at_least| Wanted::FaultFound { at_least, exit: 4 };
     let compare = |with_fault| vec![Run::Compare { with_fault }];
 
     let mut steps = vec![
@@ -179,8 +180,8 @@ fn steps(quick: bool) -> Vec<Step> {
         // Every entry is compared, so no seed can miss it.
         steps.push(step(
             "shadow, faulted",
-            fault_found(3),
-            churn(true, true, 3),
+            difference_found(4),
+            churn(true, true, 4),
         ));
         let mut rules = RULE_FAULTS.to_vec();
         if std::env::consts::OS == "linux" {
@@ -200,11 +201,14 @@ fn steps(quick: bool) -> Vec<Step> {
 /// Whether a step whose runs ended with `exits` passed.
 fn passed(wanted: Wanted, exits: &[Exit]) -> bool {
     let ended_with = |code| exits.iter().filter(|exit| **exit == Some(code)).count();
-    let (clean, fault) = (ended_with(0), ended_with(1));
+    let clean = ended_with(0);
     !exits.is_empty()
         && match wanted {
             Wanted::Clean => clean == exits.len(),
-            Wanted::FaultFound { at_least } => fault >= at_least && clean + fault == exits.len(),
+            Wanted::FaultFound { at_least, exit } => {
+                let fault = ended_with(exit);
+                fault >= at_least && clean + fault == exits.len()
+            }
         }
 }
 
@@ -233,8 +237,8 @@ pub fn run(quick: bool) -> bool {
             codes.join(" "),
             match step.wanted {
                 Wanted::Clean => String::new(),
-                Wanted::FaultFound { at_least } =>
-                    format!("  (wanted: exit 1, {at_least} or more times)"),
+                Wanted::FaultFound { at_least, exit } =>
+                    format!("  (wanted: exit {exit}, {at_least} or more times)"),
             }
         ));
         steps_passed.push(passed);
@@ -366,11 +370,17 @@ fn exit_of(command: &mut Command) -> Result<Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::index_dump::{BLOCKS_KEEP, DROPS_ENTRIES, IGNORES_EVENTS};
+    use crate::index_dump::{BLOCKS_HIDE, BLOCKS_KEEP, DROPS_ENTRIES, IGNORES_EVENTS};
     use std::collections::BTreeSet;
 
-    const COMPARE_FAULTED: Wanted = Wanted::FaultFound { at_least: 1 };
-    const CHURN_FAULTED: Wanted = Wanted::FaultFound { at_least: 5 };
+    const COMPARE_FAULTED: Wanted = Wanted::FaultFound {
+        at_least: 1,
+        exit: 1,
+    };
+    const CHURN_FAULTED: Wanted = Wanted::FaultFound {
+        at_least: 5,
+        exit: 1,
+    };
 
     /// `red` runs with exit code 1, then as many with 0 as make ten.
     fn ten_with(red: usize) -> Vec<Exit> {
@@ -461,8 +471,14 @@ mod tests {
         assert_eq!(full[6].wanted, CHURN_FAULTED);
         assert_eq!(full[7].runs, churn(1..=10, false, true));
         assert_eq!(full[7].wanted, Wanted::Clean);
-        assert_eq!(full[8].runs, churn(1..=3, true, true));
-        assert_eq!(full[8].wanted, Wanted::FaultFound { at_least: 3 });
+        assert_eq!(full[8].runs, churn(1..=4, true, true));
+        let named = Wanted::FaultFound {
+            at_least: 4,
+            exit: 4,
+        };
+        assert_eq!(full[8].wanted, named);
+        // The index does not match the disk, which is not what this fault is about.
+        assert!(!passed(named, &[Some(4), Some(4), Some(4), Some(1)]));
 
         let quick = steps(true);
         let names: Vec<&str> = quick.iter().map(|step| step.name).collect();
@@ -488,10 +504,10 @@ mod tests {
         let full = steps(false);
         let rules = &full[9];
         let at_least = rules.runs.len();
-        assert_eq!(rules.wanted, Wanted::FaultFound { at_least });
+        assert_eq!(rules.wanted, Wanted::FaultFound { at_least, exit: 1 });
         assert!(at_least >= RULE_FAULTS.len());
 
-        // The core has the faults in the rules and the one in the blocks, which shadow mode
+        // The core has the faults in the rules and the two in the blocks, which shadow mode
         // finds, and `kojast` those and two of its own.
         let features = |package: &str| -> Result<BTreeSet<String>> {
             let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
@@ -505,7 +521,7 @@ mod tests {
         };
         let mut rules = RULE_FAULTS_ON_LINUX.map(|fault| fault.feature).to_vec();
         rules.extend(RULE_FAULTS.map(|fault| fault.feature));
-        rules.push(BLOCKS_KEEP);
+        rules.extend([BLOCKS_KEEP, BLOCKS_HIDE]);
         let of_core = rules.iter().map(|name| format!("{name} = []"));
         assert_eq!(features("kojast-core")?, of_core.collect());
         let switch = |name| format!("{name} = [\"kojast-core/{name}\"]");
