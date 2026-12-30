@@ -6,82 +6,10 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use memchr::memmem::Finder;
-
 use super::block::Block;
 use super::tidy::{self, Hidden};
 use super::{Blocks, Place, bits, rows_of};
-use crate::words::words;
-use crate::{Query, Row, Sort, TooManyWords, View};
-
-/// Asked once for each block: whether the search is to be given up.
-pub type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
-
-/// Why there is no answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stopped {
-    /// [`Stop`] said so.
-    Asked,
-    /// A thread did not finish its share. An answer without it would be wrong.
-    ShareLost,
-}
-
-/// Who does the shares of a search.
-pub trait Threads {
-    /// How many shares can be done at the same time.
-    fn count(&self) -> usize;
-
-    /// `share(0)` to `share(count - 1)`, in this order; `None` if one was lost.
-    fn share_out<T: Send + 'static>(
-        &self,
-        count: usize,
-        share: impl Fn(usize) -> T + Send + Sync + 'static,
-    ) -> Option<Vec<T>>;
-}
-
-/// The thread that asks does it all.
-pub struct Caller;
-
-impl Threads for Caller {
-    fn count(&self) -> usize {
-        1
-    }
-
-    fn share_out<T: Send + 'static>(
-        &self,
-        count: usize,
-        share: impl Fn(usize) -> T + Send + Sync + 'static,
-    ) -> Option<Vec<T>> {
-        Some((0..count).map(share).collect())
-    }
-}
-
-/// What a search is for, made ready to be looked for.
-#[derive(Clone)]
-pub struct Wanted {
-    words: Vec<Finder<'static>>,
-    sort: Sort,
-    /// The most rows.
-    most: usize,
-    view: View,
-}
-
-impl Wanted {
-    /// Takes the text of `query` apart.
-    pub fn new(query: &Query) -> Result<Self, TooManyWords> {
-        let words = words(query.text)?;
-        let ready = |word: &String| Finder::new(word).into_owned();
-        Ok(Wanted {
-            words: words.iter().map(ready).collect(),
-            sort: query.sort,
-            most: match query.limit {
-                0 => usize::MAX,
-                limit => limit,
-            },
-            view: query.view,
-        })
-    }
-}
+use crate::{Row, Sort, Stop, Stopped, Threads, View, Wanted};
 
 /// A match and what the order by size goes by. The greatest comes first: no size is below
 /// every size, and of two alike the first in path order counts as greater.
@@ -105,7 +33,7 @@ struct Part {
 impl Part {
     fn look(&mut self, at: usize, block: &Block, what: &Wanted, hidden: &Hidden) {
         let mut found = std::mem::take(&mut self.found);
-        block.search(&what.words, &mut found);
+        block.search(&what.finders, &mut found);
         if what.view == View::Tidy {
             self.hidden += hidden.take_from(at, block, &mut found);
         }
@@ -170,7 +98,7 @@ impl Hits<'_> {
 
 impl Blocks {
     /// Finds every entry whose name has all the words, counts them, and keeps the first in
-    /// the order asked for. What it means is at [`crate::search`].
+    /// the order asked for. What it means is at [`Wanted::new`].
     pub fn search(
         &self,
         what: &Wanted,
@@ -246,6 +174,7 @@ pub(super) mod tests {
 
     use super::super::tests::{file, tree};
     use super::*;
+    use crate::{Caller, Query};
 
     fn query(text: &str) -> Query<'_> {
         Query {

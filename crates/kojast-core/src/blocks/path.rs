@@ -271,7 +271,12 @@ mod tests {
 
         let mut blocks = then;
         let listed = [("a:b".into(), file(1))].into();
-        let given = blocks.set_children("x".as_ref(), &listed, &Default::default());
+        let given = blocks.set_children(
+            "x".as_ref(),
+            &listed,
+            &Default::default(),
+            &Default::default(),
+        );
         // Even the path in the error has lost its folder: joined, the name replaces it.
         assert_eq!(given, Err(Misfit::NoFolder("a:b".into())));
         assert!(blocks.rows().eq([row("x", folder())]));

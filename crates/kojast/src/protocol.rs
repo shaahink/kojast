@@ -4,8 +4,8 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use kojast_core::{Found, Sort, TooManyWords, exact_path};
-use serde::{Deserialize, Deserializer, Serialize};
+use kojast_core::{Hits, Sort, TooManyWords, exact_path};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 
 use crate::misleading::{escaped, write_json};
@@ -338,7 +338,7 @@ impl<T> Trust<T> {
 }
 
 /// The reply to one search. It borrows from the index that was searched.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Serialize)]
 pub struct Answer<'a> {
     /// How far it can be trusted, for which folder, and as of when.
     #[serde(flatten)]
@@ -355,7 +355,13 @@ pub struct Answer<'a> {
     /// How many more entries match and are hidden by the view. [`View::All`] shows them.
     pub hidden: usize,
     /// The matching entries, the first `limit` in the order asked for.
-    pub results: Vec<Found<'a>>,
+    #[serde(serialize_with = "write_rows")]
+    pub results: Hits<'a>,
+}
+
+/// Each row is made when it is written.
+fn write_rows<S: Serializer>(results: &Hits, out: S) -> Result<S::Ok, S::Error> {
+    out.collect_seq(results.rows())
 }
 
 /// An [`Answer`] that came from another process.
@@ -365,7 +371,6 @@ pub struct Reply {
     pub(crate) trust: Trust<Taken>,
     pub(crate) total: usize,
     pub(crate) truncated: bool,
-    pub(crate) limit: usize,
     pub(crate) view: View,
     pub(crate) hidden: usize,
     pub(crate) results: Vec<Row>,

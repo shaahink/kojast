@@ -18,8 +18,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use denied::Denied;
 use kojast::{
-    Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Hints, Index, Kind, Problem, Query, Row,
-    Sort, Status, View, load, save, status_text, walk,
+    Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Hints, Index, Kind, Problem, Query, Row,
+    SavedIndex, Sort, Status, View, load, save, status_text, walk,
 };
 use serde_json::{Value, json};
 
@@ -109,17 +109,17 @@ fn write_file(path: &Path, size: usize, half_seconds: i64) -> io::Result<()> {
 /// Folder and link times are left out, as `docs/matches.md` says.
 type Tree = BTreeMap<PathBuf, (Kind, Option<(u64, i64)>)>;
 
-fn tree(index: &Index) -> Tree {
+fn tree(index: &SavedIndex) -> Tree {
     let mut tree = Tree::new();
-    for (path, entry) in &index.entries {
+    for Row { path, entry } in index.entries.rows() {
         let details = entry.size.map(|size| (size, entry.modified));
-        tree.insert(path.clone(), (entry.kind, details));
+        tree.insert(path, (entry.kind, details));
     }
     tree
 }
 
 /// Fails with the differing lines only, not with two whole trees.
-fn assert_tree(index: &Index, expected: &Tree) {
+fn assert_tree(index: &SavedIndex, expected: &Tree) {
     let found = tree(index);
     let mut differences = Vec::new();
     for (path, entry) in expected {
@@ -136,16 +136,23 @@ fn assert_tree(index: &Index, expected: &Tree) {
     assert_eq!(count, 0, "differences, first ten: {differences:#?}");
 }
 
+#[track_caller]
+fn assert_same(a: &SavedIndex, b: &SavedIndex) {
+    assert_eq!((&a.root, a.taken_at), (&b.root, b.taken_at));
+    assert_eq!((&a.refused, &a.failed), (&b.refused, &b.failed));
+    assert!(a.entries.rows().eq(b.entries.rows()), "other entries");
+}
+
 fn paths(problems: &[Problem]) -> Vec<&Path> {
     problems.iter().map(|p| p.path.as_path()).collect()
 }
 
-fn result_paths<'a>(results: &[Found<'a>]) -> Vec<&'a Path> {
-    results.iter().map(|r| r.path).collect()
+fn result_paths(answer: &Answer) -> Vec<PathBuf> {
+    answer.results.rows().map(|row| row.path).collect()
 }
 
 /// Everything is shown, whatever the default view is.
-fn search<'a>(index: &'a Index, text: &str, sort: Sort, limit: usize, now: i64) -> Answer<'a> {
+fn search<'a>(index: &'a SavedIndex, text: &str, sort: Sort, limit: usize, now: i64) -> Answer<'a> {
     let view = View::All;
     let query = Query {
         text,
@@ -157,26 +164,47 @@ fn search<'a>(index: &'a Index, text: &str, sort: Sort, limit: usize, now: i64) 
     answered(index, &query, now)
 }
 
-fn answered<'a>(index: &'a Index, query: &Query, now: i64) -> Answer<'a> {
+fn answered<'a>(index: &'a SavedIndex, query: &Query, now: i64) -> Answer<'a> {
     match kojast::search(index, query, now) {
         Ok(answer) => answer,
         Err(why) => unreachable!("no test that comes here has so many words: {why}"),
     }
 }
 
-/// An index made by hand, for tests of searching alone.
-fn index_of(files: &[(&str, u64)]) -> Index {
-    let entry = |size| Entry {
-        kind: Kind::File,
-        size: Some(size),
+/// An index made by hand, for tests of searching alone: these files, and the folders that
+/// they are in.
+fn index_of(files: &[(&str, u64)]) -> SavedIndex {
+    let mut entries = BTreeMap::new();
+    for (path, size) in files {
+        let above = Path::new(path).ancestors().skip(1);
+        for folder in above.filter(|at| !at.as_os_str().is_empty()) {
+            entries.insert(folder.into(), entry(Kind::Folder, None));
+        }
+        entries.insert(path.into(), entry(Kind::File, Some(*size)));
+    }
+    saved(entries)
+}
+
+fn entry(kind: Kind, size: Option<u64>) -> Entry {
+    Entry {
+        kind,
+        size,
         modified: 0,
+    }
+}
+
+fn saved(entries: BTreeMap<PathBuf, Entry>) -> SavedIndex {
+    let rows = entries.into_iter().map(|(path, entry)| Row { path, entry });
+    let entries = match Index::from_rows(rows.collect()) {
+        Ok(entries) => entries,
+        Err(why) => unreachable!("a tree that a test made: {why}"),
     };
-    Index {
+    SavedIndex {
         root: PathBuf::from("root"),
         taken_at: 1000,
         refused: Vec::new(),
         failed: Vec::new(),
-        entries: files.iter().map(|(p, s)| (p.into(), entry(*s))).collect(),
+        entries,
     }
 }
 
@@ -227,7 +255,7 @@ fn fixture_tree_is_returned_exactly() -> TestResult {
 
     let file = temp.0.join("saved");
     save(&index, &file)?;
-    assert_eq!(load(&file)?, index);
+    assert_same(&load(&file)?, &index);
     Ok(())
 }
 
@@ -369,7 +397,7 @@ fn name_that_is_not_unicode_survives_the_round_trip() -> TestResult {
     assert_tree(&index, &expected);
     let file = temp.0.join("saved");
     save(&index, &file)?;
-    assert_eq!(load(&file)?, index);
+    assert_same(&load(&file)?, &index);
 
     kojast(&file, &["index"], Some(&root))?;
     let output = kojast(&file, &["search", "BAD", "--json", "--sort", "size"], None)?;
@@ -468,11 +496,15 @@ fn search_matches_part_of_the_name_in_any_case() {
         ("ÉTÉ", 4),
     ]);
     let found = search(&index, "rePort", Sort::Path, 0, 0);
-    let expected = [Path::new("Report.TXT"), Path::new("x/my REPORT")];
-    assert_eq!(result_paths(&found.results), expected);
+    // The folder of `reports/other`, and not that file.
+    let expected = ["Report.TXT", "reports", "x/my REPORT"].map(Path::new);
+    assert_eq!(result_paths(&found), expected);
     let found = search(&index, "été", Sort::Path, 0, 0);
-    assert_eq!(result_paths(&found.results), [Path::new("ÉTÉ")]);
-    assert_eq!(search(&index, "", Sort::Path, 0, 0).results.len(), 4);
+    assert_eq!(result_paths(&found), [Path::new("ÉTÉ")]);
+    assert_eq!(
+        search(&index, "", Sort::Path, 0, 0).results.rows().count(),
+        6
+    );
 }
 
 /// As the engine does: a word left out would give more than was asked for.
@@ -495,23 +527,22 @@ fn more_than_64_words_are_an_error_for_a_saved_index_too() -> TestResult {
 
 #[test]
 fn sort_by_size_puts_the_largest_first() {
-    let mut index = index_of(&[("a", 1), ("b", 30), ("c", 30), ("d", 200)]);
-    let folder = Entry {
-        kind: Kind::Folder,
-        size: None,
-        modified: 0,
-    };
-    index.entries.insert("Folder".into(), folder);
+    let files = [("a", 1), ("b", 30), ("c", 30), ("d", 200)];
+    let files = files.map(|(name, size)| (name.into(), entry(Kind::File, Some(size))));
+    let mut entries = BTreeMap::from(files);
+    entries.insert("Folder".into(), entry(Kind::Folder, None));
+    let index = saved(entries);
     let found = search(&index, "", Sort::Size, 0, 0);
     let expected = ["d", "b", "c", "a", "Folder"].map(Path::new);
-    assert_eq!(result_paths(&found.results), expected);
+    assert_eq!(result_paths(&found), expected);
 }
 
 /// The names found by `query` in a list of names, in path order.
 fn found<'a>(names: &[&'a str], query: &str) -> Vec<&'a str> {
     let index = index_of(&names.iter().map(|name| (*name, 0)).collect::<Vec<_>>());
     let answer = search(&index, query, Sort::Path, 0, 0);
-    let is_found = |name: &&&str| answer.results.iter().any(|row| row.path == Path::new(name));
+    let paths = result_paths(&answer);
+    let is_found = |name: &&&str| paths.iter().any(|path| path == Path::new(name));
     names.iter().filter(is_found).copied().collect()
 }
 
@@ -598,7 +629,7 @@ fn a_limit_cuts_the_rows_and_the_answer_says_so() -> TestResult {
             let answer = search(&index, "a", sort, limit, 0);
             // The first in the order asked for.
             let expected = &["a1", "a2", "a3", "a4"].map(Path::new)[..rows];
-            assert_eq!(result_paths(&answer.results), expected);
+            assert_eq!(result_paths(&answer), expected);
             let answer = serde_json::to_value(answer)?;
             let expected = (json!(4), json!(truncated), json!(limit), Some(rows));
             assert_eq!(cut(&answer), expected);
@@ -629,7 +660,7 @@ fn a_limit_in_size_order_keeps_the_largest() {
     ] {
         let answer = search(&index, "", Sort::Size, limit, 0);
         let expected: Vec<_> = expected.iter().map(Path::new).collect();
-        assert_eq!(result_paths(&answer.results), expected);
+        assert_eq!(result_paths(&answer), expected);
     }
 }
 
@@ -958,7 +989,7 @@ const CLUTTER: &[&str] = &[
 ];
 
 /// Makes the files on the disk and walks them.
-fn walked(files: &[&str]) -> Result<Index, Box<dyn Error>> {
+fn walked(files: &[&str]) -> Result<SavedIndex, Box<dyn Error>> {
     let temp = TempDir::new()?;
     for (size, file) in files.iter().enumerate() {
         let path = temp
@@ -971,7 +1002,7 @@ fn walked(files: &[&str]) -> Result<Index, Box<dyn Error>> {
 }
 
 /// An answer as a program reads it.
-fn viewed(index: &Index, view: View, text: &str, sort: Sort, limit: usize) -> Value {
+fn viewed(index: &SavedIndex, view: View, text: &str, sort: Sort, limit: usize) -> Value {
     let query = Query {
         text,
         sort,
@@ -1118,7 +1149,7 @@ fn names_are_compared_as_the_system_does() -> TestResult {
 
 /// Whether `tidy` hides an entry, found the slow way: by asking of it and of every
 /// folder above it what it is.
-fn is_hidden_by_model(index: &Index, path: &Path) -> bool {
+fn is_hidden_by_model(entries: &BTreeMap<PathBuf, Entry>, path: &Path) -> bool {
     let same = |a: &str, b: &str| {
         if cfg!(windows) {
             a.eq_ignore_ascii_case(b)
@@ -1127,7 +1158,7 @@ fn is_hidden_by_model(index: &Index, path: &Path) -> bool {
         }
     };
     let has_file = |folder: &Path, wanted: &dyn Fn(&str) -> bool| {
-        index.entries.iter().any(|(path, entry)| {
+        entries.iter().any(|(path, entry)| {
             let name = path.file_name().and_then(|name| name.to_str());
             entry.kind == Kind::File && path.parent() == Some(folder) && name.is_some_and(wanted)
         })
@@ -1137,7 +1168,7 @@ fn is_hidden_by_model(index: &Index, path: &Path) -> bool {
             return false;
         };
         let is = |names: &[&str]| names.iter().any(|n| same(name, n));
-        if index.entries[at].kind != Kind::Folder {
+        if entries[at].kind != Kind::Folder {
             return is(&["Thumbs.db", ".DS_Store"]);
         }
         let beside = |wanted: &dyn Fn(&str) -> bool| {
@@ -1197,9 +1228,9 @@ fn tidy_agrees_with_the_model_on_generated_trees() {
         "cachedir.tag",
         "کتاب",
     ];
-    let (mut hidden, mut entries) = (0, 0);
+    let (mut hidden, mut count) = (0, 0);
     for _ in 0..400 {
-        let mut index = index_of(&[]);
+        let mut entries = BTreeMap::new();
         for _ in 0..below(30) {
             let mut path = PathBuf::new();
             for _ in 0..=below(4) {
@@ -1207,19 +1238,16 @@ fn tidy_agrees_with_the_model_on_generated_trees() {
             }
             let mut kind = Kind::File;
             for at in path.ancestors().filter(|at| at.file_name().is_some()) {
-                let entry = index.entries.entry(at.into()).or_insert(Entry {
-                    kind,
-                    size: None,
-                    modified: 0,
-                });
+                let known = entries.entry(at.into()).or_insert(entry(kind, None));
                 if kind == Kind::Folder {
-                    entry.kind = kind;
+                    known.kind = kind;
                 }
                 kind = Kind::Folder;
             }
         }
-        let is_shown = |path: &&PathBuf| !is_hidden_by_model(&index, path);
-        let expected: Vec<_> = index.entries.keys().filter(is_shown).collect();
+        let is_shown = |path: &&PathBuf| !is_hidden_by_model(&entries, path);
+        let expected: Vec<_> = entries.keys().filter(is_shown).cloned().collect();
+        let index = saved(entries);
         let query = Query {
             text: "",
             sort: Sort::Path,
@@ -1228,14 +1256,14 @@ fn tidy_agrees_with_the_model_on_generated_trees() {
             problems: 0,
         };
         let answer = answered(&index, &query, 0);
-        assert_eq!(result_paths(&answer.results), expected);
+        assert_eq!(result_paths(&answer), expected);
         hidden += index.entries.len() - expected.len();
-        entries += index.entries.len();
+        count += index.entries.len();
     }
     // Neither answer is rare, so agreeing means something.
     assert!(
-        (entries / 10..entries * 9 / 10).contains(&hidden),
-        "{hidden} of {entries}"
+        (count / 10..count * 9 / 10).contains(&hidden),
+        "{hidden} of {count}"
     );
 }
 

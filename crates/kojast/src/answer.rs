@@ -1,15 +1,15 @@
 //! Searching the index, and saying how far the answer can be trusted: whether
 //! anything may be missing and why, and how old the index is.
 
-use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 
-use kojast_core::{Found, Matches, Query, Sort, TooManyWords};
+use kojast_core::{Caller, Query, Sort, Stop, Stopped, Wanted};
 
 use crate::misleading::{is_misleading, write_json};
 use crate::protocol::{Answer, Problems, Reply, Request, SearchRequest, Status, Taken, Trust};
-use crate::{Entry, Error, Index, Row};
+use crate::{Error, Index, SavedIndex};
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
@@ -54,50 +54,51 @@ impl<'a> From<&'a SearchRequest> for Query<'a> {
 
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
-/// What it finds is said at [`kojast_core::search`]. `now` is in seconds since 1970 UTC.
-pub fn search<'a>(index: &'a Index, query: &Query, now: i64) -> Result<Answer<'a>, Error> {
+/// What it finds is said at [`Wanted::new`]. It goes on until it is done. `now` is in seconds since 1970 UTC.
+pub fn search<'a>(index: &'a SavedIndex, query: &Query, now: i64) -> Result<Answer<'a>, Error> {
     let taken = Taken::at(&index.root, index.taken_at, now);
     let trust = trust(index, query.problems, taken);
-    search_trusting(&index.entries, trust, query).map_err(Error::Query)
+    let wanted = Wanted::new(query).map_err(Error::Query)?;
+    let go_on: Stop = Arc::new(|| false);
+    search_trusting(&index.entries, trust, query, &wanted, &go_on).map_err(Error::Search)
 }
 
-/// [`search`], with what is known about how far the entries can be trusted.
+/// [`search`] for what `query` wants, with what is known about how far the entries can be
+/// trusted. It gives up when `stop` says so.
 pub(crate) fn search_trusting<'a>(
-    entries: &'a BTreeMap<PathBuf, Entry>,
+    entries: &'a Index,
     trust: Trust<Taken>,
     query: &Query,
-) -> Result<Answer<'a>, TooManyWords> {
-    let Matches {
-        total,
-        hidden,
-        rows: results,
-    } = kojast_core::search(entries, query)?;
+    wanted: &Wanted,
+    stop: &Stop,
+) -> Result<Answer<'a>, Stopped> {
+    let results = entries.search(wanted, &Caller, stop)?;
     Ok(Answer {
         trust,
-        total,
-        truncated: results.len() < total,
+        total: results.total(),
+        truncated: query.limit > 0 && results.total() > query.limit,
         limit: query.limit,
         view: query.view,
-        hidden,
+        hidden: results.hidden(),
         results,
     })
 }
 
 /// Of a saved index by itself, as it was taken, with this many `problems` in each list.
-fn trust<T>(index: &Index, problems: usize, taken: T) -> Trust<T> {
+fn trust<T>(index: &SavedIndex, problems: usize, taken: T) -> Trust<T> {
     let refused = Problems::of(index.refused.iter().cloned(), problems);
     let failed = Problems::of(index.failed.iter().cloned(), problems);
     Trust::judge(None, refused, failed, taken)
 }
 
 /// Whether everything under the root of a saved index was seen.
-pub fn status(index: &Index) -> Status {
+pub fn status(index: &SavedIndex) -> Status {
     trust(index, 1, ()).status
 }
 
 /// The status of a saved index for people: complete or partial and why, with every path
 /// that could not be read, and the age of the index at `now`.
-pub fn status_text(index: &Index, now: i64) -> String {
+pub fn status_text(index: &SavedIndex, now: i64) -> String {
     let taken = Taken::at(&index.root, index.taken_at, now);
     trust_text(&trust(index, 0, taken), "")
 }
@@ -109,6 +110,21 @@ impl Answer<'_> {
         Ok(write_json(out, self)?)
     }
 
+    /// The same as [`Reply::to_text`].
+    pub fn to_text(&self, sort: Sort, hints: Hints) -> String {
+        let reply = Reply {
+            trust: self.trust.clone(),
+            total: self.total,
+            truncated: self.truncated,
+            view: self.view,
+            hidden: self.hidden,
+            results: self.results.rows().collect(),
+        };
+        reply.to_text(sort, hints)
+    }
+}
+
+impl Reply {
     /// The answer for people: one full path per line (after its size, if sorted by
     /// size), then the status. Programs should use the JSON form.
     pub fn to_text(&self, sort: Sort, hints: Hints) -> String {
@@ -118,7 +134,7 @@ impl Answer<'_> {
                 let size = row.entry.size.map_or("-".into(), |size| size.to_string());
                 text += &format!("{size:>15}  ");
             }
-            text += &format!("{}\n", shown(&self.trust.taken.root.join(row.path)));
+            text += &format!("{}\n", shown(&self.trust.taken.root.join(&row.path)));
         }
         let total = self.total;
         let matches = if total == 1 { "match" } else { "matches" };
@@ -136,27 +152,6 @@ impl Answer<'_> {
         };
         let status = trust_text(&self.trust, hints.all_problems);
         text + &format!("{total} {matches}{cut}\n{hidden}{status}")
-    }
-}
-
-fn found(row: &Row) -> Found<'_> {
-    let Row { path, entry } = row;
-    Found { path, entry }
-}
-
-impl Reply {
-    /// The same as [`Answer::to_text`].
-    pub fn to_text(&self, sort: Sort, hints: Hints) -> String {
-        let answer = Answer {
-            trust: self.trust.clone(),
-            total: self.total,
-            truncated: self.truncated,
-            limit: self.limit,
-            view: self.view,
-            hidden: self.hidden,
-            results: self.results.iter().map(found).collect(),
-        };
-        answer.to_text(sort, hints)
     }
 }
 

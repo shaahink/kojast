@@ -1,5 +1,5 @@
 //! What is looked for: the words of a search. How its text is taken apart is said at
-//! `search` in `search.rs`.
+//! `Wanted::new` in `search.rs`.
 
 use crate::search::fragments;
 

@@ -5,10 +5,10 @@
 //! asked whether it is in one of them.
 
 use super::block::Block;
-use super::search::{Stop, Stopped, Threads};
 use super::{Blocks, Place, bits, path};
 use crate::view::Rule::{self, File, Folder, FolderBeside, FolderHolding};
 use crate::view::TIDY;
+use crate::{Stop, Stopped, Threads};
 
 /// The hidden folders with all that is below them, in order and none within another.
 #[derive(Default)]
@@ -170,10 +170,10 @@ mod tests {
     use std::path::Path;
 
     use super::super::Limits;
-    use super::super::search::{Caller, Wanted};
     use super::super::tests::{file, folder, row};
     use super::*;
-    use crate::{Entry, Kind, Query, Sort, View};
+    use crate::model::{Model, go_on};
+    use crate::{Caller, Entry, Kind, Query, Sort, View, Wanted};
 
     /// Every rule, with whether it hides the entry.
     fn every_rule() -> [(&'static str, Entry, bool); 23] {
@@ -222,12 +222,13 @@ mod tests {
     #[test]
     fn the_rules_are_those_of_the_product() -> Result<(), String> {
         let rows = every_rule();
-        let map = rows.map(|(path, entry, _)| (path.into(), entry)).into();
-        let found = crate::search(&map, &everything_tidy()).map_err(|e| e.to_string())?;
+        let all = rows.map(|(path, entry, _)| row(path, entry)).to_vec();
+        let map = Model::from_rows(all).map_err(|e| e.to_string())?;
+        let found = map.answer(&everything_tidy())?;
         let expected = rows.iter().filter(|(_, _, is_hidden)| !is_hidden);
         let mut expected: Vec<_> = expected.map(|(path, _, _)| Path::new(path)).collect();
         expected.sort();
-        let shown: Vec<_> = found.rows.iter().map(|found| found.path).collect();
+        let shown: Vec<_> = found.rows.iter().map(|row| &*row.path).collect();
         assert_eq!(shown, expected);
         assert_eq!(found.hidden, rows.len() - expected.len());
         Ok(())
@@ -250,9 +251,8 @@ mod tests {
             };
             let all = rows.map(|(path, entry, _)| row(path, entry)).to_vec();
             let blocks = Blocks::with_limits(limits, all).map_err(|e| format!("{e:?}"))?;
-            let go_on: Stop = std::sync::Arc::new(|| false);
             let what = Wanted::new(&everything_tidy()).map_err(|e| format!("{e:?}"))?;
-            let hits = blocks.search(&what, &Caller, &go_on);
+            let hits = blocks.search(&what, &Caller, &go_on());
             let hits = hits.map_err(|e| format!("{e:?}"))?;
             assert!(
                 hits.rows().eq(expected.iter().cloned()),

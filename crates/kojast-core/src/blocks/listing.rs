@@ -22,6 +22,7 @@ impl Blocks {
         folder: &Path,
         listed: &BTreeMap<OsString, Entry>,
         keep: &BTreeSet<OsString>,
+        _failed: &BTreeSet<OsString>, // Not looked at yet.
     ) -> Result<Vec<OsString>, Misfit> {
         let known = path::to_bytes(folder).and_then(|bytes| Some((self.below(&bytes)?, bytes)));
         let mut names = Vec::with_capacity(listed.len());

@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kojast_core::live::Look;
 
-use crate::{Entry, Error, Index, Kind, Problem};
+use crate::{Entry, Error, Index, Kind, Problem, Row, SavedIndex};
 
 const THREADS: usize = 8;
 
@@ -67,7 +67,7 @@ impl Found {
 /// in the index. What went away during the walk is not there, and no problem: `kojast
 /// watch` sees it the same way. It is an error only if `root` is not a folder that can be
 /// reached, or goes away itself, or the walk itself could not run.
-pub fn walk(root: &Path) -> Result<Index, Error> {
+pub fn walk(root: &Path) -> Result<SavedIndex, Error> {
     let taken_at = unix_seconds(SystemTime::now())?;
     let shown_root = std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?;
     let disk_root = folder_on_disk(root)?;
@@ -80,12 +80,14 @@ pub fn walk(root: &Path) -> Result<Index, Error> {
 
     all.refused.sort_by(|a, b| a.path.cmp(&b.path));
     all.failed.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Index {
+    let row = |(path, entry)| Row { path, entry };
+    let entries = Index::from_rows(all.entries.into_iter().map(row).collect())?;
+    Ok(SavedIndex {
         root: shown_root,
         taken_at,
         refused: all.refused,
         failed: all.failed,
-        entries: BTreeMap::from_iter(all.entries),
+        entries,
     })
 }
 
@@ -124,20 +126,23 @@ fn list_below(root: &Path, mut level: Vec<PathBuf>, all: &mut Found) -> Result<(
     Ok(())
 }
 
-/// The deliberate fault described in `Cargo.toml`: exactly one entry in a hundred,
-/// by path order, is lost and nothing in the index admits it.
+/// The deliberate fault described in `Cargo.toml`: of the entries that are no folders
+/// exactly one in a hundred, by path order, is lost and nothing in the index admits it. A
+/// folder that is lost would be an error, because of what is in it.
 #[cfg(feature = "deliberate-fault-drops-every-hundredth-entry")]
 fn drop_every_hundredth(entries: &mut Vec<(PathBuf, Entry)>) {
     const _: () = assert!(
         option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
         "this feature breaks Kojast on purpose; see crates/kojast/Cargo.toml"
     );
-    eprintln!("kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry is dropped");
+    eprintln!(
+        "kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry that is no folder is dropped"
+    );
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut count = 0;
-    entries.retain(|_| {
-        count += 1;
-        count % 100 != 0
+    entries.retain(|(_, entry)| {
+        count += usize::from(entry.kind != Kind::Folder);
+        entry.kind == Kind::Folder || count % 100 != 0
     });
 }
 
@@ -313,7 +318,7 @@ mod tests {
             Found::of(Path::new("in"), names.collect())
         };
         let path = Path::new("in").join("d");
-        assert_eq!(of(&[&folder, &folder]).folders(), [path.clone()]);
+        assert_eq!(of(&[&folder, &folder]).folders(), std::slice::from_ref(&path));
         let found = of(&[&folder, &file]);
         assert_eq!((found.entries.len(), found.folders().len()), (1, 0));
         // Gone since, and a refusal that has passed.

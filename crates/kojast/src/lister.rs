@@ -199,7 +199,7 @@ mod tests {
 
     use crate::denied::Denied;
     use crate::walk::{look, not_seen};
-    use crate::{Entry, Kind};
+    use crate::{Index, Kind, Row};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Handed = (PathBuf, u64, Result<Listing, Error>);
@@ -240,15 +240,14 @@ mod tests {
 
     /// What must be equal in two indexes of one tree: not the time of a folder
     /// (`docs/matches.md`, decision 2).
-    fn compared(entries: &BTreeMap<PathBuf, Entry>) -> BTreeMap<&Path, Entry> {
-        let without_folder_times = |(path, entry): (_, &Entry)| {
-            let mut entry = *entry;
-            if entry.kind == Kind::Folder {
-                entry.modified = 0;
+    fn compared(entries: &Index) -> Vec<Row> {
+        let without_folder_times = |mut row: Row| {
+            if row.entry.kind == Kind::Folder {
+                row.entry.modified = 0;
             }
-            (PathBuf::as_path(path), entry)
+            row
         };
-        entries.iter().map(without_folder_times).collect()
+        entries.rows().map(without_folder_times).collect()
     }
 
     /// Asks for what `live` wants listed. Returns the folders.
@@ -342,7 +341,7 @@ mod tests {
             while live.waiting() > 0 {
                 let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
                 listers.taken()?;
-                live.listed(&folder, point, listing?);
+                live.listed(&folder, point, listing?)?;
                 *times.entry(folder).or_insert(0) += 1;
                 ask(&mut live, &listers)?;
             }
@@ -352,7 +351,7 @@ mod tests {
             assert!(times.values().all(|times| *times == 1), "{count} listers");
             assert!(times.into_keys().eq(folders.iter().cloned()));
             assert!(
-                compared(&live.entries) == compared(&walked.entries),
+                compared(live.index()) == compared(&walked.entries),
                 "{count} listers"
             );
             assert!(live.refused.keys().eq([&refused]), "{:?}", live.refused);
@@ -402,7 +401,7 @@ mod tests {
             if live.waiting() > 0 {
                 let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
                 listers.taken()?;
-                live.listed(&folder, point, listing?);
+                live.listed(&folder, point, listing?)?;
                 asked.extend(follow(&mut live, &mut feed, &listers)?);
                 continue;
             }
@@ -426,7 +425,7 @@ mod tests {
             let mut batch = batch.as_slice();
             loop {
                 for event in feed.next_events(&mut batch)? {
-                    live.apply(event, |path| look(&temp.0.join(path)));
+                    live.apply(event, |path| look(&temp.0.join(path)))?;
                     asked.extend(follow(&mut live, &mut feed, &listers)?);
                 }
                 if batch.is_empty() {
@@ -437,7 +436,8 @@ mod tests {
         }
         let asked = BTreeSet::from_iter(asked);
         assert_eq!(asked, BTreeSet::from([PathBuf::new()]));
-        assert!(live.entries.contains_key(&Path::new("d").join("e")));
+        let e = Path::new("d").join("e");
+        assert!(live.index().rows().any(|row| row.path == e));
         Ok(())
     }
 
@@ -458,7 +458,7 @@ mod tests {
         ask(&mut live, &listers)?;
         let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
         listers.taken()?;
-        live.listed(&folder, point, listing?);
+        live.listed(&folder, point, listing?)?;
         assert_eq!(ask(&mut live, &listers)?.len(), FOLDERS);
         let mut late = Vec::new();
         for _ in 0..FOLDERS {
@@ -477,16 +477,16 @@ mod tests {
                 ("comes", Change::Appeared),
             ] {
                 let event = Event::Name(folder.join(name), change);
-                live.apply(event, |path| look(&temp.0.join(path)));
+                live.apply(event, |path| look(&temp.0.join(path)))?;
             }
         }
         late.sort_by(|a, b| b.0.cmp(&a.0));
         for (folder, point, listing) in late {
-            live.listed(&folder, point, listing?);
+            live.listed(&folder, point, listing?)?;
         }
         assert_eq!(live.waiting(), 0);
         let walked = crate::walk(&temp.0)?;
-        assert!(compared(&live.entries) == compared(&walked.entries));
+        assert!(compared(live.index()) == compared(&walked.entries));
         Ok(())
     }
 

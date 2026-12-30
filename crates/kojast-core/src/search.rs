@@ -1,19 +1,19 @@
-//! Searching the map: which entries match, how many, and in which order they come.
+//! What a search asks for and which names match, for whatever holds the entries.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
 
+use memchr::memmem::Finder;
 use serde::{Deserialize, Serialize};
 
-use crate::view::Tidy;
 use crate::words::words;
-use crate::{Entry, TooManyWords, View, exact_path};
+use crate::{TooManyWords, View};
 
 /// What a search asks for.
 #[derive(Clone, Copy, Debug)]
 pub struct Query<'a> {
-    /// The fragments to look for; see [`search`].
+    /// The fragments to look for; see [`Wanted::new`].
     pub text: &'a str,
     /// The order of the rows.
     pub sort: Sort,
@@ -35,98 +35,101 @@ pub enum Sort {
     Size,
 }
 
-/// One matching entry, still in the index. In JSON the same as a [`Row`].
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Found<'a> {
-    /// Path relative to the root.
-    #[serde(with = "exact_path")]
-    pub path: &'a Path,
-    /// What the index knows about it.
-    #[serde(flatten)]
-    pub entry: &'a Entry,
+/// Asked again and again during a search, by the blocks once for each: whether to give it up.
+pub type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Why there is no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// [`Stop`] said so.
+    Asked,
+    /// A thread did not finish its share. An answer without it would be wrong.
+    ShareLost,
 }
 
-/// What a search found. It borrows from the entries that were searched.
-#[derive(Clone, Debug, Default)]
-pub struct Matches<'a> {
-    /// How many entries match and are not hidden by the view.
-    pub total: usize,
-    /// How many more match and are hidden by the view.
-    pub hidden: usize,
-    /// The first of `total` in the order asked for, no more than the limit.
-    pub rows: Vec<Found<'a>>,
+impl fmt::Display for Stopped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Stopped::Asked => "the search was stopped",
+            Stopped::ShareLost => "a thread did not finish its part of the search",
+        })
+    }
 }
 
-/// Finds every entry whose name (not its folder) contains each fragment of the text, in
-/// any order, ignoring case. An empty text matches everything. All are counted,
-/// and `rows` has the first `limit` in the order of `sort`, or all if `limit` is 0. Matches
-/// that the view hides are counted apart and are not among them.
-///
-/// The fragments:
-/// - Spaces separate them.
-/// - One that begins with `"` goes on to the next `"`, spaces included, or to the end if
-///   there is none.
-/// - Any other `"` is a letter like the rest; between quotes it is written twice.
-///
-/// Case is ignored letter by letter in any script; accents still count. A part of
-/// a name that is not valid Unicode can only be matched by the text around it.
-pub fn search<'a>(
-    entries: &'a BTreeMap<PathBuf, Entry>,
-    query: &Query,
-) -> Result<Matches<'a>, TooManyWords> {
-    let Query {
-        text,
-        sort,
-        limit,
-        view,
-        problems: _, // Not about the entries.
-    } = *query;
-    let fragments = words(text)?;
-    let most = if limit == 0 { usize::MAX } else { limit };
-    let mut tidy = match view {
-        View::All => None,
-        View::Tidy => Some(Tidy::new(entries)),
-    };
-    let mut hidden = 0;
-    let mut matches = entries
-        .iter()
-        .map(|(path, entry)| Found { path, entry })
-        .filter(|&Found { path, entry }| {
-            let tidy = tidy.as_mut();
-            let is_hidden = tidy.map(|tidy| tidy.next_is_in_hidden_folder(path, entry));
-            if !name_contains(path, &fragments) {
-                return false;
-            }
-            let is_hidden = is_hidden.is_some_and(|is| is || Tidy::hides_file(path, entry));
-            hidden += usize::from(is_hidden);
-            !is_hidden
-        });
-    // In path order only what is sent is held; the rest is counted.
-    let (rows, total) = match sort {
-        Sort::Path => {
-            let first: Vec<_> = matches.by_ref().take(most).collect();
-            let total = first.len() + matches.count();
-            (first, total)
-        }
-        Sort::Size => {
-            let mut all: Vec<_> = matches.collect();
-            let total = all.len();
-            // Stable, so ties keep the path order; "no size" is below every size.
-            all.sort_by_key(|found| Reverse(found.entry.size));
-            all.truncate(most);
-            (all, total)
-        }
-    };
-    Ok(Matches {
-        total,
-        hidden,
-        rows,
-    })
+/// Who does the shares of a search.
+pub trait Threads {
+    /// How many shares can be done at the same time.
+    fn count(&self) -> usize;
+
+    /// `share(0)` to `share(count - 1)`, in this order; `None` if one was lost.
+    fn share_out<T: Send + 'static>(
+        &self,
+        count: usize,
+        share: impl Fn(usize) -> T + Send + Sync + 'static,
+    ) -> Option<Vec<T>>;
+}
+
+/// The thread that asks does it all.
+pub struct Caller;
+
+impl Threads for Caller {
+    fn count(&self) -> usize {
+        1
+    }
+
+    fn share_out<T: Send + 'static>(
+        &self,
+        count: usize,
+        share: impl Fn(usize) -> T + Send + Sync + 'static,
+    ) -> Option<Vec<T>> {
+        Some((0..count).map(share).collect())
+    }
+}
+
+/// What a search is for, made ready to be looked for.
+#[derive(Clone)]
+pub struct Wanted {
+    /// Those of the text, in lower case.
+    pub(crate) words: Vec<String>,
+    /// The same, for the blocks.
+    pub(crate) finders: Vec<Finder<'static>>,
+    pub(crate) sort: Sort,
+    /// The most rows.
+    pub(crate) most: usize,
+    pub(crate) view: View,
+}
+
+impl Wanted {
+    /// Takes the text of `query` apart. What is found has each fragment of it in its name
+    /// (not its folder), in any order, ignoring case. An empty text matches everything.
+    ///
+    /// The fragments:
+    /// - Spaces separate them.
+    /// - One that begins with `"` goes on to the next `"`, spaces included, or to the end if
+    ///   there is none.
+    /// - Any other `"` is a letter like the rest; between quotes it is written twice.
+    ///
+    /// Case is ignored letter by letter in any script; accents still count. A part of
+    /// a name that is not valid Unicode can only be matched by the text around it.
+    pub fn new(query: &Query) -> Result<Self, TooManyWords> {
+        let words = words(query.text)?;
+        let ready = |word: &String| Finder::new(word).into_owned();
+        Ok(Wanted {
+            finders: words.iter().map(ready).collect(),
+            words,
+            sort: query.sort,
+            most: match query.limit {
+                0 => usize::MAX,
+                limit => limit,
+            },
+            view: query.view,
+        })
+    }
 }
 
 /// Whether the last part of `path`, in lower case, contains each fragment. Makes no new
 /// string, except for a name that is not valid Unicode: this runs for every entry.
-fn name_contains(path: &Path, lower_fragments: &[String]) -> bool {
+pub(crate) fn name_contains(path: &Path, lower_fragments: &[String]) -> bool {
     path.file_name().is_some_and(|name| {
         let name = name.to_string_lossy();
         lower_fragments.iter().all(|part| contains(&name, part))
@@ -161,7 +164,7 @@ fn contains(name: &str, lower_part: &str) -> bool {
     }
 }
 
-/// The fragments of a query in lower case, by the rules at [`search`]. None is empty.
+/// The fragments of a query in lower case, by the rules at [`Wanted::new`]. None is empty.
 ///
 /// All of them have to be in a name, so order and repeats change no answer. Repeats are
 /// dropped, and a name of n letters has at most n of each length, so however long the
