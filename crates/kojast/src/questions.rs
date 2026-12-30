@@ -3,6 +3,7 @@
 //! thread that owns the index knows nothing of it and goes on with the changes meanwhile. It
 //! is told only of what a question finds out: news of the root, and a failure in this program.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -65,14 +66,32 @@ impl Questions {
     /// The line that answers `line`, of at most `bound` bytes, with its end. `None` if the
     /// engine ends, so whoever waits is to be left without an answer.
     pub fn answer(&self, line: &str, bound: usize) -> Option<Vec<u8>> {
+        // Nothing that a panic leaves half done is used again.
+        let made = catch_unwind(AssertUnwindSafe(|| self.make(line, bound)));
+        // The panic has printed its text.
+        let failed = |_| Err(Error::Worker("an answer could not be made".into()));
+        match made.unwrap_or_else(failed) {
+            Ok(answer) => answer,
+            // It ends the engine, as when a lister fails.
+            Err(e) => {
+                let _ = self.owner.send(Message::Ended(Err(e))); // Dropped: or it has ended.
+                self.latest.end();
+                None
+            }
+        }
+    }
+
+    fn make(&self, line: &str, bound: usize) -> Result<Option<Vec<u8>>, Error> {
         // What fails here is that the owner is gone, and `read` then says so.
         self.latest
             .look_at_root(|news| self.owner.send(Message::Root(news)).is_ok());
         #[cfg(feature = "shadow-mode")]
-        if let Some(counts) = self.compared(line)? {
-            return Some(counts);
+        if let Some(counts) = self.compared(line) {
+            return Ok(Some(counts));
         }
-        let reading = self.latest.read()?;
+        let Some(reading) = self.latest.read() else {
+            return Ok(None);
+        };
         let answer = match Request::read(line) {
             Ok(Request::Search(request)) => self.search(&reading, &(&request).into(), bound),
             Ok(Request::Status(request)) => {
@@ -81,15 +100,7 @@ impl Questions {
             }
             Err(refusal) => Ok(refusal.line()),
         };
-        match answer {
-            Ok(answer) => Some(answer),
-            // It ends the engine, as when a lister fails.
-            Err(e) => {
-                let _ = self.owner.send(Message::Ended(Err(e))); // Dropped: or it has ended.
-                self.latest.end();
-                None
-            }
-        }
+        answer.map(Some)
     }
 
     fn search(&self, reading: &Reading, query: &Query, bound: usize) -> Result<Vec<u8>, Error> {
@@ -132,15 +143,14 @@ impl Questions {
     }
 
     /// Has the owner ask both of its indexes for what `line` searches, without waiting for it.
-    /// `Some` answer if the line was for the comparison itself. `None` if the owner is gone.
+    /// Gives an answer only if the line was for the comparison itself.
     #[cfg(feature = "shadow-mode")]
-    fn compared(&self, line: &str) -> Option<Option<Vec<u8>>> {
+    fn compared(&self, line: &str) -> Option<Vec<u8>> {
         let (reply, compared) = std::sync::mpsc::channel();
         let asked = self.owner.send(Message::Compare(line.into(), reply));
-        if asked.is_err() || line != crate::shadow::COMPARE {
-            return asked.is_ok().then_some(None);
-        }
-        compared.recv().ok().map(Some) // Dropped: the owner is gone.
+        let is_waited_for = asked.is_ok() && line == crate::shadow::COMPARE;
+        // Dropped: the owner is gone, and `read` then says so.
+        is_waited_for.then(|| compared.recv().ok()).flatten()
     }
 }
 
