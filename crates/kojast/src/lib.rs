@@ -8,6 +8,7 @@ mod answer;
 mod ask;
 mod error;
 mod exact_path;
+mod fault;
 mod feed;
 mod inbox;
 mod index;

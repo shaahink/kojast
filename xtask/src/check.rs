@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use crate::Result;
+use crate::index_dump::FAULT_ALLOWED;
 
 /// The exit code of one run, or nothing if it did not start or did not end by itself.
 type Exit = Option<i32>;
@@ -37,7 +38,39 @@ enum Run {
         seed: u64,
         with_fault: bool,
     },
+    /// One unit test of `kojast`, built with a fault that it must find.
+    Rule(RuleFault),
 }
+
+/// A deliberate fault in a rule of `live.rs`, and the test that guards the rule.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RuleFault {
+    feature: &'static str,
+    test: &'static str,
+}
+
+/// Found on every system.
+const RULE_FAULTS: [RuleFault; 3] = [
+    RuleFault {
+        feature: "deliberate-fault-listing-wins-over-events",
+        test: "live::tests::a_listing_loses_to_a_later_delete",
+    },
+    RuleFault {
+        feature: "deliberate-fault-new-folder-is-not-read",
+        test: "live::tests::nothing_stays_or_arrives_below_a_refused_folder",
+    },
+    RuleFault {
+        feature: "deliberate-fault-void-listing-counts",
+        test: "live::tests::a_listing_of_a_folder_that_was_replaced_is_void",
+    },
+];
+
+/// Found where each folder has a watch of its own. The feed of Windows watches the whole
+/// root at once, so there this fault changes nothing.
+const RULE_FAULT_ON_LINUX: RuleFault = RuleFault {
+    feature: "deliberate-fault-watches-after-listing",
+    test: "watch::tests::a_file_made_between_a_listing_and_its_use_is_found",
+};
 
 /// One line of the summary.
 struct Step {
@@ -80,6 +113,10 @@ fn steps(quick: bool) -> Vec<Step> {
         // were red; asking for 7 of 10 would fail about one honest gate in fourteen. A
         // churn that has stopped seeing the fault is red for none.
         steps.push(step("churn, faulted", fault_found(5), churn(true)));
+        let mut rules = RULE_FAULTS.to_vec();
+        rules.extend((std::env::consts::OS == "linux").then_some(RULE_FAULT_ON_LINUX));
+        let rules: Vec<_> = rules.into_iter().map(Run::Rule).collect();
+        steps.push(step("rules, faulted", fault_found(rules.len()), rules));
     }
     steps
 }
@@ -163,25 +200,32 @@ impl std::fmt::Display for Run {
             Run::Churn { seed, with_fault } => {
                 write!(f, "churn --seed {seed} {}", fault(with_fault))
             }
+            Run::Rule(RuleFault { feature, test }) => write!(f, "{test} with {feature}"),
         }
     }
 }
+
+/// What `cargo test` ends with if a test failed.
+const TESTS_FAILED: i32 = 101;
 
 const FAULT: &str = "--with-deliberate-fault";
 
 impl Run {
     fn start(self) -> Result<Exit> {
         let this = std::env::current_exe()?;
-        let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
-        cargo.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let cargo = || {
+            let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
+            cargo.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+            cargo
+        };
         match self {
-            Run::Cargo(args) => exit_of(cargo.args(args)),
+            Run::Cargo(args) => exit_of(cargo().args(args)),
             // `cargo test` builds the program `xtask` too. If it had to replace this one,
             // Windows would refuse, because this one is running, and the step be red.
             Run::CargoApart(args) => {
                 let beside = this.parent().ok_or("this program is in no folder")?;
                 let apart = beside.join("gate-tests");
-                exit_of(cargo.args(args).arg("--target-dir").arg(apart))
+                exit_of(cargo().args(args).arg("--target-dir").arg(apart))
             }
             Run::Compare { with_fault } => {
                 let name = format!("kojast-gate-{}", std::process::id());
@@ -199,6 +243,24 @@ impl Run {
                 args.extend(with_fault.then(|| FAULT.into()));
                 exit_of(Command::new(this).args(args))
             }
+            Run::Rule(RuleFault { feature, test }) => {
+                let beside = this.parent().ok_or("this program is in no folder")?;
+                let run = |more: &[&str]| {
+                    let mut cargo = cargo();
+                    cargo.args(["test", "--locked", "--quiet", "-p", "kojast", "--lib"]);
+                    cargo.args(["--features", feature]).env(FAULT_ALLOWED, "1");
+                    cargo.arg("--target-dir").arg(beside.join("gate-rules"));
+                    exit_of(cargo.args(more))
+                };
+                // By itself first, because a build that fails ends as a red test does.
+                if run(&["--no-run"])? != Some(0) {
+                    return Err(format!("kojast did not build with {feature}").into());
+                }
+                Ok(match run(&["--", "--exact", test])? {
+                    Some(TESTS_FAILED) => Some(1),
+                    exit => exit,
+                })
+            }
         }
     }
 }
@@ -210,6 +272,8 @@ fn exit_of(command: &mut Command) -> Result<Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index_dump::{DROPS_ENTRIES, IGNORES_EVENTS};
+    use std::collections::BTreeSet;
 
     const COMPARE_FAULTED: Wanted = Wanted::FaultFound { at_least: 1 };
     const CHURN_FAULTED: Wanted = Wanted::FaultFound { at_least: 5 };
@@ -299,5 +363,24 @@ mod tests {
         assert_eq!(names, ["format", "lints", "tests", "compare", "churn"]);
         assert_eq!(quick[4].runs, churn(1..=1, false));
         assert!(quick.iter().all(|step| step.wanted == Wanted::Clean));
+    }
+
+    #[test]
+    fn every_faulted_rule_must_be_found_and_no_fault_is_left_out() -> Result<()> {
+        let full = steps(false);
+        let rules = &full[7];
+        let at_least = rules.runs.len();
+        assert_eq!(rules.wanted, Wanted::FaultFound { at_least });
+        assert!(at_least >= RULE_FAULTS.len());
+
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/kojast/Cargo.toml");
+        let manifest = fs::read_to_string(manifest)?;
+        let features = manifest.lines().filter_map(|line| line.split_once(" = []"));
+        let features: BTreeSet<_> = features.map(|(feature, _)| feature).collect();
+        let mut found = BTreeSet::from([DROPS_ENTRIES, IGNORES_EVENTS]);
+        found.insert(RULE_FAULT_ON_LINUX.feature);
+        found.extend(RULE_FAULTS.map(|fault| fault.feature));
+        assert_eq!(features, found);
+        Ok(())
     }
 }

@@ -38,7 +38,7 @@ use crate::live::{Event, Listing, Live, Look, Work};
 use crate::misleading::{escaped, write_json};
 use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service, system};
 use crate::walk::folder_on_disk;
-use crate::{Answer, Error, Problem, Sort, State, View, unix_seconds};
+use crate::{Answer, Error, Problem, Sort, State, View, fault, unix_seconds};
 
 /// The answer to `status`.
 #[derive(Serialize)]
@@ -187,6 +187,7 @@ fn run(
     mut out: impl Write + Send + 'static,
     service: Option<(&Service, Complaints)>,
 ) -> Result<(), Error> {
+    fault::say();
     let root = Root {
         shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
         disk: folder_on_disk(root)?,
@@ -232,7 +233,7 @@ fn run(
         unapplied,
         age: Age(unix_seconds(SystemTime::now())?),
         #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-        fault: fault::Fault::new(),
+        fault: every_fiftieth::Fault::new(),
     };
     // The root is watched here, and an error ends it: without that there is no feed.
     let watched = watcher.feed.watch(Path::new(""));
@@ -270,7 +271,7 @@ struct Watcher {
     unapplied: Arc<AtomicUsize>,
     age: Age,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-    fault: fault::Fault,
+    fault: every_fiftieth::Fault,
 }
 
 impl Watcher {
@@ -345,8 +346,19 @@ impl Watcher {
 
     fn listed(&mut self, folder: &Path, point: u64, listing: Listing) -> Result<(), Error> {
         self.listers.taken()?;
+        if fault::WATCHED_LAST {
+            self.watch(folder);
+        }
         self.live.listed(folder, point, listing);
         self.do_work()
+    }
+
+    fn watch(&mut self, folder: &Path) {
+        if let Err(e) = self.feed.watch(folder)
+            && !is_gone(&e)
+        {
+            self.live.not_watched(folder, e.to_string());
+        }
     }
 
     /// Asks for news of the root that the feed does not deliver. An error if it is gone.
@@ -369,10 +381,8 @@ impl Watcher {
                 }
                 Work::List(folder, point) => {
                     // Rule 3 of `live.rs`: first watch, then list.
-                    if let Err(e) = self.feed.watch(&folder)
-                        && !is_gone(&e)
-                    {
-                        self.live.not_watched(&folder, e.to_string());
+                    if !fault::WATCHED_LAST {
+                        self.watch(&folder);
                     }
                     self.listers.ask(folder, point)?;
                 }
@@ -678,7 +688,7 @@ fn look_for(path: &Path) -> Look {
 /// The deliberate fault described in `Cargo.toml`. Placed after the feed, so that it
 /// is the same on every system.
 #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-mod fault {
+mod every_fiftieth {
     use crate::live::Event;
 
     const _: () = assert!(
@@ -918,7 +928,7 @@ mod tests {
             unapplied: Arc::new(AtomicUsize::new(0)),
             age: Age(0),
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-            fault: super::fault::Fault::new(),
+            fault: super::every_fiftieth::Fault::new(),
         };
         watcher.feed.watch(Path::new(""))?;
         watcher.do_work()?;

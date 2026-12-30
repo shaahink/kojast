@@ -21,6 +21,12 @@ deliberate-fault-drops-every-hundredth-entry = []
 # ignores every fiftieth event of the change feed. It lists all events on stderr, so
 # that a run it does not spoil can be explained.
 deliberate-fault-ignores-every-fiftieth-event = []
+# The same, for `cargo xtask check` and its step "rules, faulted": one rule of `live.rs` is
+# broken in each, see `src/fault.rs`. That a test finds it shows that the test guards it.
+deliberate-fault-watches-after-listing = []
+deliberate-fault-listing-wins-over-events = []
+deliberate-fault-new-folder-is-not-read = []
+deliberate-fault-void-listing-counts = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
