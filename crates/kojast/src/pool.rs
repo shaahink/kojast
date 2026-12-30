@@ -547,7 +547,9 @@ mod tests {
                 };
                 let (whole, times) = search(usize::MAX);
                 assert!(whole.is_ok_and(|total| total > 0) && times > 8);
-                for bad in [0, times / 2, times - 1] {
+                // By size it is asked once more, before the sort and outside the shares.
+                let in_shares = times - usize::from(sort == Sort::Size);
+                for bad in [0, times / 2, in_shares - 1] {
                     let (total, _) = search(bad);
                     assert_eq!(total, Err(Stopped::ShareLost), "{bad} of {times}");
                 }

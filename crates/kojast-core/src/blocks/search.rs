@@ -131,6 +131,10 @@ impl Blocks {
             let by_size = part.by_size.into_iter();
             hits.by_size.extend(by_size.map(|Reverse(hit)| hit));
         }
+        // The sort itself is not stopped.
+        if what.sort == Sort::Size && stop() {
+            return Err(Stopped::Asked);
+        }
         hits.by_size.sort_unstable_by(|a, b| b.cmp(a));
         hits.by_size.truncate(what.most);
         Ok(hits)
