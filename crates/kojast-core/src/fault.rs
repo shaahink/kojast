@@ -1,6 +1,6 @@
 //! The deliberate faults in the rules of `live.rs`, one cargo feature each, all off. The
 //! gate builds each and checks that the test for that rule finds it (`cargo xtask check`,
-//! the step "rules, faulted"). The last one is in the blocks, and shadow mode has to find it
+//! the step "rules, faulted"). The last two are in the blocks, and shadow mode has to find them
 //! (the step "shadow, faulted"). They are explained in `Cargo.toml`.
 
 /// Rule 3: a folder is watched only when its listing is applied.
@@ -34,6 +34,9 @@ pub(crate) const PASSING_IS_REFUSAL: bool =
 pub(crate) const BLOCKS_KEEP_DETAILS: bool =
     cfg!(feature = "deliberate-fault-blocks-keep-old-details");
 
+/// The view `tidy` of the blocks hides nothing. Entries are right, and answers are not.
+pub(crate) const BLOCKS_HIDE_NOTHING: bool = cfg!(feature = "deliberate-fault-blocks-hide-nothing");
+
 /// Whether any of them is on. A program built this way says so each time it runs.
 pub const ANY: bool = WATCHED_LAST
     || LISTING_WINS
@@ -43,7 +46,8 @@ pub const ANY: bool = WATCHED_LAST
     || REFUSAL_BELOW_STANDS
     || ALWAYS_THE_SAME
     || PASSING_IS_REFUSAL
-    || BLOCKS_KEEP_DETAILS;
+    || BLOCKS_KEEP_DETAILS
+    || BLOCKS_HIDE_NOTHING;
 
 const _: () = assert!(
     !ANY || option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),

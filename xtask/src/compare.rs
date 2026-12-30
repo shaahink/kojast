@@ -102,6 +102,8 @@ pub struct Report {
 pub enum Verdict {
     Match,
     ProductFault,
+    /// In shadow mode: the map and the blocks do.
+    Differs,
     Surprise,
 }
 
@@ -270,6 +272,7 @@ impl fmt::Display for Report {
                 "  PRODUCT FAULT: the index does not match the disk, on which the \
                  driver and the OS tool agree"
             ),
+            Verdict::Differs => Ok(()), // Not found here.
             Verdict::Surprise => writeln!(
                 f,
                 "  TEST OR PLATFORM SURPRISE: the driver and the OS tool disagree, \

@@ -146,7 +146,8 @@ impl Shadow {
         })
     }
 
-    /// Both have the time that `stop` allows between them.
+    /// Both have the time that `stop` allows between them. That the blocks have no answer for
+    /// another reason is a difference.
     pub(super) fn search(
         &self,
         what: &Wanted,
@@ -157,10 +158,16 @@ impl Shadow {
         if self.difference().is_some() {
             return Ok(expected);
         }
-        let given = self.blocks.search(what, threads, stop)?;
+        let given = self.blocks.search(what, threads, stop);
+        if let Err(Stopped::Asked) = given
+            && stop()
+        {
+            return Err(Stopped::Asked);
+        }
         let (words, sort, view) = (&what.words, what.sort, what.view);
         let doing = format!("search for {words:?} by {sort:?}, view {view:?}");
         self.judge(&doing, || {
+            let given = given.map_err(|why| format!("the blocks give no answer: {why}"))?;
             let numbers = (given.total(), given.hidden());
             same(&numbers, &(expected.total, expected.hidden))?;
             compare_rows(given.rows(), expected.rows.iter().copied())

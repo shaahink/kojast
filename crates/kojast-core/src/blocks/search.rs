@@ -34,7 +34,7 @@ impl Part {
     fn look(&mut self, at: usize, block: &Block, what: &Wanted, hidden: &Hidden) {
         let mut found = std::mem::take(&mut self.found);
         block.search(&what.finders, &mut found);
-        if what.view == View::Tidy {
+        if what.view == View::Tidy && !crate::fault::BLOCKS_HIDE_NOTHING {
             self.hidden += hidden.take_from(at, block, &mut found);
         }
         let count = bits::count(&found);

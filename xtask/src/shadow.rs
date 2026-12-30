@@ -64,8 +64,12 @@ fn say(watcher: &mut Watcher, when: &str) -> Result<Value> {
     Ok(said)
 }
 
-/// Texts that match much, little and nothing; the last one with a quoted space.
-const TEXTS: [&str; 7] = ["", "e", "1", "d 1", ".js", "zqxjkvbw", "\"a b\""];
+/// Texts that match much, little and nothing, one with a quoted space, and some in the case
+/// that a name does not have, with letters that are not ASCII too.
+#[rustfmt::skip]
+const TEXTS: [&str; 11] = [
+    "", "e", "1", "d 1", ".js", "zqxjkvbw", "\"a b\"", "READ me", "\u{e4}", "\u{c4}RGER", "\u{424}",
+];
 
 /// The number of different questions for one seed.
 const QUESTIONS: usize = TEXTS.len() * 4;
@@ -121,7 +125,7 @@ pub fn run(options: &Options) -> Result<Verdict> {
     match ran {
         Err(e) if e.is::<Differs>() => {
             println!("{e}"); // The engine has said where, on stderr.
-            Ok(Verdict::ProductFault)
+            Ok(Verdict::Differs)
         }
         ran => ran,
     }

@@ -95,7 +95,7 @@ const SEARCH_PATIENCE: Duration = Duration::from_secs(5);
 pub(crate) struct Watcher {
     root: Root,
     feed: Feed,
-    live: Live,
+    pub live: Live,
     listers: Listers,
     searchers: Pool,
     /// Batches read from the feed and not applied yet.

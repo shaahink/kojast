@@ -363,6 +363,7 @@ fn a_wrong_text_for_searches_is_unsound() -> Result<(), Misfit> {
     let mut names = path::odd_names();
     names.push("\u{c4}rger".into());
     for name in names {
+        let text = Err(Unsound::Text(name.clone().into()));
         let rows = vec![
             row("a", file(1)),
             Row {
@@ -375,7 +376,7 @@ fn a_wrong_text_for_searches_is_unsound() -> Result<(), Misfit> {
             Blocks::from_rows(rows.clone())
         })?;
         assert_eq!(wrong.rows().collect::<Vec<_>>(), rows);
-        assert!(wrong.is_sound().is_err(), "{rows:?}");
+        assert_eq!(wrong.is_sound(), text);
     }
     Ok(())
 }

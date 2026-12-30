@@ -310,6 +310,11 @@ impl Block {
         odd.iter().copied().chain(plain)
     }
 
+    /// Whether searches read what they should for this name, which is as it is on the disk.
+    pub fn is_searched_as(&self, at: usize, name: &[u8]) -> bool {
+        self.names[self.bytes_of(at..at + 1)] == path::lower(name)
+    }
+
     pub fn entry(&self, at: usize) -> Entry {
         if self.flags[at] & WIDE != 0
             && let Ok(i) = place_in(&self.wide, at)

@@ -81,6 +81,8 @@ pub(crate) enum Unsound {
     First(usize, PathBuf),
     /// This entry does not come after the one before it.
     Order(PathBuf),
+    /// The text that searches read for this entry is not its name in lower case.
+    Text(PathBuf),
 }
 
 /// A place among the entries: block, then entry in it. The place after the last entry is
@@ -331,7 +333,7 @@ impl Blocks {
     }
 
     /// Whether all that must hold after every change does hold: the counts, the depths, the
-    /// first path of each block and the order. Goes over every entry, so it is not to be
+    /// first path of each block, the order, and that searches read each name in lower case. Goes over every entry, so it is not to be
     /// asked after each change of a large index.
     #[cfg_attr(
         not(any(test, feature = "shadow-mode")),
@@ -356,6 +358,7 @@ impl Blocks {
                 if depth > 0 {
                     path.push(path::SEPARATOR);
                 }
+                let start = path.len();
                 path.extend(block.name(i));
                 let shown = || PathBuf::from(path::to_os(path.clone()));
                 if depth > most {
@@ -367,6 +370,9 @@ impl Blocks {
                 }
                 if path::compare(&before, &path).is_ge() {
                     return Err(Unsound::Order(shown()));
+                }
+                if !block.is_searched_as(i, &path[start..]) {
+                    return Err(Unsound::Text(shown()));
                 }
                 most = depth + usize::from(block.is_folder(i));
             }
