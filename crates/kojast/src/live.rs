@@ -1080,6 +1080,37 @@ mod tests {
         assert_eq!(paths(&live), ["d", "d/new"]);
     }
 
+    /// Nor can an event say so of a root that was refused or is not watched, though it was
+    /// listed. It is not asked for twice at a time.
+    #[test]
+    fn a_root_that_is_not_watched_is_asked_for_whatever_the_reason() {
+        let tries: [(Listing, bool); 3] = [
+            (Listing::Refused("no".into()), true),
+            (names(&[("d", folder())]), false),
+            (Listing::Refused("no".into()), false),
+        ];
+        let mut live = tree();
+        event(&mut live, "", Change::Unsure, folder());
+        for (listing, is_watched) in tries {
+            if !is_watched {
+                live.not_watched(Path::new(""), "full".into());
+            }
+            live.ask_for_root();
+            assert_eq!(live.waiting(), 1, "it is awaited already");
+            fill(&mut live, "", listing);
+            if live.waiting() > 0 {
+                fill(&mut live, "d", names(&[]));
+            }
+            assert_eq!((live.waiting(), live.unwatched.len()), (0, 1));
+            live.ask_for_root();
+            assert_eq!(live.waiting(), 1, "nothing else would ask");
+        }
+        fill(&mut live, "", names(&[("new", file(1))]));
+        assert!(live.unwatched.is_empty() && live.refused.is_empty());
+        live.ask_for_root();
+        assert_eq!((paths(&live), live.waiting()), (vec!["new".into()], 0));
+    }
+
     /// Each pause is longer than the one before, so that a cause has time to pass.
     #[test]
     fn a_folder_that_failed_is_asked_for_later_and_later() {

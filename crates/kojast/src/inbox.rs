@@ -298,6 +298,17 @@ mod tests {
         assert!(inbox.wait(Some(MS)).is_err());
     }
 
+    /// That nothing came in time does not mean that nobody can send any more.
+    #[test]
+    fn waiting_for_a_time_ends_without_an_error_and_takes_nothing_away() {
+        let (post, mut inbox) = Inbox::new();
+        assert!(inbox.wait(Some(MS)).is_ok());
+        assert_eq!(inbox.take(), None);
+        assert!(post.send(1) && post.ask('a'));
+        assert!(inbox.wait(Some(MS)).is_ok());
+        assert_eq!(all(&mut inbox), [Question('a'), Message(1)]);
+    }
+
     /// [`Inbox::take`] looks for a question and then for a message. Here one comes between
     /// the two looks, so its wake-up is thrown away by the second.
     #[test]

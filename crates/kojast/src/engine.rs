@@ -383,15 +383,15 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
     use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
 
     use super::{
-        Age, Feed, Inbox, Listers, Message, Query, Root, State, Taken, Watcher, question, report,
-        search_trusting, to_line, trust,
+        Age, Feed, Inbox, Listers, Message, Post, Query, Root, State, Taken, Watcher, question,
+        report, search_trusting, to_line, trust,
     };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
@@ -646,12 +646,15 @@ mod tests {
         Ok(())
     }
 
-    /// With no event, and on a disk that is healthy again.
+    /// An engine over a new folder that holds the folder `d`. No event reaches it. `prepare`
+    /// is called before it starts.
     #[cfg(any(target_os = "linux", windows))]
-    #[test]
-    fn a_root_that_was_given_up_is_live_again_when_the_cause_has_passed() -> TestResult {
-        let name = format!("kojast-root-given-up-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
+    fn engine_without_events(
+        name: &str,
+        list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
+        prepare: impl FnOnce(&mut Watcher),
+    ) -> Result<(PathBuf, Post), Box<dyn Error>> {
+        let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("d"))?;
         let disk = fs::canonicalize(&folder)?;
         let (mut feed, mut reader) = Feed::open(&disk)?;
@@ -659,12 +662,6 @@ mod tests {
         feed.watch(Path::new(""))?;
         let (post, inbox) = Inbox::new();
         let list_post = post.clone();
-        let is_failing = Arc::new(AtomicBool::new(true));
-        let fails = Arc::clone(&is_failing);
-        let list = move |path: &Path| match fails.load(Ordering::SeqCst) {
-            true => Listing::Failed("on purpose".into()),
-            false => crate::lister::list(path),
-        };
         let hand_over =
             move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
         let listers = Listers::start_with(1, &disk, list, hand_over)?;
@@ -673,32 +670,90 @@ mod tests {
             disk,
         };
         let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        prepare(&mut watcher);
         start(move || drop(watcher.serve(inbox)))?;
+        Ok((folder, post))
+    }
+
+    /// Asks for the status until the state is `state`, for 30 seconds at the most.
+    #[cfg(any(target_os = "linux", windows))]
+    fn wait_for(post: &Post, state: &str) -> Result<Value, Box<dyn Error>> {
         let limit = Instant::now() + Duration::from_secs(30);
-        let wait_for = |state: &str| -> Result<Value, Box<dyn Error>> {
-            loop {
-                let line = "status".to_string();
-                let answer = question(&post, line, usize::MAX).ok_or("the engine ended")?;
-                let answer: Value = serde_json::from_slice(&answer)?;
-                if answer["state"] == state {
-                    return Ok(answer);
-                }
-                if Instant::now() > limit {
-                    return Err(format!("not {state}: {answer}").into());
-                }
-                std::thread::sleep(Duration::from_millis(10));
+        loop {
+            let line = "status".to_string();
+            let answer = question(post, line, usize::MAX).ok_or("the engine ended")?;
+            let answer: Value = serde_json::from_slice(&answer)?;
+            if answer["state"] == state {
+                return Ok(answer);
             }
+            if Instant::now() > limit {
+                return Err(format!("not {state}: {answer}").into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// With no event, and on a disk that is healthy again.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_was_given_up_is_live_again_when_the_cause_has_passed() -> TestResult {
+        let is_failing = Arc::new(AtomicBool::new(true));
+        let fails = Arc::clone(&is_failing);
+        let list = move |path: &Path| match fails.load(Ordering::SeqCst) {
+            true => Listing::Failed("on purpose".into()),
+            false => crate::lister::list(path),
         };
-        let named = wait_for("degraded")?;
+        let (folder, post) = engine_without_events("kojast-root-given-up", list, |_| {})?;
+        let named = wait_for(&post, "degraded")?;
         assert_eq!(named["unwatched_folders"]["count"], 1, "{named}");
         is_failing.store(false, Ordering::SeqCst);
-        let healthy = wait_for("live");
+        let healthy = wait_for(&post, "live");
         fs::remove_dir_all(&folder)?;
         let healthy = healthy?;
         assert_eq!(
             (&healthy["status"], &healthy["entries"]),
             (&json!("complete"), &json!(1))
         );
+        Ok(())
+    }
+
+    /// Nobody asks anything and nothing arrives, so the owner has to wake by itself. The
+    /// first round of four fails and only that waking can bring a fifth listing. The test
+    /// takes the 1.3 seconds of the round and the second after it: the real pauses are what
+    /// is tested, and it waits for the listing and not for a time.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_was_given_up_is_asked_for_though_nothing_comes() -> TestResult {
+        let (send, listed) = channel();
+        let count = Arc::new(AtomicUsize::new(0));
+        let list = move |path: &Path| {
+            if count.fetch_add(1, Ordering::SeqCst) < 4 {
+                return Listing::Failed("on purpose".into());
+            }
+            drop(send.send(path.to_path_buf())); // The test may have ended.
+            crate::lister::list(path)
+        };
+        let (folder, post) = engine_without_events("kojast-silent-root", list, |_| {})?;
+        let fifth = listed.recv_timeout(Duration::from_secs(30));
+        let healthy = fifth.is_ok().then(|| wait_for(&post, "live"));
+        fs::remove_dir_all(&folder)?;
+        let healthy = healthy.ok_or("the owner slept on")??;
+        assert_eq!(healthy["entries"], 1, "{healthy}");
+        Ok(())
+    }
+
+    /// The root could not be watched and was listed all the same, so it was not given up.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_could_not_be_watched_is_live_when_it_can_be() -> TestResult {
+        let prepare = |watcher: &mut Watcher| {
+            watcher.live.not_watched(Path::new(""), "on purpose".into());
+        };
+        let name = "kojast-unwatched-root";
+        let (folder, post) = engine_without_events(name, crate::lister::list, prepare)?;
+        let healthy = wait_for(&post, "live");
+        fs::remove_dir_all(&folder)?;
+        assert_eq!(healthy?["entries"], 1);
         Ok(())
     }
 
