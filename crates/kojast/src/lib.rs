@@ -24,13 +24,13 @@ mod threads;
 mod walk;
 mod watch;
 
-pub use answer::{Hints, OUTPUT_BUFFER, Query, search, status, status_text};
+pub use answer::{Hints, OUTPUT_BUFFER, request, search, status, status_text};
 pub use ask::{Asked, NotAnswered, ask};
 pub use error::Error;
-pub use kojast_core::{Entry, Index, Kind, Problem, Row, View};
+pub use kojast_core::{Entry, Found, Index, Kind, Problem, Query, Row, Sort, View};
 pub use protocol::{
-    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, Problems, Reason, Reply, Sort,
-    State, Status, Taken, Trust, error_in,
+    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Problems, Reason, Reply, State, Status,
+    Taken, Trust, error_in,
 };
 pub use serve::{Bounds, Service, service_folder};
 pub use store::{load, save};

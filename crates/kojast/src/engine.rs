@@ -23,13 +23,13 @@ use std::time::{Duration, Instant, SystemTime};
 use kojast_core::fault;
 use kojast_core::live::{Event, Listing, Live, Look, Work};
 
-use crate::answer::{Query, search_trusting};
+use crate::answer::search_trusting;
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
 use crate::protocol::{Following, Problems, Report, Request, State, Taken, Trust, to_line};
 use crate::walk::{is_gone, look, not_seen};
-use crate::{Error, Problem, unix_seconds};
+use crate::{Error, Problem, Query, unix_seconds};
 
 pub(crate) enum Message {
     /// A batch from the feed, or why there will be no more.
@@ -407,10 +407,9 @@ mod tests {
         Age, Feed, Inbox, Listers, Message, Post, Query, Root, State, Taken, Watcher, question,
         report, search_trusting, to_line, trust,
     };
-    use crate::View;
-    use crate::protocol::{PROTOCOL, Refusal, Sort, hello};
+    use crate::protocol::{PROTOCOL, Refusal, hello};
     use crate::threads::start;
-    use crate::{Entry, Hints, Index, Kind, Reply, search};
+    use crate::{Entry, Hints, Index, Kind, Reply, Sort, View, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
 

@@ -9,8 +9,9 @@ pub mod exact_path;
 pub mod fault;
 mod index;
 pub mod live;
-pub mod search;
-pub mod view;
+mod search;
+mod view;
 
 pub use index::{Entry, Index, Kind, Problem, Row};
+pub use search::{Found, Matches, Query, Sort, search};
 pub use view::View;

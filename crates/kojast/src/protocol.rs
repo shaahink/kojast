@@ -4,12 +4,12 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use kojast_core::exact_path;
+use kojast_core::{Found, Sort, exact_path};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use crate::misleading::{escaped, write_json};
-use crate::{Entry, Error, Problem, Row, View};
+use crate::{Error, Problem, Row, View};
 
 /// Goes up with every change to a line that a client or an engine sends.
 pub(crate) const PROTOCOL: u32 = 1;
@@ -151,16 +151,6 @@ fn default_limit() -> usize {
 
 fn default_view() -> View {
     DEFAULT_VIEW
-}
-
-/// The order of results.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Sort {
-    /// By path, folder by folder.
-    Path,
-    /// Largest file first; entries without a size last; ties by path.
-    Size,
 }
 
 /// Paths that something is wrong with: how many, and the first of them.
@@ -345,17 +335,6 @@ impl<T> Trust<T> {
             failed_entries: failed,
         }
     }
-}
-
-/// One matching entry, still in the index. In JSON the same as a [`Row`](crate::Row).
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Found<'a> {
-    /// Path relative to the root.
-    #[serde(with = "exact_path")]
-    pub path: &'a Path,
-    /// What the index knows about it.
-    #[serde(flatten)]
-    pub entry: &'a Entry,
 }
 
 /// The reply to one search. It borrows from the index that was searched.

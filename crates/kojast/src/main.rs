@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use kojast::{
     Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, NotAnswered, OUTPUT_BUFFER,
-    Query, Reply, Service, Sort, View, ask, error_in, load, save, search, service_folder,
+    Query, Reply, Service, Sort, View, ask, error_in, load, request, save, search, service_folder,
     status_text, unix_seconds, walk, watch, watch_and_serve,
 };
 
@@ -349,7 +349,7 @@ fn refuse_inside(root: &Path, record: &Path) -> Result<(), String> {
 
 /// The answer of a running engine: its own line of JSON, or the text for people.
 fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
-    let asked = ask(&service_folder()?, root, &query.request(), PATIENCE);
+    let asked = ask(&service_folder()?, root, &request(query), PATIENCE);
     for engine in asked.passed_over {
         eprintln!("kojast: {engine}");
     }
