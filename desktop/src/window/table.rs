@@ -88,8 +88,9 @@ pub fn show(
         .auto_shrink(false)
         .animate_scrolling(false)
         .cell_layout(Layout::left_to_right(Align::Center))
+        // The name and the folder share what the two narrow columns leave.
         .column(
-            Column::initial(380.0)
+            Column::remainder()
                 .at_least(140.0)
                 .resizable(true)
                 .clip(true),

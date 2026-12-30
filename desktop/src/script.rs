@@ -20,6 +20,8 @@
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
+//! wheel X Y N     turns the wheel N lines with the pointer at X across and Y down; with
+//!                 N below zero what is there moves up, as when one reads on
 //! click X Y       clicks at X across and Y down, in points from the top left of the
 //!                 window; rightclick X Y does it with the right button
 //! quit            closes the window
@@ -161,6 +163,20 @@ fn step(line: &str) -> Result<Step, String> {
         "index" => alone(Step::Index),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
         "shot" => Ok(Step::Shot(text()?)),
+        "wheel" => {
+            let mut numbers = value.split_whitespace().map(str::parse::<f32>);
+            match (
+                numbers.next(),
+                numbers.next(),
+                numbers.next(),
+                numbers.next(),
+            ) {
+                (Some(Ok(x)), Some(Ok(y)), Some(Ok(lines)), None) => {
+                    Ok(Step::Wheel { at: (x, y), lines })
+                }
+                _ => Err("wheel takes three numbers: across, down and lines".into()),
+            }
+        }
         "click" | "rightclick" => {
             let mut numbers = value.split_whitespace().map(str::parse::<f32>);
             match (numbers.next(), numbers.next(), numbers.next()) {

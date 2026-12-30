@@ -146,7 +146,14 @@ impl Player {
                     return (None, Next::Frame);
                 }
                 Step::Wheel { at, lines } => {
-                    let _ = (at, lines);
+                    events.push(Event::PointerMoved(egui::pos2(at.0, at.1)));
+                    events.push(Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Line,
+                        delta: egui::vec2(0.0, lines),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: Modifiers::NONE,
+                    });
                     return (None, Next::Frame);
                 }
                 Step::Answer => {
