@@ -791,9 +791,12 @@ fn an_odd_name_dropped_by_packing_is_found() {
     assert_found(Fault::PackingDropsOddName, ", packing some, ");
 }
 
+/// Which entry shows it first is not the same on every system, because the made-up names
+/// are not: on Windows it is the largest size, cut to 4294967295, on Linux another. So
+/// the size itself is not asked for, only that an entry's details were what differed.
 #[test]
 fn a_size_cut_to_32_bits_is_found() {
-    assert_found(Fault::SizeCut, "size: Some(4294967295)");
+    assert_found(Fault::SizeCut, ": an entry is Some(Row ");
 }
 
 #[test]
