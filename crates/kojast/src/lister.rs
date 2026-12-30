@@ -54,12 +54,23 @@ impl Listers {
         root: &Path,
         hand_over: impl Fn(PathBuf, u64, Listing) -> bool + Clone + Send + 'static,
     ) -> Result<Self, Error> {
+        Self::start_with(count, root, list, hand_over)
+    }
+
+    /// The same, with `list` to list the folder at a path.
+    pub(crate) fn start_with(
+        count: usize,
+        root: &Path,
+        list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
+        hand_over: impl Fn(PathBuf, u64, Listing) -> bool + Clone + Send + 'static,
+    ) -> Result<Self, Error> {
         let (ask, asked) = channel::<(PathBuf, u64)>();
         let asked = Arc::new(Mutex::new(asked));
         let (fill, room) = room();
         for _ in 0..count {
             let (asked, fill) = (Arc::clone(&asked), fill.clone());
             let (root, hand_over) = (root.to_path_buf(), hand_over.clone());
+            let list = list.clone();
             // One waits for the next folder and the others wait for the lock.
             // Dropped: nobody asks any more, or a lister broke. All end, and `ask` says so.
             let next = move || asked.lock().ok()?.recv().ok();
@@ -142,7 +153,7 @@ fn room() -> (SyncSender<()>, Receiver<()>) {
 ///
 /// On Linux a listing has no sizes and times, and `metadata` asks the system for them,
 /// by the name in the folder that is being listed.
-fn list(folder: &Path) -> Listing {
+pub(crate) fn list(folder: &Path) -> Listing {
     let name = |item: io::Result<fs::DirEntry>| {
         let item = item?;
         Ok((item.file_name(), seen(item.metadata())))

@@ -362,8 +362,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Age, Feed, Listers, Query, Root, State, Taken, Watcher, report, search_trusting, to_line,
-        trust,
+        Age, Feed, Inbox, Listers, Message, Query, Root, State, Taken, Watcher, report,
+        search_trusting, to_line, trust,
     };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
@@ -574,6 +574,47 @@ mod tests {
         let is_found = watcher.live.entries.contains_key(&d.join("new"));
         fs::remove_dir_all(&folder)?;
         assert!(is_found, "{:?}", watcher.live.entries);
+        Ok(())
+    }
+
+    /// R16 of phase three. Its folder would otherwise wait for ever, and nothing would say
+    /// why. The second lister shows that the others do not cover it up.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_lister_that_panics_ends_the_engine_and_names_the_folder() -> TestResult {
+        let name = format!("kojast-panic-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(folder.join("bad one"))?;
+        fs::create_dir_all(folder.join("good"))?;
+        let disk = fs::canonicalize(&folder)?;
+        let (mut feed, mut reader) = Feed::open(&disk)?;
+        start(move || while reader.next().is_ok() {})?;
+        feed.watch(Path::new(""))?;
+        let (post, inbox) = Inbox::new();
+        let list_post = post.clone();
+        let list = |path: &Path| {
+            assert!(!path.ends_with("bad one"), "on purpose");
+            crate::lister::list(path)
+        };
+        let hand_over =
+            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
+        let listers = Listers::start_with(2, &disk, list, hand_over)?;
+        let root = Root {
+            shown: folder.clone(),
+            disk,
+        };
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        let (send, ended) = channel();
+        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
+        let ended = ended.recv_timeout(Duration::from_secs(30));
+        drop(post); // Until here somebody could still send, so that is not why it ended.
+        fs::remove_dir_all(&folder)?;
+        let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
+        let error = error.ok_or("no error")?;
+        assert!(
+            error.contains("bad one") && error.contains("on purpose"),
+            "{error}"
+        );
         Ok(())
     }
 
