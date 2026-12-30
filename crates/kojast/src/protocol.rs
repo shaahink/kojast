@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use kojast_core::{Found, Sort, exact_path};
+use kojast_core::{Found, Sort, TooManyWords, exact_path};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
@@ -452,6 +452,7 @@ pub(crate) enum Refusal {
     UnknownCommand(String),
     /// JSON that is no request, and what is wrong with it.
     NotUnderstood(String),
+    TooManyWords(TooManyWords),
     AnswerTooLarge {
         /// The largest, in bytes.
         bound: usize,
@@ -467,6 +468,7 @@ impl std::fmt::Display for Refusal {
             Refusal::LineTooLong(most) => write!(f, "the line is longer than {most} bytes"),
             Refusal::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
             Refusal::NotUnderstood(why) => write!(f, "request not understood: {why}"),
+            Refusal::TooManyWords(why) => write!(f, "{why}"),
             Refusal::AnswerTooLarge { bound, or_else } => write!(
                 f,
                 "the answer would be larger than {bound} bytes; ask for less, with limit and \

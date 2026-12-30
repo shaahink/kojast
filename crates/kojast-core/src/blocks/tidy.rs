@@ -220,16 +220,17 @@ mod tests {
 
     /// The map goes by the same rules in its own way.
     #[test]
-    fn the_rules_are_those_of_the_product() {
+    fn the_rules_are_those_of_the_product() -> Result<(), String> {
         let rows = every_rule();
         let map = rows.map(|(path, entry, _)| (path.into(), entry)).into();
-        let found = crate::search(&map, &everything_tidy());
+        let found = crate::search(&map, &everything_tidy()).map_err(|e| e.to_string())?;
         let expected = rows.iter().filter(|(_, _, is_hidden)| !is_hidden);
         let mut expected: Vec<_> = expected.map(|(path, _, _)| Path::new(path)).collect();
         expected.sort();
         let shown: Vec<_> = found.rows.iter().map(|found| found.path).collect();
         assert_eq!(shown, expected);
         assert_eq!(found.hidden, rows.len() - expected.len());
+        Ok(())
     }
 
     /// Every rule, in blocks of every small size, so that a folder, what hides it and what

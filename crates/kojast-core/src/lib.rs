@@ -12,7 +12,9 @@ mod index;
 pub mod live;
 mod search;
 mod view;
+mod words;
 
 pub use index::{Entry, Index, Kind, Problem, Row};
 pub use search::{Found, Matches, Query, Sort, search};
 pub use view::View;
+pub use words::TooManyWords;

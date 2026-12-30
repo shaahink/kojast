@@ -10,9 +10,9 @@ use memchr::memmem::Finder;
 
 use super::block::Block;
 use super::tidy::{self, Hidden};
-use super::words::{TooManyWords, words};
 use super::{Blocks, Place, bits, rows_of};
-use crate::{Query, Row, Sort, View};
+use crate::words::words;
+use crate::{Query, Row, Sort, TooManyWords, View};
 
 /// Asked once for each block: whether the search is to be given up.
 pub type Stop = Arc<dyn Fn() -> bool + Send + Sync>;

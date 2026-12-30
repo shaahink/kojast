@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use kojast_core::{Found, Matches, Query, Sort};
+use kojast_core::{Found, Matches, Query, Sort, TooManyWords};
 
 use crate::misleading::{is_misleading, write_json};
 use crate::protocol::{Answer, Problems, Reply, Request, SearchRequest, Status, Taken, Trust};
-use crate::{Entry, Index, Row};
+use crate::{Entry, Error, Index, Row};
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
@@ -55,9 +55,10 @@ impl<'a> From<&'a SearchRequest> for Query<'a> {
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
 /// What it finds is said at [`kojast_core::search`]. `now` is in seconds since 1970 UTC.
-pub fn search<'a>(index: &'a Index, query: &Query, now: i64) -> Answer<'a> {
+pub fn search<'a>(index: &'a Index, query: &Query, now: i64) -> Result<Answer<'a>, Error> {
     let taken = Taken::at(&index.root, index.taken_at, now);
-    search_trusting(&index.entries, trust(index, query.problems, taken), query)
+    let trust = trust(index, query.problems, taken);
+    search_trusting(&index.entries, trust, query).map_err(Error::Query)
 }
 
 /// [`search`], with what is known about how far the entries can be trusted.
@@ -65,13 +66,13 @@ pub(crate) fn search_trusting<'a>(
     entries: &'a BTreeMap<PathBuf, Entry>,
     trust: Trust<Taken>,
     query: &Query,
-) -> Answer<'a> {
+) -> Result<Answer<'a>, TooManyWords> {
     let Matches {
         total,
         hidden,
         rows: results,
-    } = kojast_core::search(entries, query);
-    Answer {
+    } = kojast_core::search(entries, query)?;
+    Ok(Answer {
         trust,
         total,
         truncated: results.len() < total,
@@ -79,7 +80,7 @@ pub(crate) fn search_trusting<'a>(
         view: query.view,
         hidden,
         results,
-    }
+    })
 }
 
 /// Of a saved index by itself, as it was taken, with this many `problems` in each list.

@@ -11,6 +11,15 @@ pub const WORDS_MOST: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooManyWords;
 
+impl std::fmt::Display for TooManyWords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the search has more than {WORDS_MOST} words, not counting those within another"
+        )
+    }
+}
+
 /// The words of a text in lower case, none empty and none within another: a name that has
 /// the longer has the shorter too. The longest is first: it is likely in the fewest names,
 /// and is looked for in all names at once.

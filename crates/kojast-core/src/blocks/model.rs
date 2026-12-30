@@ -96,7 +96,7 @@ impl Model {
     }
 
     pub fn answer(&self, query: &Query) -> Reply {
-        let answer = search(&self.0.entries, query);
+        let answer = search(&self.0.entries, query).unwrap_or_default();
         let row = |found: &crate::Found| Row {
             path: found.path.to_path_buf(),
             entry: *found.entry,

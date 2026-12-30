@@ -282,7 +282,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             };
             let index = load(&file)?;
             let now = unix_seconds(SystemTime::now())?;
-            let answer = search(&index, &query, now);
+            let answer = search(&index, &query, now)?;
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
             if json {
                 answer.write_json(&mut out)?;

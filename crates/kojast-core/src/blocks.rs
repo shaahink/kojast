@@ -5,8 +5,7 @@
 //!
 //! The parts: `block.rs` keeps the entries of one block, `build.rs` makes blocks,
 //! `listing.rs` takes a folder's listing as one change. `search.rs`
-//! answers questions, with `words.rs` for the text and `tidy.rs` for the view. `path.rs` and
-//! `bits.rs` serve them all. `check.rs` compares it all with the product's map. Ported from
+//! answers questions, with `tidy.rs` for the view. `path.rs` and `bits.rs` serve them all. `check.rs` compares it all with the product's map. Ported from
 //! `spikes/live-index`; what was decided is in
 //! `reports/Design note, the blocks in the product.md`.
 //!
@@ -24,7 +23,6 @@ mod listing;
 mod path;
 pub mod search;
 mod tidy;
-mod words;
 
 #[cfg(test)]
 mod check;

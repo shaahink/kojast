@@ -6,6 +6,8 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use kojast_core::TooManyWords;
+
 /// Why an operation as a whole failed.
 #[derive(Debug)]
 pub enum Error {
@@ -31,6 +33,8 @@ pub enum Error {
     Unsupported(&'static str),
     /// This root cannot be served to other programs, and this is why.
     Service(String),
+    /// The query cannot be searched for.
+    Query(TooManyWords),
     /// A walker thread could not be started or did not finish.
     Worker(String),
 }
@@ -57,6 +61,7 @@ impl fmt::Display for Error {
             Error::Time => write!(f, "a time is out of range"),
             Error::Unsupported(what) => write!(f, "{what}"),
             Error::Service(why) => write!(f, "{why}"),
+            Error::Query(why) => write!(f, "{why}"),
             Error::Worker(why) => write!(f, "a walker thread failed: {why}"),
         }
     }
@@ -70,6 +75,7 @@ impl std::error::Error for Error {
             | Error::Time
             | Error::Unsupported(_)
             | Error::Service(_)
+            | Error::Query(_)
             | Error::Worker(_) => None,
         }
     }

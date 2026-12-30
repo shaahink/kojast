@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::view::Tidy;
-use crate::{Entry, View, exact_path};
+use crate::words::words;
+use crate::{Entry, TooManyWords, View, exact_path};
 
 /// What a search asks for.
 #[derive(Clone, Copy, Debug)]
@@ -46,7 +47,7 @@ pub struct Found<'a> {
 }
 
 /// What a search found. It borrows from the entries that were searched.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Matches<'a> {
     /// How many entries match and are not hidden by the view.
     pub total: usize,
@@ -69,7 +70,10 @@ pub struct Matches<'a> {
 ///
 /// Case is ignored letter by letter in any script; accents still count. A part of
 /// a name that is not valid Unicode can only be matched by the text around it.
-pub fn search<'a>(entries: &'a BTreeMap<PathBuf, Entry>, query: &Query) -> Matches<'a> {
+pub fn search<'a>(
+    entries: &'a BTreeMap<PathBuf, Entry>,
+    query: &Query,
+) -> Result<Matches<'a>, TooManyWords> {
     let Query {
         text,
         sort,
@@ -77,7 +81,7 @@ pub fn search<'a>(entries: &'a BTreeMap<PathBuf, Entry>, query: &Query) -> Match
         view,
         problems: _, // Not about the entries.
     } = *query;
-    let fragments = fragments(text);
+    let fragments = words(text)?;
     let most = if limit == 0 { usize::MAX } else { limit };
     let mut tidy = match view {
         View::All => None,
@@ -113,11 +117,11 @@ pub fn search<'a>(entries: &'a BTreeMap<PathBuf, Entry>, query: &Query) -> Match
             (all, total)
         }
     };
-    Matches {
+    Ok(Matches {
         total,
         hidden,
         rows,
-    }
+    })
 }
 
 /// Whether the last part of `path`, in lower case, contains each fragment. Makes no new

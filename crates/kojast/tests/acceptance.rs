@@ -154,7 +154,14 @@ fn search<'a>(index: &'a Index, text: &str, sort: Sort, limit: usize, now: i64) 
         view,
         problems: 0,
     };
-    kojast::search(index, &query, now)
+    answered(index, &query, now)
+}
+
+fn answered<'a>(index: &'a Index, query: &Query, now: i64) -> Answer<'a> {
+    match kojast::search(index, query, now) {
+        Ok(answer) => answer,
+        Err(why) => unreachable!("no test that comes here has so many words: {why}"),
+    }
 }
 
 /// An index made by hand, for tests of searching alone.
@@ -950,7 +957,7 @@ fn viewed(index: &Index, view: View, text: &str, sort: Sort, limit: usize) -> Va
         view,
         problems: 0,
     };
-    json!(kojast::search(index, &query, 0))
+    json!(answered(index, &query, 0))
 }
 
 /// The paths in an answer, with `/` between folders.
@@ -1198,7 +1205,7 @@ fn tidy_agrees_with_the_model_on_generated_trees() {
             view: View::Tidy,
             problems: 0,
         };
-        let answer = kojast::search(&index, &query, 0);
+        let answer = answered(&index, &query, 0);
         assert_eq!(result_paths(&answer.results), expected);
         hidden += index.entries.len() - expected.len();
         entries += index.entries.len();

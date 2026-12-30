@@ -151,13 +151,15 @@ fn the_standard_questions() -> Result<()> {
         ("e by size, tidy", "e", Sort::Size, View::Tidy),
     ] {
         let query = question(text, sort, view);
-        let total = search(&index, &query, 0).total;
+        let total = search(&index, &query, 0)?.total;
         let of = |blocks: &Blocks| -> Result<(f64, f64)> {
             assert_eq!(ask(blocks, &query)?, total, "{what}");
             Ok(times(51, || assert_eq!(ask(blocks, &query), Ok(total))))
         };
         let (packed, listed) = (of(&packed)?, of(&listed)?);
-        let map = times(5, || assert_eq!(search(&index, &query, 0).total, total));
+        let map = times(5, || {
+            assert!(search(&index, &query, 0).is_ok_and(|all| all.total == total));
+        });
         println!(
             "{what:<18} {:>8.3} {:>7.3} {:>8.3} {:>7.3} {:>9.1}   {total} matches",
             packed.0, packed.1, listed.0, listed.1, map.0

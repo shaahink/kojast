@@ -27,7 +27,9 @@ use crate::answer::search_trusting;
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
-use crate::protocol::{Following, Problems, Report, Request, State, Taken, Trust, to_line};
+use crate::protocol::{
+    Following, Problems, Refusal, Report, Request, State, Taken, Trust, to_line,
+};
 use crate::walk::{is_gone, look, not_seen};
 use crate::{Error, Problem, Query, unix_seconds};
 
@@ -286,8 +288,10 @@ impl Watcher {
         let now = unix_seconds(SystemTime::now())?;
         let taken = Taken::at(&self.root.shown, self.age.taken_at(state, now), now);
         let trust = trust(&self.live, unapplied, query.problems, taken);
-        let found = search_trusting(&self.live.entries, trust, query);
-        to_line(&found, bound, &self.or_else)
+        match search_trusting(&self.live.entries, trust, query) {
+            Ok(found) => to_line(&found, bound, &self.or_else),
+            Err(why) => Ok(Refusal::TooManyWords(why).line()),
+        }
     }
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
@@ -404,10 +408,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Age, Feed, Inbox, Listers, Message, Post, Query, Root, State, Taken, Watcher, question,
-        report, search_trusting, to_line, trust,
+        Age, Feed, Inbox, Listers, Message, Post, Query, Refusal, Root, State, Taken, Watcher,
+        question, report, search_trusting, to_line, trust,
     };
-    use crate::protocol::{PROTOCOL, Refusal, hello};
+    use crate::protocol::{PROTOCOL, hello};
     use crate::threads::start;
     use crate::{Entry, Hints, Index, Kind, Reply, Sort, View, search};
 
@@ -479,7 +483,7 @@ mod tests {
         let taken_at = Age(1).taken_at(trust(live, unapplied, 1, ()).state, 9);
         let taken = Taken::at(Path::new("r"), taken_at, 9);
         let trust = trust(live, unapplied, query.problems, taken);
-        let answer = search_trusting(&live.entries, trust, &query);
+        let answer = search_trusting(&live.entries, trust, &query).map_err(|e| e.to_string())?;
         let answer = serde_json::to_value(answer)?;
         let is_complete = reasons.is_empty();
         let expected = if is_complete { "complete" } else { "partial" };
@@ -831,7 +835,7 @@ mod tests {
         };
         let root = Path::new("r\u{200f}");
         let trust = trust(&live, 0, 0, Taken::at(root, 1, 9));
-        let answer = search_trusting(&live.entries, trust, &query);
+        let answer = search_trusting(&live.entries, trust, &query).map_err(|e| e.to_string())?;
         let status = report(&live, 0, 0);
         let refusal = Refusal::NotUnderstood(why.into());
         for (line, value) in [
@@ -884,7 +888,7 @@ mod tests {
 
         let taken = Taken::at(Path::new("r"), 1, 9);
         let trust = trust(&live, 2, query.problems, taken);
-        let answer = search_trusting(&live.entries, trust, &query);
+        let answer = search_trusting(&live.entries, trust, &query).map_err(|e| e.to_string())?;
         let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
         let head = r#""status":"partial","state":"scanning","reasons":["scanning","degraded","denied","failed"],"pending":3"#;
         let expected = format!(
@@ -912,7 +916,7 @@ mod tests {
             entries: live.entries.clone(),
         };
         let mut line = Vec::new();
-        search(&saved, &query, 9).write_json(&mut line)?;
+        search(&saved, &query, 9)?.write_json(&mut line)?;
         let none = r#"{"count":0,"first":[]}"#;
         let expected = format!(
             r#"{{"status":"complete","state":"saved","reasons":[],"pending":null,"unwatched_folders":null,"root":"r","taken_at":1,"age_seconds":8,"refused_folders":{none},"failed_entries":{none},{found}"#
@@ -968,7 +972,8 @@ mod tests {
             &live.entries,
             trust_of(Taken::at(Path::new(&odd), 9, 9)),
             &query,
-        );
+        )
+        .map_err(|e| e.to_string())?;
         let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
         let none = r#"{"count":0,"first":[]}"#;
         let head = format!(
