@@ -4,7 +4,13 @@
 #
 #   must, stretch          the median, in the metric's own unit; sizes in bytes
 #   must_p99, stretch_p99  the slowest 1% (the 99th percentile)
-#   ratio                  new over old, at most. ONLY THIS makes bench-compare red
+#   ratio                  new over old, at most. Over it is red; from fewer than 6 samples a
+#                          side it is not judged
+#   stop_of, stop          THE STOP RULE of TRACKER.md, gates A and B: the median over that of
+#                          Everything over all it holds, in the same record, at most. Over it is
+#                          red, and so is a figure that is missing where Everything was asked;
+#                          where it was not asked the record does not decide. Every question that
+#                          the session asks of both has it
 #   stretch_ratio          new over old, hoped for; said, never red
 #   of, must_of, stretch_of  the median over that of `of` in the same record, at most;
 #                          `of` is "everything", or another metric of the same subject.
@@ -22,6 +28,8 @@ phase_start = "7c4512b"
 # this folder it holds 102,673, so its figures are read with both counts.
 
 [code.search_no_match] # 61 ms; Everything 14, limited to the root 10
+stop_of = "everything"
+stop = 1.5
 must = 10
 stretch = 2
 must_p99 = 20
@@ -31,6 +39,8 @@ must_of = 1.0
 ratio = 1.2
 
 [code.search_e] # 66 ms; Everything 13
+stop_of = "everything"
+stop = 1.5
 must = 10
 stretch = 4
 must_p99 = 20
@@ -38,6 +48,52 @@ stretch_p99 = 8
 of = "everything"
 must_of = 1.0
 ratio = 1.2
+
+# The other questions that both are asked: only the stop rule.
+
+[code.search_e_by_size]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_cargo_toml]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_readme]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_readme_upper]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_test]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_index]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_rs]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_json]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_co]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_package_json]
+stop_of = "everything"
+stop = 1.5
+
+[code.search_everything]
+stop_of = "everything"
+stop = 1.5
 
 [code.status] # the floor of a round trip; its must is only that it is measured
 stretch = 1
@@ -101,6 +157,8 @@ ratio = 1.2
 # The whole drive, 2.7 million entries.
 
 [whole-drive.search_no_match] # 309 ms
+stop_of = "everything"
+stop = 1.5
 must = 20
 stretch = 5
 must_p99 = 40
@@ -108,6 +166,8 @@ stretch_p99 = 10
 ratio = 1.2
 
 [whole-drive.search_e]
+stop_of = "everything"
+stop = 1.5
 must = 20
 stretch = 10
 must_p99 = 40
@@ -115,11 +175,55 @@ stretch_p99 = 20
 ratio = 1.2
 
 [whole-drive.search_e_by_size]
+stop_of = "everything"
+stop = 1.5
 must = 25
 stretch = 12
 must_p99 = 50
 stretch_p99 = 24
 ratio = 1.2
+
+# The other questions that both are asked: only the stop rule.
+
+[whole-drive.search_cargo_toml]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_readme]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_readme_upper]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_test]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_index]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_rs]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_json]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_co]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_package_json]
+stop_of = "everything"
+stop = 1.5
+
+[whole-drive.search_everything]
+stop_of = "everything"
+stop = 1.5
 
 [whole-drive.status]
 stretch = 1

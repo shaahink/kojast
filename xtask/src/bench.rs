@@ -3,10 +3,11 @@
 //! `bench/RESULTS.md`, and say whether a newer build is slower or larger than allowed.
 //! What a record holds is said in `bench/common.py`, which writes it.
 //!
-//! Exit codes of `bench-compare`: 0 within the limits; 1 a limit is passed, or a limited
-//! figure was not measured or not often enough; 2 the records decide nothing: in use,
-//! disturbed, a trial, a failed section, or two taken under different conditions; 3 they
-//! could not be read. Of `bench-report`: 0 written or up to date, 1 out of date or a record
+//! Exit codes of `bench-compare`: 0 within the limits; 1 a limit or the stop rule is
+//! passed, or a figure they need was not measured; 2 nothing is red and yet the records do
+//! not decide: in use, disturbed, a trial, a failed section, changed scripts, two taken
+//! under different conditions, a ratio from fewer than 6 samples a side, or the stop rule
+//! without Everything in the session; 3 they could not be read. Of `bench-report`: 0 written or up to date, 1 out of date or a record
 //! without its line in the index, 3 not readable.
 
 use std::collections::BTreeMap;
@@ -22,6 +23,10 @@ const BEGIN: &str = "<!-- bench-report: begin. Written by `cargo xtask bench-rep
 const END: &str = "<!-- bench-report: end -->";
 const SCHEMA: u64 = 1;
 
+/// A ratio from fewer samples a side is not judged: the same build against itself gave
+/// 0.75 and 1.32 from two.
+const LEAST_SAMPLES: usize = 6;
+
 /// One row of `bench/targets.toml`; the keys are explained there.
 type Target = BTreeMap<String, f64>;
 
@@ -30,6 +35,14 @@ struct Targets {
     phase_start: String,
     /// By scenario and metric, with what `of` names.
     rows: BTreeMap<(String, String), (Target, Option<String>)>,
+}
+
+/// What a comparison comes to.
+struct Judgement {
+    said: String,
+    is_red: bool,
+    /// Why it does not decide, though nothing may be red.
+    undecided: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -56,9 +69,14 @@ struct Record {
     conditions: Vec<(&'static str, String)>,
     entries: BTreeMap<String, u64>,
     metrics: Vec<Metric>,
+    /// Changed scripts, which no commit has.
+    dirty: bool,
+    asked_everything: bool,
+    /// What makes the two programs' figures not quite the same thing, in lines.
+    fairness: Vec<String>,
 }
 
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 9] = [
     "must",
     "stretch",
     "must_p99",
@@ -67,6 +85,7 @@ const KEYS: [&str; 8] = [
     "must_of",
     "stretch_of",
     "stretch_ratio",
+    "stop",
 ];
 
 /// The part of TOML that `bench/targets.toml` uses. Anything else is an error, so that no
@@ -98,6 +117,10 @@ fn parse_targets(text: &str) -> Result<Targets> {
                 std::mem::replace(&mut targets.phase_start, text.into()).is_empty()
             }
             (Some((_, of)), Some(text)) if key == "of" => of.replace(text.into()).is_none(),
+            // The rule is written for Everything over all it holds, and for nothing else.
+            (Some((target, _)), Some("everything")) if key == "stop_of" => {
+                target.insert(key.into(), 0.0).is_none()
+            }
             (Some((target, _)), None) if KEYS.contains(&key) => {
                 let value = value.parse().map_err(|_| wrong("not a number"))?;
                 target.insert(key.into(), value).is_none()
@@ -111,8 +134,12 @@ fn parse_targets(text: &str) -> Result<Targets> {
     let of_nothing = |(target, of): &(Target, Option<String>)| {
         of.is_none() && (target.contains_key("must_of") || target.contains_key("stretch_of"))
     };
-    if targets.phase_start.is_empty() || targets.rows.values().any(of_nothing) {
-        return Err("targets: no phase_start, or a must_of without its of".into());
+    let half_a_stop = |(target, _): &(Target, Option<String>)| {
+        target.contains_key("stop") != target.contains_key("stop_of")
+    };
+    let mut rows = targets.rows.values();
+    if targets.phase_start.is_empty() || rows.any(|row| of_nothing(row) || half_a_stop(row)) {
+        return Err("targets: no phase_start, or a must_of or stop without its other half".into());
     }
     Ok(targets)
 }
@@ -156,6 +183,14 @@ fn parse_record(text: &str) -> Result<Record> {
         let value = record.get(key).ok_or(format!("a record without `{key}`"))?;
         conditions.push((key, value.to_string()));
     }
+    // The image is there on Linux only.
+    for key in ["machine", "scripts_commit", "elevated", "image", "bursts"] {
+        conditions.push((key, record[key].to_string()));
+    }
+    let texts = |key: &str| {
+        let texts = record[key].as_array().into_iter().flatten();
+        texts.filter_map(Value::as_str).map(String::from)
+    };
     Ok(Record {
         run: word(&record, "run")?,
         commit: word(&record, "commit")?,
@@ -168,6 +203,9 @@ fn parse_record(text: &str) -> Result<Record> {
         conditions,
         entries,
         metrics,
+        dirty: marked("dirty")?,
+        asked_everything: texts("arguments").any(|argument| argument == "--everything"),
+        fairness: texts("fairness").collect(),
     })
 }
 
@@ -188,6 +226,7 @@ fn why_it_decides_nothing(record: &Record) -> Vec<String> {
             "the machine was busy when the session ended",
         ),
         (record.trial, "a trial run"),
+        (record.dirty, "the scripts were changed and not committed"),
         (record.failed > 0, failed.as_str()),
     ];
     let holding = reasons.iter().filter(|(holds, _)| *holds);
@@ -211,10 +250,12 @@ fn differences(old: &Record, new: &Record) -> Vec<String> {
     found
 }
 
-fn exit_code(decides: bool, is_within: bool) -> u8 {
-    match (decides, is_within) {
-        (false, _) => 2,
-        (true, is_within) => u8::from(!is_within),
+/// `fits`: the records may decide at all.
+fn exit_code(fits: bool, judged: &Judgement) -> u8 {
+    match (fits, judged.is_red) {
+        (true, true) => 1,
+        (true, false) if judged.undecided.is_empty() => 0,
+        _ => 2,
     }
 }
 
@@ -286,41 +327,51 @@ fn unmatched(indexed: &[String], on_disk: &[String]) -> Vec<String> {
     found
 }
 
-/// What `bench-compare` prints, and whether every ratio is within its limit. The old figures
-/// are those of one subject of the first record, the new ones those of the build `new`. A
-/// target that is missed or was not measured is said; only a ratio over its limit, or not
-/// measured at least twice on each side, is red.
-fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> (String, bool) {
-    let (mut said, mut is_within, mut not_measured) = (String::new(), true, 0);
+/// What `bench-compare` prints and decides. The old figures are those of one subject of the
+/// first record, the new ones those of the build `new`. A target that is missed or was not
+/// measured is said. Red is a ratio over its limit, the stop rule against Everything, and a
+/// figure that one of the two needs and does not have.
+fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> Judgement {
+    let (mut said, mut is_red, mut not_measured) = (String::new(), false, 0);
+    let (mut few, mut stops) = (Vec::new(), String::new());
+    // A figure of nought is a clock or a counter that did not work.
+    let measured = |record: &'_ Record, name: &str, subject: &str| {
+        let found = record.find(name, subject);
+        found
+            .filter(|m| m.median > 0.0 || m.unit == "count")
+            .cloned()
+    };
+    let rows = |name: &str| targets.rows.get(&(new.scenario.clone(), name.to_string()));
     for metric in new.metrics.iter().filter(|m| m.subject == "new") {
-        let row = targets
-            .rows
-            .get(&(new.scenario.clone(), metric.name.clone()));
-        let limit = row.and_then(|(target, _)| target.get("ratio"));
-        let before = old.0.find(&metric.name, old.1);
-        let ratio = before.map(|before| metric.median / before.median);
+        if measured(new, &metric.name, "new").is_none() {
+            continue; // Said below, if a target names it.
+        }
+        let row = rows(&metric.name);
+        let before = measured(old.0, &metric.name, old.1);
+        let ratio = before.as_ref().map(|before| metric.median / before.median);
         let mut notes = Vec::new();
-        if let Some((before, ratio)) = before.zip(ratio)
+        if let Some((before, ratio)) = before.as_ref().zip(ratio)
             && metric.unit != "count"
         {
             notes.push(format!("{ratio:.2} times {}", shown(before)));
         }
-        if let Some(limit) = limit {
-            let (verdict, is_red) = match (before, ratio) {
-                (Some(before), Some(ratio)) if before.n > 1 && metric.n > 1 => {
-                    // Nought by nought is no number, and not within a limit.
-                    let is_over = ratio > *limit || ratio.is_nan();
-                    let word = if is_over { "OVER" } else { "within" };
-                    (format!("{word} {limit}"), is_over)
+        if let Some(limit) = row.and_then(|(target, _)| target.get("ratio")) {
+            notes.push(match before.as_ref().zip(ratio) {
+                None => {
+                    is_red = true;
+                    "RED: not measured in the old record".into()
                 }
-                (Some(before), _) => {
+                Some((before, _)) if before.n.min(metric.n) < LEAST_SAMPLES => {
+                    few.push(metric.name.as_str());
                     let counts = format!("{} and {}", before.n, metric.n);
-                    (format!("RED: not enough samples, {counts}"), true)
+                    format!("too few samples, not judged: {counts}, not {LEAST_SAMPLES}")
                 }
-                (None, _) => ("RED: not measured in the old record".into(), true),
-            };
-            is_within &= !is_red;
-            notes.push(verdict);
+                Some((_, ratio)) if ratio <= *limit => format!("within {limit}"),
+                Some(_) => {
+                    is_red = true;
+                    format!("RED: OVER {limit}")
+                }
+            });
         }
         if let Some((target, of)) = row {
             let (more, missing) = against(target, of.as_deref(), metric, new, ratio);
@@ -332,18 +383,79 @@ fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> (String, bool
             let _ = writeln!(said, "  {name:<36} {:>8}  {notes}", shown(metric));
         }
     }
+    let mut not_asked = 0;
     for ((scenario, name), (target, _)) in &targets.rows {
-        if *scenario == new.scenario && new.find(name, "new").is_none() {
-            let is_red = target.contains_key("ratio");
-            is_within &= !is_red;
+        if *scenario != new.scenario {
+            continue;
+        }
+        let now = measured(new, name, "new");
+        if now.is_none() {
+            let needed = target.contains_key("ratio");
+            is_red |= needed;
             not_measured += 1;
-            let what = if is_red { "RED: " } else { "" };
+            let what = if needed { "RED: " } else { "" };
             let _ = writeln!(said, "  {name:<36} {:>8}  {what}not measured", "–");
         }
+        let Some(stop) = target.get("stop") else {
+            continue;
+        };
+        let verdict = match (now, measured(new, name, "everything")) {
+            _ if !new.asked_everything => {
+                not_asked += 1;
+                "Everything was not asked".into()
+            }
+            (Some(now), Some(theirs)) => {
+                let (share, theirs) = (now.median / theirs.median, shown(&theirs));
+                let is_over = share > *stop;
+                is_red |= is_over;
+                let word = if is_over { "RED: OVER" } else { "within" };
+                let now = shown(&now);
+                format!(
+                    "{now} is {share:.2} times {theirs}, {word} {stop}{}",
+                    matches(new, name)
+                )
+            }
+            _ => {
+                is_red = true;
+                "RED: not measured, and Everything was asked".into()
+            }
+        };
+        let _ = writeln!(stops, "  {name:<36} {verdict}");
     }
     let were = if not_measured == 1 { " was" } else { "s were" };
     let _ = writeln!(said, "  {not_measured} target{were} not measured");
-    (said, is_within)
+    if !stops.is_empty() {
+        let _ = write!(
+            said,
+            "THE STOP RULE, against Everything over all it holds:\n{stops}"
+        );
+        for line in &new.fairness {
+            let _ = writeln!(said, "  fairness: {line}");
+        }
+    }
+    let mut undecided = Vec::new();
+    if !few.is_empty() {
+        undecided.push(format!("too few samples for {}", few.join(", ")));
+    }
+    if not_asked > 0 {
+        undecided.push("Everything was not asked, so the stop rule is not decided".into());
+    }
+    Judgement {
+        said,
+        is_red,
+        undecided,
+    }
+}
+
+/// How many matches the two programs have for a question, if the record says so.
+fn matches(record: &Record, question: &str) -> String {
+    let search = question.trim_start_matches("search_");
+    let name = format!("matches_{}", search.trim_end_matches("_by_size"));
+    let count = |subject| record.find(&name, subject).map(|m| m.median);
+    match (count("new"), count("everything")) {
+        (Some(ours), Some(theirs)) => format!(" ({ours} matches, Everything {theirs})"),
+        _ => String::new(),
+    }
 }
 
 /// The targets of its row that a figure misses or that were not measured, and how many
@@ -585,16 +697,19 @@ pub(crate) fn compare(first: &str, second: Option<&str>) -> Result<u8> {
         why.extend(why_it_decides_nothing(&old));
         why.extend(differences(&old, &new));
     }
-    let (said, is_within) = judge(&targets, (&old, subject), &new);
-    print!("{said}");
+    let judged = judge(&targets, (&old, subject), &new);
+    print!("{}", judged.said);
+    let undecided = judged.undecided.join("; ");
     if !why.is_empty() {
         println!("DECIDES NOTHING: {}", why.join("; "));
-    } else if is_within {
-        println!("bench-compare: WITHIN THE LIMITS");
+    } else if judged.is_red {
+        println!("bench-compare: RED");
+    } else if !undecided.is_empty() {
+        println!("NOT DECIDED: {undecided}");
     } else {
-        println!("bench-compare: OVER A LIMIT");
+        println!("bench-compare: WITHIN THE LIMITS");
     }
-    Ok(exit_code(why.is_empty(), is_within))
+    Ok(exit_code(why.is_empty(), &judged))
 }
 
 #[cfg(test)]
@@ -614,6 +729,12 @@ must_of = 1.0
 ratio = 1.1
 ";
 
+    /// What was said, and that nothing was red.
+    fn verdict(targets: &Targets, old: (&Record, &str), new: &Record) -> (String, bool) {
+        let judged = judge(targets, old, new);
+        (judged.said, !judged.is_red)
+    }
+
     /// A record of the scenario `code` with these medians: name, subject, unit, median.
     fn record(commit: &str, metrics: &[(&str, &str, &str, f64)]) -> String {
         let metrics: Vec<Value> = metrics
@@ -625,7 +746,9 @@ ratio = 1.1
             })
             .collect();
         serde_json::json!({"schema": 1, "run": format!("run-{commit}"), "commit": commit,
-            "scenario": "code", "system": "windows", "in_use": false, "disturbed": false,
+            "scenario": "code", "system": "windows", "in_use": false, "disturbed": false, "dirty": false,
+            "machine": {"memory": 16}, "scripts_commit": "s", "elevated": false, "image": "i",
+            "bursts": 6, "arguments": ["--everything"], "fairness": ["asked first"],
             "trial": false, "failed": [], "tree": "T", "cache": "warm", "power": "mains", "burst": 9,
             "subjects": {"new": {"entries": 650}, "everything": {"entries": 1190, "entries_root": 102}},
             "metrics": metrics})
@@ -706,7 +829,8 @@ ratio = 1.1
     fn a_ratio_over_its_limit_is_red_and_one_at_it_is_not() -> Result<()> {
         let targets = parse_targets(TARGETS)?;
         let old = searched("a", 50.0, 10.0)?;
-        let judged = |e, scan| Result::Ok(judge(&targets, (&old, "new"), &searched("b", e, scan)?));
+        let judged =
+            |e, scan| Result::Ok(verdict(&targets, (&old, "new"), &searched("b", e, scan)?));
         let (said, is_within) = judged(60.0, 11.0)?;
         assert!(is_within, "{said}");
         assert!(!judged(60.1, 10.0)?.1);
@@ -720,7 +844,7 @@ ratio = 1.1
     fn a_target_that_is_missed_is_said_and_is_not_red() -> Result<()> {
         let targets = parse_targets(TARGETS)?;
         let same = searched("a", 50.0, 10.0)?;
-        let (said, is_within) = judge(&targets, (&same, "new"), &same);
+        let (said, is_within) = verdict(&targets, (&same, "new"), &same);
         assert!(is_within);
         assert!(said.contains("must 10 missed"), "{said}");
         assert!(said.contains("3.85 times everything"), "{said}");
@@ -733,7 +857,7 @@ ratio = 1.1
         let old = searched("a", 50.0, 10.0)?;
         let mut new = searched("b", 50.0, 10.0)?;
         new.metrics.retain(|metric| metric.name != "first_scan");
-        let (said, is_within) = judge(&targets, (&old, "new"), &new);
+        let (said, is_within) = verdict(&targets, (&old, "new"), &new);
         assert!(!is_within);
         assert!(said.contains("first_scan"), "{said}");
         Ok(())
@@ -748,7 +872,7 @@ ratio = 1.1
             (old.name, old.subject, old.median) = (name.into(), "old".into(), median);
             both.metrics.push(old);
         }
-        let (said, is_within) = judge(&targets, (&both, "old"), &both);
+        let (said, is_within) = verdict(&targets, (&both, "old"), &both);
         assert!(!is_within);
         assert!(said.contains("1.25"), "{said}");
         Ok(())
@@ -846,7 +970,7 @@ ratio = 1.1
     fn a_build_measured_against_itself_is_within_the_limits() -> Result<()> {
         let record = parse_record(include_str!("../tests/records/small-tree.json"))?;
         let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
-        let (said, is_within) = judge(&targets, (&record, "old"), &record);
+        let (said, is_within) = verdict(&targets, (&record, "old"), &record);
         assert!(is_within, "{said}");
         Ok(())
     }
@@ -854,7 +978,7 @@ ratio = 1.1
     #[test]
     fn a_slowest_1_percent_is_judged_or_said_to_be_missing() -> Result<()> {
         let targets = parse_targets(&TARGETS.replace("stretch_p99 = 8", "must_p99 = 20"))?;
-        let said = |record: &Record| judge(&targets, (record, "new"), record).0;
+        let said = |record: &Record| verdict(&targets, (record, "new"), record).0;
         let met = searched("a", 9.0, 10.0)?;
         assert!(!said(&met).contains("must_p99"), "{}", said(&met));
         let missed = searched("a", 19.0, 10.0)?;
@@ -880,7 +1004,7 @@ ratio = 1.1
         let targets = parse_targets(TARGETS)?;
         let mut alone = searched("a", 9.0, 10.0)?;
         alone.metrics.retain(|m| m.subject == "new");
-        let (said, is_within) = judge(&targets, (&alone, "new"), &alone);
+        let (said, is_within) = verdict(&targets, (&alone, "new"), &alone);
         assert!(is_within, "{said}");
         assert!(said.contains("must_of 1 not measured"), "{said}");
         Ok(())
@@ -891,7 +1015,7 @@ ratio = 1.1
         let targets = parse_targets(TARGETS)?;
         // Faster than Everything over all it holds, 13, and slower than in the root, 9.5.
         let record = searched("a", 9.8, 10.0)?;
-        let (said, _) = judge(&targets, (&record, "new"), &record);
+        let (said, _) = verdict(&targets, (&record, "new"), &record);
         assert!(said.contains("0.75 times everything"), "{said}");
         assert!(said.contains("1.03 times everything_root"), "{said}");
         assert!(said.contains("must_of 1 missed"), "{said}");
@@ -899,16 +1023,29 @@ ratio = 1.1
     }
 
     #[test]
-    fn a_ratio_from_one_sample_a_side_is_red() -> Result<()> {
+    fn a_ratio_from_fewer_than_6_samples_a_side_is_not_judged() -> Result<()> {
         let targets = parse_targets(TARGETS)?;
         let whole = searched("a", 50.0, 10.0)?;
-        let mut thin = whole.clone();
-        thin.metrics.iter_mut().for_each(|m| m.n = 1);
-        for (old, new) in [(&whole, &thin), (&thin, &whole)] {
-            let (said, is_within) = judge(&targets, (old, "new"), new);
-            assert!(!is_within);
-            assert!(said.contains("not enough samples"), "{said}");
+        let with = |n: usize, e: f64| {
+            let mut record = searched("a", e, 10.0)?;
+            let of_e = record.metrics.iter_mut().filter(|m| m.name == "search_e");
+            of_e.for_each(|m| m.n = n);
+            Result::Ok(record)
+        };
+        for (old, new) in [(&whole, &with(5, 99.0)?), (&with(5, 1.0)?, &whole)] {
+            let judged = judge(&targets, (old, "new"), new);
+            assert!(!judged.is_red, "{}", judged.said);
+            assert!(judged.said.contains("too few samples, not judged"));
+            assert_eq!(judged.undecided, ["too few samples for search_e"]);
+            assert_eq!(exit_code(true, &judged), 2);
         }
+        let judged = judge(&targets, (&whole, "new"), &with(6, 99.0)?);
+        assert!(judged.is_red && judged.undecided.is_empty());
+        // Something else that is red is red all the same.
+        let mut slow = with(5, 50.0)?;
+        let of_scan = slow.metrics.iter_mut().filter(|m| m.name == "first_scan");
+        of_scan.for_each(|m| m.median = 99.0);
+        assert_eq!(exit_code(true, &judge(&targets, (&whole, "new"), &slow)), 1);
         Ok(())
     }
 
@@ -917,7 +1054,13 @@ ratio = 1.1
         let row = "[code.first_scan]\nstretch_ratio = 0.8";
         let targets = parse_targets(&TARGETS.replace("[code.first_scan]", row))?;
         let old = searched("a", 50.0, 10.0)?;
-        let judged = |scan| Result::Ok(judge(&targets, (&old, "new"), &searched("b", 50.0, scan)?));
+        let judged = |scan| {
+            Result::Ok(verdict(
+                &targets,
+                (&old, "new"),
+                &searched("b", 50.0, scan)?,
+            ))
+        };
         let (said, is_within) = judged(9.0)?;
         assert!(
             is_within && said.contains("stretch_ratio 0.8 missed"),
@@ -931,21 +1074,33 @@ ratio = 1.1
     fn a_record_that_decides_nothing_has_an_exit_code_of_its_own() -> Result<()> {
         let good = searched("a", 50.0, 10.0)?;
         assert_eq!(why_it_decides_nothing(&good), [""; 0]);
-        let spoil: [fn(&mut Record); 4] = [
+        let spoil: [fn(&mut Record); 5] = [
             |r| r.in_use = true,
             |r| r.failed = 1,
             |r| r.trial = true,
             |r| r.disturbed = true,
+            |r| r.dirty = true,
         ];
+        let judged = |is_red| Judgement {
+            said: String::new(),
+            is_red,
+            undecided: Vec::new(),
+        };
         for spoil in spoil {
             let mut record = good.clone();
             spoil(&mut record);
             let why = why_it_decides_nothing(&record);
             assert_eq!(why.len(), 1, "{why:?}");
-            assert_eq!(exit_code(why.is_empty(), true), 2, "{why:?}");
-            assert_eq!(exit_code(why.is_empty(), false), 2, "{why:?}");
+            assert_eq!(exit_code(why.is_empty(), &judged(false)), 2, "{why:?}");
+            assert_eq!(exit_code(why.is_empty(), &judged(true)), 2, "{why:?}");
         }
-        assert_eq!((exit_code(true, true), exit_code(true, false)), (0, 1));
+        assert_eq!(
+            (
+                exit_code(true, &judged(false)),
+                exit_code(true, &judged(true))
+            ),
+            (0, 1)
+        );
         Ok(())
     }
 
@@ -965,6 +1120,15 @@ ratio = 1.1
                 "scenario",
             ),
             ("{\"entries\":650}", "{\"entries\":720}", "entries"),
+            ("{\"memory\":16}", "{\"memory\":32}", "machine"),
+            (
+                "\"scripts_commit\":\"s\"",
+                "\"scripts_commit\":\"t\"",
+                "scripts_commit",
+            ),
+            ("\"elevated\":false", "\"elevated\":true", "elevated"),
+            ("\"image\":\"i\"", "\"image\":\"j\"", "image"),
+            ("\"bursts\":6", "\"bursts\":2", "bursts"),
         ] {
             let other = text.replace(from, to);
             assert_ne!(other, text, "nothing replaced: {from}");
@@ -1041,6 +1205,102 @@ ratio = 1.1
             assert!(record_of(&parse_line(&wrong)?, PROTOTYPE).is_err(), "{key}");
             let wrong = wrong.replace("\"kind\": \"prototype\", ", "");
             assert!(record_of(&parse_line(&wrong)?, &session).is_err(), "{key}");
+        }
+        Ok(())
+    }
+
+    fn with_stop() -> Result<Targets> {
+        let row = "[code.search_e]\nstop_of = \"everything\"\nstop = 1.5";
+        parse_targets(&TARGETS.replace("[code.search_e]", row))
+    }
+
+    #[test]
+    fn the_stop_rule_is_red_over_one_and_a_half_times_everything() -> Result<()> {
+        let targets = with_stop()?;
+        // Everything takes 13 over all it holds, which is what the rule names, and 9.5 in the root.
+        for (e, is_red) in [(19.5, false), (19.6, true), (39.0, true)] {
+            let record = searched("a", e, 10.0)?;
+            let judged = judge(&targets, (&record, "new"), &record);
+            assert_eq!(judged.is_red, is_red, "{}", judged.said);
+            assert_eq!(judged.said.contains("RED: OVER 1.5"), is_red);
+            assert!(judged.said.contains("fairness: asked first"));
+            assert_eq!(exit_code(true, &judged), u8::from(is_red));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_figure_missing_where_everything_was_asked_is_red() -> Result<()> {
+        let targets = with_stop()?;
+        for subject in ["everything", "new"] {
+            let whole = searched("a", 10.0, 10.0)?;
+            let mut record = whole.clone();
+            let is_it = |m: &Metric| m.name == "search_e" && m.subject == subject;
+            record.metrics.retain(|m| !is_it(m));
+            let judged = judge(&targets, (&whole, "new"), &record);
+            let line = "RED: not measured, and Everything was asked";
+            assert!(
+                judged.is_red && judged.said.contains(line),
+                "{}",
+                judged.said
+            );
+            assert_eq!(exit_code(true, &judged), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn without_everything_the_stop_rule_is_not_decided() -> Result<()> {
+        let targets = with_stop()?;
+        let mut record = searched("a", 10.0, 10.0)?;
+        record.asked_everything = false;
+        record.metrics.retain(|m| m.subject == "new");
+        let judged = judge(&targets, (&record, "new"), &record);
+        assert!(!judged.is_red, "{}", judged.said);
+        assert!(judged.said.contains("Everything was not asked"));
+        assert_eq!(judged.undecided.len(), 1);
+        assert_eq!(exit_code(true, &judged), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_has_both_halves_and_names_everything() {
+        for wrong in [
+            "stop = 1.5",
+            "stop_of = \"everything\"",
+            "stop = 1\nstop_of = \"new\"",
+        ] {
+            let text = format!("phase_start = \"a\"\n[code.x]\n{wrong}\n");
+            assert!(parse_targets(&text).is_err(), "accepted: {wrong}");
+        }
+    }
+
+    /// Every question of the session, `bench/common.py`, on both trees.
+    #[test]
+    fn every_question_asked_of_both_has_the_stop_rule() -> Result<()> {
+        let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
+        let record = parse_record(include_str!("../tests/records/small-tree.json"))?;
+        let ours = record.metrics.iter().filter(|m| m.subject == "new");
+        let questions: Vec<_> = ours.filter(|m| m.name.starts_with("search_")).collect();
+        assert_eq!(questions.len(), 13);
+        for question in questions {
+            for scenario in ["code", "whole-drive"] {
+                let row = targets.rows.get(&(scenario.into(), question.name.clone()));
+                let stop = row.and_then(|(target, _)| target.get("stop"));
+                assert_eq!(stop, Some(&1.5), "{scenario}.{}", question.name);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_figure_of_nought_was_not_measured() -> Result<()> {
+        let targets = parse_targets(TARGETS)?;
+        let good = searched("a", 10.0, 10.0)?;
+        let nought = searched("b", 0.0, 10.0)?;
+        for (old, new) in [(&good, &nought), (&nought, &good)] {
+            let (said, is_within) = verdict(&targets, (old, "new"), new);
+            assert!(!is_within && said.contains("not measured"), "{said}");
         }
         Ok(())
     }
