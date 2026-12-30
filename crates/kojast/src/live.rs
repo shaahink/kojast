@@ -273,10 +273,10 @@ impl Live {
     /// The reason may have been `folder`, which has changed.
     fn ask_for_what_was_refused_below(&mut self, folder: &Path) {
         let is_below = |path: &PathBuf| path != folder;
-        for path in below(&self.open, folder).into_iter().filter(is_below) {
-            if let Some(open) = self.open.get_mut(&path) {
-                open.touched = open.waiting.is_some();
-            }
+        let from = (Bound::Excluded(folder), Bound::Unbounded);
+        let open = self.open.range_mut::<Path, _>(from);
+        for (_, open) in open.take_while(|(path, _)| path.starts_with(folder)) {
+            open.touched = open.waiting.is_some();
         }
         let mut shut = below(&self.refused, folder);
         shut.extend(below(&self.unwatched, folder));
@@ -422,14 +422,13 @@ impl Live {
         names: Vec<(OsString, Look)>,
     ) {
         let listed: BTreeSet<&OsStr> = names.iter().map(|(name, _)| name.as_os_str()).collect();
-        let mut known = below(&self.entries, folder);
-        known.extend(below(&self.failed, folder));
+        let mut known = directly_in(&self.entries, folder);
+        known.extend(directly_in(&self.failed, folder));
         for path in known {
             let Some(name) = path.file_name() else {
                 continue;
             };
-            let is_child = path.parent() == Some(folder);
-            if is_child && !listed.contains(name) && !touched.contains(name) {
+            if !listed.contains(name) && !touched.contains(name) {
                 self.remove(&path);
             }
         }
@@ -553,6 +552,17 @@ fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
     map.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
         .map(|(key, _)| key)
         .take_while(|key| key.starts_with(path))
+        .cloned()
+        .collect()
+}
+
+/// The keys one below `folder`. All below it are looked at and only these are copied: a
+/// folder that is listed again by itself can have the whole index below it.
+fn directly_in<T>(map: &BTreeMap<PathBuf, T>, folder: &Path) -> Vec<PathBuf> {
+    map.range::<Path, _>((Bound::Excluded(folder), Bound::Unbounded))
+        .map(|(key, _)| key)
+        .take_while(|key| key.starts_with(folder))
+        .filter(|key| key.parent() == Some(folder))
         .cloned()
         .collect()
 }
