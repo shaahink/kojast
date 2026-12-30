@@ -12,7 +12,7 @@ engine, the reading of the answer, and the drawing.
 
 It opens a new Everything window and closes it again; no setting of Everything is changed, and its
 window is put back where it was before it is closed. It makes and removes small files under
-eval/results/local/ (git-ignored). The mouse pointer is moved to a corner. Needs numpy.
+target/ (git-ignored). The mouse pointer is moved to a corner. Needs numpy.
 
 The output holds counts and timings only: no result name or path. A video, if asked for, shows
 the lists, so it belongs in private/.
@@ -548,7 +548,7 @@ def main():
 
     say()
     say("A CHANGE ON THE DISK, until the open list shows it")
-    folder = os.path.join("eval", "results", "local", "live-gui")
+    folder = os.path.join("target", "live-gui")
     made = []
     probe = folder
     while probe and not os.path.isdir(probe):
@@ -592,7 +592,7 @@ def main():
     say("MACHINE AFTERWARDS")
     ev.say_state()
     say(f"ended           {time.strftime('%Y-%m-%d %H:%M:%S %z')}")
-    with open(options.report, "w", encoding="utf-8", newline="\n") as file:
+    with open(options.report, "x", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(ev.lines) + "\n")
 
 

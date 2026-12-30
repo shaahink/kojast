@@ -195,7 +195,7 @@ $system = Get-CimInstance Win32_OperatingSystem
 Add-Type -AssemblyName System.Windows.Forms
 $plan = (powercfg /getactivescheme) -join '' -replace '^.*\((.*)\).*$', '$1'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
-$client = Get-Process Everything | Sort-Object PrivateMemorySize64 -Descending | Select-Object -First 1
+$client = Get-Process Everything -ErrorAction SilentlyContinue | Sort-Object PrivateMemorySize64 -Descending | Select-Object -First 1
 [ordered]@{
     windows    = "build $($os.CurrentBuild).$($os.UBR) ($($os.DisplayVersion))"
     cpu        = "$($cpu.Name.Trim()), $($cpu.NumberOfCores) cores, $($cpu.NumberOfLogicalProcessors) threads"
@@ -203,7 +203,7 @@ $client = Get-Process Everything | Sort-Object PrivateMemorySize64 -Descending |
     power      = "mains $([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus), plan `"$plan`""
     elevated   = "$admin"
     'up since' = $system.LastBootUpTime.ToString('yyyy-MM-dd HH:mm')
-    everything = '{0:F1} MB private memory, {1} processes' -f ($client.PrivateMemorySize64 / 1MB), @(Get-Process Everything).Count
+    everything = $client ? ('{0:F1} MiB private memory' -f ($client.PrivateMemorySize64 / 1MB)) : 'not running'
     busiest    = "in a 10 s sample, processor time: $($busy -join ', ')"
 } | ConvertTo-Json
 """
@@ -261,6 +261,7 @@ def main():
     parser.add_argument("--dll", default=DLL)
     options = parser.parse_args()
     require(sys.maxsize > 2**32, "this needs a 64-bit Python")
+    require(not os.path.lexists(options.report), "the report is there already; nothing is overwritten")
     library = Everything(options.dll)
 
     # Asked first, because the versions are 0 when Everything does not answer.
@@ -330,7 +331,7 @@ def main():
     say("MACHINE AFTERWARDS")
     say_state()
     say(f"ended           {time.strftime('%Y-%m-%d %H:%M:%S %z')}")
-    with open(options.report, "w", encoding="utf-8", newline="\n") as file:
+    with open(options.report, "x", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(lines) + "\n")
 
 
