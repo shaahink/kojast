@@ -1,0 +1,430 @@
+//! What answers are made from: the last state that the owner of the index has published, and
+//! what is known to have come since. Both are asked for in one hold of a lock, so an answer
+//! cannot say `complete` of a snapshot that lacks a change the engine knows of.
+//!
+//! A change is known from the moment its batch is read from the feed ([`Latest::raise`]) or a
+//! look at the root finds it. It counts as unapplied until a snapshot that has it is published.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use kojast_core::live::{Event, Live};
+use kojast_core::{Index, Problem, ProblemsByPath};
+
+use crate::protocol::{Following, Problems, Report, State, Trust};
+
+/// The index at one moment, and all else that an answer says of it. It costs little to make:
+/// the entries and the lists are shared with the owner until it changes them.
+pub(crate) struct Snapshot {
+    pub index: Index,
+    scanned: bool,
+    /// Folders that wait to be listed.
+    waiting: usize,
+    unwatched: ProblemsByPath,
+    refused: ProblemsByPath,
+    failed: ProblemsByPath,
+    marker: Option<String>,
+    events: u64,
+    lost: u64,
+}
+
+impl Snapshot {
+    pub fn of(live: &Live) -> Self {
+        let marker = live.marker.as_ref();
+        Snapshot {
+            index: live.index().snapshot(),
+            scanned: live.scanned,
+            waiting: live.waiting(),
+            unwatched: live.unwatched.clone(),
+            refused: live.refused.clone(),
+            failed: live.failed.clone(),
+            marker: marker.map(|name| name.to_string_lossy().into_owned()),
+            events: live.events,
+            lost: live.lost,
+        }
+    }
+
+    /// How far it can be trusted while `unapplied` batches of the feed are not in it. Each
+    /// list names `most` paths, or all if that is 0.
+    pub fn trust<T>(&self, unapplied: usize, most: usize, taken: T) -> Trust<T> {
+        let following = Following {
+            scanned: self.scanned,
+            pending: self.waiting + unapplied,
+            unwatched: problems(&self.unwatched, most),
+        };
+        let refused = problems(&self.refused, most);
+        let failed = problems(&self.failed, most);
+        Trust::judge(Some(following), refused, failed, taken)
+    }
+
+    /// The answer to `status`.
+    pub fn report(&self, unapplied: usize, most_problems: usize) -> Report {
+        Report {
+            trust: self.trust(unapplied, most_problems, ()),
+            marker: self.marker.clone(),
+            events: self.events,
+            lost: self.lost,
+            entries: self.index.len(),
+        }
+    }
+}
+
+fn problems(all: &BTreeMap<PathBuf, String>, most: usize) -> Problems {
+    let problem = |(path, error): (&PathBuf, &String)| Problem {
+        path: path.clone(),
+        error: error.clone(),
+    };
+    Problems::of(all.iter().map(problem), most)
+}
+
+/// Asks the system for news of the root that the feed does not deliver. An error means that
+/// the root is gone.
+type LookAtRoot = Box<dyn FnMut() -> io::Result<Option<Event>> + Send>;
+
+/// The latest snapshot, for all threads.
+pub(crate) struct Latest {
+    /// Held over the look, the count of what it found and the message about that. Otherwise
+    /// one thread takes the news, and another sees none and says `complete`.
+    root: Mutex<LookAtRoot>,
+    held: Mutex<Held>,
+    /// The seconds since 1970. Read under the lock, so no time is before one that was kept.
+    clock: Box<dyn Fn() -> i64 + Send + Sync>,
+    #[cfg(test)]
+    amid_publishing: Hook,
+    #[cfg(test)]
+    after_look: Hook,
+}
+
+/// What must be seen and changed together.
+struct Held {
+    snapshot: Arc<Snapshot>,
+    /// Batches and news of the root that are known and not in the snapshot.
+    unapplied: usize,
+    /// The last moment at which the index was live, before the first of those: then it had
+    /// everything. At first the start of the engine, before which nobody was looking.
+    live_at: i64,
+    /// The engine ends, so nothing is answered any more.
+    is_over: bool,
+}
+
+/// What one answer is made from.
+pub(crate) struct Reading {
+    pub snapshot: Arc<Snapshot>,
+    pub unapplied: usize,
+    /// The last moment at which the index was live, and the present one.
+    pub taken_at: i64,
+    pub now: i64,
+}
+
+impl Held {
+    fn is_live(&self) -> bool {
+        self.snapshot.trust(self.unapplied, 1, ()).state == State::Live
+    }
+}
+
+impl Latest {
+    pub fn new(
+        first: Snapshot,
+        clock: impl Fn() -> i64 + Send + Sync + 'static,
+        root: impl FnMut() -> io::Result<Option<Event>> + Send + 'static,
+    ) -> Self {
+        let held = Held {
+            snapshot: Arc::new(first),
+            unapplied: 0,
+            live_at: clock(),
+            is_over: false,
+        };
+        Latest {
+            root: Mutex::new(Box::new(root)),
+            held: Mutex::new(held),
+            clock: Box::new(clock),
+            #[cfg(test)]
+            amid_publishing: Hook::default(),
+            #[cfg(test)]
+            after_look: Hook::default(),
+        }
+    }
+
+    /// A thread that panicked with the lock may have left half of a change, so it is over.
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|broken| {
+            let mut held = broken.into_inner();
+            held.is_over = true;
+            held
+        })
+    }
+
+    /// One more change is known. To be called before the owner is told of it.
+    pub fn raise(&self) {
+        let mut held = self.lock();
+        held.unapplied += 1;
+    }
+
+    /// For the owner: from now on this is the latest, and it has `applied` more of what was
+    /// counted. False if the engine is to end; then a message says why.
+    pub fn publish(&self, snapshot: Snapshot, applied: usize) -> bool {
+        let snapshot = Arc::new(snapshot);
+        let before = std::mem::replace(&mut self.lock().snapshot, snapshot);
+        #[cfg(test)]
+        self.amid_publishing.call();
+        let mut held = self.lock();
+        held.unapplied -= applied;
+        let goes_on = !held.is_over;
+        drop(held);
+        drop(before); // If nobody reads it any more this takes a moment, so not under the lock.
+        goes_on
+    }
+
+    /// `None` if the engine ends.
+    pub fn read(&self) -> Option<Reading> {
+        let held = self.lock();
+        let now = (self.clock)();
+        (!held.is_over).then(|| Reading {
+            snapshot: Arc::clone(&held.snapshot),
+            unapplied: held.unapplied,
+            taken_at: if held.is_live() { now } else { held.live_at },
+            now,
+        })
+    }
+
+    /// To be done before each answer. News is counted and given to `tell`, which hands it to
+    /// the owner. An error, too: the root is gone, and nothing is answered from now on.
+    pub fn look_at_root<T>(&self, tell: impl FnOnce(io::Result<Event>) -> T) -> Option<T> {
+        let news = match &mut self.root.lock() {
+            Ok(look) => look(),
+            Err(_) => Err(io::Error::other("a thread failed while it looked")),
+        };
+        match news {
+            Ok(None) => None,
+            Ok(Some(event)) => {
+                #[cfg(test)]
+                self.after_look.call();
+                self.raise();
+                Some(tell(Ok(event)))
+            }
+            Err(e) => {
+                let told = tell(Err(e));
+                self.end();
+                Some(told)
+            }
+        }
+    }
+
+    /// Nothing is answered any more. The owner must be told why before that, or be the one
+    /// that calls this.
+    pub fn end(&self) {
+        self.lock().is_over = true;
+    }
+}
+
+/// Something that a test does in the middle of a function.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Hook(std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>);
+
+#[cfg(test)]
+impl Hook {
+    pub fn set(&self, what: impl Fn() + Send + Sync + 'static) {
+        assert!(self.0.set(Box::new(what)).is_ok(), "only once");
+    }
+
+    pub fn call(&self) {
+        if let Some(what) = self.0.get() {
+            what();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Weak;
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
+    use kojast_core::live::{Change, Listing, Work};
+
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The index of an empty root that is listed, or is not yet.
+    fn snapshot(is_listed: bool) -> Result<Snapshot, Box<dyn std::error::Error>> {
+        let mut live = Live::new();
+        if is_listed && let Some(Work::List(root, point)) = live.next_work() {
+            live.listed(&root, point, Listing::Names(Vec::new()))?;
+        }
+        Ok(Snapshot::of(&live))
+    }
+
+    fn latest(clock: impl Fn() -> i64 + Send + Sync + 'static) -> Result<Latest, String> {
+        let first = snapshot(true).map_err(|e| e.to_string())?;
+        Ok(Latest::new(first, clock, || Ok(None)))
+    }
+
+    /// Whether the hook that `find` names was reached, and `is_held` said true there each time.
+    fn found_held(
+        latest: Latest,
+        find: impl Fn(&Latest) -> &Hook,
+        is_held: impl Fn(&Latest) -> bool + Send + Sync + 'static,
+        act: impl FnOnce(&Latest),
+    ) -> bool {
+        let latest = Arc::new(latest);
+        let was_held = Arc::new(AtomicBool::new(false));
+        let (weak, found): (Weak<Latest>, _) = (Arc::downgrade(&latest), Arc::clone(&was_held));
+        find(&latest).set(move || {
+            let is_held = weak.upgrade().is_some_and(|latest| is_held(&latest));
+            found.store(is_held, Ordering::SeqCst);
+        });
+        act(&latest);
+        was_held.load(Ordering::SeqCst)
+    }
+
+    /// Were the snapshot stored and the count lowered one by one, an answer between the two
+    /// would be wrong, whichever comes first.
+    #[test]
+    fn a_snapshot_is_stored_and_the_count_lowered_in_one_hold() -> TestResult {
+        let next = snapshot(true)?;
+        let is_held = found_held(
+            latest(|| 1)?,
+            |latest| &latest.amid_publishing,
+            |latest| latest.held.try_lock().is_err(),
+            |latest| {
+                latest.raise();
+                assert!(latest.publish(next, 1));
+            },
+        );
+        assert!(is_held, "others can read between the two");
+        Ok(())
+    }
+
+    /// Else the next to look sees no news, reads a count without it and says `complete`.
+    #[test]
+    fn the_root_is_looked_at_and_the_count_raised_in_one_hold() -> TestResult {
+        let mut news = Some(Event::Name(PathBuf::new(), Change::Unsure));
+        let latest = Latest::new(snapshot(true)?, || 1, move || Ok(news.take()));
+        let is_held = found_held(
+            latest,
+            |latest| &latest.after_look,
+            |latest| latest.root.try_lock().is_err(),
+            |latest| {
+                let count = || latest.read().map(|reading| reading.unapplied);
+                // The count is up before the owner is told.
+                assert_eq!(latest.look_at_root(|_| count()), Some(Some(1)));
+                assert_eq!(latest.look_at_root(|_| ()), None);
+                assert_eq!(count(), Some(1));
+            },
+        );
+        assert!(is_held, "others can look between the two");
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_answer_that_is_behind_after_an_idle_hour_is_not_an_hour_old() -> TestResult {
+        let time = Arc::new(AtomicI64::new(100));
+        let clock = Arc::clone(&time);
+        let latest = latest(move || clock.load(Ordering::SeqCst))?;
+        time.store(3700, Ordering::SeqCst);
+        latest.raise();
+        time.store(3702, Ordering::SeqCst);
+        latest.raise(); // It is not live any more, so this says nothing of when it was.
+        let reading = latest.read().ok_or("it is over")?;
+        assert_eq!((reading.taken_at, reading.now), (3700, 3702));
+        Ok(())
+    }
+
+    /// An index was as the disk is at the last moment at which it was live, and it has not
+    /// become older than that. Before the first such moment nobody knows.
+    #[test]
+    fn an_answer_is_as_old_as_the_last_moment_the_index_was_live() -> TestResult {
+        let time = Arc::new(AtomicI64::new(100));
+        let clock = Arc::clone(&time);
+        let clock = move || clock.load(Ordering::SeqCst);
+        let latest = Latest::new(snapshot(false)?, clock, || Ok(None));
+        let at = |now| {
+            time.store(now, Ordering::SeqCst);
+            latest.read().map(|reading| reading.taken_at)
+        };
+        assert_eq!(at(105), Some(100));
+        latest.raise();
+        assert!(latest.publish(snapshot(false)?, 1));
+        assert_eq!(at(107), Some(100));
+        assert!(latest.publish(snapshot(true)?, 0));
+        assert_eq!((at(110), at(5000)), (Some(110), Some(5000)));
+        latest.raise();
+        assert_eq!(at(5003), Some(5000));
+        assert!(latest.publish(snapshot(true)?, 1));
+        assert_eq!(at(5005), Some(5005));
+        latest.raise();
+        let mut unwatched = snapshot(true)?;
+        unwatched.unwatched.insert("d".into(), "no".into());
+        assert!(latest.publish(unwatched, 1));
+        assert_eq!(at(5009), Some(5005));
+        Ok(())
+    }
+
+    /// Of two changes that are known one is in the snapshot, and then both.
+    #[test]
+    fn a_snapshot_that_lacks_a_known_change_is_never_live() -> TestResult {
+        let latest = latest(|| 1)?;
+        let state = || {
+            let reading = latest.read()?;
+            let trust = reading.snapshot.trust(reading.unapplied, 1, ());
+            Some((trust.state, trust.reasons.is_empty(), trust.pending))
+        };
+        let live = Some((State::Live, true, Some(0)));
+        assert_eq!(state(), live);
+        latest.raise();
+        latest.raise();
+        assert_eq!(state(), Some((State::Behind, false, Some(2))));
+        assert!(latest.publish(snapshot(true)?, 1));
+        assert_eq!(state(), Some((State::Behind, false, Some(1))));
+        assert!(latest.publish(snapshot(true)?, 1));
+        assert_eq!(state(), live);
+        Ok(())
+    }
+
+    /// Not even one that was asked before the owner knows of it.
+    #[test]
+    fn once_the_root_is_gone_nothing_is_read_any_more() -> TestResult {
+        let gone = || Err(io::ErrorKind::NotFound.into());
+        let latest = Latest::new(snapshot(true)?, || 1, gone);
+        assert!(latest.read().is_some());
+        let told = latest.look_at_root(|news| (news.is_err(), latest.read().is_some()));
+        assert_eq!(told, Some((true, true)), "told first, so it is not for nothing");
+        assert!(latest.read().is_none());
+        assert!(!latest.publish(snapshot(true)?, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn once_a_thread_has_failed_with_a_lock_nothing_is_read_any_more() -> TestResult {
+        let latest = Arc::new(latest(|| 1)?);
+        latest.amid_publishing.set(|| panic!("on purpose"));
+        let (other, next) = (Arc::clone(&latest), snapshot(true)?);
+        let failed = std::thread::spawn(move || other.publish(next, 0)).join();
+        assert!(failed.is_err() && latest.read().is_none());
+
+        let looks = || panic!("on purpose");
+        let latest = Arc::new(Latest::new(snapshot(true)?, || 1, looks));
+        let other = Arc::clone(&latest);
+        let failed = std::thread::spawn(move || other.look_at_root(|_| ()).is_some()).join();
+        assert!(failed.is_err() && latest.read().is_some());
+        assert_eq!(latest.look_at_root(|news| news.is_err()), Some(true));
+        assert!(latest.read().is_none());
+        Ok(())
+    }
+
+    /// The lists are made from this one place, in every answer.
+    #[test]
+    fn a_snapshot_stands_still_while_the_index_changes() -> TestResult {
+        let mut live = Live::new();
+        live.failed.insert("a".into(), "no".into());
+        let then = Snapshot::of(&live);
+        live.failed.remove(Path::new("a"));
+        assert_eq!(then.trust(0, 0, ()).failed_entries.count, 1);
+        assert_eq!(Snapshot::of(&live).trust(0, 0, ()).failed_entries.count, 0);
+        Ok(())
+    }
+}

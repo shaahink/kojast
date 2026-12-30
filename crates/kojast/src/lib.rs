@@ -24,6 +24,8 @@ mod protocol;
 mod serve;
 #[cfg(feature = "shadow-mode")]
 mod shadow;
+#[expect(dead_code, reason = "the engine does not answer from it yet")]
+mod snapshot;
 mod store;
 mod threads;
 #[cfg(test)]
