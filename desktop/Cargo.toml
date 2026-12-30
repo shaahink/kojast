@@ -35,6 +35,9 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "clip
 egui_extras = { version = "0.38", default-features = false }
 # The client's side of an engine that serves (`ask`), and the types of a row and a problem.
 kojast = { path = "../crates/kojast" }
+# Writes the pictures that a script takes of the window. Already built: eframe reads the
+# window's icon with it.
+png = "0.18"
 # The engine's lines are JSON.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

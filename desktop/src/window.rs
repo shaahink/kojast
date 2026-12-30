@@ -11,6 +11,7 @@ mod look;
 mod middle;
 mod open;
 mod panel;
+mod picture;
 mod player;
 mod table;
 
@@ -125,6 +126,8 @@ pub struct Window {
     player: Option<Player>,
     /// What the script asked for at the beginning of this frame.
     command: Option<Command>,
+    /// What became of the pictures a script took: told from whichever thread wrote them.
+    pictures: (Sender<String>, Receiver<String>),
 }
 
 /// The keys of one frame that are the window's and not the search box's.
@@ -235,6 +238,7 @@ impl Window {
             attention: Attention::Focused,
             player,
             command: None,
+            pictures: channel(),
         };
         if args.root.is_some() && window.message.is_none() {
             window.start();
@@ -290,7 +294,26 @@ impl Window {
             == (self.text.as_str(), self.view, self.order)
     }
 
+    /// Asks for the next frame as a picture, and writes it to `file` when it comes.
+    fn take_picture(&self, ctx: &egui::Context, file: PathBuf) {
+        let (tell, wake) = (self.pictures.0.clone(), ctx.clone());
+        let written = move |image: Arc<egui::ColorImage>| {
+            let said = match picture::write(&file, &image) {
+                Ok(()) => format!("Picture written: {}", file.display()),
+                Err(e) => format!("No picture {}: {e}", file.display()),
+            };
+            // Dropped: the error that the window is gone.
+            drop(tell.send(said));
+            wake.request_repaint();
+        };
+        let callback = egui::ScreenshotCallback::new(written);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
+    }
+
     fn take_news(&mut self, ctx: &egui::Context) {
+        if let Some(said) = self.pictures.1.try_iter().last() {
+            self.note = Some((said, Instant::now()));
+        }
         let arrived: Vec<News> = self.news.try_iter().collect();
         for news in arrived {
             match news {
@@ -535,16 +558,22 @@ fn engine_beside_this_program() -> PathBuf {
 impl eframe::App for Window {
     /// The script, if there is one, presses its keys before the frame looks at any.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if self.player.is_none() {
+            return;
+        }
+        // With an engine it begins when the first list is there: before that the search
+        // box may not have the keyboard yet. On the pages without an engine nothing is
+        // ever settled, and a script can only wait, take a picture and quit.
+        let is_settled = match (&self.phase, &self.list) {
+            (Phase::Asking | Phase::Ended(_), _) => false,
+            (_, None) => return,
+            (_, Some(list)) => {
+                self.is_current(list) && self.waiting_since.is_none() && self.first_drawn.is_none()
+            }
+        };
         let Some(player) = &mut self.player else {
             return;
         };
-        // It begins when the first list is there: before that the search box may not
-        // have the keyboard yet.
-        let Some(list) = &self.list else { return };
-        let asked = &list.asked;
-        let is_current = (asked.text.as_str(), asked.view, asked.order)
-            == (self.text.as_str(), self.view, self.order);
-        let is_settled = is_current && self.waiting_since.is_none() && self.first_drawn.is_none();
         let (command, next) = player.play(is_settled, &mut raw_input.events);
         self.command = command;
         match next {
@@ -596,7 +625,7 @@ impl eframe::App for Window {
             Some(Command::More) => self.wish(Wish::More),
             Some(Command::Index) => self.toggle_panel(),
             Some(Command::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Some(Command::Shot(_)) => {}
+            Some(Command::Shot(file)) => self.take_picture(&ctx, file),
             None => {}
         }
         if keys.escape {

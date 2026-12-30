@@ -7,8 +7,9 @@
 //! type TEXT       presses each character of TEXT, each when the answer to the one before
 //!                 is on the screen, as a person types who reads what comes
 //! burst TEXT      presses them all in one frame, as nobody can
-//! key NAME        Enter, Escape, Backspace, Up, Down, PageUp, PageDown, Home, End or F5;
-//!                 Home and End are pressed with Ctrl, which moves to the first and last row
+//! key NAME        Enter, Escape, Backspace, Up, Down, PageUp, PageDown, Home, End, F5 or
+//!                 F1; Home and End are pressed with Ctrl, which moves to the first and
+//!                 last row
 //! clear           empties the search box
 //! answer          waits until the answer to what is in the box is on the screen
 //! wait MS         waits so many milliseconds
@@ -18,6 +19,7 @@
 //! index           opens or closes the panel about the index
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
+//! shot FILE       writes what the window draws to FILE, as a PNG picture
 //! quit            closes the window
 //! ```
 
@@ -142,6 +144,7 @@ fn step(line: &str) -> Result<Step, String> {
         "more" => alone(Step::More),
         "index" => alone(Step::Index),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
+        "shot" => Ok(Step::Shot(text()?)),
         "quit" => alone(Step::Quit),
         _ => Err(format!("unknown step {word}")),
     }
@@ -159,6 +162,7 @@ fn key(name: &str) -> Result<Pressed, String> {
         "home" => Pressed::Home,
         "end" => Pressed::End,
         "f5" => Pressed::F5,
+        "f1" => Pressed::F1,
         _ => return Err(format!("unknown key {name}")),
     })
 }
