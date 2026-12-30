@@ -383,12 +383,12 @@ pub(crate) fn error_line(why: &str) -> Vec<u8> {
 
 /// Why the engine could not answer, if that is what its `line` says.
 pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
-    if !line.starts_with(br#"{"error":"#) {
-        return Ok(None);
+    #[derive(Deserialize)]
+    struct Answered {
+        error: Option<serde_json::Value>,
     }
-    let answer: serde_json::Value = serde_json::from_slice(line)?;
-    let why = answer["error"].as_str().unwrap_or("it does not say why");
-    Ok(Some(why.into()))
+    let Answered { error } = serde_json::from_slice(line)?;
+    Ok(error.map(|why| why.as_str().unwrap_or("it does not say why").into()))
 }
 
 #[cfg(test)]
