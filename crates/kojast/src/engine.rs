@@ -21,7 +21,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use kojast_core::live::{Event, Listing, Live, Look, Work};
-use kojast_core::{Stop, Wanted, fault};
+use kojast_core::{Stop, Stopped, Wanted, fault};
 
 use crate::answer::search_trusting;
 use crate::feed::{Feed, is_spelled_so};
@@ -299,9 +299,14 @@ impl Watcher {
             Ok(wanted) => wanted,
             Err(why) => return Ok(Refusal::TooManyWords(why).line()),
         };
-        let go_on: Stop = Arc::new(|| false);
-        let found = search_trusting(self.live.index(), trust, query, &wanted, &go_on);
-        to_line(&found.map_err(Error::Search)?, bound, &self.or_else)
+        let (begin, patience) = (Instant::now(), self.patience);
+        let stop: Stop = Arc::new(move || begin.elapsed() >= patience);
+        match search_trusting(self.live.index(), trust, query, &wanted, &stop) {
+            Ok(found) => to_line(&found, bound, &self.or_else),
+            Err(Stopped::Asked) => Ok(Refusal::SearchStopped(patience.as_secs()).line()),
+            // A thread that panicked has its message on standard error, and will again.
+            Err(why) => Err(Error::Search(why)),
+        }
     }
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {

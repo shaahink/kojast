@@ -458,6 +458,8 @@ pub(crate) enum Refusal {
     /// JSON that is no request, and what is wrong with it.
     NotUnderstood(String),
     TooManyWords(TooManyWords),
+    /// After so many seconds.
+    SearchStopped(u64),
     AnswerTooLarge {
         /// The largest, in bytes.
         bound: usize,
@@ -474,6 +476,9 @@ impl std::fmt::Display for Refusal {
             Refusal::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
             Refusal::NotUnderstood(why) => write!(f, "request not understood: {why}"),
             Refusal::TooManyWords(why) => write!(f, "{why}"),
+            Refusal::SearchStopped(after) => {
+                write!(f, "the search was stopped after {after} seconds")
+            }
             Refusal::AnswerTooLarge { bound, or_else } => write!(
                 f,
                 "the answer would be larger than {bound} bytes; ask for less, with limit and \
