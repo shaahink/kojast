@@ -219,3 +219,51 @@ fn packing_32_blocks() -> Result<()> {
     say_size("after", &blocks);
     Ok(())
 }
+
+/// A snapshot is held all the time, and a new one takes its place after each step, as when the
+/// owner publishes.
+#[test]
+#[ignore = "measures and judges nothing"]
+fn what_a_snapshot_costs() -> Result<()> {
+    let mut blocks = by_listing(&index()?)?;
+    say_size("before", &blocks);
+    let made = times(1001, || drop(black_box(blocks.clone())));
+    println!("made and dropped: {:.4} ms, slowest {:.4}", made.0, made.1);
+    let rows: Vec<Row> = blocks.rows().step_by(1 + blocks.len() / 2000).collect();
+    for is_held in [false, true] {
+        let mut held = None;
+        let mut at = rows.iter().cycle();
+        let put = times(rows.len(), || {
+            if let Some(Row { path, entry }) = at.next() {
+                let mut entry = *entry;
+                entry.modified ^= 1 + i64::from(is_held);
+                held = is_held.then(|| blocks.clone());
+                assert!(blocks.put(path, entry).is_ok());
+            }
+        });
+        println!(
+            "a change, snapshot held {is_held}: {:.4} ms, slowest {:.4}",
+            put.0, put.1
+        );
+        let mut packed = blocks.clone();
+        let (mut steps, mut is_done) = (Vec::new(), false);
+        while !is_done {
+            held = is_held.then(|| packed.clone());
+            let start = Instant::now();
+            is_done = packed
+                .pack_some(PACKED_AT_ONCE)
+                .map_err(|e| format!("{e:?}"))?;
+            steps.push(ms(start));
+        }
+        steps.sort_by(f64::total_cmp);
+        println!(
+            "packing, snapshot held {is_held}: median {:.3} ms, slowest {:.3}, {} steps, {:.1} ms in all",
+            steps[steps.len() / 2],
+            steps[steps.len() - 1],
+            steps.len(),
+            steps.iter().sum::<f64>()
+        );
+        drop(held);
+    }
+    Ok(())
+}
