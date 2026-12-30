@@ -1,6 +1,7 @@
-//! What is looked for: the text of a search taken apart into words. The rules are those
-//! at `search` in `search.rs`, whose `fragments` this repeats until both are in one crate
-//! (task W23); that the answers are the same is what `check.rs` finds out.
+//! What is looked for: the words of a search. How its text is taken apart is said at
+//! `search` in `search.rs`.
+
+use crate::search::fragments;
 
 /// The most words of a search. Many that all sit at the end of long names would cost
 /// seconds (`docs/decisions.md`, K70).
@@ -14,33 +15,8 @@ pub struct TooManyWords;
 /// the longer has the shorter too. The longest is first: it is likely in the fewest names,
 /// and is looked for in all names at once.
 pub fn words(text: &str) -> Result<Vec<String>, TooManyWords> {
-    let mut words = Vec::new();
-    let mut letters = text.chars().peekable();
-    while let Some(first) = letters.next() {
-        let mut word = String::new();
-        if first == '"' {
-            // To the next quote, or to the end. Two quotes stand for one in the word.
-            while let Some(letter) = letters.next() {
-                if letter == '"' && letters.next_if_eq(&'"').is_none() {
-                    break;
-                }
-                word.push(letter);
-            }
-        } else if first != ' ' {
-            word.push(first);
-            while let Some(letter) = letters.next_if(|letter| *letter != ' ') {
-                word.push(letter);
-            }
-        }
-        // Letter by letter, as names are made lower case (`path::lower`).
-        let word: String = word.chars().flat_map(char::to_lowercase).collect();
-        if !word.is_empty() {
-            words.push(word);
-        }
-    }
-    words.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     let mut kept: Vec<String> = Vec::new();
-    for word in words {
+    for word in fragments(text) {
         if kept.iter().any(|longer| longer.contains(&word)) {
             continue;
         }

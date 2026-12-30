@@ -31,7 +31,8 @@ pub enum View {
 }
 
 /// One thing that [`View::Tidy`] hides.
-enum Rule {
+#[derive(Clone, Copy)]
+pub(crate) enum Rule {
     /// A file of this name.
     File(&'static str),
     /// A folder of this name, wherever it is.
@@ -45,6 +46,15 @@ enum Rule {
 
 use Rule::{File, Folder, FolderBeside, FolderHolding};
 
+impl Rule {
+    /// The name it goes by, or that of the file.
+    pub fn name(self) -> &'static str {
+        match self {
+            File(name) | Folder(name) | FolderBeside(name, _) | FolderHolding(name) => name,
+        }
+    }
+}
+
 /// The projects whose build writes to `bin` and `obj`.
 const DOTNET: &[&str] = &["*.csproj", "*.fsproj", "*.vbproj"];
 
@@ -55,7 +65,7 @@ const DOTNET: &[&str] = &["*.csproj", "*.fsproj", "*.vbproj"];
 /// A name that is also an ordinary word needs a neighbour that shows what the folder is:
 /// to hide a user's own folder is a worse mistake than to show a tool's. A link is not a
 /// folder, and the root of the index is never hidden.
-const TIDY: &[Rule] = &[
+pub(crate) const TIDY: &[Rule] = &[
     // The history of a repository, as git stores it. By name: nobody else uses it.
     Folder(".git"),
     // Packages that npm and others install. By name: it is no ordinary word.

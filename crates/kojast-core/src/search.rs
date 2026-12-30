@@ -163,7 +163,7 @@ fn contains(name: &str, lower_part: &str) -> bool {
 /// dropped, and a name of n letters has at most n of each length, so however long the
 /// query is, a name is soon found to lack one. The longest are first, as they are in the
 /// fewest names, and in none that is shorter.
-fn fragments(query: &str) -> Vec<String> {
+pub(crate) fn fragments(query: &str) -> Vec<String> {
     let mut fragments = Vec::new();
     let mut rest = query;
     while !rest.is_empty() {
