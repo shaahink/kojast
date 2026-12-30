@@ -546,8 +546,8 @@ impl Live {
     /// it stays until the listings correct it, and nothing is live before that.
     fn read_again(&mut self, folder: &Path) {
         // Not set back, or a folder that is touched in a loop would never be given up.
-        let tries = self.open.get(folder).map(|open| open.tries);
-        let mut tries = tries.unwrap_or_default();
+        let open = self.open.get(folder);
+        let mut tries = open.map_or(Tries::default(), |open| open.tries);
         let mut pause = pause_after(tries.failed);
         if let Some(is_last_round) = self.given_up.get(folder).copied() {
             // Once and at once. With four tries for each event, a folder that fails for good
