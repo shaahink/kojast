@@ -65,7 +65,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::keys::{below, directly_in};
-use crate::{Entry, Index, Kind, Misfit, fault};
+use crate::{Entry, Index, Kind, Misfit, ProblemsByPath, fault};
 
 /// Names directly in the root that start with this are sync markers: a test makes
 /// one and waits until the feed has delivered it (`docs/matches.md`, decision 8).
@@ -189,12 +189,12 @@ struct Tries {
 pub struct Live {
     index: Index,
     /// Folders that may not be listed, and why.
-    pub refused: BTreeMap<PathBuf, String>,
+    pub refused: ProblemsByPath,
     /// What else could not be read, and why.
-    pub failed: BTreeMap<PathBuf, String>,
+    pub failed: ProblemsByPath,
     /// Folders whose changes are not seen, or that were given up with something known below
     /// them, which may be old by now. While there is one, nothing is live.
-    pub unwatched: BTreeMap<PathBuf, String>,
+    pub unwatched: ProblemsByPath,
     /// How many times the feed has lost events.
     pub lost: u64,
     /// How many events have been applied.
@@ -448,8 +448,11 @@ impl Live {
                     self.forget(&folder.join(name));
                 }
                 // Names without an entry. What is wrong with its own details still is.
-                self.failed
-                    .retain(|path, _| path == folder || !path.starts_with(folder));
+                for path in below(&self.failed, folder) {
+                    if path != folder {
+                        self.failed.remove(&path);
+                    }
+                }
                 self.refused.insert(folder.to_path_buf(), why.clone());
                 if folder.as_os_str().is_empty() {
                     // No parent will report that it can be listed again.
@@ -783,8 +786,10 @@ pub(crate) mod tests {
     ) -> Result<(Index, String), Misfit> {
         let paths = index.rows().map(|row| row.path);
         let inside = paths.filter(|path| path.parent() == Some(folder));
+        let mut refused = ProblemsByPath::default();
+        inside.for_each(|path| refused.insert(path, "no".into()));
         let mut live = Live {
-            refused: inside.map(|path| (path, "no".into())).collect(),
+            refused,
             index,
             ..Live::default()
         };

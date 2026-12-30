@@ -10,12 +10,12 @@
 //! [`Compared::Near`] it cannot see damage far from every change that is gone again before
 //! all is compared.
 
-use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt::Debug;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::Misfit;
 use super::map::{Hits, Map, row};
@@ -60,7 +60,6 @@ impl Compared {
 }
 
 /// An index that is held twice.
-#[derive(Clone)]
 pub struct Shadow {
     map: Map,
     blocks: Blocks,
@@ -68,8 +67,8 @@ pub struct Shadow {
     /// Changes since the scan was over or packing was last done.
     changes: Option<u64>,
     is_packing: bool,
-    counts: Cell<Counts>,
-    difference: OnceCell<String>,
+    counts: Mutex<Counts>,
+    difference: OnceLock<String>,
 }
 
 impl Shadow {
@@ -80,13 +79,17 @@ impl Shadow {
             compared,
             changes: None,
             is_packing: false,
-            counts: Cell::default(),
-            difference: OnceCell::new(),
+            counts: Mutex::default(),
+            difference: OnceLock::new(),
         }
     }
 
     pub(super) fn map(&self) -> &Map {
         &self.map
+    }
+
+    pub(super) fn blocks(&self) -> &Blocks {
+        &self.blocks
     }
 
     /// The first difference, with what was done and the path. The index is not to be used any
@@ -97,7 +100,7 @@ impl Shadow {
 
     /// What has been compared so far.
     pub fn counts(&self) -> Counts {
-        self.counts.get()
+        *self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Compares every entry now, and asks whether the blocks are sound. The number of entries,
@@ -273,9 +276,7 @@ impl Shadow {
     }
 
     fn count(&self, add: impl FnOnce(&mut Counts)) {
-        let mut counts = self.counts.get();
-        add(&mut counts);
-        self.counts.set(counts);
+        add(&mut self.counts.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 

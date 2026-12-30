@@ -65,10 +65,9 @@ fn paths(index: &Index) -> Vec<String> {
     index.rows().map(shown).collect()
 }
 
-/// A clone is the snapshot that answers are to be given from (`docs/decisions.md`, K60 to K83).
-/// The functions about packing do nothing for a map.
+/// Answers are given from snapshots. The functions about packing do nothing for a map.
 #[test]
-fn a_clone_stays_as_it_is_and_packing_changes_no_entry() -> Result<(), Misfit> {
+fn a_snapshot_stays_as_it_is_and_packing_changes_no_entry() -> Result<(), Misfit> {
     let [map, blocks] = tree()?;
     let mut shadow = Index::in_shadow(Compared::Everything);
     for row in map.rows() {
@@ -76,7 +75,7 @@ fn a_clone_stays_as_it_is_and_packing_changes_no_entry() -> Result<(), Misfit> {
         shadow.put(&row.path.components().collect::<PathBuf>(), row.entry)?;
     }
     for mut index in [map, blocks, shadow] {
-        let (then, before) = (index.clone(), paths(&index));
+        let (then, before) = (index.snapshot(), paths(&index));
         index.scan_is_over()?;
         assert!(!index.is_loose());
         index.remove("d/e".as_ref());
