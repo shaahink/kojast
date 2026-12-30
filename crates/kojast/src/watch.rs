@@ -42,7 +42,8 @@ use crate::{Error, unix_seconds};
 /// in it names a [`View`](crate::View), else it is [`DEFAULT_VIEW`](crate::DEFAULT_VIEW); `"sort":"size"` names a [`Sort`](crate::Sort).
 /// `"problems":N` is how many paths each of the last three lists may name, 0 for all, else
 /// [`DEFAULT_PROBLEMS`](crate::DEFAULT_PROBLEMS); `{"status":true,"problems":N}` is `status` with such a number.
-/// A line that is not understood is answered with `{"error": WHY}`.
+/// A line that is not understood is answered with `{"error": WHY}`, and so is a search with
+/// more than 64 words, or one that took 5 seconds and was stopped.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
 ///

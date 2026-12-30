@@ -38,13 +38,16 @@ The modules of `crates/kojast-core/src`:
 
 | Module | Does |
 |---|---|
-| `index.rs` | The index: a sorted map from path to kind, size and modified time, with the folders that refused and the entries that failed |
-| `search.rs` | Searching the map: what is asked for, which entries match, how many, and their order. Knows nothing of the protocol |
+| `entry.rs` | What the index knows of one path, and what is said of one that could not be read |
+| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: today in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it). An entry without its folder is a `Misfit`, which ends the engine (K74) |
+| `search.rs`, `words.rs` | What a search is for (`Wanted`), which names match, how a text is taken apart, how a search is stopped, and the trait `Threads`: who does its shares. Knows nothing of the protocol |
 | `view.rs` | What a view hides, with the table of the rules |
 | `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
 | `fault.rs` | The deliberate faults in those rules, all off |
 | `exact_path.rs` | How a path is written in JSON without loss |
-| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Checked against the map, and not used by the engine yet (section 10). Its trait `Threads` says who does the shares of a search |
+| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Checked against the map, and not used by the engine yet (section 10).|
+| `keys.rs` | What is below a folder, in anything sorted by path |
+| `model.rs` | Test support: the map as what the blocks are checked against. It stays when the map leaves the product |
 
 The modules of `crates/kojast/src`:
 
@@ -52,7 +55,7 @@ The modules of `crates/kojast/src`:
 |---|---|
 | `main.rs` | The command line: reads arguments, calls the library, prints |
 | `walk.rs` | The walk of `kojast index`: 8 threads, no links followed, no changes followed |
-| `store.rs` | The saved file: writing the index and reading it back |
+| `store.rs` | The saved file: writing the index and reading it back. `SavedIndex` is what a walk gives and the file holds: the entries, the root, the time, and what could not be read |
 | `watch.rs` | Puts an engine together: opens the feed, starts the threads, and joins the modules below |
 | `engine.rs` | The loop that owns the index: takes messages and questions, does the input and output that `live.rs` asks for, finds the answers |
 | `protocol.rs` | What an engine and a client say to each other, as types for both: the first line, the requests, the answers, how far they can be trusted, the errors; and how each becomes a line |
@@ -88,7 +91,7 @@ store     uses core
 pool      uses threads, core
 ```
 
-In the core, `live`, `view` and `exact_path` do not use each other; `search` uses `view`, and `blocks` uses `view` and `search`. Left out: `error.rs` and `misleading.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
+In the core, `live` uses `index`, `index` uses `search` and `view`, and so does `blocks`; `keys` serves `live` and `index`. Left out: `error.rs` and `misleading.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
 
 `unsafe` is in two files, `feed/windows_calls.rs` and `serve/windows_calls.rs`, behind safe functions.
 
@@ -136,7 +139,7 @@ Every answer, live or saved, for people or as JSON, says how far it can be trust
 | `total`, `truncated`, `limit` | All matches; whether rows were left out; the limit, 100 unless the request names one, 0 for all |
 | `view`, `hidden` | The view applied and how many matches it hid. `all` hides nothing. `tidy` hides what tools make: `.git`, `node_modules`, build output, caches (the table is in `view.rs`) |
 
-A cut answer can be `complete`: the index has the other rows. The order is by path or by size. What a query matches is in `docs/matches.md`.
+A cut answer can be `complete`: the index has the other rows. The order is by path or by size. What a query matches is in `docs/matches.md`. A search with more than 64 words, or one that took 5 seconds, has an error line and no answer (K69, K70).
 
 ## 7. How another program asks
 
@@ -157,7 +160,11 @@ A plain walk of the system drive without admin rights takes a median of 21.5 s, 
 
 ## 10. Next: the compact index
 
-Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). The design is `reports/Design note, the blocks in the product.md` (task W24). The blocks are in the tree as `crates/kojast-core/src/blocks`, checked against the map after each of many random changes (task W25, `docs/verification.md` section 2); the engine still answers from the map. The crate `kojast-core` is there since the first half of task W23. Its second half puts a boundary in front of the index, so that nothing outside knows how entries are kept; today `Index.entries` is a public map.
+Phase three replaces the map by small blocks (`docs/decisions.md`, K31). The design is `reports/Design note, the blocks in the product.md`, and its words are:
+
+The index is a list of blocks in path order, each with some hundred entries in columns. An entry has a depth and no parent: its parent is the nearest entry before it that is one less deep, so all below a folder is one run. A change rewrites one block. A search goes over the names, side by side in lower case; a path is built only for a row that is sent. A copy of the list is a snapshot, which questions read while changes go on. Nothing outside the module `index` of `kojast-core` knows how entries are kept.
+
+**Built so far:** the boundary, in front of the map: the engine answers from the map. The blocks beside it, with the same functions, checked against the map after each of many random changes, a listing by the engine's own rule for it (`docs/verification.md`, section 2). **Next:** the engine holds both and compares them (W26a), then answers from the blocks (W26b).
 
 ## 11. Not built, kept as proposal
 
