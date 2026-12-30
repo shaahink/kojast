@@ -1,4 +1,4 @@
-//! Faults that a test switches on, to show that the model check sees a wrong index. The
+//! Faults that a test switches on, to show that a model check sees a wrong index. The
 //! places where they are made are under `#[cfg(test)]` too: no program is built with one.
 
 use std::cell::Cell;
@@ -15,6 +15,18 @@ pub enum Fault {
     CapitalLost,
     /// A listing removes a name that an event has touched since.
     TouchedIsRemoved,
+    /// Joining two blocks loses the last entry of the first one.
+    JoinLosesOne,
+    /// Packing forgets how a name is written that the bits for capitals cannot restore.
+    PackingDropsOddName,
+    /// Only 32 bits of a size are kept.
+    SizeCut,
+    /// A snapshot shows a change made after it.
+    SnapshotSeesChange,
+    /// What the shares of a search found is put together in the wrong order.
+    SharesReversed,
+    /// A listing of a folder in several blocks looks only at the first of them.
+    SecondBlockForgotten,
 }
 
 thread_local! {

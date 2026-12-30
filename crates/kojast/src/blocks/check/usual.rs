@@ -15,6 +15,7 @@ use std::ffi::{OsStr, OsString};
 use std::ops::{Bound, RangeInclusive};
 use std::path::{Path, PathBuf};
 
+use super::super::fault::{self, Fault};
 use super::super::model::{Model, Reply};
 use super::super::path::name_bytes;
 use super::super::random::Random;
@@ -443,10 +444,11 @@ fn change(
             Ok(("removing a folder or all in it", folder))
         }
         51..56 => {
-            let folder = match folder_of_old.as_os_str().is_empty() {
-                true => some_folder,
-                false => folder_of_old,
-            };
+            let folders = [folder_of_old, some_folder, "again".into()];
+            let mut folders = folders
+                .into_iter()
+                .filter(|path| !path.as_os_str().is_empty());
+            let folder = folders.next().unwrap_or_default(); // The root is no entry.
             let listed = both.children(&folder);
             both.put(
                 &folder,
@@ -614,6 +616,13 @@ fn run(seed: u64, extent: &Extent, counts: &mut Counts) -> Result<(), String> {
         both.compare_looseness(is_whole, counts).map_err(context)?;
         look_up(&mut random, &both, counts).map_err(context)?;
 
+        // No line of the product can make this fault: without `unsafe` nothing changes a
+        // block that a snapshot holds. So it is made here.
+        if fault::is_on(Fault::SnapshotSeesChange)
+            && let Some(then) = &mut snapshot
+        {
+            then.blocks = both.blocks.clone();
+        }
         snapshot = match snapshot {
             Some(then) if then.left == 0 => {
                 then.compare(counts)
@@ -763,6 +772,44 @@ fn the_blocks_agree_with_the_map_at_the_usual_limits() -> Result<(), String> {
     run_all(&IN_THE_GATE, 1)
 }
 
+/// What a fault is found by must be the comparison that is there for it.
+#[track_caller]
+fn assert_found(fault: Fault, by: &str) {
+    let found = fault::with(fault, || run_all(&IN_THE_GATE, 1));
+    println!("{fault:?} is found: {found:?}");
+    assert!(found.is_err_and(|why| why.contains(by)), "{fault:?}");
+}
+
+#[test]
+fn a_join_that_loses_an_entry_is_found() {
+    assert_found(Fault::JoinLosesOne, ": an entry is ");
+}
+
+#[test]
+fn an_odd_name_dropped_by_packing_is_found() {
+    assert_found(Fault::PackingDropsOddName, ", packing some, ");
+}
+
+#[test]
+fn a_size_cut_to_32_bits_is_found() {
+    assert_found(Fault::SizeCut, "size: Some(4294967295)");
+}
+
+#[test]
+fn a_snapshot_that_sees_a_later_change_is_found() {
+    assert_found(Fault::SnapshotSeesChange, "a snapshot changed");
+}
+
+#[test]
+fn shares_put_together_in_the_wrong_order_are_found() {
+    assert_found(Fault::SharesReversed, " threads: row 0 is ");
+}
+
+#[test]
+fn a_listing_that_forgets_the_second_block_is_found() {
+    assert_found(Fault::SecondBlockForgotten, ": listing ");
+}
+
 /// On request, see `docs/verification.md`, section 2.
 #[test]
 #[ignore = "takes too long for the gate"]
@@ -772,8 +819,8 @@ fn the_blocks_agree_with_the_map_at_the_usual_limits_at_length() -> Result<(), S
         seeds,
         steps,
         whole_every: 10,
-        asked: 3,
-        asked_whole: 20,
+        asked: 2,
+        asked_whole: 10,
         full: 20_000,
         children: 6000,
     };

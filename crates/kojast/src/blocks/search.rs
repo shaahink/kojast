@@ -184,6 +184,11 @@ impl Blocks {
         let parts = self.look_at_all(threads, stop, move |at, block, part: &mut Part| {
             part.look(at, block, &shared, &hidden);
         })?;
+        #[cfg(test)]
+        let parts = match super::fault::is_on(super::fault::Fault::SharesReversed) {
+            true => parts.into_iter().rev().collect(),
+            false => parts,
+        };
         let mut hits = Hits {
             blocks: self,
             total: parts.iter().map(|part| part.total).sum(),

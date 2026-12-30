@@ -5,6 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::block::{Block, Name};
+#[cfg(test)]
+use super::fault;
 use super::{Limits, path};
 use crate::Entry;
 
@@ -72,6 +74,10 @@ impl Builder {
             match to {
                 Some(to) => {
                     self.add(block, from..to);
+                    #[cfg(test)]
+                    if fault::is_on(fault::Fault::PackingDropsOddName) {
+                        self.open.drop_odd_name();
+                    }
                     from = to;
                 }
                 None if self.open.is_empty() => {

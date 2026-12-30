@@ -147,6 +147,14 @@ impl Block {
 
     /// Changes everything about an entry but its name, and the flags this does not know.
     pub fn set(&mut self, at: usize, entry: Entry) {
+        #[cfg(test)]
+        let entry = match entry.size {
+            Some(size) if fault::is_on(fault::Fault::SizeCut) => Entry {
+                size: Some(size & u64::from(u32::MAX)),
+                ..entry
+            },
+            _ => entry,
+        };
         let size = u32::try_from(entry.size.unwrap_or(0)).ok(); // Dropped: it is wide then.
         let time = u32::try_from(entry.modified).ok(); // Dropped: it is wide then.
         // A size on something that is no file has no column either.
@@ -202,6 +210,11 @@ impl Block {
         let odd_names = some_of(&other.odd_names, &range).iter();
         self.odd_names
             .extend(odd_names.map(|(at, name)| (moved(*at), name.clone())));
+    }
+
+    #[cfg(test)]
+    pub fn drop_odd_name(&mut self) {
+        self.odd_names.pop();
     }
 
     /// Gives back the room that growing has left over.

@@ -557,6 +557,12 @@ impl Blocks {
             let list = self.blocks_mut();
             let next = list.remove(at);
             let block = Arc::make_mut(&mut list[before]);
+            #[cfg(test)]
+            if fault::is_on(fault::Fault::JoinLosesOne) {
+                let all = std::mem::take(block);
+                block.first.clone_from(&all.first);
+                block.add(&all, 0..all.len() - 1);
+            }
             block.add(&next, 0..next.len());
             block.shrink();
         }
