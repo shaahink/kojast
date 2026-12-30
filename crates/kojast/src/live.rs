@@ -617,7 +617,7 @@ impl Live {
             // Once and at once. With four tries for each event, a folder that fails for good
             // where much happens would keep the index behind.
             tries = Tries {
-                failed: PAUSES.len() as u8,
+                failed: u8::try_from(PAUSES.len()).unwrap_or(u8::MAX),
                 is_last_round,
             };
             pause = None;
@@ -643,7 +643,9 @@ impl Live {
         };
         // One search of `open` for both, as this is done for each folder of a scan.
         match self.open.entry(folder.to_path_buf()) {
-            MapEntry::Vacant(place) => drop(place.insert(open)),
+            MapEntry::Vacant(place) => {
+                place.insert(open);
+            }
             MapEntry::Occupied(mut place) => {
                 open.last_touch = place.get().last_touch;
                 place.insert(open);
