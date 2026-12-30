@@ -59,7 +59,7 @@ pub(crate) fn question(post: &Post, line: String, bound: usize) -> Option<Vec<u8
     asked.then(|| answer.recv().ok()).flatten()
 }
 
-/// How long a root that was given up is left alone before it is asked for again. As the
+/// How long a root that is not watched is left alone before it is asked for again. As the
 /// longest pause in `live.rs`: one listing in a second costs next to nothing, and an index
 /// that is no longer right should not wait longer than that once it can be put right.
 const ROOT_PAUSE: Duration = Duration::from_secs(1);
@@ -79,8 +79,8 @@ pub(crate) struct Watcher {
     listers: Listers,
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
-    /// Since when the root is given up, or when it was last asked for since then.
-    given_up_since: Option<Instant>,
+    /// Since when the root is left alone, or when it was last asked for since then.
+    root_alone_since: Option<Instant>,
     age: Age,
     /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
     or_else: String,
@@ -105,7 +105,7 @@ impl Watcher {
             live: Live::new(),
             listers,
             unapplied,
-            given_up_since: None,
+            root_alone_since: None,
             age: Age(started),
             or_else,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
@@ -140,7 +140,7 @@ impl Watcher {
                 None => {
                     // If it is live now, it is until something comes.
                     let state = trust(&self.live, self.unapplied(), 1, ()).state;
-                    let waited = inbox.wait(self.given_up_since.map(|_| ROOT_PAUSE));
+                    let waited = inbox.wait(self.root_alone_since.map(|_| ROOT_PAUSE));
                     waited.map_err(|_| Error::Worker("all of them ended".into()))?;
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
@@ -212,19 +212,24 @@ impl Watcher {
         Ok(())
     }
 
-    /// While the root is given up: has it listed again when [`ROOT_PAUSE`] has passed. Asked
+    /// While the root is not watched: has it read again when [`ROOT_PAUSE`] has passed. Asked
     /// at every turn, so neither silence nor many messages can keep it from being done.
     fn ask_for_root(&mut self) -> Result<(), Error> {
-        if !self.live.root_is_given_up() {
-            self.given_up_since = None;
+        if !self.live.root_is_left_alone() {
+            self.root_alone_since = None;
             return Ok(());
         }
         let now = Instant::now();
-        let since = self.given_up_since.get_or_insert(now);
+        let since = self.root_alone_since.get_or_insert(now);
         if now.duration_since(*since) < ROOT_PAUSE {
             return Ok(());
         }
         *since = now;
+        // Names in it may have changed unseen, so once it is watched, all of it is read in
+        // depth. That is too much for each second, so the watch is tried by itself first.
+        if self.live.root_is_open() && self.feed.watch(Path::new("")).is_err() {
+            return Ok(()); // Named already.
+        }
         self.live.ask_for_root();
         self.do_work()
     }

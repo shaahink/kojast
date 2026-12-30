@@ -40,7 +40,7 @@
 //!    about it and each touch of a folder above it, and in full after a loss and, one
 //!    time until it is listed, by the next listing of any folder that succeeds. For the
 //!    root there may be none of these, as nothing below it is open, so it is asked for
-//!    again and again (`ask_for_root`). The same error for the details of one name: what
+//!    again and again (`ask_for_root`), and so is one that was refused or is not watched. The same error for the details of one name: what
 //!    is known of it stays, it is named, and its folder is listed again once, later.
 //!    That listing, or an event, has its details and ends the naming, or it stays named.
 //!    An event whose look failed knows nothing that is newer than a listing. So if its
@@ -502,15 +502,23 @@ impl Live {
         }
     }
 
-    /// Whether the root was given up. Then nothing below it is open either, so no event and
-    /// no other listing can have it asked for.
-    pub fn root_is_given_up(&self) -> bool {
-        self.given_up.contains_key(Path::new(""))
+    /// Whether the root is not watched, for whatever reason, and no listing of it is awaited.
+    /// Then no event can have it asked for, and if it was not listed, nothing below it is
+    /// open and no other listing can.
+    pub fn root_is_left_alone(&self) -> bool {
+        let root = Path::new("");
+        let is_awaited = self.open.get(root).is_some_and(|it| it.waiting.is_some());
+        self.unwatched.contains_key(root) && !is_awaited
     }
 
-    /// Asks for the root anew if it was given up. To be called now and then while it is.
+    /// Whether the root was listed, so that only its watch can be missing.
+    pub fn root_is_open(&self) -> bool {
+        self.open.contains_key(Path::new(""))
+    }
+
+    /// Asks for the root anew if it is left alone. To be called now and then while it is.
     pub fn ask_for_root(&mut self) {
-        if self.root_is_given_up() {
+        if self.root_is_left_alone() {
             self.read_again(Path::new(""));
         }
     }
@@ -1064,14 +1072,14 @@ mod tests {
         let mut live = tree();
         event(&mut live, "", Change::Touched, folder());
         assert_eq!(fail_until_given_up(&mut live, ""), 4);
-        assert!(live.root_is_given_up());
+        assert!(live.root_is_left_alone());
         for _ in 0..3 {
             live.ask_for_root();
             assert!(fail_until_given_up(&mut live, "") > 0);
-            assert!(live.root_is_given_up() && live.unwatched.len() == 1);
+            assert!(live.root_is_left_alone() && live.unwatched.len() == 1);
         }
         live.ask_for_root();
-        assert!(!live.root_is_given_up());
+        assert!(!live.root_is_left_alone());
         live.ask_for_root(); // It is asked for already.
         fill(&mut live, "", names(&[("d", folder())]));
         fill(&mut live, "d", names(&[("new", file(1))]));
