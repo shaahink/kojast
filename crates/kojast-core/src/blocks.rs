@@ -296,6 +296,9 @@ impl Blocks {
         }
         self.packing = self.list.get(end).map(|block| block.first.clone());
         self.blocks_mut().splice(start..end, builder.finish());
+        if self.packing.is_none() {
+            self.blocks_mut().shrink_to_fit();
+        }
         Ok(self.packing.is_none())
     }
 
