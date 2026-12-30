@@ -123,7 +123,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |
 | Ground | W22 what the cold review left | W34 | done; decisions K57 to K59 by the run |
-| Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | todo |
+| Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | done; decisions K94 to K96 by the run; the final code had its full gate on Windows and on hosted Linux, the 100 churn seeds on Linux ran before the last five fixes (`tracker/phase-3/w35.md`); left: X29 and three more named there |
 | Ground | W24a a second experiment in the prototype | W21 | done: 23 records, `reports/Compact index experiment 2.md` |
 | Ground | W24 design note, read twice. **Gate A** | W24a | done: `reports/Design note, the blocks in the product.md`; read by two; Gate A below |
 | Swap | W30 folders the engine cannot follow say so | W23 | todo |
