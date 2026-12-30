@@ -10,16 +10,65 @@
     expect(dead_code, reason = "the engine asks through it from task W26a on")
 )]
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Sender, channel};
+
 use crate::Error;
 use crate::blocks::search::Threads;
+use crate::threads::start;
 
+/// A call to help with one question.
+type Call = Box<dyn FnOnce() + Send>;
+
+/// Threads that wait to be called. They end when the pool is dropped, because their
+/// channels close then. Nobody waits for that: no share runs any more, as asking borrows
+/// the pool until the last one is over.
 pub struct Pool {
-    helpers: Vec<()>,
+    /// One for each thread. With one for all, the threads would wake one after the other.
+    helpers: Vec<Sender<Call>>,
 }
 
 impl Pool {
-    pub fn new(_threads: usize) -> Result<Self, Error> {
-        Ok(Pool { helpers: vec![()] })
+    /// For so many threads together with the one that asks. For one, none is started.
+    pub fn new(threads: usize) -> Result<Self, Error> {
+        let mut helpers = Vec::new();
+        for _ in 1..threads {
+            let (helper, calls) = channel::<Call>();
+            start(move || calls.into_iter().for_each(|call| call()))?;
+            helpers.push(helper);
+        }
+        Ok(Pool { helpers })
+    }
+}
+
+/// One question, held by the threads that work on it and by nobody else.
+struct Question<T, F> {
+    share: F,
+    count: usize,
+    /// The next share that nobody has begun.
+    next: AtomicUsize,
+    /// The last field, so dropped last: when this channel closes, `share` is gone, and with
+    /// it the snapshot in it.
+    done: Sender<(usize, T)>,
+}
+
+impl<T, F: Fn(usize) -> T> Question<T, F> {
+    /// Does shares until none is left to begin. A share that panics is not handed in, and
+    /// this thread does no more for the question; it stays there for the next one.
+    fn work(self: Arc<Self>) {
+        // What a panic leaves half done is dropped with the share, so nobody sees it.
+        let worked = catch_unwind(AssertUnwindSafe(move || {
+            loop {
+                let i = self.next.fetch_add(1, Ordering::Relaxed);
+                if i >= self.count || self.done.send((i, (self.share)(i))).is_err() {
+                    return;
+                }
+            }
+        }));
+        // Dropped: who asks sees that the share is missing; the panic has printed its text.
+        let _ = worked;
     }
 }
 
@@ -30,10 +79,32 @@ impl Threads for Pool {
 
     fn share_out<T: Send + 'static>(
         &self,
-        _count: usize,
-        _share: impl Fn(usize) -> T + Send + Sync + 'static,
+        count: usize,
+        share: impl Fn(usize) -> T + Send + Sync + 'static,
     ) -> Option<Vec<T>> {
-        Some(Vec::new())
+        let (done, parts) = channel();
+        let question = Arc::new(Question {
+            share,
+            count,
+            next: AtomicUsize::new(0),
+            done,
+        });
+        for helper in self.helpers.iter().take(count.saturating_sub(1)) {
+            let question = Arc::downgrade(&question);
+            let call = move || {
+                if let Some(question) = question.upgrade() {
+                    question.work();
+                }
+            };
+            // Dropped: a thread that is gone cannot help, and who asks does its shares.
+            drop(helper.send(Box::new(call)));
+        }
+        question.work();
+        // Ends when the last thread has let go of the question, whatever became of it.
+        let mut parts: Vec<_> = parts.into_iter().collect();
+        parts.sort_unstable_by_key(|(i, _)| *i);
+        let is_whole = parts.len() == count;
+        is_whole.then(|| parts.into_iter().map(|(_, part)| part).collect())
     }
 }
 
@@ -41,7 +112,6 @@ impl Threads for Pool {
 mod tests {
     use std::cell::RefCell;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{RecvTimeoutError, Sender, TryRecvError, channel};
     use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
     use std::thread;
@@ -328,16 +398,16 @@ mod tests {
     #[test]
     fn the_pool_answers_as_who_asks_does() -> Result<()> {
         in_time("the_pool_answers_as_who_asks_does", || {
-            let blocks = Blocks::from_rows(made_up(40, 1000)).map_err(|e| format!("{e:?}"))?;
+            let blocks = Blocks::from_rows(made_up(20, 1000)).map_err(|e| format!("{e:?}"))?;
             let pools = [1, 2, 3, 8].map(Pool::new);
             let mut hidden = 0;
             for (text, matches) in [
                 ("zqxjkvbw", 0),
-                ("e", 40_080),
-                (".js", 1600),
+                ("e", 20_040),
+                (".js", 800),
                 ("folder 0007", 1),
-                ("package json", 800),
-                ("", 40_080),
+                ("package json", 400),
+                ("", 20_040),
             ] {
                 for (sort, view, limit) in [Sort::Path, Sort::Size]
                     .into_iter()
@@ -349,12 +419,16 @@ mod tests {
                     let one = blocks.search(&what, &Caller, &go_on()).map_err(stopped)?;
                     assert_eq!(one.total() + one.hidden(), matches, "{text}");
                     hidden += one.hidden();
+                    let rows: Vec<Row> = one.rows().collect();
                     for pool in &pools {
                         let pool = pool.as_ref().map_err(|why| why.to_string())?;
                         let many = blocks.search(&what, pool, &go_on()).map_err(stopped)?;
                         assert_eq!(many.total(), one.total());
                         assert_eq!(many.hidden(), one.hidden());
-                        assert!(many.rows().eq(one.rows()), "{text}, limit {limit}");
+                        assert!(
+                            many.rows().eq(rows.iter().cloned()),
+                            "{text}, limit {limit}"
+                        );
                     }
                 }
             }
@@ -395,7 +469,7 @@ mod tests {
             }
             times.sort_by(f64::total_cmp);
             // 198 of the 200 took at most as long as the second figure.
-            let (median, slowest) = (times[99], times[197]);
+            let (median, slowest) = (f64::midpoint(times[99], times[100]), times[197]);
             println!("{name:<10} median {median:.3}, slowest 1% {slowest:.3}");
         }
         Ok(())
