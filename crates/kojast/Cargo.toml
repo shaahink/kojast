@@ -29,6 +29,8 @@ deliberate-fault-new-folder-is-not-read = []
 deliberate-fault-void-listing-counts = []
 
 [dependencies]
+# Substring search over the names of the compact index (`src/blocks`).
+memchr = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

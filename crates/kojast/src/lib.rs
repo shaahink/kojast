@@ -6,6 +6,7 @@
 
 mod answer;
 mod ask;
+mod blocks;
 mod error;
 mod exact_path;
 mod fault;
