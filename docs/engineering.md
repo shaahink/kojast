@@ -99,12 +99,12 @@ What the product and `xtask` use. Adding one needs a line here saying why the st
 | `serde`, `serde_json` | Protocol, `--json` output and the saved file. `xtask` uses `serde_json` only |
 | `rustix` | Linux system calls with safe wrappers |
 | `windows-sys` | Windows system calls |
+| `memchr` | SIMD byte and substring search, for the names of the compact index (`docs/decisions.md`, K46). `serde_json` already brings it |
 
 Considered, not used:
 
 | Crate | Why it was considered |
 |---|---|
-| `memchr` | SIMD byte and substring search. Decided for the compact index (`docs/decisions.md`, K46) |
 | `memmap2` | Mapping the index file |
 | `thiserror` | Error types without boilerplate |
 | `proptest` (tests only) | Model-based tests |

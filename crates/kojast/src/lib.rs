@@ -6,6 +6,7 @@
 
 mod answer;
 mod ask;
+mod blocks;
 mod channel;
 mod console;
 mod engine;

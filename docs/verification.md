@@ -22,6 +22,7 @@ It goes on after a red step, prints one line per step at the end, and exits with
 | Citations | That every fact test named in a comment exists, on a system that line is built for | `cargo test --locked -p xtask --test citations` |
 | The rules of the code | That the tree keeps the rules listed in `docs/engineering.md` section 2: paths, `unsafe`, `cfg`, dropped errors, dependencies, licences, the compiler | `cargo test --locked -p xtask --test rules --test packages` |
 | The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast --lib live::` |
+| The blocks against the map | That the compact index of `crates/kojast/src/blocks` holds the same entries and gives the same answers as the map after each of many random changes; five faults switched on in test code are each found | a few seeds in the ordinary tests; 100 seeds of 200 steps with `cargo test --release -p kojast --lib blocks::check -- --ignored --nocapture`, other numbers with `KOJAST_CHECK_SEEDS` and `KOJAST_CHECK_STEPS` |
 | The product as a user meets it | Commands, answers, the engine, its clients | `cargo test --locked -p kojast --test acceptance --test watch --test serve` |
 | Compare | That the index of `kojast index` equals the disk, three ways | `cargo xtask compare ROOT`, with ROOT empty or missing |
 | Churn | That the index of `kojast watch` equals the disk after changes made while it ran | `cargo xtask churn --seed N --ops 200` |
@@ -46,6 +47,8 @@ These faults were first made by hand in phases one and two. The others made then
 ## 3. Measuring
 
 The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `docs/knowledge.md` section 2. Nothing fails on a timing.
+
+The blocks, which the engine does not use yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
 
 The targets are in `bench/targets.toml`; until task W21 creates it, in `tracker/phase-3/plan.md`, "Targets".
 
