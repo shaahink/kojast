@@ -58,19 +58,25 @@ The modules of `crates/kojast/src`:
 | `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
 
-Who uses whom. An arrow goes from the user to what it uses, and none goes back up:
+Who uses whom. Each line uses only what stands in lines below it, so there is no circle:
 
 ```
-main.rs -> watch.rs -> serve.rs -> ask.rs -> channel.rs -> serve/
-              |            |          |
-              |            +----------+--> engine.rs (serve only), protocol.rs, threads.rs
-              +-> console.rs -> engine.rs, protocol.rs, threads.rs
-              +-> engine.rs -> feed.rs, inbox.rs, lister.rs, live.rs, answer.rs, protocol.rs
-lister.rs -> walk.rs -> live.rs -> index.rs
-answer.rs -> protocol.rs -> view.rs, index.rs
+main      uses watch, ask, answer, walk, store
+watch     uses serve, console, engine, lister, feed, inbox, protocol, channel, walk, threads
+serve     uses ask, engine (to pose a question), protocol, channel, threads
+ask       uses protocol, channel, walk, threads
+console   uses engine (to pose a question), protocol, threads
+engine    uses answer, protocol, lister, feed, inbox, live, walk
+lister    uses walk, live, threads
+answer    uses protocol, view, index
+protocol  uses view, index
+walk      uses live, index
+feed      uses live
+channel   uses serve/
+live, view, store use index
 ```
 
-Left out: `error.rs`, `fault.rs`, `misleading.rs`, `exact_path.rs`, `store.rs`, and what `watch.rs` uses only to hand it on. The library names no option of the command line: `main.rs` has those words and gives them to it.
+Left out: `error.rs`, `fault.rs`, `misleading.rs` and `exact_path.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
 
 `unsafe` is in two files, `feed/windows_calls.rs` and `serve/windows_calls.rs`, behind safe functions.
 
