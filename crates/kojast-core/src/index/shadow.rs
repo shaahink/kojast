@@ -42,7 +42,15 @@ pub struct Counts {
     pub looks: u64,
     /// Answers to searches: their rows, order, total and what the view hid.
     pub answers: u64,
+    /// Steps of packing, after each of which everything was compared.
+    pub packed: u64,
+    /// Those of the changes that came between two steps of one packing.
+    pub amid: u64,
 }
+
+/// The blocks are packed in shadow mode after this part of as many changes as there are entries.
+/// By the rule of the product no churn and no burst would come to it.
+const PACKED_AFTER: u64 = 32;
 
 /// An index that is held twice.
 #[derive(Clone)]
@@ -50,6 +58,9 @@ pub struct Shadow {
     map: Map,
     blocks: Blocks,
     compared: Compared,
+    /// Changes since the scan was over or packing was last done.
+    changes: Option<u64>,
+    is_packing: bool,
     counts: Cell<Counts>,
     difference: OnceCell<String>,
 }
@@ -60,6 +71,8 @@ impl Shadow {
             map: Map::default(),
             blocks: Blocks::default(),
             compared,
+            changes: None,
+            is_packing: false,
             counts: Cell::default(),
             difference: OnceCell::new(),
         }
@@ -119,19 +132,37 @@ impl Shadow {
         given
     }
 
-    /// The map is as it was.
+    /// The map is as it was. What the blocks find wrong with themselves is a difference.
     pub(super) fn scan_is_over(&mut self) -> Result<(), Misfit> {
-        self.blocks.scan_is_over()
+        self.changes = Some(0);
+        let is_right = self.blocks.scan_is_over();
+        self.judge("the end of the scan", || match is_right {
+            Ok(()) => Ok(0),
+            Err(why) => Err(format!("the blocks are wrong: {why}")),
+        });
+        Ok(())
     }
 
+    /// Sooner than the blocks say, see [`PACKED_AFTER`].
     pub(super) fn is_loose(&self) -> bool {
-        self.blocks.is_loose()
+        let is_enough = |changes| changes > 0 && changes * PACKED_AFTER >= self.map.len() as u64;
+        self.is_packing || self.blocks.is_loose() || self.changes.is_some_and(is_enough)
     }
 
-    /// Any block can have been written, so everything is compared.
+    /// Any block can have been written, so everything is compared. The trees of churn have some
+    /// ten blocks, so there a step is made smaller, for changes to come between two.
     pub(super) fn pack_some(&mut self, blocks: usize) -> Result<bool, Misfit> {
+        let blocks = match self.compared {
+            Compared::Everything => blocks.div_ceil(16),
+            Compared::Near => blocks,
+        };
         let is_done = self.blocks.pack_some(blocks)?;
-        self.compare_everything();
+        self.judge("packing", || compare_everything(&self.map, &self.blocks));
+        self.is_packing = !is_done;
+        if is_done {
+            self.changes = Some(0);
+        }
+        self.count(|counts| counts.packed += 1);
         Ok(is_done)
     }
 
@@ -195,8 +226,11 @@ impl Shadow {
                 Compared::Near => compare_near(&self.map, &self.blocks, path),
             }
         });
+        self.changes = self.changes.map(|changes| changes + 1);
+        let amid = u64::from(self.is_packing);
         self.count(|counts| {
             counts.changes += 1;
+            counts.amid += amid;
             counts.entries += entries.unwrap_or(0) as u64;
         });
     }
@@ -435,6 +469,43 @@ mod tests {
         assert!(done && both.search(&what, &Caller, &stop_after(by_map)).is_err());
         assert!(asked.load(Ordering::Relaxed) > by_map);
         assert_eq!(both.difference(), None);
+        Ok(())
+    }
+
+    /// Packing comes sooner than in the product and in smaller steps, so that changes come
+    /// between two of them; what a step does wrong is seen after it, and so is a wrong depth.
+    #[test]
+    fn packing_is_compared_and_comes_often() -> Result {
+        let new = |i: usize| Path::new("folder 0003").join(format!("NEW Ä{i:05}"));
+        for compared in BOTH {
+            let mut both = shadow(compared)?;
+            both.scan_is_over()?;
+            for i in 0..227 {
+                assert!(!both.is_loose(), "{i} changes");
+                both.put(&new(i), file(7))?;
+            }
+            assert!(both.is_loose(), "after a 32nd of 7,237");
+            assert_eq!(both.pack_some(4)?, false, "it has 15 blocks or more");
+            both.put(&new(227), file(7))?;
+            assert!(both.is_loose(), "it is not done");
+            let mut steps = 1;
+            while both.is_loose() {
+                both.pack_some(4)?;
+                steps += 1;
+            }
+            let counts = both.counts();
+            assert_eq!((counts.packed, counts.amid), (steps, 1));
+            assert_eq!(both.difference(), None);
+
+            fault::with(Fault::PackingDropsOddName, || both.pack_some(99))?;
+            let said = both.difference().ok_or("no difference")?;
+            assert!(said.starts_with("packing"), "{said}");
+
+            let mut both = shadow(compared)?;
+            both.blocks = crate::blocks::tests::with_wrong_depth();
+            both.scan_is_over()?;
+            assert!(both.difference().is_some());
+        }
         Ok(())
     }
 

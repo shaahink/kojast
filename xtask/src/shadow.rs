@@ -23,6 +23,8 @@ pub struct Totals {
     compared: Cell<u64>,
     looks: Cell<u64>,
     answers: Cell<u64>,
+    packed: Cell<u64>,
+    amid: Cell<u64>,
 }
 
 impl Totals {
@@ -35,6 +37,8 @@ impl Totals {
             ("compared", &self.compared),
             ("looks", &self.looks),
             ("answers", &self.answers),
+            ("packed", &self.packed),
+            ("amid", &self.amid),
         ] {
             let more = said[name].as_u64();
             sum.set(sum.get() + more.ok_or("shadow mode does not count")?);
@@ -47,11 +51,14 @@ impl std::fmt::Display for Totals {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} changes, {} entries after them, {} looks at one path, {} answers",
+            "{} changes, {} entries after them, {} looks at one path, {} answers; \
+             {} steps of packing, {} of the changes between two of them",
             self.changes.get(),
             self.compared.get(),
             self.looks.get(),
-            self.answers.get()
+            self.answers.get(),
+            self.packed.get(),
+            self.amid.get()
         )
     }
 }
