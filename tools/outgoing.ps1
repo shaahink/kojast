@@ -33,11 +33,12 @@ $added = @(git -C $Repo diff $Range | Where-Object { $_ -match '^\+' -and $_ -no
 if ($LASTEXITCODE -ne 0) { "git could not give the difference $Range"; exit 2 }
 
 # A home folder, unless it is one that the documents and the hosted machines use as an example.
-# Each is written in two halves, so that this file does not find itself.
+# Each is written in two halves, so that this file does not find itself; the brackets are needed,
+# as a comma binds more tightly than a plus.
 $homes = @(
-    '[A-Za-z]:\\Use' + 'rs\\(?!runneradmin|Public|<name>|me\b|you\b|user\b|USER)',
-    '/ho' + 'me/(?!runner|user|<name>|kojast)',
-    '/Use' + 'rs/(?!runner|<name>|user)'
+    ('[A-Za-z]:\\Use' + 'rs\\(?!runneradmin|Public|<name>|me\b|you\b|user\b|USER)'),
+    ('/ho' + 'me/(?!runner|user|<name>|kojast)'),
+    ('/Use' + 'rs/(?!runner|<name>|user)')
 )
 $hits = foreach ($pattern in $homes + $names) {
     $added | Select-String -Pattern $pattern | ForEach-Object {
