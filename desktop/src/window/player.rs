@@ -52,6 +52,8 @@ pub struct Player {
     typing: VecDeque<char>,
     waits_until: Option<Instant>,
     waits_for_answer: bool,
+    /// A picture was asked for and is not written yet.
+    waits_for_picture: bool,
 }
 
 impl Player {
@@ -64,7 +66,13 @@ impl Player {
             typing: VecDeque::new(),
             waits_until: None,
             waits_for_answer: false,
+            waits_for_picture: false,
         }
+    }
+
+    /// The picture that the script asked for is written.
+    pub fn picture_is_written(&mut self) {
+        self.waits_for_picture = false;
     }
 
     /// Plays on at the beginning of a frame: adds key presses to `events`, and gives what
@@ -72,6 +80,10 @@ impl Player {
     /// is in the search box is on the screen and nothing is on its way.
     pub fn play(&mut self, is_settled: bool, events: &mut Vec<Event>) -> (Option<Command>, Next) {
         // A script whose steps take no time, repeated, must not hold up the frame.
+        if self.waits_for_picture {
+            // It is taken of the frame after the one that asked for it.
+            return (None, Next::Frame);
+        }
         for _ in 0..=self.steps.len() {
             if let Some(until) = self.waits_until {
                 let now = Instant::now();
@@ -140,7 +152,10 @@ impl Player {
                 }),
                 Step::More => Command::More,
                 Step::Index => Command::Index,
-                Step::Shot(file) => Command::Shot(file.into()),
+                Step::Shot(file) => {
+                    self.waits_for_picture = true;
+                    Command::Shot(file.into())
+                }
                 Step::Quit => Command::Quit,
             };
             return (Some(command), Next::Frame);

@@ -49,6 +49,9 @@ pub fn mark(ui: &Ui) -> Color32 {
 pub fn set(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         style.interaction.selectable_labels = false;
+        // A cursor that blinks draws two frames a second for as long as the window is
+        // in front; this one stands still, and an idle window draws nothing.
+        style.visuals.text_cursor.blink = false;
         style.spacing.item_spacing = egui::vec2(8.0, 4.0);
         style.spacing.button_padding = egui::vec2(9.0, 4.0);
         for (text_style, font) in &mut style.text_styles {

@@ -50,6 +50,13 @@ fn main() -> eframe::Result {
             .with_inner_size([1180.0, 720.0])
             .with_min_inner_size([640.0, 360.0]),
         renderer: eframe::Renderer::Glow,
+        // A frame is given to the system when it is drawn, without waiting for the
+        // display's next refresh: else every answer would wait for the frame of its key
+        // to be shown first. The window paces its frames itself (`pace::frame_waits`).
+        glow_options: eframe::egui_glow::GlowConfiguration {
+            vsync: false,
+            ..Default::default()
+        },
         ..Default::default()
     };
     eframe::run_native(

@@ -59,8 +59,12 @@ pub const FRAME_EVERY: Duration = Duration::from_millis(8);
 /// drawing a thousand frames a second. A frame that a key, a click or news of the engine
 /// asked for `is_pressing` and never waits.
 pub fn frame_waits(since: Duration, is_pressing: bool) -> Option<Duration> {
-    let _ = (since, is_pressing);
-    None
+    if is_pressing {
+        return None;
+    }
+    FRAME_EVERY
+        .checked_sub(since)
+        .filter(|wait| !wait.is_zero())
 }
 
 #[cfg(test)]

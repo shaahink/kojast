@@ -17,7 +17,7 @@ mod table;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ use crate::figures::Figures;
 use crate::health::{self, Losses};
 use crate::link::{self, Engine, Start, Stopper};
 use crate::listing::{By, Order};
-use crate::pace::Attention;
+use crate::pace::{self, Attention};
 use crate::process::Usage;
 use crate::query;
 use crate::script;
@@ -126,9 +126,16 @@ pub struct Window {
     player: Option<Player>,
     /// What the script asked for at the beginning of this frame.
     command: Option<Command>,
-    /// What became of the pictures a script took: told from whichever thread wrote them.
-    pictures: (Sender<String>, Receiver<String>),
+    /// The pictures a script asked for, as the drawing hands them over.
+    pictures: (Sender<Picture>, Receiver<Picture>),
+    /// The news that arrived before this frame began.
+    arrived: Vec<News>,
+    /// When the frame before this one began.
+    last_frame: Instant,
 }
+
+/// A picture of the window, and the file it is for.
+type Picture = (PathBuf, Arc<egui::ColorImage>);
 
 /// The keys of one frame that are the window's and not the search box's.
 #[derive(Default)]
@@ -239,6 +246,8 @@ impl Window {
             player,
             command: None,
             pictures: channel(),
+            arrived: Vec::new(),
+            last_frame: Instant::now(),
         };
         if args.root.is_some() && window.message.is_none() {
             window.start();
@@ -294,27 +303,32 @@ impl Window {
             == (self.text.as_str(), self.view, self.order)
     }
 
-    /// Asks for the next frame as a picture, and writes it to `file` when it comes.
+    /// Asks for a picture of what is drawn; it comes with one of the next frames.
     fn take_picture(&self, ctx: &egui::Context, file: PathBuf) {
-        let (tell, wake) = (self.pictures.0.clone(), ctx.clone());
-        let written = move |image: Arc<egui::ColorImage>| {
+        let tell = self.pictures.0.clone();
+        // Only handed on here: this runs in the middle of the drawing.
+        // Dropped: the error that the window is gone.
+        let taken = move |image: Arc<egui::ColorImage>| drop(tell.send((file, image)));
+        let callback = egui::ScreenshotCallback::new(taken);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
+    }
+
+    /// Writes the pictures that have come.
+    fn write_pictures(&mut self) {
+        for (file, image) in self.pictures.1.try_iter() {
             let said = match picture::write(&file, &image) {
                 Ok(()) => format!("Picture written: {}", file.display()),
                 Err(e) => format!("No picture {}: {e}", file.display()),
             };
-            // Dropped: the error that the window is gone.
-            drop(tell.send(said));
-            wake.request_repaint();
-        };
-        let callback = egui::ScreenshotCallback::new(written);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
+            self.note = Some((said, Instant::now()));
+            if let Some(player) = &mut self.player {
+                player.picture_is_written();
+            }
+        }
     }
 
     fn take_news(&mut self, ctx: &egui::Context) {
-        if let Some(said) = self.pictures.1.try_iter().last() {
-            self.note = Some((said, Instant::now()));
-        }
-        let arrived: Vec<News> = self.news.try_iter().collect();
+        let arrived = std::mem::take(&mut self.arrived);
         for news in arrived {
             match news {
                 News::Engine(engine) => {
@@ -558,6 +572,35 @@ fn engine_beside_this_program() -> PathBuf {
 impl eframe::App for Window {
     /// The script, if there is one, presses its keys before the frame looks at any.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // A frame that only a moving pointer, a wheel or an animation asked for keeps
+        // its distance from the one before; a key, a click and news do not wait.
+        self.arrived.extend(self.news.try_iter());
+        let presses = |event: &egui::Event| {
+            use egui::Event::{
+                ModifiersChanged, MouseMoved, MouseWheel, PointerGone, PointerMoved,
+            };
+            !matches!(
+                event,
+                PointerMoved(_)
+                    | MouseMoved(_)
+                    | MouseWheel { .. }
+                    | PointerGone
+                    | ModifiersChanged(_)
+            )
+        };
+        let is_pressing = !self.arrived.is_empty()
+            || self.drawn.is_some()
+            || raw_input.events.iter().any(presses);
+        if let Some(wait) = pace::frame_waits(self.last_frame.elapsed(), is_pressing) {
+            // News ends the wait, since it is pressing.
+            match self.news.recv_timeout(wait) {
+                Ok(news) => self.arrived.push(news),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(wait),
+            }
+        }
+        self.last_frame = Instant::now();
+        self.write_pictures();
         if self.player.is_none() {
             return;
         }
