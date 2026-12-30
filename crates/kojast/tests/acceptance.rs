@@ -908,6 +908,23 @@ fn a_saved_file_with_an_entry_out_of_place_is_refused() -> TestResult {
     Ok(())
 }
 
+/// K88. Names are not cut off, and an index without the name would not say that it lacks it.
+#[test]
+fn a_saved_file_with_a_name_longer_than_the_index_holds_is_refused() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    save(&index_of(&[("a", 1)]), &file)?;
+    let whole = fs::read_to_string(&file)?;
+    for (length, is_held) in [(60_000, true), (60_001, false)] {
+        let name = format!("{:?}", "x".repeat(length));
+        fs::write(&file, whole.replace(r#""a""#, &name))?;
+        let error = load(&file).err().map(|error| error.to_string());
+        let is_too_long = error.as_ref().is_some_and(|why| why.contains("too long"));
+        assert_eq!((error.is_none(), is_too_long), (is_held, !is_held));
+    }
+    Ok(())
+}
+
 /// Files of a tree, `/` between folders. What `tidy` hides of it is in [`CLUTTER`].
 const TREE: &[&str] = &[
     "git/.git/config",

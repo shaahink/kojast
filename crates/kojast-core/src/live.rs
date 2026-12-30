@@ -1863,6 +1863,29 @@ pub(crate) mod tests {
         assert!(live.scanned);
     }
 
+    /// K74. Nothing is called scanned, and so no answer `complete`, before the depths are right:
+    /// here `a/b` is in a file. The scan can end with a listing and with an event.
+    #[test]
+    fn an_index_with_a_wrong_depth_does_not_end_the_first_scan() {
+        for by_event in [false, true] {
+            let mut live = Live::over(crate::blocks::tests::with_wrong_depth().into());
+            let root = point(&mut live, "");
+            let mut given = Ok(());
+            if by_event {
+                live.take_listing(
+                    Path::new(""),
+                    root,
+                    names(&[("a", file(1)), ("d", folder())]),
+                );
+                given = live.apply(Event::Name("d".into(), Change::Vanished), |_| Look::Nothing);
+            } else {
+                given = given.and(live.listed(Path::new(""), root, names(&[("a", file(1))])));
+            }
+            assert_eq!(given, Err(Misfit::NoFolder(system("a/b"))), "{by_event}");
+            assert!(!live.scanned);
+        }
+    }
+
     /// Events that the feed lost during the first scan do not end it.
     #[test]
     fn a_loss_during_the_first_scan_does_not_end_it() {

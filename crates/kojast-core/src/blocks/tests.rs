@@ -287,6 +287,11 @@ fn a_depth_that_cannot_be_is_found() -> Result<(), Misfit> {
     Ok(())
 }
 
+/// The file `a`, and an entry below it.
+pub fn with_wrong_depth() -> Blocks {
+    as_given(&[("", &[(0, "a", file(1)), (1, "b", file(1))])])
+}
+
 /// A folder, and the entries of a block: depth, name and what it is.
 type Given<'a> = (&'a str, &'a [(u16, &'a str, Entry)]);
 
