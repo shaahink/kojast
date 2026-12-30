@@ -7,8 +7,15 @@ use std::ffi::OsString;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
-use super::Reply;
 use crate::{Entry, Index, Kind, Query, Row, search};
+
+/// The part of an answer that depends on the entries.
+#[derive(Debug, PartialEq)]
+pub struct Reply {
+    pub total: usize,
+    pub hidden: usize,
+    pub rows: Vec<Row>,
+}
 
 pub struct Model(Index);
 
@@ -50,6 +57,7 @@ impl Model {
         }
     }
 
+    #[allow(dead_code, reason = "until step 5 of W25")]
     pub fn set_children(
         &mut self,
         folder: &Path,
