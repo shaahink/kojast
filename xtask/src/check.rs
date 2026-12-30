@@ -271,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn the_full_gate_has_seven_steps_and_the_quick_one_five() {
+    fn the_full_gate_has_eight_steps_and_the_quick_one_five() {
         let churn = |seeds: std::ops::RangeInclusive<u64>, with_fault| -> Vec<Run> {
             seeds.map(|seed| Run::Churn { seed, with_fault }).collect()
         };
@@ -285,6 +285,7 @@ mod tests {
             "compare, faulted",
             "churn",
             "churn, faulted",
+            "rules, faulted",
         ];
         assert_eq!(names, expected);
         assert_eq!(full[4].runs, [Run::Compare { with_fault: true }]);

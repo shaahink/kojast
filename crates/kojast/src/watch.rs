@@ -293,9 +293,7 @@ impl Watcher {
                     self.unapplied.fetch_sub(1, Ordering::SeqCst);
                 }
                 Some(Next::Message(Message::Listed(folder, point, listing))) => {
-                    self.listers.taken()?;
-                    self.live.listed(&folder, point, listing);
-                    self.do_work()?;
+                    self.listed(&folder, point, listing)?;
                 }
                 Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
@@ -343,6 +341,12 @@ impl Watcher {
                 return Ok(());
             }
         }
+    }
+
+    fn listed(&mut self, folder: &Path, point: u64, listing: Listing) -> Result<(), Error> {
+        self.listers.taken()?;
+        self.live.listed(folder, point, listing);
+        self.do_work()
     }
 
     /// Asks for news of the root that the feed does not deliver. An error if it is gone.
@@ -706,14 +710,18 @@ mod fault {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
+    use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
 
     use serde_json::{Value, json};
 
     use super::{
-        Age, Inbox, Query, Sort, State, error_line, find, io, read_feed, report, to_line, trust,
+        Age, Feed, Inbox, Listers, Query, Root, Sort, State, Watcher, error_line, find, io,
+        read_feed, report, start, to_line, trust,
     };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
@@ -877,6 +885,58 @@ mod tests {
         assert_says((&live, 3, "a"), "behind", &reasons, 1)?;
         let reasons = ["degraded", "denied", "failed"];
         assert_says((&live, 0, "a"), "degraded", &reasons, 1)?;
+        Ok(())
+    }
+
+    /// Rule 3 of `live.rs`, on the real disk: a file made after its folder was listed and
+    /// before that listing is applied. The listing is held in hand meanwhile, so the event
+    /// is the only one that knows the file, and it comes only if the folder was watched
+    /// before it was listed. On Windows the whole root is watched at once.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_file_made_between_a_listing_and_its_use_is_found() -> TestResult {
+        let limit = Duration::from_secs(30);
+        let name = format!("kojast-rule-3-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(folder.join("d"))?;
+        let disk = fs::canonicalize(&folder)?;
+        let (feed, mut reader) = Feed::open(&disk)?;
+        let (send, batches) = channel();
+        start(move || while send.send(reader.next()).is_ok() {})?;
+        let (send, listed) = channel();
+        let listers = Listers::start(1, &disk, move |folder, point, listing| {
+            send.send((folder, point, listing)).is_ok()
+        })?;
+        let mut watcher = Watcher {
+            root: Root {
+                shown: folder.clone(),
+                disk: disk.clone(),
+            },
+            feed,
+            live: Live::new(),
+            listers,
+            unapplied: Arc::new(AtomicUsize::new(0)),
+            age: Age(0),
+            #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
+            fault: super::fault::Fault::new(),
+        };
+        watcher.feed.watch(Path::new(""))?;
+        watcher.do_work()?;
+        let (root, point, listing) = listed.recv_timeout(limit)?;
+        watcher.listed(&root, point, listing)?;
+
+        let (d, point, listing) = listed.recv_timeout(limit)?;
+        assert_eq!(d, Path::new("d"));
+        fs::write(disk.join("d").join("new"), "x")?;
+        watcher.listed(&d, point, listing)?;
+        // It comes after every earlier change.
+        fs::write(disk.join(".kojast-sync-1"), "")?;
+        while watcher.live.marker.is_none() {
+            watcher.apply(&batches.recv_timeout(limit)??)?;
+        }
+        let is_found = watcher.live.entries.contains_key(&d.join("new"));
+        fs::remove_dir_all(&folder)?;
+        assert!(is_found, "{:?}", watcher.live.entries);
         Ok(())
     }
 
