@@ -409,7 +409,7 @@ mod tests {
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::threads::start;
-    use crate::{Entry, Kind};
+    use crate::{Entry, Index, Kind, Reply, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -656,6 +656,65 @@ mod tests {
         let fits = to_line(&answer, usize::MAX)?.len() - 1;
         assert!(!to_line(&answer, fits)?.starts_with(b"{\"error\""));
         assert!(to_line(&answer, fits - 1)?.starts_with(b"{\"error\""));
+        Ok(())
+    }
+
+    /// The bytes of version 1 of the protocol, the order of the fields included, and the
+    /// client makes the same text of them as the engine would.
+    #[test]
+    fn each_answer_is_byte_for_byte_that_of_version_1() -> TestResult {
+        let mut live = root_listed(&["d"])?;
+        live.not_watched(Path::new("d"), "full".into());
+        live.refused.insert("d".into(), "no".into());
+        live.failed.insert("e".into(), "odd".into());
+        live.marker = Some("m".into());
+        let query = Query {
+            text: "a",
+            sort: Sort::Path,
+            limit: 1,
+            view: View::Tidy,
+            problems: 1,
+        };
+        let one = |path: &str, why: &str| {
+            format!(r#"{{"count":1,"first":[{{"path":"{path}","error":"{why}"}}]}}"#)
+        };
+        let (unwatched, refused, failed) = (one("d", "full"), one("d", "no"), one("e", "odd"));
+        let row = r#"{"path":"a","kind":"file","size":null,"modified":0}"#;
+        let found = format!(
+            r#""total":1,"truncated":false,"limit":1,"view":"tidy","hidden":0,"results":[{row}]}}"#
+        );
+
+        let trust = trust(&live, 2, query.problems);
+        let answer = find(&live, trust, Path::new("r"), 1, &query, 9);
+        let line = String::from_utf8(to_line(&answer, usize::MAX)?)?;
+        let head = r#""status":"partial","state":"scanning","reasons":["scanning","degraded","denied","failed"],"pending":3"#;
+        let expected = format!(
+            r#"{{{head},"unwatched_folders":{unwatched},"root":"r","taken_at":1,"age_seconds":8,"refused_folders":{refused},"failed_entries":{failed},{found}"#
+        );
+        assert_eq!(line, expected.clone() + "\n");
+        let reply: Reply = serde_json::from_str(&line)?;
+        assert_eq!(reply.to_text(query.sort), answer.to_text(query.sort));
+
+        let line = String::from_utf8(to_line(&report(&live, 2, 1), usize::MAX)?)?;
+        let expected = format!(
+            r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0}}"#
+        );
+        assert_eq!(line, expected + "\n");
+
+        let saved = Index {
+            root: "r".into(),
+            taken_at: 1,
+            refused: Vec::new(),
+            failed: Vec::new(),
+            entries: live.entries.clone(),
+        };
+        let mut line = Vec::new();
+        search(&saved, &query, 9).write_json(&mut line)?;
+        let none = r#"{"count":0,"first":[]}"#;
+        let expected = format!(
+            r#"{{"status":"complete","state":"saved","reasons":[],"pending":null,"unwatched_folders":null,"root":"r","taken_at":1,"age_seconds":8,"refused_folders":{none},"failed_entries":{none},{found}"#
+        );
+        assert_eq!(String::from_utf8(line)?, expected);
         Ok(())
     }
 

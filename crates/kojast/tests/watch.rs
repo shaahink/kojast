@@ -487,6 +487,41 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// The bytes of version 1 of the protocol. The fields are named in the order in which
+    /// the type of the request has them.
+    #[test]
+    fn each_error_is_byte_for_byte_that_of_version_1() -> TestResult {
+        let mut watch = Watch::start()?;
+        for (line, error) in [
+            (r#"dance "x""#, r#"unknown command \"dance\""#),
+            ("", r#"unknown command \"\""#),
+            (
+                r#"{"search":"a","limt":1}"#,
+                "request not understood: unknown field `limt`, expected one of `search`, \
+                 `limit`, `view`, `sort`, `problems` at line 1 column 20",
+            ),
+            (
+                r#"{"limit":1}"#,
+                "request not understood: missing field `search` at line 1 column 11",
+            ),
+            (
+                r#"{"status":true,"x":1}"#,
+                "request not understood: unknown field `x`, expected `status` or `problems` \
+                 at line 1 column 18",
+            ),
+            (
+                r#"{"status":false}"#,
+                "request not understood: status can only be true",
+            ),
+        ] {
+            assert_eq!(watch.ask(line)?, format!(r#"{{"error":"{error}"}}"#));
+        }
+        watch.commands.write_all(b"search \xff\n")?;
+        let expected = r#"{"error":"the line is not valid UTF-8"}"#;
+        assert_eq!(watch.answer()?, expected);
+        Ok(())
+    }
+
     #[test]
     fn the_status_can_be_asked_for_in_json_with_every_problem() -> TestResult {
         let mut watch = Watch::start()?;
