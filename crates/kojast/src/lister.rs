@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::Error;
-use crate::engine::start;
-use crate::live::{Listing, Look};
-use crate::walk::entry_of;
+use crate::live::Listing;
+use crate::threads::start;
+use crate::walk::{is_gone, seen};
 
 /// More threads than this are not started, however many the machine can run at once.
 const MOST_LISTERS: usize = 8;
@@ -118,30 +118,6 @@ fn list(folder: &Path) -> Listing {
     }
 }
 
-/// What is at `path` now.
-pub fn look(path: &Path) -> Look {
-    seen(fs::symlink_metadata(path))
-}
-
-/// That nothing is there is an answer and not a problem: by the time an event or a name
-/// is followed up, the file may have gone again.
-pub fn seen(meta: io::Result<fs::Metadata>) -> Look {
-    match meta.and_then(|meta| entry_of(&meta)) {
-        Ok(entry) => Look::Entry(entry),
-        Err(e) if is_gone(&e) => Look::Nothing,
-        Err(e) => Look::Unreadable(e.to_string()),
-    }
-}
-
-/// The path is not there, or something on the way to it is no longer a folder
-/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
-pub fn is_gone(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::denied::Denied;
@@ -150,7 +126,8 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
-    use crate::live::{Change, Event, Live, Work};
+    use crate::live::{Change, Event, Live, Look, Work};
+    use crate::walk::look;
     use crate::{Entry, Kind};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;

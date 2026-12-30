@@ -6,6 +6,7 @@
 
 mod answer;
 mod ask;
+mod channel;
 mod engine;
 mod error;
 mod exact_path;
@@ -18,6 +19,7 @@ mod live;
 mod misleading;
 mod serve;
 mod store;
+mod threads;
 mod view;
 mod walk;
 

@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
 use std::time::{Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -31,13 +30,15 @@ use crate::answer::{
     DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Following, Problems, Query, Searched, Trust,
     search_trusting,
 };
+use crate::channel::system;
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
-use crate::lister::{Listers, is_gone, look, usual_count};
+use crate::lister::{Listers, usual_count};
 use crate::live::{Event, Listing, Live, Look, Work};
 use crate::misleading::{escaped, write_json};
-use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service, system};
-use crate::walk::folder_on_disk;
+use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service};
+use crate::threads::start;
+use crate::walk::{folder_on_disk, is_gone, look};
 use crate::{Answer, Error, Problem, Sort, State, View, fault, unix_seconds};
 
 /// The answer to `status`.
@@ -580,12 +581,6 @@ fn problems(all: &BTreeMap<PathBuf, String>, most: usize) -> Problems {
         error: error.clone(),
     };
     Problems::of(all.iter().map(problem), most)
-}
-
-/// Starts a thread that ends by itself.
-pub fn start(work: impl FnOnce() + Send + 'static) -> Result<(), Error> {
-    let started = thread::Builder::new().spawn(work);
-    started.map(drop).map_err(|e| Error::Worker(e.to_string()))
 }
 
 /// Passes the feed on until it fails or nobody listens. Nothing is dropped if the
