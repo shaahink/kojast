@@ -72,8 +72,8 @@ pub struct Held {
 
 impl Held {
     /// Asks two times for the status and lets the scan begin when the first of them is
-    /// certain to be in the queue of the index. Questions there go before listings
-    /// (`crates/kojast/src/inbox.rs`), so the first answer is given during the scan.
+    /// certain to have been read. It is answered at once, from the state before the scan
+    /// (`crates/kojast/src/questions.rs`).
     pub fn ask_first(mut self) -> Result<Watcher> {
         let mut commands = self.watcher.commands.take().ok_or("kojast was stopped")?;
         // The program asks one line before it reads the next, so once most of the second

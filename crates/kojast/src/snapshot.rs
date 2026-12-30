@@ -159,6 +159,9 @@ impl Latest {
     /// One more change is known. To be called before the owner is told of it.
     pub fn raise(&self) {
         let mut held = self.lock();
+        if held.is_live() {
+            held.live_at = (self.clock)();
+        }
         held.unapplied += 1;
     }
 
@@ -166,10 +169,10 @@ impl Latest {
     /// counted. False if the engine is to end; then a message says why.
     pub fn publish(&self, snapshot: Snapshot, applied: usize) -> bool {
         let snapshot = Arc::new(snapshot);
-        let before = std::mem::replace(&mut self.lock().snapshot, snapshot);
+        let mut held = self.lock();
+        let before = std::mem::replace(&mut held.snapshot, snapshot);
         #[cfg(test)]
         self.amid_publishing.call();
-        let mut held = self.lock();
         held.unapplied -= applied;
         let goes_on = !held.is_over;
         drop(held);
@@ -192,7 +195,8 @@ impl Latest {
     /// To be done before each answer. News is counted and given to `tell`, which hands it to
     /// the owner. An error, too: the root is gone, and nothing is answered from now on.
     pub fn look_at_root<T>(&self, tell: impl FnOnce(io::Result<Event>) -> T) -> Option<T> {
-        let news = match &mut self.root.lock() {
+        let mut root = self.root.lock(); // To the end of this function.
+        let news = match &mut root {
             Ok(look) => look(),
             Err(_) => Err(io::Error::other("a thread failed while it looked")),
         };
@@ -404,13 +408,19 @@ mod tests {
 
     #[test]
     fn once_a_thread_has_failed_with_a_lock_nothing_is_read_any_more() -> TestResult {
+        let is_right = std::env::args().count() == 0; // Never.
         let latest = Arc::new(latest(|| 1)?);
-        latest.amid_publishing.set(|| panic!("on purpose"));
+        latest
+            .amid_publishing
+            .set(move || assert!(is_right, "on purpose"));
         let (other, next) = (Arc::clone(&latest), snapshot(true)?);
         let failed = std::thread::spawn(move || other.publish(next, 0)).join();
         assert!(failed.is_err() && latest.read().is_none());
 
-        let looks = || panic!("on purpose");
+        let looks = move || {
+            assert!(is_right, "on purpose");
+            Ok(None)
+        };
         let latest = Arc::new(Latest::new(snapshot(true)?, || 1, looks));
         let other = Arc::clone(&latest);
         let failed = std::thread::spawn(move || other.look_at_root(|_| ()).is_some()).join();

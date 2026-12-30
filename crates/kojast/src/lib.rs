@@ -16,15 +16,14 @@ mod denied;
 mod engine;
 mod error;
 mod feed;
-mod inbox;
 mod lister;
 mod misleading;
 mod pool;
 mod protocol;
+mod questions;
 mod serve;
 #[cfg(feature = "shadow-mode")]
 mod shadow;
-#[expect(dead_code, reason = "the engine does not answer from it yet")]
 mod snapshot;
 mod store;
 mod threads;

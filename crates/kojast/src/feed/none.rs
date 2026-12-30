@@ -14,8 +14,10 @@ pub struct Feed(());
 
 pub struct Reader(());
 
+pub struct Place(());
+
 impl Feed {
-    pub fn open(_root: &Path) -> Result<(Self, Reader), Error> {
+    pub fn open(_root: &Path) -> Result<(Self, Reader, Place), Error> {
         Err(Error::Unsupported(NOT_BUILT))
     }
 
@@ -27,11 +29,13 @@ impl Feed {
         not_built()
     }
 
-    pub fn check_root(&mut self) -> io::Result<Option<Event>> {
+    pub fn next_events(&mut self, _batch: &mut &[u8]) -> io::Result<Vec<Event>> {
         not_built()
     }
+}
 
-    pub fn next_events(&mut self, _batch: &mut &[u8]) -> io::Result<Vec<Event>> {
+impl Place {
+    pub fn look(&mut self) -> io::Result<Option<Event>> {
         not_built()
     }
 }

@@ -45,13 +45,18 @@ const HEAD: usize = 12;
 
 pub struct Feed {
     root: PathBuf,
-    /// The watched folder itself, wherever it is now. Not the handle that is read from,
-    /// which must have no other use.
-    place: File,
-    /// Whether the root could be listed when that was last asked.
-    listable: bool,
     /// Says when the first read has been issued. `None` once it has.
     begun: Option<Receiver<io::Result<()>>>,
+}
+
+/// Where the root is.
+pub struct Place {
+    root: PathBuf,
+    /// The watched folder itself, wherever it is now. Not the handle that is read from,
+    /// which must have no other use.
+    folder: File,
+    /// Whether the root could be listed when that was last asked.
+    listable: bool,
 }
 
 pub struct Reader {
@@ -60,24 +65,26 @@ pub struct Reader {
 }
 
 impl Feed {
-    pub fn open(root: &Path) -> Result<(Self, Reader), Error> {
+    pub fn open(root: &Path) -> Result<(Self, Reader, Place), Error> {
         let failed = |e| Error::io("watch", root, e);
-        let place = open_to_ask(root).map_err(failed)?;
+        let mut place = Place {
+            root: root.to_path_buf(),
+            folder: open_to_ask(root).map_err(failed)?,
+            listable: true,
+        };
         let changes = Changes::of(root).map_err(failed)?;
         let (begin, begun) = channel();
-        let mut feed = Feed {
+        let feed = Feed {
             root: root.to_path_buf(),
-            place,
-            listable: true,
             begun: Some(begun),
         };
         // `place` was opened first and is still there, so both are the same folder.
-        feed.check_root().map_err(failed)?;
+        place.look().map_err(failed)?;
         let reader = Reader {
             changes,
             begun: Some(begin),
         };
-        Ok((feed, reader))
+        Ok((feed, reader, place))
     }
 
     /// The first time, waits until the reader has issued its first read: only then are
@@ -96,21 +103,6 @@ impl Feed {
 
     pub fn forget(&mut self, _folder: &Path) -> io::Result<()> {
         Ok(())
-    }
-
-    /// The feed says nothing when the root is moved or its access changes
-    /// (`a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path`,
-    /// `a_change_of_access_is_a_modified_folder_but_not_for_the_root`), so it is asked.
-    /// If the root is deleted the feed ends, and this then says why
-    /// (`a_root_that_is_deleted_ends_the_read_with_an_error`).
-    pub fn check_root(&mut self) -> io::Result<Option<Event>> {
-        if path_of(&self.place)? != self.root {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        // Why it cannot be listed is found and kept by the listing that follows.
-        let listable = fs::read_dir(&self.root).is_ok();
-        let changed = std::mem::replace(&mut self.listable, listable) != listable;
-        Ok(changed.then(|| Event::Name(PathBuf::new(), Change::Unsure)))
     }
 
     pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
@@ -183,6 +175,23 @@ impl Feed {
     fn is_refused(&self, path: &Path) -> bool {
         let listed = fs::read_dir(self.root.join(path));
         listed.is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+    }
+}
+
+impl Place {
+    /// The feed says nothing when the root is moved or its access changes
+    /// (`a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path`,
+    /// `a_change_of_access_is_a_modified_folder_but_not_for_the_root`), so it is asked.
+    /// If the root is deleted the feed ends, and this then says why
+    /// (`a_root_that_is_deleted_ends_the_read_with_an_error`).
+    pub fn look(&mut self) -> io::Result<Option<Event>> {
+        if path_of(&self.folder)? != self.root {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        // Why it cannot be listed is found and kept by the listing that follows.
+        let listable = fs::read_dir(&self.root).is_ok();
+        let changed = std::mem::replace(&mut self.listable, listable) != listable;
+        Ok(changed.then(|| Event::Name(PathBuf::new(), Change::Unsure)))
     }
 }
 
@@ -353,7 +362,7 @@ mod tests {
         let root = std::env::temp_dir().join(name);
         fs::create_dir_all(root.join("d").join("shut~1"))?;
         let root = fs::canonicalize(root)?;
-        let (feed, _reader) = Feed::open(&root)?;
+        let (feed, ..) = Feed::open(&root)?;
         let shut = Denied::rights(root.join("d").join("shut~1"), "F")?;
         let mut wrong = Vec::new();
         for (name, change, folder, expected) in [
@@ -383,7 +392,7 @@ mod tests {
     #[test]
     fn a_feed_that_cannot_begin_says_why() -> Result<(), Box<dyn std::error::Error>> {
         let root = fs::canonicalize(std::env::current_exe()?)?;
-        let (mut feed, mut reader) = Feed::open(&root)?;
+        let (mut feed, mut reader, _) = Feed::open(&root)?;
         let read = std::thread::spawn(move || reader.next().map_err(|e| e.raw_os_error()));
         let watched = feed.watch(Path::new("")).map_err(|e| e.raw_os_error());
         let read = read.join().map_err(|_| "the reader panicked")?;
@@ -400,7 +409,7 @@ mod tests {
         fs::create_dir(&root)?;
         let mut missed = 0;
         for n in 0..100 {
-            let (mut feed, mut reader) = Feed::open(&fs::canonicalize(&root)?)?;
+            let (mut feed, mut reader, _) = Feed::open(&fs::canonicalize(&root)?)?;
             let (send, batches) = channel();
             std::thread::spawn(move || send.send(reader.next().is_ok()));
             feed.watch(Path::new(""))?;

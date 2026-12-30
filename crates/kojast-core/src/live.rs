@@ -970,7 +970,7 @@ pub(crate) mod tests {
             for mut live in both_with(&[("x", Look::Failed("no".into()))])? {
                 match is_open {
                     true => live.read_again(Path::new("x")),
-                    false => drop(live.unwatched.insert("x".into(), "no".into())),
+                    false => live.unwatched.insert("x".into(), "no".into()),
                 }
                 fill(&mut live, "", names(&[]));
                 assert!(live.failed.is_empty(), "{:?}", live.failed);

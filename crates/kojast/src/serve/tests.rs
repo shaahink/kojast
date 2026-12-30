@@ -11,17 +11,20 @@ use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use kojast_core::live::Live;
 use serde_json::{Value, json};
 
 use super::{Bounds, Complaints, Place, Service, attend, claim, drop_the_rest, system};
 use crate::ask::{Asked, NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
-use crate::inbox::Inbox;
 use crate::protocol::{PROTOCOL, hello};
+use crate::questions::Questions;
+use crate::snapshot::{Latest, Snapshot};
 use crate::watch_and_serve;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
@@ -758,11 +761,14 @@ fn an_input_or_output_that_breaks_is_said_and_the_engine_goes_on() -> Result<(),
 #[test]
 fn why_no_client_can_be_answered_is_said() -> Result<(), String> {
     limited(|| {
-        let (post, _inbox) = Inbox::new();
+        let first = Snapshot::of(&Live::new());
+        let latest = Arc::new(Latest::new(first, || 0, || Ok(None)));
+        let (owner, _messages) = channel();
+        let questions = Questions::new(Path::new(""), latest, 1, String::new(), owner)?;
         let (errors, errors_end) = std::io::pipe()?;
         let listeners = vec![system::Listener::broken()?, system::Listener::broken()?];
         let complaints = Complaints::to(errors_end)?;
-        attend(listeners, b"", &post, patient(), &complaints)?;
+        attend(listeners, b"", &Arc::new(questions), patient(), &complaints)?;
         let mut said = String::new();
         BufReader::new(errors).read_line(&mut said)?;
         assert!(said.contains("clients cannot be answered"), "{said:?}");
