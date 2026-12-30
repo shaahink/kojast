@@ -4,11 +4,12 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use kojast_core::exact_path;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use crate::misleading::{escaped, write_json};
-use crate::{Entry, Error, Problem, Row, View, exact_path};
+use crate::{Entry, Error, Problem, Row, View};
 
 /// Goes up with every change to a line that a client or an engine sends.
 pub(crate) const PROTOCOL: u32 = 1;

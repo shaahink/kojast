@@ -39,13 +39,15 @@ enum Run {
         with_fault: bool,
     },
     BenchRecords,
-    /// One unit test of `kojast`, built with a fault that it must find.
+    /// One unit test, built with a fault that it must find.
     Rule(RuleFault),
 }
 
 /// A deliberate fault in a rule of `live.rs`, and the test that guards the rule.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuleFault {
+    /// Of the test; both packages have the feature.
+    package: &'static str,
     feature: &'static str,
     test: &'static str,
 }
@@ -53,26 +55,32 @@ struct RuleFault {
 /// Found on every system.
 const RULE_FAULTS: [RuleFault; 6] = [
     RuleFault {
+        package: "kojast-core",
         feature: "deliberate-fault-listing-wins-over-events",
         test: "live::tests::a_listing_loses_to_a_later_delete",
     },
     RuleFault {
+        package: "kojast-core",
         feature: "deliberate-fault-new-folder-is-not-read",
         test: "live::tests::nothing_stays_or_arrives_below_a_refused_folder",
     },
     RuleFault {
+        package: "kojast-core",
         feature: "deliberate-fault-void-listing-counts",
         test: "live::tests::a_listing_of_a_folder_that_was_replaced_is_void",
     },
     RuleFault {
+        package: "kojast-core",
         feature: "deliberate-fault-touched-folder-is-not-listed",
         test: "live::tests::a_touched_folder_is_listed_again_by_itself",
     },
     RuleFault {
+        package: "kojast-core",
         feature: "deliberate-fault-refusal-below-stands",
         test: "live::tests::what_was_refused_below_a_touched_folder_is_asked_again",
     },
     RuleFault {
+        package: "kojast-core",
         feature: "deliberate-fault-passing-error-is-a-refusal",
         test: "live::tests::an_error_that_passes_keeps_what_is_below",
     },
@@ -82,10 +90,12 @@ const RULE_FAULTS: [RuleFault; 6] = [
 /// root at once, so there these faults change nothing.
 const RULE_FAULTS_ON_LINUX: [RuleFault; 2] = [
     RuleFault {
+        package: "kojast",
         feature: "deliberate-fault-watches-after-listing",
         test: "engine::tests::a_file_made_between_a_listing_and_its_use_is_found",
     },
     RuleFault {
+        package: "kojast",
         feature: "deliberate-fault-every-folder-is-the-same",
         test: "feed::system::tests::a_folder_replaced_before_its_event_is_another",
     },
@@ -98,13 +108,25 @@ struct Step {
     runs: Vec<Run>,
 }
 
-const FORMAT: &[&str] = &["fmt", "-p", "kojast", "-p", "xtask", "--check"];
-#[rustfmt::skip]
-const LINTS: &[&str] = &[
-    "clippy", "--locked", "-p", "kojast", "-p", "xtask", "--all-targets", "--", "-D", "warnings",
+const FORMAT: &[&str] = &[
+    "fmt",
+    "-p",
+    "kojast",
+    "-p",
+    "kojast-core",
+    "-p",
+    "xtask",
+    "--check",
 ];
 #[rustfmt::skip]
-const TESTS: &[&str] = &["test", "--locked", "--no-fail-fast", "-p", "kojast", "-p", "xtask"];
+const LINTS: &[&str] = &[
+    "clippy", "--locked", "-p", "kojast", "-p", "kojast-core", "-p", "xtask", "--all-targets", "--",
+    "-D", "warnings",
+];
+#[rustfmt::skip]
+const TESTS: &[&str] = &[
+    "test", "--locked", "--no-fail-fast", "-p", "kojast", "-p", "kojast-core", "-p", "xtask",
+];
 
 /// The gate, in order. The quick one is without the faulted steps and with one seed.
 fn steps(quick: bool) -> Vec<Step> {
@@ -227,7 +249,7 @@ impl std::fmt::Display for Run {
                 write!(f, "churn --seed {seed} {}", fault(with_fault))
             }
             Run::BenchRecords => write!(f, "bench-report --check"),
-            Run::Rule(RuleFault { feature, test }) => write!(f, "{test} with {feature}"),
+            Run::Rule(RuleFault { feature, test, .. }) => write!(f, "{test} with {feature}"),
         }
     }
 }
@@ -271,18 +293,22 @@ impl Run {
                 exit_of(Command::new(this).args(args))
             }
             Run::BenchRecords => exit_of(Command::new(this).args(["bench-report", "--check"])),
-            Run::Rule(RuleFault { feature, test }) => {
+            Run::Rule(RuleFault {
+                package,
+                feature,
+                test,
+            }) => {
                 let beside = this.parent().ok_or("this program is in no folder")?;
                 let run = |more: &[&str]| {
                     let mut cargo = cargo();
-                    cargo.args(["test", "--locked", "--quiet", "-p", "kojast", "--lib"]);
+                    cargo.args(["test", "--locked", "--quiet", "-p", package, "--lib"]);
                     cargo.args(["--features", feature]).env(FAULT_ALLOWED, "1");
                     cargo.arg("--target-dir").arg(beside.join("gate-rules"));
                     exit_of(cargo.args(more))
                 };
                 // By itself first, because a build that fails ends as a red test does.
                 if run(&["--no-run"])? != Some(0) {
-                    return Err(format!("kojast did not build with {feature}").into());
+                    return Err(format!("{package} did not build with {feature}").into());
                 }
                 Ok(match run(&["--", "--exact", test])? {
                     Some(TESTS_FAILED) => Some(1),
@@ -412,14 +438,25 @@ mod tests {
         assert_eq!(rules.wanted, Wanted::FaultFound { at_least });
         assert!(at_least >= RULE_FAULTS.len());
 
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/kojast/Cargo.toml");
-        let manifest = fs::read_to_string(manifest)?;
-        let features = manifest.lines().filter_map(|line| line.split_once(" = []"));
-        let features: BTreeSet<_> = features.map(|(feature, _)| feature).collect();
-        let mut found = BTreeSet::from([DROPS_ENTRIES, IGNORES_EVENTS]);
-        found.extend(RULE_FAULTS_ON_LINUX.map(|fault| fault.feature));
-        found.extend(RULE_FAULTS.map(|fault| fault.feature));
-        assert_eq!(features, found);
+        // The core has the faults in the rules, and `kojast` those and two of its own.
+        let features = |package: &str| -> Result<BTreeSet<String>> {
+            let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
+            let manifest = fs::read_to_string(crates.join(package).join("Cargo.toml"))?;
+            let is_fault = |line: &&str| line.starts_with("deliberate-fault-");
+            Ok(manifest
+                .lines()
+                .filter(is_fault)
+                .map(String::from)
+                .collect())
+        };
+        let mut rules = RULE_FAULTS_ON_LINUX.map(|fault| fault.feature).to_vec();
+        rules.extend(RULE_FAULTS.map(|fault| fault.feature));
+        let of_core = rules.iter().map(|name| format!("{name} = []"));
+        assert_eq!(features("kojast-core")?, of_core.collect());
+        let switch = |name| format!("{name} = [\"kojast-core/{name}\"]");
+        let mut found: BTreeSet<_> = rules.iter().map(switch).collect();
+        found.extend([DROPS_ENTRIES, IGNORES_EVENTS].map(|name| format!("{name} = []")));
+        assert_eq!(features("kojast")?, found);
         Ok(())
     }
 }

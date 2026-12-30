@@ -22,6 +22,7 @@ enum Exact {
     Units { units: Vec<u16> },
 }
 
+/// For `serde`.
 pub fn serialize<S: Serializer>(path: &Path, out: S) -> Result<S::Ok, S::Error> {
     match path.to_str() {
         Some(text) => out.serialize_str(text),
@@ -29,6 +30,7 @@ pub fn serialize<S: Serializer>(path: &Path, out: S) -> Result<S::Ok, S::Error> 
     }
 }
 
+/// For `serde`. A path that was written on another kind of system is an error.
 pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<PathBuf, D::Error> {
     let exact = Exact::deserialize(input)?;
     from_exact(exact).ok_or_else(|| de::Error::custom("a path was written on another system"))

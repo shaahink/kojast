@@ -19,7 +19,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use denied::Denied;
 use kojast::{
     Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Hints, Index, Kind, Problem, Query, Row,
-    Sort, Status, View, walk,
+    Sort, Status, View, load, save, status_text, walk,
 };
 use serde_json::{Value, json};
 
@@ -219,8 +219,8 @@ fn fixture_tree_is_returned_exactly() -> TestResult {
     assert_eq!(paths(&index.failed), Vec::<&Path>::new());
 
     let file = temp.0.join("saved");
-    index.save(&file)?;
-    assert_eq!(Index::load(&file)?, index);
+    save(&index, &file)?;
+    assert_eq!(load(&file)?, index);
     Ok(())
 }
 
@@ -361,8 +361,8 @@ fn name_that_is_not_unicode_survives_the_round_trip() -> TestResult {
     ]);
     assert_tree(&index, &expected);
     let file = temp.0.join("saved");
-    index.save(&file)?;
-    assert_eq!(Index::load(&file)?, index);
+    save(&index, &file)?;
+    assert_eq!(load(&file)?, index);
 
     kojast(&file, &["index"], Some(&root))?;
     let output = kojast(&file, &["search", "BAD", "--json", "--sort", "size"], None)?;
@@ -439,7 +439,7 @@ fn problems_are_escaped_and_other_letters_are_not() -> TestResult {
     };
     index.refused.push(problem.clone());
     index.failed.push(problem);
-    index.save(&file)?;
+    save(&index, &file)?;
     let text = harmless(kojast(&file, &["search", ""], None)?)?;
     let expected = Path::new("root").join(plain);
     assert_eq!(text.lines().next(), expected.to_str(), "{text}");
@@ -612,7 +612,7 @@ fn a_limit_in_size_order_keeps_the_largest() {
 fn a_cut_answer_tells_people_how_many_there_are_and_how_to_get_them() -> TestResult {
     let temp = TempDir::new()?;
     let file = temp.0.join("saved");
-    index_of(&[("a", 1), ("b", 1), ("c", 1)]).save(&file)?;
+    save(&index_of(&[("a", 1), ("b", 1), ("c", 1)]), &file)?;
     let text = |limit: &str| -> Result<String, Box<dyn Error>> {
         let output = kojast(&file, &["search", "", "--limit", limit], None)?;
         Ok(String::from_utf8(output.stdout)?)
@@ -632,7 +632,7 @@ fn the_command_line_has_a_default_limit_and_takes_another() -> TestResult {
     let total = DEFAULT_LIMIT + 5;
     let names: Vec<String> = (0..total).map(|n| format!("f{n}")).collect();
     let files: Vec<(&str, u64)> = names.iter().map(|name| (name.as_str(), 1)).collect();
-    index_of(&files).save(&file)?;
+    save(&index_of(&files), &file)?;
     let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
         let output = kojast(&file, &[&["search", "f", "--json"], more].concat(), None)?;
         Ok(serde_json::from_slice(&output.stdout)?)
@@ -705,7 +705,7 @@ fn an_option_given_twice_is_an_error_that_names_it() -> TestResult {
     // The value of an option, and what follows `--`, are no options.
     let temp = TempDir::new()?;
     let file = temp.0.join("saved");
-    index_of(&[("--json", 1)]).save(&file)?;
+    save(&index_of(&[("--json", 1)]), &file)?;
     let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
     let program = program.args(["search", "--json", "--index-file"]);
     let output = run(program.arg(&file).args(["--", "--json"]))?;
@@ -783,7 +783,7 @@ fn a_long_list_of_problems_is_counted_and_cut_unless_asked_for() -> TestResult {
     };
     index.refused.extend((0..11).map(problem));
     index.failed.extend((0..2).map(problem));
-    index.save(&file)?;
+    save(&index, &file)?;
     let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
         let output = kojast(&file, &[&["search", "a", "--json"], more].concat(), None)?;
         let answer: Value = serde_json::from_slice(&output.stdout)?;
@@ -808,7 +808,7 @@ fn a_long_list_of_problems_is_counted_and_cut_unless_asked_for() -> TestResult {
         text.contains("  refused: 1 more; --problems 0 names all\n"),
         "{text}"
     );
-    let text = index.status_text(1000);
+    let text = status_text(&index, 1000);
     assert_eq!(text.matches("  refused: root").count(), 11, "{text}");
     assert!(!text.contains("more"), "{text}");
     Ok(())
@@ -819,14 +819,14 @@ fn what_cannot_be_used_is_an_error_not_an_empty_answer() -> TestResult {
     let temp = TempDir::new()?;
     let missing = temp.0.join("missing");
     assert!(walk(&missing).is_err());
-    assert!(Index::load(&missing).is_err());
+    assert!(load(&missing).is_err());
 
     let file = temp.0.join("saved");
-    index_of(&[("a", 1), ("b", 2)]).save(&file)?;
+    save(&index_of(&[("a", 1), ("b", 2)]), &file)?;
     assert!(walk(&file).is_err(), "a file is not a root");
     let whole = fs::read(&file)?;
     fs::write(&file, &whole[..whole.len() / 2])?;
-    assert!(Index::load(&file).is_err(), "a cut-off file must not load");
+    assert!(load(&file).is_err(), "a cut-off file must not load");
     Ok(())
 }
 
@@ -1196,7 +1196,8 @@ fn tidy_agrees_with_the_model_on_generated_trees() {
 fn the_command_line_takes_a_view_and_tells_people_what_it_hid() -> TestResult {
     let temp = TempDir::new()?;
     let file = temp.0.join("saved");
-    walked(&["readme", "node_modules/a/readme", "node_modules/b/readme"])?.save(&file)?;
+    let index = walked(&["readme", "node_modules/a/readme", "node_modules/b/readme"])?;
+    save(&index, &file)?;
     let ask = |more: &[&str]| -> Result<Value, Box<dyn Error>> {
         let output = kojast(
             &file,

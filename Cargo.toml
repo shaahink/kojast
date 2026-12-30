@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kojast", "spikes/layout", "xtask"]
+members = ["crates/kojast", "crates/kojast-core", "spikes/layout", "xtask"]
 
 [workspace.package]
 edition = "2024"

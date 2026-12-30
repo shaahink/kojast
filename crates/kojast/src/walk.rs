@@ -8,10 +8,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::live::Look;
-use crate::{Entry, Error, Index, Kind, Problem, unix_seconds};
+use kojast_core::live::Look;
+
+use crate::{Entry, Error, Index, Kind, Problem};
 
 const THREADS: usize = 8;
 
@@ -234,6 +235,21 @@ pub fn is_gone(error: &io::Error) -> bool {
 
 /// What goes away between two steps of the walk. Each step is given a disk on which that
 /// has happened already, so nothing has to happen in time.
+/// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1. Files
+/// can have such times (`the_disk_keeps_times_before_1970_and_parts_of_a_second`).
+pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
+    let (seconds, before_1970) = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => (after.as_secs(), false),
+        Err(e) => {
+            let before = e.duration();
+            let part = u64::from(before.subsec_nanos() > 0);
+            (before.as_secs().saturating_add(part), true)
+        }
+    };
+    let seconds = i64::try_from(seconds).map_err(|_| Error::Time)?;
+    Ok(if before_1970 { -seconds } else { seconds })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

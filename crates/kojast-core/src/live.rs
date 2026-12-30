@@ -108,7 +108,9 @@ pub enum Change {
 /// What is on the disk under one name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Look {
+    /// Nothing is there.
     Nothing,
+    /// This is there.
     Entry(Entry),
     /// Something is there, but its details may not be read.
     Unreadable(String),
@@ -119,6 +121,7 @@ pub enum Look {
 /// What came of listing a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Listing {
+    /// The names in it, and what is under each.
     Names(Vec<(OsString, Look)>),
     /// There is no such folder now.
     Gone,
@@ -184,8 +187,11 @@ struct Tries {
 /// The index of one root, and what is still to be done to make it true.
 #[derive(Default)]
 pub struct Live {
+    /// Every entry, by path relative to the root.
     pub entries: BTreeMap<PathBuf, Entry>,
+    /// Folders that may not be listed, and why.
     pub refused: BTreeMap<PathBuf, String>,
+    /// What else could not be read, and why.
     pub failed: BTreeMap<PathBuf, String>,
     /// Folders whose changes are not seen, or that were given up with something known below
     /// them, which may be old by now. While there is one, nothing is live.

@@ -82,7 +82,7 @@ const TIDY: &[Rule] = &[
 ///
 /// Everything below a folder follows it in the map in one run, so a hidden folder is
 /// remembered until its run ends, and only folders outside such runs are judged.
-pub(crate) struct Tidy<'a> {
+pub struct Tidy<'a> {
     entries: &'a BTreeMap<PathBuf, Entry>,
     /// The folders to which a [`FolderHolding`] rule applies.
     holders: HashSet<&'a Path>,

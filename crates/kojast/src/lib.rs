@@ -12,32 +12,27 @@ mod channel;
 mod console;
 mod engine;
 mod error;
-mod exact_path;
-mod fault;
 mod feed;
 mod inbox;
-mod index;
 mod lister;
-mod live;
 mod misleading;
 mod pool;
 mod protocol;
 mod serve;
 mod store;
 mod threads;
-mod view;
 mod walk;
 mod watch;
 
-pub use answer::{Hints, OUTPUT_BUFFER, Query, search};
+pub use answer::{Hints, OUTPUT_BUFFER, Query, search, status, status_text};
 pub use ask::{Asked, NotAnswered, ask};
 pub use error::Error;
-pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
+pub use kojast_core::{Entry, Index, Kind, Problem, Row, View};
 pub use protocol::{
     Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, Problems, Reason, Reply, Sort,
     State, Status, Taken, Trust, error_in,
 };
 pub use serve::{Bounds, Service, service_folder};
-pub use view::View;
-pub use walk::walk;
+pub use store::{load, save};
+pub use walk::{unix_seconds, walk};
 pub use watch::{watch, watch_and_serve};

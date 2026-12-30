@@ -23,7 +23,7 @@ const PACKED_AT_ONCE: usize = 32;
 
 fn index() -> Result<Index> {
     if let Some(file) = std::env::var_os("KOJAST_INDEX_FILE") {
-        return Ok(Index::load(Path::new(&file))?);
+        return Ok(crate::load(Path::new(&file))?);
     }
     println!("a made-up tree; KOJAST_INDEX_FILE names a real one");
     let entries = tree(300, 1000).into_iter().map(|row| (row.path, row.entry));

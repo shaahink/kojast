@@ -225,7 +225,10 @@ mod tests {
 
     #[test]
     fn the_rules_are_those_of_the_product() {
-        let (ours, theirs) = (include_str!("tidy.rs"), include_str!("../view.rs"));
+        let (ours, theirs) = (
+            include_str!("tidy.rs"),
+            include_str!("../../../kojast-core/src/view.rs"),
+        );
         for name in ["TIDY", "DOTNET"] {
             assert!(constant(ours, name).len() > 30);
             assert_eq!(constant(ours, name), constant(theirs, name));
