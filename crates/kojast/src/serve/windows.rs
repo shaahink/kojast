@@ -133,7 +133,7 @@ impl Stream<'_> {
 
 impl Drop for Stream<'_> {
     fn drop(&mut self) {
-        // If this fails, waiting for the next client fails too, and is tried again there.
+        // Dropped: then waiting for the next client fails too, and is tried again there.
         drop(calls::disconnect(self.0));
     }
 }

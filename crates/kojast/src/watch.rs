@@ -216,6 +216,7 @@ fn run(
         let complaints = service.as_ref().map(|(_, complaints)| complaints.clone());
         converse(commands, later_out, &post, &root.shown, move |how| {
             match (&complaints, how) {
+                // Dropped: if nobody takes it, the owner has ended already.
                 (None, how) => drop(ending.send(Message::InputEnded(how))),
                 (Some(complaints), Err(e)) => complaints.say(goes_on(&e)),
                 (Some(_), Ok(())) => {}
@@ -243,7 +244,7 @@ fn run(
     }
     drop(post); // Those who still can send have their own.
     match (write_line(&mut out, &hello), &service) {
-        // Nobody takes it if there is no input. It is dropped then.
+        // Dropped: nobody takes it if there is no input, or if that thread has ended.
         (Ok(()), _) => drop(send_out.send(out)),
         // Then our own input is not read either, since nothing could be answered.
         (Err(e), Some((_, complaints))) => {
@@ -281,7 +282,7 @@ impl Watcher {
                 Some(Next::Question(question)) => {
                     self.check_root()?;
                     let answer = self.answer(&question.line, question.bound)?;
-                    // Who does not wait for it any more has left.
+                    // Dropped: who does not wait for it any more has left.
                     drop(question.reply.send(answer));
                 }
                 Some(Next::Message(Message::Feed(batch))) => {

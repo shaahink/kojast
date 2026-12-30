@@ -151,10 +151,31 @@ fn has_cfg(code: &str) -> bool {
         .any(|piece| words(&piece[..end_of_first(piece)]).any(|word| of_system.contains(&word)))
 }
 
+/// The lines where `drop(` is given what a call returns.
+fn drops_of_calls(code: &str) -> BTreeSet<usize> {
+    let is_of_name = |c: char| c.is_alphanumeric() || c == '_';
+    let is_call = |(at, _): (usize, &str)| {
+        let (before, after) = (&code[..at], &code[at + "drop".len()..]);
+        let given = &after[1..end_of_first(after)];
+        !before.ends_with(is_of_name)
+            && !before.ends_with("fn ")
+            && given
+                .split('(')
+                .rev()
+                .skip(1)
+                .any(|name| name.ends_with(|c| is_of_name(c) || c == '>'))
+    };
+    let calls = code.match_indices("drop(").filter(|found| is_call(*found));
+    calls
+        .map(|(at, _)| code[..at].matches('\n').count())
+        .collect()
+}
+
 /// The lines of product code that drop an error or a missing value and do not say why.
 fn dropped(text: &str) -> Vec<usize> {
     let (code, comments) = apart(text);
     let code = without_tests(&code);
+    let calls = drops_of_calls(&code);
     let (code, comments): (Vec<_>, Vec<_>) = (code.lines().collect(), comments.lines().collect());
     let says_why = |n: usize| {
         let comment = comments.get(n).map_or("", |comment| comment.trim());
@@ -164,7 +185,7 @@ fn dropped(text: &str) -> Vec<usize> {
     let is_alone = |n: usize| code[n].trim().is_empty();
     let drops = [".ok()", "unwrap_or_default()", "let _ ="];
     (0..code.len())
-        .filter(|n| drops.iter().any(|form| code[*n].contains(form)))
+        .filter(|n| calls.contains(n) || drops.iter().any(|form| code[*n].contains(form)))
         .filter(|n| !says_why(*n) && !(*n > 0 && is_alone(*n - 1) && says_why(*n - 1)))
         .map(|n| n + 1)
         .collect()

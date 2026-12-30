@@ -222,7 +222,7 @@ impl Complaints {
             let mut said = HashSet::new();
             for what in complaints {
                 if !said.contains(&what) {
-                    // If this fails, there is no other place to say so.
+                    // Dropped: if this fails, there is no other place to say so.
                     drop(errors.write_all(format!("kojast: {what}\n").as_bytes()));
                     said.insert(what);
                 }
@@ -232,7 +232,7 @@ impl Complaints {
     }
 
     pub fn say(&self, what: String) {
-        // The thread ends after the last of these is gone.
+        // Dropped: nothing. The thread ends only after the last of these senders is gone.
         drop(self.0.send(what));
     }
 }
