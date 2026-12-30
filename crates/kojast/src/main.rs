@@ -353,7 +353,11 @@ fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>,
     for engine in asked.passed_over {
         eprintln!("kojast: {engine}");
     }
-    let line = asked.answer?;
+    shown(asked.answer?, query.sort, json)
+}
+
+/// What is printed of the line of an engine; an error if it says one.
+fn shown(line: Vec<u8>, sort: Sort, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
     if let Some(why) = error_in(&line)? {
         return Err(format!("the engine could not answer: {why}").into());
     }
@@ -361,7 +365,7 @@ fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>,
         return Ok(line);
     }
     let reply: Reply = serde_json::from_slice(&line)?;
-    Ok(reply.to_text(query.sort, HINTS).into_bytes())
+    Ok(reply.to_text(sort, HINTS).into_bytes())
 }
 
 /// One index per user, in the system's place for files that can be rebuilt.
@@ -377,4 +381,21 @@ fn default_index_file() -> Result<PathBuf, String> {
     };
     let cache = cache.ok_or("no cache folder is set for this user; use --index-file FILE")?;
     Ok(cache.join("kojast").join("index.kojast-index"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key alone makes it an error, whatever its value is.
+    #[test]
+    fn an_error_that_does_not_say_why_is_still_an_error() {
+        for line in [r#"{"error":null}"#, r#"{"since":1,"error":7}"#] {
+            for json in [true, false] {
+                let shown = shown(line.into(), Sort::Path, json).map_err(|e| e.to_string());
+                let expected = "the engine could not answer: it does not say why";
+                assert_eq!(shown, Err(expected.into()), "{line}, json: {json}");
+            }
+        }
+    }
 }
