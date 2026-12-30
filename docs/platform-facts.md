@@ -3,12 +3,12 @@
 One line per fact about Linux, Windows and their tools, with the test that shows it. **A new fact comes with a fact test**, and the code cites that test by name. What has no test is marked "not tested" with the reason.
 
 - **Measured** on 2026-12-29, by tests that ask the real system: Windows 11 build 10.0.26300.10253, NTFS, an ordinary user; Linux in the Docker image `ifs-bench:tools`, ext4, kernel 6.6.87.2 (WSL2), an ordinary user. A line that needs another system says so.
-- **Files:** `disk_facts.rs`, `inotify_facts.rs`, `windows_facts.rs` and `serve_facts.rs` are in `crates/kojast/tests/`, `listing_facts.rs` is in `xtask/tests/`. How to run them: `docs/verification.md`, section 2.
+- **Files:** `disk_facts.rs`, `inotify_facts.rs`, `windows_facts.rs`, `serve_facts.rs` and `map_facts.rs` are in `crates/kojast/tests/`, `listing_facts.rs` is in `xtask/tests/`. How to run them: `docs/verification.md`, section 2.
 - A test that looks for a counterexample shows only that none was found.
 
 ## Linux and inotify
 
-All tests in `inotify_facts.rs`.
+All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`.
 
 - Events of all folders come in the order of the changes: 8,000 events over 20 folders, made by one program. `events_arrive_in_order_across_folders`
 - Changes by eight threads at once come in the order of each thread, none is missing, and all come before a later one. `changes_by_several_threads_at_once_come_in_order_before_a_later_one`
@@ -26,6 +26,10 @@ All tests in `inotify_facts.rs`.
 - A change of access to a folder is reported twice: by its parent with the name, and by its own watch without one. `a_change_of_access_is_reported_by_the_parent_and_by_the_folder`
 - A folder that may not be read cannot be watched, and neither can a link when it is not followed. `a_folder_that_cannot_be_read_or_is_a_link_cannot_be_watched`
 - Setting only the modified time is `MODIFY`, together with the access time it is `ATTRIB`, and a new length is a `MODIFY` at once, while the file is still open. Each comes under the name that was used, also with hard links. `every_kind_of_edit_is_reported_under_the_name_used`
+- A write through a shared memory map is not reported, though the time of change on the disk moves with it. The map keeps the file open after its descriptor is closed: `CLOSE_WRITE` comes when the map is gone, and the time is final then (ext4). `a_change_through_a_map_is_reported_when_the_map_is_gone`
+- On overlayfs `CLOSE_WRITE` comes when the descriptor is closed, and nothing is said of a write through the map after that, nor when the map goes. `a_change_through_a_map_on_overlayfs_is_not_reported`
+- More about maps, not tested, each seen once by a script on 2026-12-30: `msync` is not reported and moves no time; a second write to a page that is not yet on the disk moves no time either; the end of a program that did not unmap counts as unmapping; with two programs or two halves of a map, the last one counts; tmpfs reports as ext4 does (`tracker/phase-3/x61.md`).
+- A program that is started has, for a moment, a copy of every descriptor of the one that starts it, so a file closed at that moment reports its `CLOSE_WRITE` late. Not tested: it is a matter of chance, 6 of 300 runs with two such tests side by side and none of 300 one after the other.
 - Equal events in a row are joined only while they are unread: two writes are one `MODIFY`, a write after a read is a new one. `equal_events_in_a_row_are_joined_until_they_are_read`
 - A read gives whole events or none; a buffer that is too small is an error. `a_read_gives_whole_events_or_none`
 - Looking at files and folders is not reported. `looking_at_files_and_folders_is_not_reported`
