@@ -30,9 +30,13 @@ struct Saved {
 }
 
 impl Index {
-    /// Writes the index to `file`, replacing it in one step
-    /// (`a_file_is_replaced_by_a_rename_in_one_step`): a crash or a full disk leaves the
-    /// previous index as it was. Only this user can read it on Unix, because it holds
+    /// Writes the index to a file of its own and renames that to `file`: a full disk, or a
+    /// crash while it is written, leaves the previous index as it was. On Linux the rename
+    /// is one step (`a_file_is_replaced_by_a_rename_in_one_step`). On Windows whoever loads
+    /// the file at that moment can get an error, but never half an index
+    /// (`a_file_replaced_by_a_rename_is_found_whole_or_for_a_moment_not_at_all`), and the
+    /// rename can be refused, which is an error here and changes nothing
+    /// (`a_file_that_could_not_be_replaced_is_still_there_and_so_is_the_new_one`). Only this user can read it on Unix, because it holds
     /// names from private folders (`a_file_can_be_made_that_only_its_owner_can_read`).
     pub fn save(&self, file: &Path) -> Result<(), Error> {
         let mut unfinished = OsString::from(file);

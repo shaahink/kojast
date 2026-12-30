@@ -464,13 +464,16 @@ fn of_two_engines_started_together_one_serves() -> TestResult {
     Ok(())
 }
 
-/// The first engine may not know that its root is gone until it is asked.
+/// The first engine may not know that its root is gone until it is asked. The move waits
+/// for the end of its scan: Windows refuses it while a lister has a folder below open
+/// (`a_folder_cannot_be_renamed_while_something_below_it_is_open`).
 #[test]
 fn an_engine_whose_root_was_moved_away_gives_up_its_place() -> TestResult {
     let home = Home::new()?;
     let one = home.path("one");
     let mut old = home.serve(&one)?;
     old.assert_serves();
+    old.settle(&one)?;
     fs::rename(&one, home.path("moved"))?;
     fs::create_dir(&one)?;
     fs::write(one.join("another file"), "x")?;
