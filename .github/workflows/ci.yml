@@ -1,12 +1,17 @@
-# Runs on every push and pull request: format, lints, tests, the three-way compare and
-# one churn seed on Linux and Windows. That is `cargo xtask check --quick`, the same
-# program as the local gate (`tools/gate.ps1`): it goes on after a red step and ends with
-# one line per step. No failure is ignored.
+# Runs for pull requests and for pushes to `main` and `phase-*`: format, lints, tests, the
+# three-way compare and one churn seed on Linux and Windows. That is `cargo xtask check
+# --quick`, the same program as the local gate (`tools/gate.ps1`): it goes on after a red
+# step and ends with one line per step. No failure is ignored.
 #
-# macOS is not in version one and has no change feed yet. Every push checks on the Linux
-# runner that the code still compiles for it. The job on a real Mac, which also walks a
-# tree, runs once a week and when started by hand: its runners are often short, and a
-# push should not wait for them.
+# The job `nightly` runs the full gate, with the faulted compare and churn, once a night
+# and when started by hand. It is here and not in a file of its own because GitHub starts
+# by hand only what is on `main`: this file is, so `gh workflow run ci.yml --ref BRANCH`
+# also runs the job of a branch. The nightly run itself is always of `main`.
+#
+# macOS is not in version one and has no change feed yet. The Linux job checks that the
+# code still compiles for it. The job on a real Mac, which also walks a tree, runs once a
+# week and when started by hand: its runners are often short, and a pull request should
+# not wait for them.
 name: ci
 
 on:
@@ -16,18 +21,21 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "17 5 * * 1"
+    # The jobs below ask which of the two it is, by these texts.
+    - cron: "17 5 * * 1" # weekly: all but `nightly`
+    - cron: "43 1 * * *" # nightly: `nightly` alone
 
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the older run.
+# A newer push to the same branch cancels the older run, but no nightly one.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   linux:
+    if: ${{ github.event.schedule != '43 1 * * *' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     defaults:
@@ -55,6 +63,7 @@ jobs:
           cargo check --locked -p kojast -p xtask --target aarch64-apple-darwin
 
   windows:
+    if: ${{ github.event.schedule != '43 1 * * *' }}
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -77,10 +86,36 @@ jobs:
       - name: The gate, quick
         run: cargo xtask check --quick
 
+  nightly:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '43 1 * * *' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The gate, full
+        run: cargo xtask check
+      # A test that fails now and then shows itself here and not in a pull request.
+      - name: The integration tests of kojast, 20 times
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          red=0
+          for run in {1..20}; do
+            cargo test --locked -q --no-fail-fast -p kojast --test '*' || { red=$((red + 1)); echo "run $run was red"; }
+          done
+          echo "$red of 20 runs were red"
+          test "$red" -eq 0
+
   # No tests, compare or churn here: they are written for Linux and Windows, and there
   # is no change feed for macOS. This job shows that it compiles and walks a tree.
   macos:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '17 5 * * 1' }}
     runs-on: macos-26
     timeout-minutes: 20
     defaults:

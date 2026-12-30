@@ -121,6 +121,7 @@ pub(crate) type Post = inbox::Post<Message, Question>;
 pub(crate) fn question(post: &Post, line: String, bound: usize) -> Option<Vec<u8>> {
     let (reply, answer) = channel();
     let asked = post.ask(Question { line, bound, reply });
+    // Dropped: it can only mean that the owner is gone, which is what `None` says.
     asked.then(|| answer.recv().ok()).flatten()
 }
 

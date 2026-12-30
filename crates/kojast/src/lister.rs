@@ -53,6 +53,7 @@ impl Listers {
             let (asked, fill) = (Arc::clone(&asked), fill.clone());
             let (root, hand_over) = (root.to_path_buf(), hand_over.clone());
             // One waits for the next folder and the others wait for the lock.
+            // Dropped: nobody asks any more, or a lister broke. All end, and `ask` says so.
             let next = move || asked.lock().ok()?.recv().ok();
             start(move || {
                 while let Some((folder, point)) = next() {

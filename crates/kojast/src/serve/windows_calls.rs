@@ -383,5 +383,6 @@ pub fn disconnect(pipe: &mut File) -> io::Result<()> {
 
 /// Whether it is this error of the system.
 pub fn is(error: &io::Error, code: u32) -> bool {
+    // Dropped: nothing. The codes asked for are constants of Windows that fit.
     error.raw_os_error() == i32::try_from(code).ok()
 }
