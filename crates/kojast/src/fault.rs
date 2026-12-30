@@ -14,7 +14,26 @@ pub const NOT_READ_AGAIN: bool = cfg!(feature = "deliberate-fault-new-folder-is-
 /// Rule 5: a listing that is void counts.
 pub const VOID_COUNTS: bool = cfg!(feature = "deliberate-fault-void-listing-counts");
 
-const ANY: bool = WATCHED_LAST || LISTING_WINS || NOT_READ_AGAIN || VOID_COUNTS;
+/// Rule 6: a folder that was touched is not listed again.
+pub const TOUCH_IS_NOTHING: bool = cfg!(feature = "deliberate-fault-touched-folder-is-not-listed");
+
+/// Rules 4 and 6: what was refused below a folder that was touched stays refused.
+pub const REFUSAL_BELOW_STANDS: bool = cfg!(feature = "deliberate-fault-refusal-below-stands");
+
+/// Rule 6, on Linux: a folder in the place of another is taken for the same.
+pub const ALWAYS_THE_SAME: bool = cfg!(feature = "deliberate-fault-every-folder-is-the-same");
+
+/// Rule 4: an error that says nothing about a folder counts as a refusal.
+pub const PASSING_IS_REFUSAL: bool = cfg!(feature = "deliberate-fault-passing-error-is-a-refusal");
+
+const ANY: bool = WATCHED_LAST
+    || LISTING_WINS
+    || NOT_READ_AGAIN
+    || VOID_COUNTS
+    || TOUCH_IS_NOTHING
+    || REFUSAL_BELOW_STANDS
+    || ALWAYS_THE_SAME
+    || PASSING_IS_REFUSAL;
 
 const _: () = assert!(
     !ANY || option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),

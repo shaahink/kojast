@@ -32,6 +32,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use crate::Error;
 use crate::live::{Change, Event};
+use crate::walk::is_gone;
 use calls::{Changes, open_to_ask, path_of};
 
 /// Bytes that one read can return, and so also what the system keeps between two reads
@@ -144,14 +145,22 @@ impl Feed {
                 continue;
             }
             let is_last = parts.peek().is_none();
+            let is_deleted = is_last && change == Change::Vanished;
             match self.real_name(&path.join(part)) {
-                Some(real) if real == part => path.push(real),
+                Ok(real) if real == part => path.push(real),
                 // If the short name has gone to something else since the change, then
                 // what had it has an event of its own for that, later in the feed. What
                 // was deleted has not: the short name says nothing about it any more.
-                Some(real) if !(is_last && change == Change::Vanished) => path.push(real),
-                // Nobody can tell what it was. Read the folder it was in again.
-                _ => return Event::Name(path, Change::Unsure),
+                Ok(real) if !is_deleted => path.push(real),
+                // Nobody can tell which name in that folder it was. The folder's listing
+                // says what is gone (rule 6 of `live.rs`), and what the name went to has an
+                // event of its own. No file id is needed: this says nothing about the
+                // folder itself, and what replaces that has an event of its own too.
+                Ok(_) => return Event::Name(path, Change::Touched),
+                Err(e) if is_last && is_gone(&e) => return Event::Name(path, Change::Touched),
+                // It may still be there, or the change was below it. Then only reading all
+                // of the folder finds it.
+                Err(_) => return Event::Name(path, Change::Unsure),
             }
         }
         // `a_change_of_access_is_a_modified_folder_but_not_for_the_root`: a folder that
@@ -162,13 +171,13 @@ impl Feed {
         Event::Name(path, change)
     }
 
-    /// How `path` is spelled on the disk, if anything can be found out about it. That
+    /// How `path` is spelled on the disk, or why that cannot be found out. That
     /// others have it open does not matter
     /// (`a_file_that_is_open_for_one_program_alone_can_be_asked_about`).
-    fn real_name(&self, path: &Path) -> Option<OsString> {
-        let real = open_to_ask(&self.root.join(path)).and_then(|file| path_of(&file));
-        // Dropped: why it has no name now. `event` then has its folder read again.
-        real.ok()?.file_name().map(OsStr::to_os_string)
+    fn real_name(&self, path: &Path) -> io::Result<OsString> {
+        let real = path_of(&open_to_ask(&self.root.join(path))?)?;
+        let name = real.file_name().map(OsStr::to_os_string);
+        name.ok_or_else(|| io::Error::other("it has no name"))
     }
 
     fn is_refused(&self, path: &Path) -> bool {
@@ -201,7 +210,8 @@ pub fn is_spelled_so(path: &Path) -> io::Result<bool> {
 /// Whether a name has the form of the short names that Windows makes: eight units and
 /// an extension of three, with `~` and a number at the end of the first part
 /// (`a_short_name_made_by_the_system_has_a_tilde_and_a_number`). One set by hand can look
-/// different, and is not recognised.
+/// different (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`), and is
+/// not recognised: a change made through it is missed, and nothing says so.
 fn may_be_short(name: &OsStr) -> bool {
     let units: Vec<u16> = name.encode_wide().collect();
     let mut parts = units.split(|unit| *unit == u16::from(b'.'));
@@ -283,6 +293,7 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lister::denied::Denied;
 
     fn record(next: u32, action: u32, name: &str) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_ne_bytes).collect();
@@ -332,6 +343,39 @@ mod tests {
         ] {
             assert!(!may_be_short(not.as_ref()), "{not}");
         }
+    }
+
+    /// Only the last part of a path may be missing: a change below a part that is not
+    /// found can be in a folder that is still there under its long name.
+    #[test]
+    fn a_short_name_that_is_gone_touches_its_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let name = format!("kojast-short-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        fs::create_dir_all(root.join("d").join("shut~1"))?;
+        let root = fs::canonicalize(root)?;
+        let (feed, _reader) = Feed::open(&root)?;
+        let shut = Denied::rights(root.join("d").join("shut~1"), "F")?;
+        let mut wrong = Vec::new();
+        for (name, change, folder, expected) in [
+            ("x~1", Change::Appeared, "", Change::Touched),
+            ("x~1", Change::Vanished, "", Change::Touched),
+            (r"d\x~1", Change::Edited, "d", Change::Touched),
+            (r"x~1\f", Change::Appeared, "", Change::Unsure),
+            (r"d\A~1\b\c", Change::Edited, "d", Change::Unsure),
+        ] {
+            let event = feed.event(name.as_ref(), change);
+            if event != Event::Name(folder.into(), expected) {
+                wrong.push((name, event));
+            }
+        }
+        let is_shut = feed.real_name(Path::new(r"d\shut~1")).is_err();
+        let event = feed.event(r"d\shut~1".as_ref(), Change::Edited);
+        drop(shut);
+        fs::remove_dir_all(&root)?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert!(is_shut, "it can be asked");
+        assert_eq!(event, Event::Name("d".into(), Change::Unsure));
+        Ok(())
     }
 
     /// Not a folder, so the system refuses the first read. The reason must come out

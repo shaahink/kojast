@@ -56,6 +56,10 @@ pub enum Op {
         more: u64,
     },
     Close(String),
+    /// A folder that stays the same one, see [`Driver::touch_folder`].
+    Touch(String),
+    /// Access to a folder is taken away and given back.
+    Flip(String),
 }
 
 /// The tree that is there before the watching starts, and the changes after that.
@@ -83,6 +87,8 @@ impl fmt::Display for Op {
             Op::Hold { path, size } => write!(f, "create and hold open {path}, {size} bytes"),
             Op::WriteHeld { path, more } => write!(f, "write to held {path}, {more} bytes"),
             Op::Close(path) => write!(f, "close {path}"),
+            Op::Touch(path) => write!(f, "touch {path}"),
+            Op::Flip(path) => write!(f, "flip access to {path}"),
         }
     }
 }
@@ -110,6 +116,11 @@ impl Op {
             Op::Hold { path, size } => tree.file_held_open(system_path(path), *size),
             Op::WriteHeld { path, more } => tree.write_held(system_path(path), *more),
             Op::Close(path) => tree.close(system_path(path)),
+            Op::Touch(path) => tree.touch_folder(system_path(path)),
+            Op::Flip(path) => {
+                tree.deny_listing(system_path(path))?;
+                tree.allow_listing(system_path(path))
+            }
         }
     }
 }
@@ -235,7 +246,7 @@ impl Writer {
 
     /// One change, or `None` if what was drawn is not possible now.
     fn change(&mut self) -> Option<Op> {
-        match self.random.below(100) {
+        match self.random.below(108) {
             0..17 => {
                 let path = self.new_name('f')?;
                 Some(self.file(path))
@@ -294,7 +305,9 @@ impl Writer {
                 let more = 1 + self.random.below(5000) as u64;
                 Some(Op::WriteHeld { path, more })
             }
-            _ => self.file_that(|node| node == Node::Held).map(Op::Close),
+            99 => self.file_that(|node| node == Node::Held).map(Op::Close),
+            100..104 => self.choose(|_, node| node == Node::Folder).map(Op::Touch),
+            _ => self.choose(|_, node| node == Node::Folder).map(Op::Flip),
         }
     }
 
@@ -369,7 +382,7 @@ impl Writer {
             Op::File { path, .. } => drop(self.inside.insert(path.clone(), Node::File)),
             Op::Hold { path, .. } => drop(self.inside.insert(path.clone(), Node::Held)),
             Op::Close(path) => drop(self.inside.insert(path.clone(), Node::File)),
-            Op::Append { .. } | Op::WriteHeld { .. } => {}
+            Op::Append { .. } | Op::WriteHeld { .. } | Op::Touch(_) | Op::Flip(_) => {}
             Op::HardLink { existing, new } => {
                 self.inside.insert(existing.clone(), Node::Linked);
                 self.inside.insert(new.clone(), Node::Linked);
@@ -436,7 +449,7 @@ mod tests {
     fn a_seed_always_gives_the_same_script() {
         let script = write(1, 200);
         let text = text(&script.before) + &text(&script.ops);
-        assert_eq!(hash(&text), 16_004_152_352_110_262_366, "{text}");
+        assert_eq!(hash(&text), 17_093_653_752_022_661_250, "{text}");
     }
 
     #[test]
@@ -455,7 +468,7 @@ mod tests {
             }
             assert_eq!(open, 0);
         }
-        let all = "append close create delete file folder hard move rename write";
+        let all = "append close create delete file flip folder hard move rename touch write";
         assert!(
             kinds.iter().map(String::as_str).eq(all.split(' ')),
             "{kinds:?}"

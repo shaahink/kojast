@@ -17,8 +17,8 @@ use std::sync::Arc;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::Errno;
 
-use crate::Error;
 use crate::live::{Change, Event};
+use crate::{Error, fault};
 
 /// What to report about each folder. `MODIFY` is needed beside `CLOSE_WRITE` for a
 /// new size or time without a write (`every_kind_of_edit_is_reported_under_the_name_used`).
@@ -53,6 +53,9 @@ pub struct Feed {
 
 pub struct Reader {
     queue: Arc<OwnedFd>,
+    /// What one read can fill. Each batch gets a copy of its own bytes only, because any
+    /// number of batches can wait to be applied.
+    buffer: Vec<u8>,
 }
 
 impl Feed {
@@ -62,6 +65,7 @@ impl Feed {
         let queue = Arc::new(queue.map_err(|e| failed(e.into()))?);
         let reader = Reader {
             queue: Arc::clone(&queue),
+            buffer: vec![0; 64 * 1024],
         };
         let feed = Feed {
             root: root.to_path_buf(),
@@ -143,31 +147,60 @@ impl Feed {
             let unsure = |path| Event::Name(path, Change::Unsure);
             return Ok(paths.into_iter().map(unsure).collect());
         }
-        let Some(folders) = self.paths.get(&record.watch) else {
+        let Some(folders) = self.paths.get(&record.watch).cloned() else {
             return Ok(Vec::new()); // See `forget`.
         };
         if record.name.is_empty() {
             // About the watched folder itself. Its parent reports that too, except for
             // the root (`a_change_of_access_is_reported_by_the_parent_and_by_the_folder`,
             // `a_moved_folder_says_so_itself`).
-            let root =
-                folders.contains(Path::new("")) && has(ReadFlags::MOVE_SELF | ReadFlags::ATTRIB);
-            let event = root.then(|| Event::Name(PathBuf::new(), Change::Unsure));
-            return Ok(event.into_iter().collect());
+            let change = match folders.contains(Path::new("")) {
+                true if has(ReadFlags::MOVE_SELF) => Change::Unsure,
+                true if has(ReadFlags::ATTRIB) => self.touched(Path::new("")),
+                _ => return Ok(Vec::new()),
+            };
+            return Ok(vec![Event::Name(PathBuf::new(), change)]);
         }
         // A rename is two events (`events_arrive_in_order_across_folders`), and its cookie
         // is not used: each name is looked at.
+        let is_touched = has(ReadFlags::ATTRIB) && has(ReadFlags::ISDIR);
         let change = if has(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
             Change::Appeared
         } else if has(ReadFlags::DELETE | ReadFlags::MOVED_FROM) {
             Change::Vanished
-        } else if has(ReadFlags::ATTRIB) && has(ReadFlags::ISDIR) {
-            Change::Unsure // It may be listable now, or no longer.
+        } else if is_touched {
+            Change::Touched // It may be listable now, or no longer.
         } else {
             Change::Edited
         };
-        let name = |folder: &PathBuf| Event::Name(folder.join(record.name), change);
-        Ok(folders.iter().map(name).collect())
+        let mut events = Vec::new();
+        for folder in folders {
+            let path = folder.join(record.name);
+            let change = match change {
+                Change::Touched => self.touched(&path),
+                change => change,
+            };
+            events.push(Event::Name(path, change));
+        }
+        Ok(events)
+    }
+
+    /// The times or the access of the folder at `path` have changed. Whether it is still
+    /// the one that was listed is known by its watch: a second watch of the same folder has
+    /// the same number and keeps the events that wait
+    /// (`a_watch_follows_its_folder_and_a_second_watch_has_the_same_number`,
+    /// `a_second_watch_of_a_folder_keeps_the_events_that_wait`). If it had none, or cannot
+    /// be watched now, nobody can tell.
+    fn touched(&mut self, path: &Path) -> Change {
+        let before = self.watches.get(path).copied();
+        // Dropped: why it cannot be watched. It is read again, and that says it.
+        let is_watched = before.is_some() && self.watch(path).is_ok();
+        let is_same = self.watches.get(path).copied() == before || fault::ALWAYS_THE_SAME;
+        if is_watched && is_same {
+            Change::Touched
+        } else {
+            Change::Unsure
+        }
     }
 }
 
@@ -188,14 +221,10 @@ impl Reader {
     /// Waits for changes. A read gives whole records only
     /// (`a_read_gives_whole_events_or_none`).
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
-        let mut buffer = vec![0; 64 * 1024];
         loop {
-            match rustix::io::read(&self.queue, &mut buffer) {
+            match rustix::io::read(&self.queue, &mut self.buffer) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-                Ok(length) => {
-                    buffer.truncate(length);
-                    return Ok(buffer);
-                }
+                Ok(length) => return Ok(self.buffer[..length].to_vec()),
                 Err(Errno::INTR) => {}
                 Err(e) => return Err(e.into()),
             }
@@ -256,6 +285,103 @@ mod tests {
         let record = record.map(|r| (r.watch, r.mask, r.name.to_os_string()));
         assert_eq!(record, Some((7, ReadFlags::CREATE, "name".into())));
         assert!(batch.is_empty());
+    }
+
+    /// A new folder with the folder `d` in it, removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> io::Result<Self> {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let name = format!("kojast-touch-{}-{n}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(folder.join("d"))?;
+            Ok(Temp(std::fs::canonicalize(folder)?))
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            if let Err(e) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("could not remove {:?}: {e}", self.0);
+            }
+        }
+    }
+
+    /// The events of what `change` does, with the root and `d` watched before it.
+    fn events_of(
+        temp: &Temp,
+        change: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
+        let (mut feed, mut reader) = Feed::open(&temp.0)?;
+        feed.watch(Path::new(""))?;
+        feed.watch(Path::new("d"))?;
+        change(&temp.0)?;
+        let batch = reader.next()?;
+        let mut batch = batch.as_slice();
+        let mut events = Vec::new();
+        while !batch.is_empty() {
+            events.extend(feed.next_events(&mut batch)?);
+        }
+        Ok(events)
+    }
+
+    fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    }
+
+    /// As `touch` does it: both times.
+    fn touch(path: &Path) -> io::Result<()> {
+        let now = std::time::SystemTime::now();
+        let times = std::fs::FileTimes::new()
+            .set_accessed(now)
+            .set_modified(now);
+        std::fs::File::open(path)?.set_times(times)
+    }
+
+    #[test]
+    fn a_touched_folder_is_still_the_same() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let about = |path: &str, change| vec![Event::Name(path.into(), change)];
+        let touched = events_of(&temp, |root| touch(&root.join("d")))?;
+        assert_eq!(touched, about("d", Change::Touched));
+        let touched = events_of(&temp, |root| set_mode(&root.join("d"), 0o750))?;
+        assert_eq!(touched, about("d", Change::Touched));
+        assert_eq!(events_of(&temp, touch)?, about("", Change::Touched));
+        // It cannot be asked.
+        let refused = events_of(&temp, |root| set_mode(&root.join("d"), 0));
+        set_mode(&temp.0.join("d"), 0o700)?;
+        assert_eq!(refused?, about("d", Change::Unsure));
+        Ok(())
+    }
+
+    /// C13 of phase three: batches wait in a queue without a bound.
+    #[test]
+    fn a_batch_takes_no_more_room_than_its_bytes() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let (mut feed, mut reader) = Feed::open(&temp.0)?;
+        feed.watch(Path::new(""))?;
+        std::fs::write(temp.0.join("new"), "")?;
+        let batch = reader.next()?;
+        assert!(batch.len() < 1000, "{}", batch.len());
+        assert_eq!(batch.capacity(), batch.len());
+        Ok(())
+    }
+
+    /// When the event is applied, the path leads to another folder.
+    #[test]
+    fn a_folder_replaced_before_its_event_is_another() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let events = events_of(&temp, |root| {
+            touch(&root.join("d"))?;
+            std::fs::rename(root.join("d"), root.join("e"))?;
+            std::fs::create_dir(root.join("d"))
+        })?;
+        let first = events.first();
+        assert_eq!(first, Some(&Event::Name("d".into(), Change::Unsure)));
+        Ok(())
     }
 
     /// A real session, recorded by `cargo xtask churn --record`; its `manifest.txt`

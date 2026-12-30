@@ -8,14 +8,18 @@
 
 #[cfg(test)]
 #[path = "../tests/denied/mod.rs"]
-mod denied;
+pub(crate) mod denied;
 
+use std::any::Any;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::live::Listing;
@@ -38,17 +42,31 @@ pub fn usual_count() -> usize {
 /// They end when this is dropped or nobody wants their listings any more.
 pub struct Listers {
     ask: Sender<(PathBuf, u64)>,
+    /// To the thread that keeps what is not due yet, with the time from which it is.
+    later: Sender<(Instant, (PathBuf, u64))>,
     /// Holds one thing for each listing that was handed over and not taken yet.
     room: Receiver<()>,
 }
 
 impl Listers {
     /// Starts `count` threads that list folders below `root`. Each calls `hand_over`
-    /// with the folder, its point and the listing, and ends if that says `false`.
+    /// with the folder, its point and the listing, and ends if that says `false`. A lister
+    /// that panics hands over an error that names the folder, and ends: a panic is a
+    /// mistake in this program, and nobody else would list that folder.
     pub fn start(
         count: usize,
         root: &Path,
-        hand_over: impl Fn(PathBuf, u64, Listing) -> bool + Clone + Send + 'static,
+        hand_over: impl Fn(PathBuf, u64, Result<Listing, Error>) -> bool + Clone + Send + 'static,
+    ) -> Result<Self, Error> {
+        Self::start_with(count, root, list, hand_over)
+    }
+
+    /// The same, with `list` to list the folder at a path.
+    pub(crate) fn start_with(
+        count: usize,
+        root: &Path,
+        list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
+        hand_over: impl Fn(PathBuf, u64, Result<Listing, Error>) -> bool + Clone + Send + 'static,
     ) -> Result<Self, Error> {
         let (ask, asked) = channel::<(PathBuf, u64)>();
         let asked = Arc::new(Mutex::new(asked));
@@ -56,19 +74,34 @@ impl Listers {
         for _ in 0..count {
             let (asked, fill) = (Arc::clone(&asked), fill.clone());
             let (root, hand_over) = (root.to_path_buf(), hand_over.clone());
+            let list = list.clone();
             // One waits for the next folder and the others wait for the lock.
             // Dropped: nobody asks any more, or a lister broke. All end, and `ask` says so.
             let next = move || asked.lock().ok()?.recv().ok();
             start(move || {
                 while let Some((folder, point)) = next() {
-                    let listing = list(&root.join(&folder));
-                    if fill.send(()).is_err() || !hand_over(folder, point, listing) {
+                    let path = root.join(&folder);
+                    // Nothing it could leave half done is used again: this thread ends.
+                    let listing = catch_unwind(AssertUnwindSafe(|| list(&path)));
+                    let listing = listing.map_err(|why| panicked(&path, why.as_ref()));
+                    let ends = listing.is_err();
+                    if fill.send(()).is_err() || !hand_over(folder, point, listing) || ends {
                         return;
                     }
                 }
             })?;
         }
-        Ok(Listers { ask, room })
+        let (later, kept) = channel();
+        let due = ask.clone();
+        start(move || pass_on_when_due(&kept, &due))?;
+        Ok(Listers { ask, later, room })
+    }
+
+    /// As [`Listers::ask`], but it is listed only when `pause` has passed. No lister waits
+    /// for that meanwhile.
+    pub fn ask_later(&self, folder: PathBuf, point: u64, pause: Duration) -> Result<(), Error> {
+        let kept = self.later.send((Instant::now() + pause, (folder, point)));
+        kept.map_err(|_| Error::Worker("the listers ended".into()))
     }
 
     /// Asks for `folder` to be listed. Never waits.
@@ -83,6 +116,38 @@ impl Listers {
         let taken = self.room.recv();
         taken.map_err(|_| Error::Worker("the listers ended".into()))
     }
+}
+
+/// Keeps what comes until its time and passes it on then, the earliest first. Ends when
+/// nothing more can come, and what is not due is then dropped.
+fn pass_on_when_due(kept: &Receiver<(Instant, (PathBuf, u64))>, due: &Sender<(PathBuf, u64)>) {
+    let mut waiting: BTreeMap<Instant, Vec<(PathBuf, u64)>> = BTreeMap::new();
+    loop {
+        let next = match waiting.first_key_value() {
+            None => kept.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some((time, _)) => kept.recv_timeout(time.saturating_duration_since(Instant::now())),
+        };
+        match next {
+            Ok((time, folder)) => waiting.entry(time).or_default().push(folder),
+            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {
+                for folder in waiting.pop_first().into_iter().flat_map(|(_, f)| f) {
+                    if due.send(folder).is_err() {
+                        return; // The listers broke, and `ask` says so.
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The error for a panic while `folder` was listed; its whole path, as the root has no other
+/// name. `why` is what the panic carried, which is text unless somebody made it otherwise.
+fn panicked(folder: &Path, why: &(dyn Any + Send)) -> Error {
+    let text = why.downcast_ref::<String>().map(String::as_str);
+    let text = text.or_else(|| why.downcast_ref::<&str>().copied());
+    let why = text.unwrap_or("no reason given");
+    Error::Worker(format!("it panicked while listing {folder:?}: {why:?}"))
 }
 
 /// Who fills it waits while there are [`ROOM`] things in it.
@@ -105,7 +170,7 @@ fn room() -> (SyncSender<()>, Receiver<()>) {
 ///
 /// On Linux a listing has no sizes and times, and `metadata` asks the system for them,
 /// by the name in the folder that is being listed.
-fn list(folder: &Path) -> Listing {
+pub(crate) fn list(folder: &Path) -> Listing {
     let name = |item: io::Result<fs::DirEntry>| {
         let item = item?;
         Ok((item.file_name(), seen(item.metadata())))
@@ -114,7 +179,16 @@ fn list(folder: &Path) -> Listing {
     match names {
         Ok(names) => Listing::Names(names),
         Err(e) if is_gone(&e) => Listing::Gone,
-        Err(e) => Listing::Refused(e.to_string()),
+        Err(e) => not_listed(&e),
+    }
+}
+
+/// What an error says about the folder that was to be listed. Only a refusal by access is
+/// one (`a_folder_that_may_not_be_listed_says_permission_denied`).
+fn not_listed(error: &io::Error) -> Listing {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => Listing::Refused(error.to_string()),
+        _ => Listing::Failed(error.to_string()),
     }
 }
 
@@ -122,16 +196,15 @@ fn list(folder: &Path) -> Listing {
 mod tests {
     use super::denied::Denied;
     use super::*;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::Duration;
 
-    use crate::live::{Change, Event, Live, Work};
-    use crate::walk::look;
+    use crate::live::{Change, Event, Live, Look, Work};
+    use crate::walk::{look, not_seen};
     use crate::{Entry, Kind};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
-    type Handed = (PathBuf, u64, Listing);
+    type Handed = (PathBuf, u64, Result<Listing, Error>);
 
     /// How long to wait for a listing that must come.
     const LIMIT: Duration = Duration::from_secs(30);
@@ -271,7 +344,7 @@ mod tests {
             while live.waiting() > 0 {
                 let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
                 listers.taken()?;
-                live.listed(&folder, point, listing);
+                live.listed(&folder, point, listing?);
                 *times.entry(folder).or_insert(0) += 1;
                 ask(&mut live, &listers)?;
             }
@@ -287,6 +360,86 @@ mod tests {
             assert!(live.refused.keys().eq([&refused]), "{:?}", live.refused);
             assert!(live.failed.is_empty(), "{:?}", live.failed);
         }
+        Ok(())
+    }
+
+    /// Does what `live` wants, with a real feed. Returns the folders to be listed.
+    #[cfg(any(target_os = "linux", windows))]
+    fn follow(
+        live: &mut Live,
+        feed: &mut crate::feed::Feed,
+        listers: &Listers,
+    ) -> Result<Vec<PathBuf>, Error> {
+        let mut asked = Vec::new();
+        while let Some(work) = live.next_work() {
+            let failed = |e| Error::io("watch", Path::new(""), e);
+            match work {
+                Work::Forget(folder) => feed.forget(&folder).map_err(failed)?,
+                Work::List(folder, point) | Work::ListLater(folder, point, _) => {
+                    feed.watch(&folder).map_err(failed)?;
+                    asked.push(folder.clone());
+                    listers.ask(folder, point)?;
+                }
+            }
+        }
+        Ok(asked)
+    }
+
+    /// C3 of phase three. On Linux both times of the root are set; Windows says nothing of
+    /// that, and there a name like a short one is made in the root and deleted.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_touch_on_the_root_lists_one_folder() -> TestResult {
+        let temp = Temp::new()?;
+        fs::create_dir_all(temp.0.join("d").join("e"))?;
+        let (mut feed, mut reader) = crate::feed::Feed::open(&temp.0)?;
+        let (send, batches) = channel();
+        start(move || while send.send(reader.next()).is_ok() {})?;
+        let (listers, handed) = listers(2, &temp.0)?;
+        let mut live = Live::new();
+        let mut asked = follow(&mut live, &mut feed, &listers)?;
+        let mut marker = false;
+        let mut is_scan = true;
+        while is_scan || !marker || live.waiting() > 0 {
+            if live.waiting() > 0 {
+                let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
+                listers.taken()?;
+                live.listed(&folder, point, listing?);
+                asked.extend(follow(&mut live, &mut feed, &listers)?);
+                continue;
+            }
+            if is_scan {
+                is_scan = false;
+                asked.clear();
+                #[cfg(windows)]
+                {
+                    fs::write(temp.0.join("x~1"), "")?;
+                    fs::remove_file(temp.0.join("x~1"))?;
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let now = std::time::SystemTime::now();
+                    let times = fs::FileTimes::new().set_accessed(now).set_modified(now);
+                    fs::File::open(&temp.0)?.set_times(times)?;
+                }
+                fs::write(temp.0.join(".kojast-sync-1"), "")?;
+            }
+            let batch = batches.recv_timeout(LIMIT)??;
+            let mut batch = batch.as_slice();
+            loop {
+                for event in feed.next_events(&mut batch)? {
+                    live.apply(event, |path| look(&temp.0.join(path)));
+                    asked.extend(follow(&mut live, &mut feed, &listers)?);
+                }
+                if batch.is_empty() {
+                    break;
+                }
+            }
+            marker = live.marker.is_some();
+        }
+        let asked = BTreeSet::from_iter(asked);
+        assert_eq!(asked, BTreeSet::from([PathBuf::new()]));
+        assert!(live.entries.contains_key(&Path::new("d").join("e")));
         Ok(())
     }
 
@@ -307,7 +460,7 @@ mod tests {
         ask(&mut live, &listers)?;
         let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
         listers.taken()?;
-        live.listed(&folder, point, listing);
+        live.listed(&folder, point, listing?);
         assert_eq!(ask(&mut live, &listers)?.len(), FOLDERS);
         let mut late = Vec::new();
         for _ in 0..FOLDERS {
@@ -331,7 +484,7 @@ mod tests {
         }
         late.sort_by(|a, b| b.0.cmp(&a.0));
         for (folder, point, listing) in late {
-            live.listed(&folder, point, listing);
+            live.listed(&folder, point, listing?);
         }
         assert_eq!(live.waiting(), 0);
         let walked = crate::walk(&temp.0)?;
@@ -356,16 +509,69 @@ mod tests {
                 listers.ask(PathBuf::new(), point)?;
             }
             for _ in 0..ROOM {
-                handed.recv_timeout(LIMIT)?;
+                handed.recv_timeout(LIMIT)?.2?;
             }
             for _ in 0..taken {
                 listers.taken()?;
-                handed.recv_timeout(LIMIT)?;
+                handed.recv_timeout(LIMIT)?.2?;
             }
             drop(listers);
             let more = handed.iter().count();
             assert_eq!(more, 0, "more than {ROOM} finished, {taken} taken");
         }
+        Ok(())
+    }
+
+    /// `a_folder_that_may_not_be_listed_says_permission_denied`.
+    #[test]
+    fn only_a_refusal_by_access_is_a_refusal() {
+        use io::ErrorKind::{Interrupted, Other, PermissionDenied, ResourceBusy, TimedOut};
+        let refused = io::Error::from(PermissionDenied);
+        assert!(matches!(not_listed(&refused), Listing::Refused(_)));
+        assert!(matches!(not_seen(&refused), Look::Unreadable(_)));
+        for kind in [Interrupted, Other, ResourceBusy, TimedOut] {
+            let error = io::Error::from(kind);
+            assert!(matches!(not_listed(&error), Listing::Failed(_)), "{kind}");
+            assert!(matches!(not_seen(&error), Look::Failed(_)), "{kind}");
+        }
+    }
+
+    /// An error that is no refusal and that an ordinary user can make: two long paths, one
+    /// moved to the end of the other.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_with_too_long_a_path_is_not_refused() -> TestResult {
+        let temp = Temp::new()?;
+        let long = |first: &str| {
+            let parts = std::iter::once(first.to_string());
+            parts.chain((0..10).map(|_| "n".repeat(250)))
+        };
+        let (one, two) = (PathBuf::from_iter(long("a")), PathBuf::from_iter(long("b")));
+        fs::create_dir_all(temp.0.join(&one))?;
+        fs::create_dir_all(temp.0.join(&two))?;
+        fs::rename(temp.0.join("b"), temp.0.join(&one).join("b"))?;
+        let listing = list(&temp.0.join(one).join(two));
+        assert!(matches!(listing, Listing::Failed(_)), "{listing:?}");
+        Ok(())
+    }
+
+    /// With one lister, which has to list one folder while another waits for its time.
+    #[test]
+    fn a_folder_that_waits_does_not_hold_the_others() -> TestResult {
+        let temp = Temp::new()?;
+        let (listers, handed) = listers(1, &temp.0)?;
+        let hour = Duration::from_secs(3600);
+        listers.ask_later(PathBuf::new(), 1, hour)?;
+        listers.ask_later(PathBuf::new(), 2, Duration::from_millis(1))?;
+        assert_eq!(handed.recv_timeout(LIMIT)?.1, 2, "the later one came first");
+        listers.ask(PathBuf::new(), 3)?;
+        assert_eq!(handed.recv_timeout(LIMIT)?.1, 3);
+        // What still waits is given up with the listers.
+        drop(listers);
+        assert_eq!(
+            handed.recv_timeout(LIMIT).err(),
+            Some(RecvTimeoutError::Disconnected)
+        );
         Ok(())
     }
 

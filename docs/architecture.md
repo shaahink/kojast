@@ -47,7 +47,7 @@ The modules of `crates/kojast/src`:
 | `protocol.rs` | What an engine and a client say to each other, as types for both: the first line, the requests, the answers, how far they can be trusted, the errors; and how each becomes a line |
 | `console.rs` | The conversation on the engine's own standard input and output |
 | `live.rs` | The rules about what is newer than what. Data in, decisions out: no files, no threads |
-| `lister.rs` | The threads that list folders for the engine |
+| `lister.rs` | The threads that list folders for the engine. One that panics ends the engine with an error that names the folder |
 | `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
 | `inbox.rs` | Whose turn it is: questions, or events and listings |
 | `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |
@@ -98,12 +98,14 @@ Questions have a queue of their own. After a question, events and listings get a
 
 ## 5. Events are hints
 
-An event is a reason to look at the disk, never a fact. What goes into the index is what is on the disk when the event is applied. The five ordering rules, among them that a folder is watched before it is listed and that a listing loses to any later event, name by name, are the opening comment of `crates/kojast/src/live.rs`, with the fact test for each platform behaviour they rely on. They are not copied here.
+An event is a reason to look at the disk, never a fact. What goes into the index is what is on the disk when the event is applied. The six ordering rules, among them that a folder is watched before it is listed and that a listing loses to any later event, name by name, are the opening comment of `crates/kojast/src/live.rs`, with the fact test for each platform behaviour they rely on. They are not copied here.
 
 - **Lost events:** if a feed says that it lost some, the whole root is listed again. Old entries stay until the listings correct them, and the state is `behind` meanwhile.
 - **Linux** needs one watch per folder. A folder that cannot be watched, as when the system's limit is reached, is named, and the state is `degraded`.
 - **Windows** has one recursive watch on the root. It also reports names in folders this user cannot list; `live.rs` drops them.
 - **A renamed or moved folder** is read again with all below it.
+- **A folder whose times or access changed** and that is still the same one is listed again by itself, and what could not be read below it is asked for again.
+- **An error that is not a refusal**, as when too many files are open, removes nothing. The folder is asked for again up to three times, after 50, 250 and 1000 ms, then named: in `unwatched_folders` if something is known below it, which can be old from then on, else in `failed_entries`. An event about it or a touch above it asks for it once more, a loss in full, and one time the next listing that succeeds. The root is asked for again every second while it is given up, because nothing else can have it asked for. If the error is about the details of one name, what is known of it stays, it is named in `failed_entries`, and its folder is listed again once, a second later.
 - **If the root goes away,** the engine ends with an error.
 
 What "the index matches the disk" means exactly is in `docs/matches.md`.
@@ -116,7 +118,7 @@ Every answer, live or saved, for people or as JSON, says how far it can be trust
 |---|---|
 | `status` | `complete`: no reason applies; what that promises is the comment on `Trust::status` in `protocol.rs`. `partial`: something may be missing |
 | `state` | `scanning`: the first scan is not over. `behind`: events or listings wait. `degraded`: some folders are not watched. `live`: nothing waits. `saved`: from a file, followed by nobody |
-| `reasons` | `scanning`, `behind`, `degraded`, `denied` (folders that could not be listed), `failed` (entries whose details could not be read). Empty exactly when the status is `complete` |
+| `reasons` | `scanning`, `behind`, `degraded`, `denied` (folders that may not be listed), `failed` (entries whose details could not be read, and folders that could not be listed for another reason and have nothing known below them). Empty exactly when the status is `complete` |
 | `pending` | Folders and batches of events that wait |
 | `refused_folders`, `failed_entries`, `unwatched_folders` | A count, and the first 10 paths with the system's reason; `--problems N` changes the 10 |
 | `taken_at`, `age_seconds` | The last moment at which the index is known to have been right |

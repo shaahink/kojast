@@ -323,6 +323,50 @@ mod on_a_real_tree {
         }
     }
 
+    /// X29 of phase three, a known wrong answer, kept here until it is repaired: a change
+    /// made through a short name that was set by hand is missed, and the answer says
+    /// `complete` and `live`. When this test is red the answer is right, and the test is
+    /// to be turned round. The records are as in
+    /// `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "X29: pins a wrong answer that is known and not repaired yet"]
+    fn a_change_through_a_short_name_set_by_hand_is_missed() -> TestResult {
+        let folder = new_folder()?;
+        let root = folder.join("root");
+        fs::write(root.join("written long name.text"), "x")?;
+        fs::write(root.join("deleted long name.text"), "x")?;
+        fs::create_dir(root.join("a long folder name"))?;
+        let mut watch = Watch::on(folder)?;
+        settle(&mut watch, 1)?;
+        for (name, short) in [
+            ("written long name.text", "OTHER.TXT"),
+            ("deleted long name.text", "SECOND.TXT"),
+            ("a long folder name", "FOLDER"),
+        ] {
+            let mut fsutil = Command::new("fsutil");
+            let set = fsutil.args(["file", "setshortname"]);
+            let output = set.arg(root.join(name)).arg(short).output()?;
+            assert!(output.status.success(), "{output:?}");
+        }
+        fs::write(root.join("OTHER.TXT"), "12345")?;
+        fs::write(root.join(r"FOLDER\new"), "x")?;
+        fs::remove_file(root.join("SECOND.TXT"))?;
+        settle(&mut watch, 2)?;
+
+        let all = watch.ask(r#"{"search":"n","view":"all"}"#)?;
+        let answer: serde_json::Value = serde_json::from_str(&all)?;
+        let said = ["status", "state"].map(|name| &answer[name]);
+        assert_eq!(said, ["complete", "live"], "{answer}");
+        let entries = answer["results"].as_array().ok_or("no results")?;
+        let find = |path: &str| entries.iter().find(|entry| entry["path"] == path);
+        let written = find("written long name.text").ok_or("not found")?;
+        assert_eq!(written["size"], 1, "it has five bytes");
+        assert!(find("deleted long name.text").is_some(), "it is gone");
+        assert!(find(r"a long folder name\new").is_none(), "it is there");
+        Ok(())
+    }
+
     /// An output that makes a sync marker while it takes the first line.
     struct MarksFirst<W> {
         marker: Option<PathBuf>,

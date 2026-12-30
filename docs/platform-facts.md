@@ -50,6 +50,8 @@ All tests in `windows_facts.rs`. One handle on the root, everything below includ
 - Another case is put right by the system. After a rename from `Folder` to `folder` the old name still finds it. `names_have_the_case_that_is_on_the_disk`
 - `GetFinalPathNameByHandleW` gives the exact name, also of a link itself and of the one hard link that was opened. `the_path_of_an_open_file_is_spelled_as_on_the_disk`
 - A short name made by the system has at most eight units with `~` and a number at the end, and an extension of at most three (310 names). `a_short_name_made_by_the_system_has_a_tilde_and_a_number`
+- A short name can be set by hand without admin rights (`fsutil file setshortname`, medium integrity, a file of one's own), and need not have a `~`. Setting it is reported as a rename from the old short name to the new one, stripping it as a removal. Changes made through it come under it. `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`
+- A name deleted while its file is open is "not found" at once when asked for (deleted by Rust's standard library). `a_deleted_name_that_is_still_open_is_not_found`
 - Names that end in a dot or a space, have 255 units or hold half a surrogate pair are reported unchanged. `odd_names_are_reported_unchanged`
 - A rename within a folder is an old and a new name, one pair for a whole tree. `a_rename_in_a_folder_is_an_old_and_a_new_name`
 - A read that waits for a rename gets both names at once. `a_read_that_waits_for_a_rename_gets_both_names`
