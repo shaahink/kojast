@@ -1077,13 +1077,54 @@ mod tests {
         assert_eq!(live.unwatched.len(), 1);
         succeed(&mut live, "two");
         assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
-        // An event of its own gives it both rounds again.
+        // An event of its own does not give it another round of four.
         event(&mut live, "d/e", Change::Edited, folder());
-        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        fail_until_given_up(&mut live, "d/e");
         succeed(&mut live, "three");
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        // Only that it was listed does, or a loss.
+        event(&mut live, "d/e", Change::Edited, folder());
         fill(&mut live, "d/e", names(&[]));
         assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
-        assert_eq!(live.waiting(), 0);
+        event(&mut live, "d/e", Change::Touched, folder());
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        succeed(&mut live, "four");
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        live.apply(Event::Lost, |_| Look::Nothing);
+        fill(&mut live, "", names(&[("d", folder())]));
+        fill(&mut live, "d", names(&[("e", folder())]));
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+    }
+
+    /// Or a folder that fails for good in a busy place would keep the index behind.
+    #[test]
+    fn an_event_about_a_folder_given_up_asks_once_and_at_once() {
+        for (path, change) in [
+            ("d/e", Change::Edited),
+            ("d/e", Change::Unsure),
+            ("d/e", Change::Touched),
+        ] {
+            let mut live = tree_without_e();
+            for _ in 0..3 {
+                event(&mut live, path, change, folder());
+                let point = live.point;
+                assert!(work(&mut live).contains(&Work::List(system("d/e"), point)));
+                live.listed(&system("d/e"), point, failed());
+                assert_eq!((live.waiting(), live.unwatched.len()), (0, 1));
+            }
+        }
+        for above in ["d", ""] {
+            let mut live = tree_without_e();
+            event(&mut live, above, Change::Touched, folder());
+            let e = point(&mut live, "d/e");
+            live.listed(&system("d/e"), e, failed());
+            assert_eq!((live.waiting(), live.unwatched.len()), (1, 1), "{above:?}");
+        }
+        let mut live = tree();
+        event(&mut live, "", Change::Touched, folder());
+        fail_until_given_up(&mut live, "");
+        live.ask_for_root();
+        assert_eq!(fail_until_given_up(&mut live, ""), 1);
     }
 
     #[test]
