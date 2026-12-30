@@ -58,6 +58,7 @@
 //!    there is nothing to keep. After a reading by rule 5 the children are not open, so
 //!    a listing by this rule does not make that reading less deep.
 
+use std::collections::btree_map::Entry as MapEntry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::ops::Bound;
@@ -175,7 +176,7 @@ enum Later {
 #[derive(Clone, Copy, Default)]
 struct Tries {
     /// Since it was last listed or given up.
-    failed: usize,
+    failed: u8,
     /// It was given up before, and has had the round that follows a listing that succeeds.
     is_last_round: bool,
 }
@@ -342,7 +343,7 @@ impl Live {
             }
             // If it is not watched, names in it can have changed without an event.
             Some(_) if !self.unwatched.contains_key(folder) => {
-                self.ask(folder, Tries::default(), None);
+                self.ask(folder, Tries::default(), None, Later::No);
             }
             _ => self.read_again(folder),
         }
@@ -362,19 +363,13 @@ impl Live {
         if self.unwatched.contains_key(folder) {
             self.close(folder); // To be watched again too, and read in depth.
         }
-        self.ask(folder, Tries::default(), PAUSES.last().copied());
-        self.set_later(folder, Later::Awaited);
+        let pause = PAUSES.last().copied();
+        self.ask(folder, Tries::default(), pause, Later::Awaited);
     }
 
-    fn set_later(&mut self, folder: &Path, later: Later) {
-        if let Some(open) = self.open.get_mut(folder) {
-            open.later = later;
-        }
-    }
-
-    /// What a new listing of `folder` owes if it takes the place of the last one.
-    fn still_owed(&self, folder: &Path) -> Later {
-        match self.open.get(folder).map(|open| open.later) {
+    /// What a new listing of a folder owes if it takes the place of the last one.
+    fn still_owed(open: Option<&Open>) -> Later {
+        match open.map(|open| open.later) {
             None | Some(Later::No) => Later::No,
             Some(Later::Awaited | Later::Owed) => Later::Owed,
         }
@@ -458,13 +453,12 @@ impl Live {
     /// Rule 4: the listing of `folder` failed, and that says nothing about it.
     fn not_listed(&mut self, folder: &Path, mut tries: Tries, why: &str) {
         tries.failed += 1;
-        if tries.failed <= PAUSES.len() {
-            let later = self.still_owed(folder);
+        if usize::from(tries.failed) <= PAUSES.len() {
+            let later = Self::still_owed(self.open.get(folder));
             if self.unwatched.contains_key(folder) {
                 self.close(folder); // To be watched again too, and read in depth.
             }
-            self.ask(folder, tries, pause_after(tries.failed));
-            self.set_later(folder, later);
+            self.ask(folder, tries, pause_after(tries.failed), later);
             return;
         }
         self.close(folder);
@@ -613,41 +607,50 @@ impl Live {
     /// it stays until the listings correct it, and nothing is live before that.
     fn read_again(&mut self, folder: &Path) {
         // Not set back, or a folder that is touched in a loop would never be given up.
-        let open = self.open.get(folder);
+        let given_up = self.given_up.get(folder).copied();
+        let is_unwatched = self.unwatched.contains_key(folder);
+        let open = self.close(folder);
+        let later = Self::still_owed(open.as_ref());
         let mut tries = open.map_or(Tries::default(), |open| open.tries);
         let mut pause = pause_after(tries.failed);
-        if let Some(is_last_round) = self.given_up.get(folder).copied() {
+        if let Some(is_last_round) = given_up {
             // Once and at once. With four tries for each event, a folder that fails for good
             // where much happens would keep the index behind.
             tries = Tries {
-                failed: PAUSES.len(),
+                failed: u8::try_from(PAUSES.len()).unwrap_or(u8::MAX),
                 is_last_round,
             };
             pause = None;
-            if !self.unwatched.contains_key(folder) {
+            if !is_unwatched {
                 self.failed.remove(folder);
             }
         }
-        let later = self.still_owed(folder);
-        self.close(folder);
         self.refused.remove(folder);
-        self.ask(folder, tries, pause);
-        self.set_later(folder, later);
+        self.ask(folder, tries, pause, later);
     }
 
     /// Asks for a listing of `folder`, which must not wait for one, at a new point.
-    fn ask(&mut self, folder: &Path, tries: Tries, pause: Option<Duration>) {
+    fn ask(&mut self, folder: &Path, tries: Tries, pause: Option<Duration>, later: Later) {
         self.point += 1;
-        let open = Open {
+        let mut open = Open {
             point: self.point,
             waiting: Some(BTreeSet::new()),
             touched: false,
-            last_touch: self.open.get(folder).map_or(0, |open| open.last_touch),
+            last_touch: 0,
             once_more: false,
-            later: Later::No,
+            later,
             tries,
         };
-        self.open.insert(folder.to_path_buf(), open);
+        // One search of `open` for both, as this is done for each folder of a scan.
+        match self.open.entry(folder.to_path_buf()) {
+            MapEntry::Vacant(place) => {
+                place.insert(open);
+            }
+            MapEntry::Occupied(mut place) => {
+                open.last_touch = place.get().last_touch;
+                place.insert(open);
+            }
+        }
         self.waiting += 1;
         let folder = folder.to_path_buf();
         self.work.push_back(match pause {
@@ -658,10 +661,15 @@ impl Live {
 
     /// Gives up the watches of `folder` and all below it, and voids their listings. Nothing
     /// there is named as unwatched any more: whoever closes it says what is so now.
-    fn close(&mut self, folder: &Path) {
+    /// Returns what was known of `folder` itself, so that a scan need not search for it again.
+    fn close(&mut self, folder: &Path) -> Option<Open> {
+        let mut own = None;
         for path in below(&self.open, folder) {
             if let Some(open) = self.open.remove(&path) {
                 self.waiting -= usize::from(open.waiting.is_some());
+                if path == folder {
+                    own = Some(open);
+                }
             }
             self.work.push_back(Work::Forget(path));
         }
@@ -671,12 +679,13 @@ impl Live {
         for path in below(&self.given_up, folder) {
             self.given_up.remove(&path);
         }
+        own
     }
 }
 
 /// How long to wait before a folder that has failed so many times is asked for again.
-fn pause_after(failed: usize) -> Option<Duration> {
-    failed
+fn pause_after(failed: u8) -> Option<Duration> {
+    usize::from(failed)
         .checked_sub(1)
         .and_then(|nth| PAUSES.get(nth))
         .copied()
