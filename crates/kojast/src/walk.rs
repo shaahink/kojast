@@ -38,7 +38,9 @@ impl Found {
         match seen(meta) {
             Look::Entry(entry) => self.entries.push((path, entry)),
             Look::Nothing => {}
-            Look::Unreadable(error) => self.failed.push(Problem { path, error }),
+            Look::Unreadable(error) | Look::Failed(error) => {
+                self.failed.push(Problem { path, error })
+            }
         }
     }
 }
@@ -209,8 +211,13 @@ pub fn seen(meta: io::Result<fs::Metadata>) -> Look {
     match meta.and_then(|meta| entry_of(&meta)) {
         Ok(entry) => Look::Entry(entry),
         Err(e) if is_gone(&e) => Look::Nothing,
-        Err(e) => Look::Unreadable(e.to_string()),
+        Err(e) => not_seen(&e),
     }
+}
+
+/// What an error says about the name whose details were asked for.
+pub fn not_seen(error: &io::Error) -> Look {
+    Look::Unreadable(error.to_string())
 }
 
 /// The path is not there, or something on the way to it is no longer a folder

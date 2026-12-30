@@ -20,8 +20,7 @@ pub const TOUCH_IS_NOTHING: bool = cfg!(feature = "deliberate-fault-touched-fold
 /// Rules 4 and 6: what was refused below a folder that was touched stays refused.
 pub const REFUSAL_BELOW_STANDS: bool = cfg!(feature = "deliberate-fault-refusal-below-stands");
 
-/// Rule 6: a folder in the place of another is taken for the same.
-#[cfg(target_os = "linux")]
+/// Rule 6, on Linux: a folder in the place of another is taken for the same.
 pub const ALWAYS_THE_SAME: bool = cfg!(feature = "deliberate-fault-every-folder-is-the-same");
 
 const ANY: bool = WATCHED_LAST
@@ -30,7 +29,7 @@ const ANY: bool = WATCHED_LAST
     || VOID_COUNTS
     || TOUCH_IS_NOTHING
     || REFUSAL_BELOW_STANDS
-    || cfg!(feature = "deliberate-fault-every-folder-is-the-same");
+    || ALWAYS_THE_SAME;
 
 const _: () = assert!(
     !ANY || option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),

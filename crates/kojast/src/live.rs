@@ -49,6 +49,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::{Entry, Kind, fault};
 
@@ -88,8 +89,10 @@ pub enum Change {
 pub enum Look {
     Nothing,
     Entry(Entry),
-    /// Something is there, but its details cannot be read.
+    /// Something is there, but its details may not be read.
     Unreadable(String),
+    /// An error that says nothing about what is there.
+    Failed(String),
 }
 
 /// What came of listing a folder.
@@ -98,7 +101,10 @@ pub enum Listing {
     Names(Vec<(OsString, Look)>),
     /// There is no such folder now.
     Gone,
+    /// It may not be listed.
     Refused(String),
+    /// An error that says nothing about the folder.
+    Failed(String),
 }
 
 /// What has to be done outside, in this order.
@@ -108,6 +114,8 @@ pub enum Work {
     Forget(PathBuf),
     /// Watch this folder, then list it, and give the listing back with this point.
     List(PathBuf, u64),
+    /// The same, but list it only when this time has passed. Watch it at once.
+    ListLater(PathBuf, u64, Duration),
 }
 
 /// A folder that is being watched.
@@ -301,7 +309,7 @@ impl Live {
             // Rule 4: it may be listable since that event. Another refusal with no
             // event before it stands, so this does not go on without end.
             Listing::Refused(_) if is_touched => self.read_again(folder),
-            Listing::Refused(why) => {
+            Listing::Refused(why) | Listing::Failed(why) => {
                 for path in below(&self.entries, folder) {
                     if path != folder {
                         self.entries.remove(&path);
@@ -357,7 +365,7 @@ impl Live {
     fn put(&mut self, path: &Path, seen: Look, again: bool) {
         match seen {
             Look::Nothing => self.remove(path),
-            Look::Unreadable(why) => {
+            Look::Unreadable(why) | Look::Failed(why) => {
                 self.remove(path);
                 self.failed.insert(path.to_path_buf(), why);
             }
@@ -473,7 +481,9 @@ mod tests {
         let mut lists = BTreeMap::new();
         while let Some(work) = live.next_work() {
             match work {
-                Work::List(folder, point) => drop(lists.insert(folder, point)),
+                Work::List(folder, point) | Work::ListLater(folder, point, _) => {
+                    lists.insert(folder, point);
+                }
                 Work::Forget(folder) => drop(lists.remove(&folder)),
             }
         }
@@ -667,6 +677,205 @@ mod tests {
         fill(&mut live, "d", names(&[("e", folder())]));
         fill(&mut live, "d/e", names(&[("y", file(1)), ("new", file(1))]));
         assert_eq!(paths(&live), ["d", "d/e", "d/e/new", "d/e/y"]);
+    }
+
+    fn failed() -> Listing {
+        Listing::Failed("no".into())
+    }
+
+    /// Lets `path` be asked for and fail until it is given up. How many listings it took.
+    fn fail_until_given_up(live: &mut Live, path: &str) -> usize {
+        let mut count = 0;
+        while live.waiting() > 0 && count < 100 {
+            fill(live, path, failed());
+            count += 1;
+        }
+        count
+    }
+
+    /// As [`tree`], but `d/e` was given up after it had been listed once.
+    fn tree_without_e() -> Live {
+        let mut live = tree();
+        event(&mut live, "d/e", Change::Unsure, folder());
+        fail_until_given_up(&mut live, "d/e");
+        assert_eq!(live.unwatched.keys().collect::<Vec<_>>(), [&system("d/e")]);
+        assert_eq!((live.waiting(), live.failed.len()), (0, 0));
+        live
+    }
+
+    /// C4 of phase three.
+    #[test]
+    fn an_error_that_passes_keeps_what_is_below() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Unsure, folder());
+        fill(&mut live, "d", failed());
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        assert_eq!((live.refused.len(), live.waiting()), (0, 1));
+        // What happens while it waits counts, as for any listing.
+        event(&mut live, "d/x", Change::Vanished, Look::Nothing);
+        fill(&mut live, "d", names(&[("e", folder())]));
+        assert_eq!(lists(&mut live), ["d/e"]);
+        assert_eq!(paths(&live), ["d", "d/e", "d/e/y"]);
+        assert!(live.unwatched.is_empty() && live.failed.is_empty());
+    }
+
+    #[test]
+    fn an_error_that_stays_is_asked_four_times_and_named() {
+        for path in ["d", ""] {
+            let mut live = tree();
+            event(&mut live, path, Change::Unsure, folder());
+            assert_eq!(fail_until_given_up(&mut live, path), 4);
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+            let named: Vec<_> = live.unwatched.iter().collect();
+            let why = "could not be listed, asked 4 times: no".to_string();
+            assert_eq!(named, [(&system(path), &why)]);
+            assert!(live.refused.is_empty() && live.failed.is_empty());
+        }
+    }
+
+    /// Each pause is longer than the one before, so that a cause has time to pass.
+    #[test]
+    fn a_folder_that_failed_is_asked_for_later_and_later() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        let mut pauses = Vec::new();
+        for _ in 0..4 {
+            for work in work(&mut live) {
+                if let Work::ListLater(_, _, pause) = work {
+                    pauses.push(pause);
+                }
+            }
+            live.listed(&system("d"), live.point, failed());
+        }
+        assert_eq!(pauses.len(), 3);
+        assert!(pauses.is_sorted_by(|a, b| a < b), "{pauses:?}");
+    }
+
+    #[test]
+    fn an_event_asks_anew_for_a_folder_given_up() {
+        for (path, change) in [
+            ("d/e", Change::Edited),
+            ("d/e", Change::Touched),
+            ("d", Change::Touched),
+            ("", Change::Touched),
+        ] {
+            let mut live = tree_without_e();
+            event(&mut live, path, change, folder());
+            let points = asked(&mut live);
+            let e = points.get(&system("d/e")).copied().unwrap_or(0);
+            live.listed(&system("d/e"), e, names(&[("new", file(1))]));
+            assert!(live.unwatched.is_empty(), "{path:?} {:?}", live.unwatched);
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/new", "d/x"]);
+        }
+    }
+
+    /// Nor does its going leave the index degraded.
+    #[test]
+    fn a_folder_given_up_that_goes_is_no_longer_named() {
+        for path in ["d/e", "d"] {
+            let mut live = tree_without_e();
+            event(&mut live, path, Change::Vanished, Look::Nothing);
+            assert!(live.unwatched.is_empty(), "{path:?} {:?}", live.unwatched);
+        }
+        let mut live = tree_without_e();
+        event(&mut live, "d", Change::Unsure, folder());
+        fill(&mut live, "d", Listing::Refused("no".into()));
+        assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+        // And nothing asks for it any more.
+        event(&mut live, "new", Change::Appeared, folder());
+        fill(&mut live, "new", names(&[]));
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+    }
+
+    #[test]
+    fn a_listing_that_succeeds_asks_once_more_for_what_was_given_up() {
+        let mut live = tree_without_e();
+        let succeed = |live: &mut Live, name: &str| {
+            event(live, name, Change::Appeared, folder());
+            fill(live, name, names(&[]));
+        };
+        succeed(&mut live, "one");
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        assert_eq!(live.unwatched.len(), 1);
+        succeed(&mut live, "two");
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
+        // An event of its own gives it both rounds again.
+        event(&mut live, "d/e", Change::Edited, folder());
+        assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
+        succeed(&mut live, "three");
+        fill(&mut live, "d/e", names(&[]));
+        assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
+        assert_eq!(live.waiting(), 0);
+    }
+
+    #[test]
+    fn touches_do_not_keep_a_failing_folder_from_being_named() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        for _ in 0..4 {
+            let d = point(&mut live, "d");
+            event(&mut live, "d", Change::Touched, folder());
+            live.listed(&system("d"), d, failed());
+        }
+        assert_eq!(live.waiting(), 0);
+        assert_eq!(live.unwatched.keys().collect::<Vec<_>>(), [&system("d")]);
+    }
+
+    #[test]
+    fn a_folder_given_up_with_nothing_below_leaves_the_index_live() {
+        let mut live = tree();
+        event(&mut live, "new", Change::Appeared, folder());
+        assert_eq!(fail_until_given_up(&mut live, "new"), 4);
+        assert_eq!((live.unwatched.len(), live.waiting()), (0, 0));
+        let named: Vec<_> = live.failed.iter().collect();
+        let why = "could not be listed, asked 4 times: no".to_string();
+        assert_eq!(named, [(&system("new"), &why)]);
+        assert!(live.entries.contains_key(&system("new")));
+        event(&mut live, "", Change::Touched, folder());
+        assert!(lists(&mut live).contains(&"new".into()));
+        assert!(live.failed.is_empty(), "{:?}", live.failed);
+    }
+
+    /// The other half of C4: the details of the folder, and not its names.
+    #[test]
+    fn a_passing_error_on_a_known_folder_keeps_what_is_below() {
+        let all = ["d", "d/e", "d/e/y", "d/x"];
+        let error = || Look::Failed("no".into());
+        let mut live = tree();
+        event(&mut live, "d", Change::Edited, error());
+        assert_eq!(
+            (paths(&live), live.failed.len()),
+            (all.map(String::from).to_vec(), 1)
+        );
+        assert_eq!((live.next_work(), live.waiting()), (None, 0));
+        event(&mut live, "d", Change::Edited, folder());
+        assert!(live.failed.is_empty(), "{:?}", live.failed);
+
+        // It may be another folder, so it is read again.
+        event(&mut live, "d", Change::Appeared, error());
+        assert_eq!(lists(&mut live), ["d"]);
+        // And if its parent was read in depth, it is not followed until it is.
+        let mut live = tree();
+        event(&mut live, "d", Change::Unsure, folder());
+        fill(&mut live, "d", names(&[("e", error()), ("x", file(1))]));
+        assert_eq!(lists(&mut live), ["d/e"]);
+        assert_eq!(paths(&live), all);
+
+        // Of a file, or of a name that is not known, nothing is kept.
+        let mut live = tree();
+        event(&mut live, "d/x", Change::Edited, error());
+        event(&mut live, "new", Change::Appeared, error());
+        assert_eq!(
+            (paths(&live), live.failed.len()),
+            (vec!["d".into(), "d/e".into(), "d/e/y".into()], 2)
+        );
+        event(
+            &mut live,
+            "d",
+            Change::Edited,
+            Look::Unreadable("no".into()),
+        );
+        assert_eq!(paths(&live), Vec::<String>::new());
     }
 
     #[test]

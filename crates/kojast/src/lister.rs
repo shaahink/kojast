@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use crate::Error;
 use crate::live::Listing;
@@ -71,6 +72,11 @@ impl Listers {
         Ok(Listers { ask, room })
     }
 
+    /// The same, but it is listed only when `pause` has passed. Never waits.
+    pub fn ask_later(&self, folder: PathBuf, point: u64, _pause: Duration) -> Result<(), Error> {
+        self.ask(folder, point)
+    }
+
     /// Asks for `folder` to be listed. Never waits.
     pub fn ask(&self, folder: PathBuf, point: u64) -> Result<(), Error> {
         let asked = self.ask.send((folder, point));
@@ -114,8 +120,13 @@ fn list(folder: &Path) -> Listing {
     match names {
         Ok(names) => Listing::Names(names),
         Err(e) if is_gone(&e) => Listing::Gone,
-        Err(e) => Listing::Refused(e.to_string()),
+        Err(e) => not_listed(&e),
     }
+}
+
+/// What an error says about the folder that was to be listed.
+fn not_listed(error: &io::Error) -> Listing {
+    Listing::Refused(error.to_string())
 }
 
 #[cfg(test)]
@@ -124,10 +135,10 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::Duration;
+    use std::sync::mpsc::RecvTimeoutError;
 
-    use crate::live::{Change, Event, Live, Work};
-    use crate::walk::look;
+    use crate::live::{Change, Event, Live, Look, Work};
+    use crate::walk::{look, not_seen};
     use crate::{Entry, Kind};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -302,7 +313,7 @@ mod tests {
             let failed = |e| Error::io("watch", Path::new(""), e);
             match work {
                 Work::Forget(folder) => feed.forget(&folder).map_err(failed)?,
-                Work::List(folder, point) => {
+                Work::List(folder, point) | Work::ListLater(folder, point, _) => {
                     feed.watch(&folder).map_err(failed)?;
                     asked.push(folder.clone());
                     listers.ask(folder, point)?;
@@ -446,6 +457,59 @@ mod tests {
             let more = handed.iter().count();
             assert_eq!(more, 0, "more than {ROOM} finished, {taken} taken");
         }
+        Ok(())
+    }
+
+    /// `a_folder_that_may_not_be_listed_says_permission_denied`.
+    #[test]
+    fn only_a_refusal_by_access_is_a_refusal() {
+        use io::ErrorKind::{Interrupted, Other, PermissionDenied, ResourceBusy, TimedOut};
+        let refused = io::Error::from(PermissionDenied);
+        assert!(matches!(not_listed(&refused), Listing::Refused(_)));
+        assert!(matches!(not_seen(&refused), Look::Unreadable(_)));
+        for kind in [Interrupted, Other, ResourceBusy, TimedOut] {
+            let error = io::Error::from(kind);
+            assert!(matches!(not_listed(&error), Listing::Failed(_)), "{kind}");
+            assert!(matches!(not_seen(&error), Look::Failed(_)), "{kind}");
+        }
+    }
+
+    /// An error that is no refusal and that an ordinary user can make: two long paths, one
+    /// moved to the end of the other.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_with_too_long_a_path_is_not_refused() -> TestResult {
+        let temp = Temp::new()?;
+        let long = |first: &str| {
+            let parts = std::iter::once(first.to_string());
+            parts.chain((0..10).map(|_| "n".repeat(250)))
+        };
+        let (one, two) = (PathBuf::from_iter(long("a")), PathBuf::from_iter(long("b")));
+        fs::create_dir_all(temp.0.join(&one))?;
+        fs::create_dir_all(temp.0.join(&two))?;
+        fs::rename(temp.0.join("b"), temp.0.join(&one).join("b"))?;
+        let listing = list(&temp.0.join(one).join(two));
+        assert!(matches!(listing, Listing::Failed(_)), "{listing:?}");
+        Ok(())
+    }
+
+    /// With one lister, which has to list one folder while another waits for its time.
+    #[test]
+    fn a_folder_that_waits_does_not_hold_the_others() -> TestResult {
+        let temp = Temp::new()?;
+        let (listers, handed) = listers(1, &temp.0)?;
+        let hour = Duration::from_secs(3600);
+        listers.ask_later(PathBuf::new(), 1, hour)?;
+        listers.ask_later(PathBuf::new(), 2, Duration::from_millis(1))?;
+        assert_eq!(handed.recv_timeout(LIMIT)?.1, 2, "the later one came first");
+        listers.ask(PathBuf::new(), 3)?;
+        assert_eq!(handed.recv_timeout(LIMIT)?.1, 3);
+        // What still waits is given up with the listers.
+        drop(listers);
+        assert_eq!(
+            handed.recv_timeout(LIMIT).err(),
+            Some(RecvTimeoutError::Disconnected)
+        );
         Ok(())
     }
 

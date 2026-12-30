@@ -209,7 +209,7 @@ impl Watcher {
                     let forgotten = self.feed.forget(&folder);
                     forgotten.map_err(|e| Error::io("stop watching", &folder, e))?;
                 }
-                Work::List(folder, point) => {
+                Work::List(folder, point) | Work::ListLater(folder, point, _) => {
                     // Rule 3 of `live.rs`: first watch, then list.
                     if !fault::WATCHED_LAST {
                         self.watch(&folder);
@@ -381,7 +381,7 @@ mod tests {
     fn list(live: &mut Live, folder: &str, listing: Listing) -> TestResult {
         let next = std::iter::from_fn(|| live.next_work()).find_map(|work| match work {
             Work::List(folder, point) => Some((folder, point)),
-            Work::Forget(_) => None,
+            _ => None,
         });
         let (path, point) = next.ok_or("nothing is to be listed")?;
         assert_eq!(path, PathBuf::from(folder));
