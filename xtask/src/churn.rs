@@ -10,21 +10,50 @@ use std::time::Instant;
 use crate::compare::{OsListing, Verdict};
 use crate::fixture::{self, Driver, Workspace};
 use crate::script::{self, Op, Script};
-use crate::watcher::{NeverQuiet, Watcher};
+use crate::shadow::{Totals, question};
+use crate::watcher::{Differs, NeverQuiet, Watcher};
 use crate::{Result, as_typed, index_dump, judge_dump};
 
 pub struct Options {
     pub seed: u64,
     pub ops: usize,
     pub with_fault: bool,
+    /// In shadow mode, and then questions are asked all the time. It adds up what the engine
+    /// has compared.
+    pub shadow: Option<Totals>,
     /// A folder for the recording, and a line on where and how it was made.
     pub record: Option<(PathBuf, String)>,
+}
+
+/// Runs each seed from the one in `options` to `last`, whatever the ones before came to, and
+/// gives the worst.
+pub fn run_all(mut options: Options, last: u64) -> Result<Verdict> {
+    let (mut worst, mut wrong) = (Verdict::Match, Vec::new());
+    let seeds = options.seed..=last;
+    for seed in seeds.clone() {
+        options.seed = seed;
+        let verdict = run(&options).map_err(|e| format!("seed {seed}: {e}"))?;
+        if verdict != Verdict::Match {
+            wrong.push(seed);
+        }
+        worst = worst.max(verdict);
+    }
+    println!("churn seeds {seeds:?}: not a match: {wrong:?}");
+    if let Some(totals) = &options.shadow {
+        println!("compared in shadow mode: {totals}");
+    }
+    Ok(worst)
 }
 
 /// Runs one seed once, in a new folder in the temp folder. A red result is never
 /// retried.
 pub fn run(options: &Options) -> Result<Verdict> {
-    let kojast = index_dump::build(options.with_fault.then_some(index_dump::IGNORES_EVENTS))?;
+    let kojast = index_dump::build(match (&options.shadow, options.with_fault) {
+        (None, false) => &[],
+        (None, true) => &[index_dump::IGNORES_EVENTS],
+        (Some(_), false) => &[index_dump::SHADOW],
+        (Some(_), true) => &[index_dump::SHADOW, index_dump::BLOCKS_KEEP],
+    })?;
     let name = format!("kojast-churn-{}-{}", options.seed, std::process::id());
     let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
     let ran = run_in(&mut workspace, &kojast, options);
@@ -35,7 +64,14 @@ pub fn run(options: &Options) -> Result<Verdict> {
 pub fn run_in(workspace: &mut Workspace, kojast: &Path, options: &Options) -> Result<Verdict> {
     let start = Instant::now();
     let script = script::write(options.seed, options.ops);
-    let ran = change_and_compare(workspace, kojast, options, &script);
+    let ran = match change_and_compare(workspace, kojast, options, &script) {
+        // The engine has said where, on stderr.
+        Err(e) if e.is::<Differs>() => {
+            println!("churn seed {}: {e}", options.seed);
+            Ok(Verdict::ProductFault)
+        }
+        ran => ran,
+    };
     if !matches!(ran, Ok(Verdict::Match)) {
         println!(
             "the changes of seed {}:\n{}",
@@ -74,9 +110,12 @@ fn change_and_compare(
     let (first, others) = during.split_first().ok_or("too few changes")?;
     first.run(&mut tree, &mut outside)?;
     let mut watcher = held.ask_first()?;
-    for op in others {
+    // Shadow mode compares answers too.
+    let asks = |n: usize| options.shadow.as_ref().map(|_| question(options.seed, n));
+    for (n, op) in others.iter().enumerate() {
         op.run(&mut tree, &mut outside)?;
         watcher.send("status")?;
+        asks(n).map_or(Ok(()), |question| watcher.send(&question))?;
     }
     if watcher.status_answer()?.state != "scanning" {
         return Err("the first scan was not held, so a change during it was not tested".into());
@@ -85,6 +124,9 @@ fn change_and_compare(
     let mut in_scan = 1;
     for _ in others {
         in_scan += usize::from(watcher.status_answer()?.state == "scanning");
+        if options.shadow.is_some() {
+            watcher.found()?;
+        }
     }
     println!("churn seed {}, {} changes", options.seed, script.ops.len());
     println!("  {in_scan} changes were made before the first scan was finished");
@@ -93,8 +135,12 @@ fn change_and_compare(
         Ok(status) => status,
         Err(NeverQuiet(status)) => return Ok(never_quiet(&status.text)),
     };
-    for op in after {
+    for (n, op) in after.iter().enumerate() {
         op.run(&mut tree, &mut outside)?;
+        asks(others.len() + n).map_or(Ok(()), |question| watcher.send(&question))?;
+    }
+    for _ in after.iter().filter(|_| options.shadow.is_some()) {
+        watcher.found()?;
     }
 
     let status = match watcher.settle(&mut tree)? {
@@ -116,6 +162,9 @@ fn change_and_compare(
     // Before the OS tool runs (`docs/matches.md`, "Who is compared with whom").
     let dump = watcher.dump()?;
     let (verdict, listing) = judge_dump(&tree, &dump)?;
+    if let Some(totals) = &options.shadow {
+        totals.compare(&mut watcher)?;
+    }
     watcher.stop()?;
     if let Some((folder, note)) = &options.record {
         record(folder, note, options, script, &listing)?;
@@ -289,7 +338,7 @@ mod tests {
 
     fn kojast() -> Result<&'static Path> {
         static BUILT: OnceLock<std::result::Result<PathBuf, String>> = OnceLock::new();
-        let built = BUILT.get_or_init(|| index_dump::build(None).map_err(|e| e.to_string()));
+        let built = BUILT.get_or_init(|| index_dump::build(&[]).map_err(|e| e.to_string()));
         Ok(built.as_ref().map_err(String::clone)?)
     }
 
@@ -620,6 +669,7 @@ mod tests {
                     seed: 0,
                     ops: script.ops.len(),
                     with_fault: false,
+                    shadow: None,
                     record: None,
                 };
                 let verdict = change_and_compare(workspace, kojast()?, &options, &script)?;
@@ -638,6 +688,7 @@ mod tests {
                     seed,
                     ops: 200,
                     with_fault: false,
+                    shadow: None,
                     record: None,
                 };
                 let verdict = run_in(workspace, kojast()?, &options)?;

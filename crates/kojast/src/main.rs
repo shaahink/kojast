@@ -110,6 +110,12 @@ fn main() -> ExitCode {
             let list = |roots: &[PathBuf]| -> String {
                 roots.iter().map(|root| format!("\n  {root:?}")).collect()
             };
+            // `cargo xtask` tells by this code that shadow mode has found a difference.
+            #[cfg(feature = "shadow-mode")]
+            if let Some(kojast::Error::Differs(_)) = e.downcast_ref() {
+                eprintln!("kojast: {e}");
+                return ExitCode::from(4);
+            }
             let (more, code) = match e.downcast_ref() {
                 Some(NotAnswered::NoEngine { served, .. }) => {
                     let start = "; start one with: kojast watch --root DIR --serve, or search \

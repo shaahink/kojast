@@ -20,6 +20,8 @@ mod words;
 
 pub use blocks::Blocks;
 pub use entry::{Entry, Kind, Problem, Row};
+#[cfg(any(test, feature = "shadow-mode"))]
+pub use index::{Compared, Counts, Shadow};
 pub use index::{Hits, Index, Misfit};
 pub use search::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 pub use view::View;

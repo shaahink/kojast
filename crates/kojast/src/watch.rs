@@ -82,7 +82,7 @@ fn run(
     service: Option<(&Service, Complaints)>,
 ) -> Result<(), Error> {
     if fault::ANY {
-        eprintln!("kojast: BUILT WITH A DELIBERATE FAULT in a rule of live.rs");
+        eprintln!("kojast: BUILT WITH A DELIBERATE FAULT in live.rs or the blocks");
     }
     let root = Root {
         shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
@@ -129,7 +129,7 @@ fn run(
     let or_else = service.as_ref().map(|(service, _)| service.or_else.clone());
     // Dropped: nothing. Our own output has no bound.
     let or_else = or_else.unwrap_or_default();
-    let mut watcher = Watcher::new(root, feed, listers, unapplied, started, or_else);
+    let mut watcher = Watcher::new(root, feed, listers, unapplied, started, or_else)?;
     if let (Some(place), Some((service, complaints))) = (&mut place, &service) {
         let listeners = std::mem::take(&mut place.listeners);
         serve::attend(listeners, &hello, &post, service.bounds, complaints)?;

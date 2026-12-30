@@ -30,7 +30,7 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | Rule | Check |
 |---|---|
 | Formatting is `rustfmt` defaults | Step "format": `cargo fmt --check` |
-| No warnings in `kojast`, `kojast-core` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings` |
+| No warnings in `kojast`, `kojast-core` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings`, and once more with the feature `shadow-mode` |
 | No `unwrap`, `expect`, `panic!`, `todo!` or `dbg!` outside tests | Step "lints": `clippy::unwrap_used` and its like, denied in `Cargo.toml` |
 | Every `unsafe` block has a `// SAFETY:` comment | Step "lints": `clippy::undocumented_unsafe_blocks` |
 | Public items have a comment | Step "lints": `missing_docs` |
@@ -44,6 +44,7 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | `rust-version` is the compiler of `rust-toolchain.toml` | `packages.rs`: `rust_version_is_the_toolchain` |
 | A fact test that a comment names exists, on a system the comment's line is built for; a shorter name in backticks is a word of the code | `citations.rs`: `every_test_that_a_comment_names_exists` |
 | Tests pass, and the index matches the disk | Steps "tests", "compare" and "churn", and the last two with a fault that they must find |
+| The blocks hold what the map holds, in the running engine | Steps "shadow" and "shadow, faulted" |
 | A rule of `live.rs` is guarded by a test | Step "rules, faulted": the rule is broken, and the test must be red |
 
 A new crate gets a line in `MAY_USE` in `packages.rs`, and its name in the commands at the top of `xtask/src/check.rs`. The lists of files cover all of `crates/` and `xtask/`.

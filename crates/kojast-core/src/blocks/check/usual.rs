@@ -19,12 +19,13 @@ use super::super::fault::{self, Fault};
 use super::super::path::name_bytes;
 use super::super::random::Random;
 use super::super::search::tests::Many;
-use super::super::{Blocks, Limits, path, rows_of};
+use super::super::{Blocks, Limits, rows_of};
 use super::made_up::{
     Listing, Question, Style, fixed_questions, folder, made_up, some_children, some_entry,
     some_name, some_question, some_text, varied,
 };
 use super::{answer, asked_for, compare_rows, made_up};
+use crate::index::shadow;
 use crate::model::{Model, Reply};
 use crate::{Caller, Entry, Kind, Row};
 
@@ -276,48 +277,19 @@ impl Both {
         names
     }
 
-    /// The entries of the blocks that a change at or below `path` can have written, and of
-    /// two more on each side, against the map between the same two paths.
+    /// As shadow mode does it in the running engine.
     fn compare_near(&self, path: &Path, counts: &mut Counts) -> Result<(), String> {
-        let blocks = &self.blocks;
-        let bytes = path::to_bytes(path).ok_or("not a path of an entry")?;
-        let (first, last) = match blocks.find(&bytes) {
-            _ if bytes.is_empty() => (0, blocks.list.len()),
-            Ok(place) => (place.0, blocks.end_of(place).0),
-            Err(place) => (place.0, place.0),
-        };
-        let (from, to) = (first.saturating_sub(2), blocks.list.len().min(last + 3));
-        let border = |at: usize| {
-            let block = blocks.list.get(at).filter(|_| at > 0);
-            block.map(|block| PathBuf::from(path::to_os(block.first.clone())))
-        };
-        let (start, end) = (border(from), border(to));
-        let start = start.as_deref().map_or(Bound::Unbounded, Bound::Included);
-        let end = end.as_deref().map_or(Bound::Unbounded, Bound::Excluded);
-        let mut expected = self.model.entries().range::<Path, _>((start, end));
-        for block in &blocks.list[from..to] {
-            for given in rows_of(block, 0..block.len()) {
-                counts.add("entries compared near a change", 1);
-                same_row(Some(&given), expected.next())?;
-            }
-        }
+        let compared = shadow::compare_near(&self.model, &self.blocks, path)?;
+        counts.add("entries compared near a change", compared);
         counts.add("comparisons near a change", 1);
-        same_row(None, expected.next())?;
-        let (is, should) = (blocks.len(), self.len());
-        if is != should {
-            return Err(format!("the number of entries is {is} and not {should}"));
-        }
         Ok(())
     }
 
     fn compare_whole(&self, counts: &mut Counts) -> Result<(), String> {
-        let mut expected = self.model.entries().iter();
-        for given in self.blocks.rows() {
-            counts.add("entries compared in those", 1);
-            same_row(Some(&given), expected.next())?;
-        }
+        let compared = shadow::compare_everything(&self.model, &self.blocks)?;
+        counts.add("entries compared in those", compared);
         counts.add("comparisons of every entry", 1);
-        same_row(None, expected.next())
+        Ok(())
     }
 
     /// By the rules of K61 and K90. A fresh packing is made only if `is_whole`; without it
@@ -356,21 +328,6 @@ impl Both {
             "is_loose says {given}: {changes} changes, {entries} entries, {bytes} bytes"
         ))
     }
-}
-
-fn same_row(given: Option<&Row>, expected: Option<(&PathBuf, &Entry)>) -> Result<(), String> {
-    // The text of the paths, since `Path` takes `a//b` for `a/b`.
-    let is_same = match (given, expected) {
-        (Some(given), Some((path, entry))) => {
-            given.path.as_os_str() == path.as_os_str() && given.entry == *entry
-        }
-        (None, None) => true,
-        _ => false,
-    };
-    if is_same {
-        return Ok(());
-    }
-    Err(format!("an entry is {given:?} and not {expected:?}"))
 }
 
 /// Makes the changes of one step, and gives what they were and the path they were at or
@@ -786,7 +743,7 @@ fn assert_found(fault: Fault, by: &str) {
 
 #[test]
 fn a_join_that_loses_an_entry_is_found() {
-    assert_found(Fault::JoinLosesOne, ": an entry is ");
+    assert_found(Fault::JoinLosesOne, ": the blocks give ");
 }
 
 #[test]
@@ -799,7 +756,7 @@ fn an_odd_name_dropped_by_packing_is_found() {
 /// the size itself is not asked for, only that an entry's details were what differed.
 #[test]
 fn a_size_cut_to_32_bits_is_found() {
-    assert_found(Fault::SizeCut, ": an entry is Some(Row ");
+    assert_found(Fault::SizeCut, ": the blocks give Some(Row ");
 }
 
 #[test]

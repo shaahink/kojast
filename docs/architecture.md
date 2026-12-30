@@ -39,13 +39,13 @@ The modules of `crates/kojast-core/src`:
 | Module | Does |
 |---|---|
 | `entry.rs` | What the index knows of one path, and what is said of one that could not be read |
-| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: today in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it). An entry without its folder is a `Misfit`, which ends the engine (K74) |
+| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: today in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it). In shadow mode, a build for the checks, in the map and in the blocks, which are compared after each change (`shadow.rs`). An entry without its folder is a `Misfit`, which ends the engine (K74) |
 | `search.rs`, `words.rs` | What a search is for (`Wanted`), which names match, how a text is taken apart, how a search is stopped, and the trait `Threads`: who does its shares. Knows nothing of the protocol |
 | `view.rs` | What a view hides, with the table of the rules |
 | `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
 | `fault.rs` | The deliberate faults in those rules, all off |
 | `exact_path.rs` | How a path is written in JSON without loss |
-| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Checked against the map, and not used by the engine yet (section 10).|
+| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Checked against the map; the engine does not answer from them yet (section 10) |
 | `keys.rs` | What is below a folder, in anything sorted by path |
 | `model.rs` | Test support: the map as what the blocks are checked against. It stays when the map leaves the product |
 
@@ -68,9 +68,10 @@ The modules of `crates/kojast/src`:
 | `serve.rs` | What an engine does for other programs |
 | `ask.rs` | The client's side of `serve.rs` |
 | `channel.rs`, `serve/` | What both sides need from the system: a pipe on Windows, a socket on Linux, "not built" elsewhere |
+| `shadow.rs` | Shadow mode, in builds for `cargo xtask` only: has the engine hold both indexes and ends it when they differ (`docs/verification.md`, section 2) |
 | `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
-| `pool.rs` | A few threads of our own that do the shares of one search at a time: the second `Threads` (K75, K92, K93). It is here because the core starts no threads. Checked by its own tests, and not used by the engine yet |
+| `pool.rs` | A few threads of our own that do the shares of one search at a time: the second `Threads` (K75, K92, K93). It is here because the core starts no threads. The engine searches through one for a single thread, itself, as the map has no shares; in shadow mode through one for up to eight |
 
 Who uses whom; `core` is `kojast-core`, which uses nothing of `kojast`. Each line uses only what stands in lines below it, so there is no circle:
 
@@ -80,7 +81,7 @@ watch     uses serve, console, engine, lister, feed, inbox, protocol, channel, w
 serve     uses ask, engine (to pose a question), protocol, channel, threads
 ask       uses protocol, channel, walk, threads
 console   uses engine (to pose a question), protocol, threads
-engine    uses answer, protocol, lister, feed, inbox, walk, core
+engine    uses answer, protocol, lister, feed, inbox, pool, shadow, walk, core
 lister    uses walk, threads, core
 answer    uses protocol, core
 protocol  uses core
@@ -89,6 +90,7 @@ feed      uses core
 channel   uses serve/
 store     uses core
 pool      uses threads, core
+shadow    uses core
 ```
 
 In the core, `live` uses `index`, `index` uses `search` and `view`, and so does `blocks`; `keys` serves `live` and `index`. Left out: `error.rs` and `misleading.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
@@ -164,7 +166,7 @@ Phase three replaces the map by small blocks (`docs/decisions.md`, K31). The des
 
 The index is a list of blocks in path order, each with some hundred entries in columns. An entry has a depth and no parent: its parent is the nearest entry before it that is one less deep, so all below a folder is one run. A change rewrites one block. A search goes over the names, side by side in lower case; a path is built only for a row that is sent. A copy of the list is a snapshot, which questions read while changes go on. Nothing outside the module `index` of `kojast-core` knows how entries are kept.
 
-**Built so far:** the boundary, in front of the map: the engine answers from the map. The blocks beside it, with the same functions, checked against the map after each of many random changes, a listing by the engine's own rule for it (`docs/verification.md`, section 2). **Next:** the engine holds both and compares them (W26a), then answers from the blocks (W26b).
+**Built so far:** the boundary, in front of the map: the engine answers from the map. The blocks beside it, with the same functions, checked against the map after each of many random changes, a listing by the engine's own rule for it (`docs/verification.md`, section 2). In shadow mode the engine holds both, makes every change to both and compares them, and asks both every question (`docs/verification.md`, section 2). **Next:** the engine answers from the blocks (W26b).
 
 ## 11. Not built, kept as proposal
 

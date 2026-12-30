@@ -1,8 +1,11 @@
 //! The one door to the entries of a root. The engine, the walk and the saved file know
-//! [`Index`] and not what holds the entries: today a sorted map ([`Map`]). The compact index
-//! (`blocks.rs`) has the same functions, and the tests run the live rules over either.
+//! [`Index`] and not what holds the entries: today a sorted map ([`Map`]). It can hold the
+//! compact index instead ([`Blocks`]), and the tests run the live rules over either. In shadow
+//! mode it holds both and compares them (`shadow.rs`).
 
 mod map;
+#[cfg(any(test, feature = "shadow-mode"))]
+pub(crate) mod shadow;
 #[cfg(test)]
 mod tests;
 mod tidy;
@@ -14,25 +17,35 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use map::{Map, row};
 
-#[cfg(test)]
-use crate::Blocks;
-use crate::{Entry, Row, Stop, Stopped, Threads, Wanted};
+#[cfg(any(test, feature = "shadow-mode"))]
+pub use shadow::{Compared, Counts, Shadow};
+
+use crate::{Blocks, Entry, Row, Stop, Stopped, Threads, Wanted, blocks};
 
 /// Every entry of one root, by its path relative to it. The root is not an entry. Each
 /// entry is in the root or in a folder that is an entry.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Index(Held);
 
+/// A clone of the blocks is a snapshot and costs next to nothing; one of a map is a second map.
+#[derive(Clone)]
 enum Held {
     Map(Map),
-    /// So that a test can run what stands above this door over the blocks.
-    #[cfg(test)]
     Blocks(Blocks),
+    #[cfg(any(test, feature = "shadow-mode"))]
+    Both(Box<Shadow>),
 }
 
 impl Default for Held {
     fn default() -> Self {
         Held::Map(Map::default())
+    }
+}
+
+/// An index that is held by the blocks. The product makes none yet (task W26b).
+impl From<Blocks> for Index {
+    fn from(blocks: Blocks) -> Self {
+        Index(Held::Blocks(blocks))
     }
 }
 
@@ -70,8 +83,9 @@ impl Index {
     pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
         let rows: Box<dyn Iterator<Item = Row>> = match &self.0 {
             Held::Map(map) => Box::new(map.rows()),
-            #[cfg(test)]
             Held::Blocks(blocks) => Box::new(blocks.rows()),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => Box::new(both.map().rows()),
         };
         rows
     }
@@ -81,8 +95,9 @@ impl Index {
     pub fn len(&self) -> usize {
         match &self.0 {
             Held::Map(map) => map.len(),
-            #[cfg(test)]
             Held::Blocks(blocks) => blocks.len(),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.map().len(),
         }
     }
 
@@ -90,8 +105,9 @@ impl Index {
     pub(crate) fn get(&self, path: &Path) -> Option<Entry> {
         match &self.0 {
             Held::Map(map) => map.get(path),
-            #[cfg(test)]
             Held::Blocks(blocks) => blocks.get(path),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.get(path),
         }
     }
 
@@ -100,8 +116,9 @@ impl Index {
     pub(crate) fn put(&mut self, path: &Path, entry: Entry) -> Result<Option<Entry>, Misfit> {
         match &mut self.0 {
             Held::Map(map) => map.put(path, entry),
-            #[cfg(test)]
             Held::Blocks(blocks) => blocks.put(path, entry),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.put(path, entry),
         }
     }
 
@@ -109,8 +126,9 @@ impl Index {
     pub(crate) fn remove(&mut self, path: &Path) {
         match &mut self.0 {
             Held::Map(map) => map.remove(path),
-            #[cfg(test)]
             Held::Blocks(blocks) => blocks.remove(path),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.remove(path),
         }
     }
 
@@ -119,8 +137,9 @@ impl Index {
     pub(crate) fn clear_below(&mut self, folder: &Path) -> Vec<OsString> {
         match &mut self.0 {
             Held::Map(map) => map.clear_below(folder),
-            #[cfg(test)]
             Held::Blocks(blocks) => blocks.clear_below(folder),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.clear_below(folder),
         }
     }
 
@@ -140,8 +159,9 @@ impl Index {
     ) -> Result<Vec<OsString>, Misfit> {
         match &mut self.0 {
             Held::Map(map) => map.set_children(folder, listed, touched, failed),
-            #[cfg(test)]
             Held::Blocks(blocks) => blocks.set_children(folder, listed, touched, failed),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.set_children(folder, listed, touched, failed),
         }
     }
 
@@ -149,14 +169,14 @@ impl Index {
     pub(crate) fn has_below(&self, folder: &Path) -> bool {
         match &self.0 {
             Held::Map(map) => map.has_below(folder),
-            #[cfg(test)]
             Held::Blocks(blocks) => blocks.has_below(folder),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.has_below(folder),
         }
     }
 
     /// Finds every entry whose name has all the words, counts them, and keeps the first in
     /// the order asked for. Matches that the view hides are counted apart.
-    #[cfg_attr(not(test), expect(unused_variables, reason = "the map has no shares"))]
     pub fn search(
         &self,
         what: &Wanted,
@@ -164,10 +184,59 @@ impl Index {
         stop: &Stop,
     ) -> Result<Hits<'_>, Stopped> {
         Ok(Hits(match &self.0 {
-            Held::Map(map) => Found::Map(map.search(what, stop)?),
-            #[cfg(test)]
+            Held::Map(map) => Found::Map(map.search(what, stop)?), // It has no shares.
             Held::Blocks(blocks) => Found::Blocks(blocks.search(what, threads, stop)?),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => Found::Map(both.search(what, threads, stop)?),
         }))
+    }
+
+    /// To be called when the first scan is over: the blocks check the depths of all entries and
+    /// count changes from now on, see [`is_loose`](Index::is_loose).
+    pub fn scan_is_over(&mut self) -> Result<(), Misfit> {
+        match &mut self.0 {
+            Held::Map(_) => Ok(()),
+            Held::Blocks(blocks) => blocks.scan_is_over(),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.scan_is_over(),
+        }
+    }
+
+    /// Whether it is time to pack, or packing has begun and is not done. A map never is. Not to
+    /// be asked for every change of many: it looks at every block.
+    pub fn is_loose(&self) -> bool {
+        match &self.0 {
+            Held::Map(_) => false,
+            Held::Blocks(blocks) => blocks.is_loose(),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.is_loose(),
+        }
+    }
+
+    /// Packs so many blocks, going on where the last call stopped. True when nothing is left.
+    pub fn pack_some(&mut self, blocks: usize) -> Result<bool, Misfit> {
+        match &mut self.0 {
+            Held::Map(_) => Ok(true),
+            Held::Blocks(held) => held.pack_some(blocks),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.pack_some(blocks),
+        }
+    }
+
+    /// An empty index held by the map and by the blocks, which are compared after each change
+    /// and for each answer. What it gives is what the map gives.
+    #[cfg(any(test, feature = "shadow-mode"))]
+    pub fn in_shadow(compared: Compared) -> Self {
+        Index(Held::Both(Box::new(Shadow::new(compared))))
+    }
+
+    /// What the comparison has come to, if it is made.
+    #[cfg(any(test, feature = "shadow-mode"))]
+    pub fn shadow(&self) -> Option<&Shadow> {
+        match &self.0 {
+            Held::Both(both) => Some(both),
+            Held::Map(_) | Held::Blocks(_) => None,
+        }
     }
 }
 
@@ -177,8 +246,7 @@ pub struct Hits<'a>(Found<'a>);
 
 enum Found<'a> {
     Map(map::Hits<'a>),
-    #[cfg(test)]
-    Blocks(crate::blocks::search::Hits<'a>),
+    Blocks(blocks::search::Hits<'a>),
 }
 
 impl Hits<'_> {
@@ -186,7 +254,6 @@ impl Hits<'_> {
     pub fn total(&self) -> usize {
         match &self.0 {
             Found::Map(hits) => hits.total,
-            #[cfg(test)]
             Found::Blocks(hits) => hits.total(),
         }
     }
@@ -195,7 +262,6 @@ impl Hits<'_> {
     pub fn hidden(&self) -> usize {
         match &self.0 {
             Found::Map(hits) => hits.hidden,
-            #[cfg(test)]
             Found::Blocks(hits) => hits.hidden(),
         }
     }
@@ -204,7 +270,6 @@ impl Hits<'_> {
     pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
         let rows: Box<dyn Iterator<Item = Row>> = match &self.0 {
             Found::Map(hits) => Box::new(hits.rows.iter().copied().map(row)),
-            #[cfg(test)]
             Found::Blocks(hits) => Box::new(hits.rows()),
         };
         rows

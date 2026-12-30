@@ -9,6 +9,7 @@ mod fixture;
 mod index_dump;
 mod os_listing;
 mod script;
+mod shadow;
 mod watcher;
 
 use std::error::Error;
@@ -23,19 +24,21 @@ use index_dump::Dump;
 const USAGE: &str = "\
 usage: cargo xtask check [--quick]
        cargo xtask compare ROOT [--with-deliberate-fault]
-       cargo xtask churn --seed N [--ops 200] [--with-deliberate-fault]
-                         [--record DIR --note TEXT]
+       cargo xtask churn --seed N | --seeds N [--ops 200] [--shadow]
+                         [--with-deliberate-fault] [--record DIR --note TEXT]
+       cargo xtask shadow ROOT --scratch DIR [--files 20000] [--with-deliberate-fault]
        cargo xtask bench-report [--check]
        cargo xtask bench-compare OLD NEW
        cargo xtask bench-compare RUN
 
 check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
 last two again with the deliberate fault, which must be found: by compare, and by
-churn with at least 5 of the 10 seeds. Then each rule of the live index is broken by
-itself, and the test that guards it must be red. Last comes bench-report --check. It
-goes on after a red step, prints one line per step at the end, and exits with 0 if all
-passed and 1 if not. --quick leaves out the faulted steps and runs churn with seed 1
-only.
+churn with at least 5 of the 10 seeds. Then churn in shadow mode with seeds 1 to 10, and
+with a fault in the blocks, which each of 3 seeds must find. Then each rule of the live
+index is broken by itself, and the test that guards it must be red. Last comes
+bench-report --check. It goes on after a red step, prints one line per step at the end,
+and exits with 0 if all passed and 1 if not. --quick leaves out the faulted steps and
+runs churn with seed 1 only, and in shadow mode with seeds 1 to 3.
 
 compare builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what
@@ -44,10 +47,18 @@ Everything made in ROOT is removed afterwards.
 
 churn does the same for `kojast watch`, on a tree in the temp folder that changes
 while it is watched: the seed decides the tree and the changes, the same ones on
-every system. It prints the changes if anything goes wrong.
+every system. It prints the changes if anything goes wrong. --seeds N runs seeds 1 to N.
+With --shadow the engine holds its index twice, as the map and as the blocks, and
+compares every entry of both after every change, and every answer.
+
+shadow does that for ROOT, a real tree, with one scan and one burst: it makes, changes and
+removes files, only in a new folder in DIR, which must be in ROOT. After a change it
+compares what is near, and everything after the scan and after the burst. It prints
+counts, and a path of ROOT only if the map and the blocks differ there.
 
 --with-deliberate-fault  judges a Kojast that drops every hundredth entry, or for
-                         churn one that ignores every fiftieth event
+                         churn one that ignores every fiftieth event, or in shadow
+                         mode one whose blocks keep the old details of an entry
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
 
@@ -63,9 +74,9 @@ exit codes of bench-compare:
              or taken under different conditions
           3  they could not be read
 
-exit codes of compare and churn:
-          0  the index matches the disk
-          1  product fault: the index does not match the disk, or never came to rest
+exit codes of compare, churn and shadow:
+          0  the index matches the disk, and in shadow mode the map and the blocks agree
+          1  product fault: one of the two is not so, or the index never came to rest
           2  test or platform surprise: the driver and the system's tools disagree
           3  the comparison could not be made
 ";
@@ -80,7 +91,9 @@ enum Command {
         root: PathBuf,
         with_fault: bool,
     },
-    Churn(churn::Options),
+    /// From the seed in the options to this one.
+    Churn(churn::Options, u64),
+    Shadow(shadow::Options),
     BenchReport {
         check: bool,
     },
@@ -109,7 +122,14 @@ fn main() -> ExitCode {
         Command::BenchCompare { first, second } => {
             return bench_exit(bench::compare(&first, second.as_deref()));
         }
-        Command::Churn(options) => (format!("churn seed {}", options.seed), churn::run(&options)),
+        Command::Churn(options, last) if last == options.seed => {
+            (format!("churn seed {last}"), churn::run(&options))
+        }
+        Command::Churn(options, last) => (
+            format!("churn seeds {} to {last}", options.seed),
+            churn::run_all(options, last),
+        ),
+        Command::Shadow(options) => ("shadow mode".to_string(), shadow::run(&options)),
     };
     match outcome {
         Ok(verdict) => {
@@ -161,7 +181,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
             _ => Err("bench-report takes --check, bench-compare one or two records".into()),
         };
     }
-    let (mut root, mut with_fault) = (None, false);
+    if command == "shadow" {
+        return parse_shadow(args);
+    }
+    let (mut root, mut with_fault, mut shadow) = (None, false, None);
     let (mut seed, mut ops, mut record, mut note) = (None, None, None, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
@@ -172,7 +195,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
         };
         match arg.to_str() {
             Some("--with-deliberate-fault") => with_fault = true,
-            Some("--seed") => seed = Some(number()?),
+            Some("--shadow") => shadow = Some(shadow::Totals::default()),
+            Some("--seed") => {
+                let only = number()?;
+                seed = Some((only, only));
+            }
+            Some("--seeds") => seed = Some((1, number()?.max(1))),
             Some("--ops") => {
                 ops = Some(usize::try_from(number()?).map_err(|_| "too many changes")?)
             }
@@ -185,26 +213,66 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
         }
     }
     match (command.to_str(), root, seed) {
-        (Some("compare"), Some(root), None) if ops.is_none() && record.is_none() => {
+        (Some("compare"), Some(root), None)
+            if ops.is_none() && record.is_none() && shadow.is_none() =>
+        {
             Ok(Command::Compare { root, with_fault })
         }
         (Some("compare"), ..) => Err("compare takes a ROOT and --with-deliberate-fault".into()),
-        (Some("churn"), None, Some(seed)) if record.is_some() == note.is_some() => {
-            Ok(Command::Churn(churn::Options {
+        (Some("churn"), None, Some((seed, last)))
+            if record.is_some() == note.is_some() && (record.is_none() || seed == last) =>
+        {
+            let options = churn::Options {
                 seed,
                 ops: ops.unwrap_or(200),
                 with_fault,
+                shadow,
                 record: record.zip(note),
-            }))
+            };
+            Ok(Command::Churn(options, last))
         }
-        (Some("churn"), ..) => Err("churn needs --seed N, and --record with --note".into()),
+        (Some("churn"), ..) => {
+            Err("churn needs --seed N or --seeds N, and --record with --note, for one seed".into())
+        }
         _ => Err(format!("unknown command {command:?}")),
     }
 }
 
+fn parse_shadow(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
+    let (mut root, mut scratch, mut files, mut with_fault) = (None, None, 20_000, false);
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
+        match arg.to_str() {
+            Some("--with-deliberate-fault") => with_fault = true,
+            Some("--scratch") => scratch = Some(PathBuf::from(value()?)),
+            Some("--files") => {
+                let value = value()?;
+                let number = value.to_str().and_then(|text| text.parse().ok());
+                files = number.ok_or(format!("{value:?} is not a number"))?;
+            }
+            _ if arg.as_encoded_bytes().starts_with(b"-") || root.is_some() => {
+                return Err(format!("unexpected argument {arg:?}"));
+            }
+            _ => root = Some(PathBuf::from(arg)),
+        }
+    }
+    let (root, scratch) = root
+        .zip(scratch)
+        .ok_or("shadow needs ROOT and --scratch DIR")?;
+    Ok(Command::Shadow(shadow::Options {
+        root,
+        scratch,
+        files,
+        with_fault,
+    }))
+}
+
 /// Compares every fixture once. A red result is never retried.
 fn compare_in(root: &Path, with_fault: bool) -> Result<Verdict> {
-    let kojast = index_dump::build(with_fault.then_some(index_dump::DROPS_ENTRIES))?;
+    let kojast = index_dump::build(match with_fault {
+        true => &[index_dump::DROPS_ENTRIES],
+        false => &[],
+    })?;
     let mut workspace = Workspace::new(root)?;
     let compared = compare_fixtures(&kojast, &mut workspace);
     let removed = workspace.remove();

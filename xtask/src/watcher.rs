@@ -21,6 +21,21 @@ pub const LIMIT: Duration = Duration::from_secs(30);
 /// How often the status is asked for. It decides nothing: the marker does.
 pub const PAUSE: Duration = Duration::from_millis(5);
 
+/// The engine has ended because shadow mode has found a difference, which it has printed.
+#[derive(Debug)]
+pub struct Differs;
+
+impl std::fmt::Display for Differs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the map and the blocks differ")
+    }
+}
+
+impl std::error::Error for Differs {}
+
+/// What `kojast` ends with then (`crates/kojast/src/main.rs`).
+const DIFFERS: i32 = 4;
+
 pub struct Watcher {
     child: Child,
     commands: Option<ChildStdin>,
@@ -75,7 +90,7 @@ impl Held {
     /// is before it lists the first folder.
     fn release(self) -> Result<Watcher> {
         let Held {
-            watcher,
+            mut watcher,
             output,
             lines,
         } = self;
@@ -101,7 +116,15 @@ impl Watcher {
     #[cfg(test)]
     pub fn start(kojast: &Path, root: &Path, record: Option<&Path>) -> Result<Self> {
         let (output, out) = std::io::pipe()?;
-        Watcher::spawn(kojast, root, record, output, out)?.release()
+        Watcher::spawn(&mut watch(kojast, root, record), output, out)?.release()
+    }
+
+    /// The same for a program built with [`index_dump::SHADOW`] and a large tree.
+    pub fn start_near(kojast: &Path, root: &Path) -> Result<Self> {
+        let (output, out) = std::io::pipe()?;
+        let mut command = watch(kojast, root, None);
+        command.env("KOJAST_SHADOW", "near");
+        Watcher::spawn(&mut command, output, out)?.release()
     }
 
     /// Starts watching `root` and holds the first scan until [`Held::ask_first`].
@@ -113,21 +136,10 @@ impl Watcher {
         // The first byte is there, so this write came before any of the program. The rest
         // of it fills the pipe, and there is no room before somebody reads on.
         output.read_exact(&mut [0])?;
-        Watcher::spawn(kojast, root, record, output, out)
+        Watcher::spawn(&mut watch(kojast, root, record), output, out)
     }
 
-    fn spawn(
-        kojast: &Path,
-        root: &Path,
-        record: Option<&Path>,
-        output: PipeReader,
-        out: PipeWriter,
-    ) -> Result<Held> {
-        let mut command = Command::new(kojast);
-        command.args(["watch", "--root"]).arg(root);
-        if let Some(file) = record {
-            command.arg("--record-feed").arg(file);
-        }
+    fn spawn(command: &mut Command, output: PipeReader, out: PipeWriter) -> Result<Held> {
         let mut child = command.stdin(Stdio::piped()).stdout(out).spawn()?;
         let commands = child.stdin.take();
         let (lines, answers) = channel();
@@ -147,20 +159,37 @@ impl Watcher {
     /// Sends a command without waiting. Answers come in the order of the commands.
     pub fn send(&mut self, command: &str) -> Result<()> {
         let commands = self.commands.as_mut().ok_or("kojast was stopped")?;
-        Ok(commands.write_all(format!("{command}\n").as_bytes())?)
+        let sent = commands.write_all(format!("{command}\n").as_bytes());
+        sent.map_err(|e| self.why_it_ended(e.into()))
+    }
+
+    /// [`Differs`] if that is why the engine has ended, else `error`.
+    fn why_it_ended(&mut self, error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+        let start = Instant::now();
+        // Its output is closed a moment before it has ended.
+        while start.elapsed() < LIMIT {
+            match self.child.try_wait() {
+                Ok(Some(status)) if status.code() == Some(DIFFERS) => return Differs.into(),
+                Ok(None) => thread::sleep(PAUSE),
+                Ok(Some(_)) | Err(_) => break,
+            }
+        }
+        error
     }
 
     /// The next answer.
-    pub fn answer(&self) -> Result<String> {
+    pub fn answer(&mut self) -> Result<String> {
         match self.answers.recv_timeout(LIMIT) {
             Ok(line) => Ok(line?),
             Err(RecvTimeoutError::Timeout) => Err("kojast watch does not answer".into()),
-            Err(RecvTimeoutError::Disconnected) => Err("kojast watch has ended".into()),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(self.why_it_ended("kojast watch has ended".into()))
+            }
         }
     }
 
     /// The next answer, which must be one to `status`.
-    pub fn status_answer(&self) -> Result<Status> {
+    pub fn status_answer(&mut self) -> Result<Status> {
         let text = self.answer()?;
         let value: Value = serde_json::from_str(&text)?;
         let read = || {
@@ -177,6 +206,14 @@ impl Watcher {
             })
         };
         read().ok_or_else(|| format!("kojast watch gave the status {text}").into())
+    }
+
+    /// The next answer, which must be one to a search and not an error line. How many entries
+    /// match.
+    pub fn found(&mut self) -> Result<u64> {
+        let text = self.answer()?;
+        let total = serde_json::from_str::<Value>(&text)?["total"].as_u64();
+        total.ok_or_else(|| format!("kojast watch gave no answer: {text}").into())
     }
 
     pub fn status(&mut self) -> Result<Status> {
@@ -254,11 +291,24 @@ impl Watcher {
     pub fn stop(mut self) -> Result<()> {
         drop(self.commands.take());
         let status = self.child.wait()?;
+        if status.code() == Some(DIFFERS) {
+            return Err(Differs.into());
+        }
         if !status.success() {
             return Err(format!("kojast watch ended with {status}").into());
         }
         Ok(())
     }
+}
+
+/// The command that watches `root`.
+fn watch(kojast: &Path, root: &Path, record: Option<&Path>) -> Command {
+    let mut command = Command::new(kojast);
+    command.args(["watch", "--root"]).arg(root);
+    if let Some(file) = record {
+        command.arg("--record-feed").arg(file);
+    }
+    command
 }
 
 impl Drop for Watcher {

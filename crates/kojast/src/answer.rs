@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-use kojast_core::{Caller, Query, Sort, Stop, Stopped, Wanted};
+use kojast_core::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 
 use crate::misleading::{is_misleading, write_json};
 use crate::protocol::{Answer, Problems, Reply, Request, SearchRequest, Status, Taken, Trust};
@@ -60,19 +60,20 @@ pub fn search<'a>(index: &'a SavedIndex, query: &Query, now: i64) -> Result<Answ
     let trust = trust(index, query.problems, taken);
     let wanted = Wanted::new(query).map_err(Error::Query)?;
     let go_on: Stop = Arc::new(|| false);
-    search_trusting(&index.entries, trust, query, &wanted, &go_on).map_err(Error::Search)
+    search_trusting(&index.entries, trust, query, &wanted, &Caller, &go_on).map_err(Error::Search)
 }
 
 /// [`search`] for what `query` wants, with what is known about how far the entries can be
-/// trusted. It gives up when `stop` says so.
+/// trusted. `threads` do the work, and it gives up when `stop` says so.
 pub(crate) fn search_trusting<'a>(
     entries: &'a Index,
     trust: Trust<Taken>,
     query: &Query,
     wanted: &Wanted,
+    threads: &impl Threads,
     stop: &Stop,
 ) -> Result<Answer<'a>, Stopped> {
-    let results = entries.search(wanted, &Caller, stop)?;
+    let results = entries.search(wanted, threads, stop)?;
     Ok(Answer {
         trust,
         total: results.total(),
