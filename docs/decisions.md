@@ -181,3 +181,11 @@ Made while the blocks were tried at their usual limits (W44).
 | Id | Date, who | Decision | Reason | Rejected | Detail |
 |---|---|---|---|---|---|
 | K97 | 2026-12-30, by the run; rule: honest | `is_loose` counts the fixed part of the last block in full. Keeps the 1.3 of K61 | It reckoned each block as if it were full, so a tree of fewer than about 30 entries was called loose after any change, though packing would give nothing back | Making a fresh packing to compare with, which costs as much as packing | `blocks.rs`, `is_loose` |
+
+Made at the close of the first run (W32).
+
+| Id | Date, who | Decision | Reason | Rejected | Detail |
+|---|---|---|---|---|---|
+| K98 | 2026-12-30, by the run; **against the owner's decision 12, for him to confirm or undo** | The tag `history/phase-3-w24a-prototype` was made and stays until he says | The records of the second experiment cite commits of the prototype's branch, and a squashed merge does not contain them: without the tag the figures point at nothing | Merging without squashing: against "one squashed commit per task". Copying the commits' ids into a file: an id nobody can check out | Pull request 10; `tracker/phase-3/findings.md`, X42 |
+| K99 | 2026-12-30, by the run; rule: honest | After Docker stopped (X33), Linux is judged on the hosted machines: the quick gate of the pull request and the full gate started by hand on a task's last code. The run does not start Docker again | Its start-up found no file system on the data disk and tried to format it; only the owner can decide to risk the disk or to copy it first | Starting it once more to see: could lose the corpus and the builds. Merging on Windows's word alone: three tasks changed code that is different on Linux | X33, X43; the runs are named in X40 |
+| K100 | 2026-12-30, by the run; rule: honest | W23, the boundary, is not started in this run, and with it W26a to W26d, W27, W28, W30, W39, W40 and W42. The run closes with the ground laid and the blocks and the pool checked beside the engine | It needs W35, which was merged at 06:27 after four readers, and then about ninety minutes, a reader and Linux, with no new engine task allowed after 08:00. Hurried, it would put the night's work at risk | Starting it and stopping half-way: a branch that moves every file of the core, left open | `TRACKER.md`, the state at the close |

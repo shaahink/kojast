@@ -4,6 +4,8 @@ The state of the current phase: how it is driven, what is decided, the task tabl
 
 **Phase three: the compact index in the product, on an engine made solid first.** Started in the night of 2026-12-29 to 30. It runs unattended for about ten hours and closes by itself.
 
+**State at the close of the first run, 2026-12-30: the phase is not finished, and the engine still answers from the map.** Merged into `phase-3` by sixteen pull requests: the ground (W33, W21, W34, W36, W37, W41, W22, W35), the second experiment and the design note (W24a, W24), `watch.rs` in parts (W38), and the compact index and the pool as modules that are checked against the map and that the engine does not use (W25, W44, W43). Not started: W23, the boundary, and everything after it (decision K100). Whoever builds `phase-3` gets the speed and the memory of the phase's start, with the repaired live rules, names that cannot mislead, and the new checks. Two readers who had seen nothing read the whole difference to `main` (`reports/`, both "Cold review 2026-12-30"): no new way to a wrong answer said with confidence; what they found is X34 to X42 in the findings. The next run starts at W23; its tasks carry the reviewers' points in the plan.
+
 - What each task does and when it is done: `tracker/phase-3/plan.md`.
 - Every finding of the four independent reviews of 2026-12-29, and the task that takes it or the reason it is left: `tracker/phase-3/findings.md`. **No finding is dropped silently; a new one gets a line there.**
 - Each task's evidence: `tracker/phase-3/wNN.md`, written by its worker, forty lines at most, with links instead of pasted output.
@@ -54,12 +56,12 @@ Still only the owner's: merging `phase-3` into `main`; anything that needs admin
 
 ### Gate A: after the design note (W24), in place of the owner's first stop
 
-**State of Gate A, 2026-12-30:** go, recorded once the stop rule is read; W23 waits for W38 and W35 in any case.
+**State of Gate A, 2026-12-30: go.** The swap may start; it did not in this run, for want of time (K100).
 - Point 1: met. The records exist; one, the threads on Linux, was taken in use and decides nothing.
 - Point 2: go. Slowest question at the median, and bytes per entry filled in scan order and packed: `C:\Code` 2.1 ms and 54.9; the whole drive 7.0 and 55.3; Linux 3.6 and 45.9; ten million made-up entries, which this point does not judge, 25.0 and 57.9.
 - Point 3: met; the rule for packing after the scan is overturned by a decision of the run (`docs/decisions.md`, K60).
 - Point 4: met. Two readers; their 23 findings are answered in the note.
-- The stop rule against Everything: open until Everything is asked in the same session by W21's command. No go if it takes under 4.65 ms for `e` by size on the whole drive; the figure for each question is in the note, section 6.
+- The stop rule against Everything: **passed, read by hand.** Asked in the session `2026-12-30-0643-1448e67-whole-drive-windows`, Everything takes 20.8 ms at the median for `e` by size on the whole drive (12.2 for `e`, 14.2 without a match), over the 1.2 million entries it holds; the limit for "no go" was 4.65. The prototype's slowest question took 7.0 ms over 2.77 million entries, a third of that. This is not one session and not one way of timing: the prototype was timed inside its own process and Everything over its library's connection, which favours the prototype; the distance is several times what that can be. W21's command cannot give the verdict by itself before the engine answers from the blocks, because it measures the product, and the product answers from the map: red against Everything, 20 to 60 times on the whole drive and 4 to 14 on `C:\Code`. Gate B judges it in one session.
 
 All must hold. Then the swap starts at once.
 
@@ -117,31 +119,31 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Stretch | Task | Needs | Status |
 |---|---|---|---|
 | Ground | W33 the flaky socket test; every red run recorded | | done |
-| Ground | W21 measuring as one command, with records and one file of targets | | done; the row `burst_made_asked_after` is not steady and decides nothing yet (X20) |
+| Ground | W21 measuring as one command, with records and one file of targets | | done; the first rows of the product were taken at the close and not before, against the rule that the figure comes first (X42, X44): `C:\Code` and the whole drive, each with the phase's start, the head and Everything in one session. None for Linux since Docker stopped (X33). The row `burst_made_asked_after` is not steady and decides nothing yet (X20) |
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | done; the nightly job runs from `main` only (X9) |
 | Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | done; `docs/knowledge.md` is a page of pointers (`tracker/phase-3/w36b.md`) |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |
 | Ground | W22 what the cold review left | W34 | done; decisions K57 to K59 by the run |
-| Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | done; decisions K94 to K96 by the run; three readers, and the third found a wrong answer said with confidence in an earlier fix, mended before the merge; the final code had its full gate on Windows and on the hosted machines of both systems, and on Linux nowhere else: the 100 churn seeds there ran before the last ten fixes (`tracker/phase-3/w35.md`); left: X29 and four more named there |
+| Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | done; decisions K94 to K96 by the run; three readers, and the third found a wrong answer said with confidence in an earlier fix, mended before the merge; the final code had its full gate on Windows and on the hosted machines of both systems, and on Linux nowhere else: the 100 churn seeds there ran before the last ten fixes (`tracker/phase-3/w35.md`); left: X29 and four more named there. **Merged, ratio missed: the first scan of the whole drive is 12% slower since (X44)** |
 | Ground | W24a a second experiment in the prototype | W21 | done: 23 records, `reports/Compact index experiment 2.md` |
 | Ground | W24 design note, read twice. **Gate A** | W24a | done: `reports/Design note, the blocks in the product.md`; read by two; Gate A below |
-| Swap | W30 folders the engine cannot follow say so | W23 | todo |
-| Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W38 | todo |
+| Swap | W30 folders the engine cannot follow say so | W23 | todo, next run; it now also takes X34, X36, X37 and the lesser points of W35's last reader |
+| Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W38 | todo: **not started in this run (K100), the first task of the next.** All it needs is merged; its specification has X23, X28 and the six points of X35 |
 | Swap | W38 `watch.rs` in three; one protocol module | | done; decisions K85 to K87 by the run; what it leaves for W23 and W39 is in `tracker/phase-3/w38.md` |
 | Swap | W25 the blocks, ported test-first, checked against the map | | done as a module the engine does not use, in `crates/kojast/src/blocks`; W23 moves it; decisions K88 to K91 by the run; before the engine answers from it: X25 to X28, and the timings on the real trees |
 | Swap | W44 the blocks at their usual limits, before the engine uses them | W25 | done: a second random check at 512 entries a block, with no wrong answer and no lost entry in 100 seeds on Windows and on hosted Linux (run 52691928635); one fault in `is_loose` found and mended (K97); order can be checked outside tests; the scan mended (`tracker/phase-3/w44.md`) |
 | Swap | W43 a pool of our own for searching | W25 | done as a module the engine does not use: 83 lines, `crates/kojast/src/pool.rs`; decisions K92 and K93 by the run; the timings on the real trees are open |
-| Swap | W26a shadow mode: map and blocks side by side in the engine | W23, W25, W43, W44 | todo |
-| Swap | W26b the engine answers from the blocks. **Gate B** | W26a | todo |
-| Harden | W26c answers from a snapshot, off the owner thread | W26b | todo |
-| Harden | W26d answers written as they are made; the map leaves the product | W26c | todo |
-| Harden | W27 what the engine holds beside the entries | W26b | todo |
-| Harden | W28 catching up after a burst, and after a loss | W26b | todo |
-| Harden | W42 what the security review found in the service | W38 | todo |
-| Harden | W39 a typed client for the library | W38 | todo |
-| Harden | W40 a soak, and ten million entries | W27 | todo |
-| Close | W32 figures, a second cold review, the list for the owner, a draft pull request | | todo |
+| Swap | W26a shadow mode: map and blocks side by side in the engine | W23, W25, W43, W44 | todo, next run; not before the six points of X35 have a test each |
+| Swap | W26b the engine answers from the blocks. **Gate B** | W26a |todo, next run |
+| Harden | W26c answers from a snapshot, off the owner thread | W26b |todo, next run |
+| Harden | W26d answers written as they are made; the map leaves the product | W26c |todo, next run |
+| Harden | W27 what the engine holds beside the entries | W26b |todo, next run |
+| Harden | W28 catching up after a burst, and after a loss | W26b |todo, next run |
+| Harden | W42 what the security review found in the service | W38 |todo, next run |
+| Harden | W39 a typed client for the library | W38 |todo, next run |
+| Harden | W40 a soak, and ten million entries | W27 |todo, next run |
+| Close | W32 figures, a second cold review, the list for the owner, a draft pull request | | done for the first run: two cold reviews; the figures of the phase's start beside Everything's; the draft pull request. No figure "old against new", because the engine's index did not change |
 
 ## Figures by task
 
@@ -149,13 +151,25 @@ Generated into `bench/RESULTS.md` from the records, from W21 on. Before that: th
 
 ## For the owner
 
-Filled as the run goes; first what missed a "must", then what the run decided by rule, then what only the owner can do.
+In the order to read. The run decided nothing in this list.
 
-1. Merge the draft pull request of `phase-3`, or say what must change.
-2. Switch on GitHub's private vulnerability reporting for the repository (Settings, Security); `SECURITY.md` points to it.
-3. Read the summary of `reports/Security review 2026-12-30.md`: fifteen lines. No `unsafe` block is unsound.
-4. Carried from phases one and two and still only yours: a true standard Windows account and a second user for the tests that need them (points 9 and 15 of `tracker/week-2.md`); five days of your own use (W8); the run through the windows of `spikes/ui`.
+1. **Docker: decide before you start it (X33, K99).** At 05:08 the drive filled; Docker stopped, and on its restart its own start-up found no file system on its data disk and tried to format it. It did not, the file `docker_data.vhdx` (68 GB) is untouched since 05:27, and Docker Desktop is stopped. Whether the Linux corpus and the builds in it can still be read is not known. Copy the file to another drive before starting Docker, or accept that they may be lost and are made again (the corpus by `bench/`, hours). The run did not start it again and measured nothing on Linux after that.
+2. **What you get by merging: the ground, not the swap.** The engine still answers from the map; nothing is faster or smaller than at the phase's start. The blocks and the pool are in the crate, checked, unused. The run recommends merging: every task stands by itself, both cold reviews say it may be merged, and the next run then starts from `main`. The second cold review names this as the likeliest disappointment.
+3. **The first scan got slower in this run (X44).** On the whole drive it takes 39.4 s at the median where the phase's start took 35.1 (six samples each, none in common), and the engine holds 2% more. The step is at W35, the live rules; the commit before it scans in 35 s. It is over the limit of 1.1 in `bench/targets.toml` and under the fifth that would have held the merge back. The run measured it only at the close, after the merge, against its own rule. The cause is found: one function of the live rules searches the map of open folders four more times for every folder. A repair of 40 lines gave the time back in informal rounds and waits, unmerged, on the branch `task/x44-scan-repair`: it has had no reader and no Linux, so it is the next run's first merge.
+4. **A known wrong answer, yours to accept or to have repaired first (X29).** On Windows a change made through a short name that was set by hand (`fsutil file setshortname`) is missed while the answer says `complete` and `live`. Short names made by Windows itself are handled. An ignored test pins it.
+5. **Decisions of the run that change terms you set, and need your yes:** K80 (shadow mode compares a part on `C:\Code`, which narrows Gate B), K79 (the slowest 1% is judged with one client for now), K77 (the core may use `serde`), K98 (a tag was made against your decision 12, because the records need its commits). **To read after those:** K60 and K61 (no packing after the scan), K74 with X25 (an entry without its folder ends the engine), K69 and K70 (64 words, 5 s), K95 and K96 (errors that pass keep old entries), K57 (a known false `complete` of `kojast index`), K100 (the swap was not started). All of the run's are K55 to K100 in `docs/decisions.md`.
+6. **Gate A.** See its state above: the figures of the prototype say go, and the stop rule against Everything could be read only by hand.
+7. **What missed a "must" in the prototype, before a line of it is used:** eight clients at once on the whole drive (the slowest 1%: 49.4 ms and 70.0 against 40 and 50, X16); names that are not ASCII (79.5 bytes per entry, X17); memory after long change (82.6 bytes per entry on `C:\Code` after two million changes, 69.9 packed, X15). The second is the likeliest target to be missed in the product.
+8. **The two cold reviews** (`reports/`): their first paragraphs, and from the product's: one failed look at the root ends the engine (X34, not new in this phase, W30).
+9. **Where Kojast differs from Everything, for you to rule:** asked for `e`, Everything also finds `é` (X22). Six targets of the old knowledge file are in no row of `bench/targets.toml` (X31).
+10. Merge the draft pull request of `phase-3`, or say what must change. Only after that does the nightly job run by itself (a schedule runs from `main`, X9). The branch `task/*` of each merged task is still on GitHub; the run deletes no branch.
+11. Switch on GitHub's private vulnerability reporting for the repository (Settings, Security); `SECURITY.md` points to it.
+12. Read the summary of `reports/Security review 2026-12-30.md`: fifteen lines. No `unsafe` block is unsound. What it found in the service is W42, not done.
+13. **The machine.** Drive C: has about 21 GB free. Every checkout under `.claude/worktrees` has its own build output; those of merged tasks can be removed with `git worktree remove`, which the run did not do. One of them (W24a) holds replay files with names of your disk, untracked, under `spikes/live-index/target/w24a`: never commit that folder. Proposed in X33: one build folder for all checkouts, and a refusal in `tools/gate.ps1` and `tools/measure.ps1` when the drive is nearly full.
+14. Carried from phases one and two and still only yours: a true standard Windows account and a second user for the tests that need them (points 9 and 15 of `tracker/week-2.md`); five days of your own use (W8); the run through the windows of `spikes/ui`.
 
 ## Notes and handoff
 
 - 2026-12-29, 23:30 by the machine's clock: the plan was rewritten after four independent reviews (code, plan and prototype, the two earlier phases, documents and records) and the owner's answers. The earlier draft is commit `525806d`. `week-3` was renamed `phase-3`; `week-2` and `ci-red-proof` are deleted (their commits are in `main` and in `tracker/week-1.md` under W7). The machine is kept awake by a process the orchestrator started; no restart was pending.
+
+- 2026-12-30, the close of the first run: sixteen pull requests are in `phase-3`. After 05:08 there was no Linux on this machine (X33); what was merged after that had its full gate on the hosted machines of both systems (X40 names the runs), and so had the head of `phase-3` with all of it, `1448e67`: run 52695279846, green on Linux and Windows, both random checks of the blocks in full, the integration tests 20 times. A fault found by a reader was fixed before its merge four times (W38, W21, W35 twice); the readers' other points are findings with a task. The next run: the owner's word on Docker first; then the cause of X10 and X40; then W23.

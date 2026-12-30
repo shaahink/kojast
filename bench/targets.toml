@@ -3,7 +3,7 @@
 # understood: a header, `key = number`, `key = "text"`, and comments.
 #
 #   must, stretch          the median, in the metric's own unit; sizes in bytes
-#   must_p99, stretch_p99  the slowest 1% (the 99th percentile)
+#   must_p99, stretch_p99  the slowest 1% (the 99th percentile), with one client asking. Eight at once miss it in the prototype and are judged again by W26c (X16)
 #   ratio                  new over old, at most. Over it is red; from fewer than 6 samples a
 #                          side it is not judged
 #   stop_of, stop          THE STOP RULE of TRACKER.md, gates A and B: the median over that of

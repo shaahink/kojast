@@ -57,7 +57,7 @@ Every answer says whether it is complete, and if not, why. `kojast` with no argu
 - Match a path, a wildcard or a regular expression: a search looks at names only, for parts of them.
 - Search below one folder of a root, or several roots at once.
 - Start quickly: an engine scans the whole folder at each start, and an index saved by `kojast index` is not kept up to date.
-- Stay small: the engine holds about 264 bytes per entry on Windows and 333 on Linux ([figures](tracker/phase-3/plan.md)).
+- Stay small: the engine holds about 264 bytes per entry on Windows and 333 on Linux ([figures](bench/RESULTS.md), "Before the records").
 - Keep the entries of a drive that is unplugged: the engine ends when its root goes away.
 - Run on macOS beyond `index` and `search --saved`.
 - Show a window. It is a command line and a library.
