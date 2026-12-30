@@ -34,6 +34,7 @@ use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::{Listers, is_gone, look, usual_count};
 use crate::live::{Event, Listing, Live, Look, Work};
+use crate::misleading::{escaped, write_json};
 use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service, system};
 use crate::walk::folder_on_disk;
 use crate::{Answer, Error, Problem, Sort, State, View, unix_seconds};
@@ -531,7 +532,7 @@ fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
         bound,
         is_full: false,
     };
-    match serde_json::to_writer(&mut line, value) {
+    match write_json(&mut line, value) {
         Ok(()) => {
             line.bytes.push(b'\n');
             Ok(line.bytes)
@@ -546,7 +547,8 @@ fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
 }
 
 pub(crate) fn error_line(why: &str) -> Vec<u8> {
-    format!("{}\n", json!({ "error": why })).into_bytes()
+    let line = json!({ "error": why }).to_string();
+    format!("{}\n", escaped(&line)).into_bytes()
 }
 
 /// One write and one flush.
@@ -707,7 +709,9 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Age, Inbox, Query, Sort, State, find, io, read_feed, report, to_line, trust};
+    use super::{
+        Age, Inbox, Query, Sort, State, error_line, find, io, read_feed, report, to_line, trust,
+    };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::{Entry, Kind};
@@ -909,6 +913,49 @@ mod tests {
         let line = to_line(&parts, whole.len() - 1)?;
         assert_eq!(line.len(), whole.len());
         assert!(line.capacity() <= whole.len(), "{}", line.capacity());
+        Ok(())
+    }
+
+    /// Every list of paths, the root, the marker and an error that repeats a request. The
+    /// bound is for the line as it is sent.
+    #[test]
+    fn a_line_shows_no_character_that_misleads_and_keeps_the_value() -> TestResult {
+        let mut live = root_listed(&["x\u{202e}y"])?;
+        let (path, why) = ("a\u{2066}\u{9b}b", "no\u{202e}\u{7f}");
+        live.unwatched.insert(path.into(), why.into());
+        live.refused.insert(path.into(), why.into());
+        live.failed.insert(path.into(), why.into());
+        live.marker = Some(path.into());
+        let query = Query {
+            text: "",
+            sort: Sort::Path,
+            limit: 0,
+            view: View::All,
+            problems: 0,
+        };
+        let root = Path::new("r\u{200f}");
+        let answer = find(&live, trust(&live, 0, 0), root, 1, &query, 9);
+        let status = report(&live, 0, 0);
+        for (line, value) in [
+            (
+                to_line(&answer, usize::MAX)?,
+                serde_json::to_value(&answer)?,
+            ),
+            (
+                to_line(&status, usize::MAX)?,
+                serde_json::to_value(&status)?,
+            ),
+            (error_line(why), json!({ "error": why })),
+        ] {
+            let line = String::from_utf8(line)?;
+            assert!(line.contains(r"\u202e"), "{line:?}");
+            assert!(line.trim_end().is_ascii(), "{line:?}");
+            assert!(!line.contains('\u{7f}'), "{line:?}");
+            assert_eq!(serde_json::from_str::<Value>(&line)?, value);
+        }
+        let fits = to_line(&answer, usize::MAX)?.len() - 1;
+        assert!(!to_line(&answer, fits)?.starts_with(b"{\"error\""));
+        assert!(to_line(&answer, fits - 1)?.starts_with(b"{\"error\""));
         Ok(())
     }
 

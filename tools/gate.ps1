@@ -25,10 +25,15 @@ if ($System -ne 'windows') {
     # As an ordinary user: root can read every folder, and the tests of folders that
     # cannot be read then fail on purpose.
     $user = '/build/kojast-user'
+    # A target folder for each checkout. Every checkout is mounted at /src, and cargo tells
+    # by a file's time whether to build it again: with one folder for all, a worktree could
+    # be judged by another worktree's build (found in W41: 20 of 20 runs of old code).
+    $leaf = (Split-Path $repository -Leaf) -replace '[^A-Za-z0-9_-]', '_'
+    $target = if ($leaf -eq 'kojast') { "$user/target" } else { "$user/target-$leaf" }
     $command = "install -d -o 1000 -g 1000 $user /tmp/kojast && cd /src && " +
         'exec setpriv --reuid 1000 --regid 1000 --clear-groups env ' +
         "HOME=$user CARGO_HOME=$user/cargo RUSTUP_HOME=$user/rustup " +
-        "CARGO_TARGET_DIR=$user/target TMPDIR=/tmp/kojast $check"
+        "CARGO_TARGET_DIR=$target TMPDIR=/tmp/kojast $check"
     docker run --rm -v "${repository}:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c $command
     $codes.linux = $LASTEXITCODE
 }

@@ -258,7 +258,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             let answer = search(&index, &query, now);
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
             if json {
-                serde_json::to_writer(&mut out, &answer)?;
+                answer.write_json(&mut out)?;
                 writeln!(out)?;
             } else {
                 write!(out, "{}", answer.to_text(sort))?;

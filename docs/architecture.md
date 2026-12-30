@@ -47,6 +47,7 @@ The modules of `crates/kojast/src`:
 | `lister.rs` | The threads that list folders for the engine |
 | `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
 | `inbox.rs` | Whose turn it is: questions, or events and listings |
+| `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |
 | `answer.rs`, `view.rs` | Searching, how far the answer can be trusted, what a view hides |
 | `serve.rs`, `serve/` | What an engine does for other programs: a pipe on Windows, a socket on Linux, "not built" elsewhere |
 | `ask.rs` | The client's side of `serve.rs` |

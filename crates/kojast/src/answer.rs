@@ -3,10 +3,12 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::misleading::{is_misleading, write_json};
 use crate::view::Tidy;
 use crate::{Entry, Index, Problem, Row, View, exact_path};
 
@@ -448,6 +450,12 @@ impl Index {
 }
 
 impl Answer<'_> {
+    /// The answer for programs: JSON without the end of the line. Characters that would
+    /// mislead a reader of a terminal are escaped; the values are the same.
+    pub fn write_json(&self, out: impl Write) -> io::Result<()> {
+        Ok(write_json(out, self)?)
+    }
+
     /// The answer for people: one full path per line (after its size, if sorted by
     /// size), then the status. Programs should use the JSON form.
     pub fn to_text(&self, sort: Sort) -> String {
@@ -575,11 +583,11 @@ fn status_text(root: &Path, trust: &Trust, age: i64) -> String {
     text + &format!("index of {}, taken {}\n", shown(root), age_text(age))
 }
 
-/// A path on one line. A name that is not Unicode, or holds control characters such
+/// A path on one line. A name that is not Unicode, or holds characters that mislead such
 /// as a line break, is quoted and escaped instead of being shown wrongly.
 fn shown(path: &Path) -> String {
     match path.to_str() {
-        Some(text) if !text.contains(char::is_control) => text.to_string(),
+        Some(text) if !text.contains(is_misleading) => text.to_string(),
         _ => format!("{path:?}"),
     }
 }
@@ -771,6 +779,16 @@ mod tests {
     fn a_name_with_a_line_break_stays_on_one_line() {
         assert_eq!(shown(Path::new("plain name")), "plain name");
         assert_eq!(shown(Path::new("two\nlines")), "\"two\\nlines\"");
+    }
+
+    /// All such characters are tried in `tests/acceptance.rs`.
+    #[test]
+    fn a_name_that_would_be_shown_as_another_is_quoted_and_escaped() {
+        let invoice = "invoice\u{202e}fdp.exe";
+        assert_eq!(shown(Path::new(invoice)), r#""invoice\u{202e}fdp.exe""#);
+        let mut odd = OsString::from(invoice);
+        odd.push(odd_part());
+        assert!(shown(Path::new(&odd)).starts_with(r#""invoice\u{202e}fdp.exe"#));
     }
 
     #[test]

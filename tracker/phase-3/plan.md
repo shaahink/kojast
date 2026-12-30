@@ -211,8 +211,8 @@ Proposed by the review; W24a's measurements may tighten them, never loosen a "mu
 - **Expected:** about 300 lines. Second reader: yes.
 
 ### W42. What the security review found in the service
-- **Findings:** S6 to S11. Second reader: yes; it touches the two `windows_calls.rs` files.
-- **Do:** (1) each overlapped operation waits on an event of its own, and the pipe is a type of its own that cannot be cloned or used for two operations at once. (2) Linux: the runtime folder is opened once, the open folder is checked, and what is in it is opened relative to it, following no link; or a link above is refused. (3) Windows: only a pipe named `\\.\pipe\kojast-` and 32 hexadecimal digits is opened, and the folder of the engine files must belong to this user. (4) The refusal when elevated is asked for where a service is claimed, not only where it is made. (5) The four comments of S10. (6) S11 as a fact test if it can be made without admin.
+- **Findings:** S6 to S11, X6. Second reader: yes; it touches the two `windows_calls.rs` files.
+- **Do:** (1) each overlapped operation waits on an event of its own, and the pipe is a type of its own that cannot be cloned or used for two operations at once. (2) Linux: the runtime folder is opened once, the open folder is checked, and what is in it is opened relative to it, following no link; or a link above is refused. (3) Windows: only a pipe named `\\.\pipe\kojast-` and 32 hexadecimal digits is opened, and the folder of the engine files must belong to this user. (4) The refusal when elevated is asked for where a service is claimed, not only where it is made. (5) The four comments of S10. (6) S11 as a fact test if it can be made without admin. (7) The three places of X6.
 - **Done when:** each has its test red first where a test can make the case; the fact tests of `serve_facts` pass 20 times on each system.
 - **Expected:** about 250 lines.
 
