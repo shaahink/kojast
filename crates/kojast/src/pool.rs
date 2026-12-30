@@ -119,7 +119,7 @@ mod tests {
 
     use super::*;
     use crate::blocks::Blocks;
-    use crate::blocks::search::{Caller, Stop, Wanted};
+    use crate::blocks::search::{Caller, Stop, Stopped, Wanted};
     use crate::{Entry, Index, Kind, Query, Row, Sort, View};
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -197,6 +197,41 @@ mod tests {
                 });
                 assert_eq!(parts, Some((0..threads).collect()));
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_share_that_panics_costs_another_caller_nothing() -> Result<()> {
+        in_time("a_share_that_panics_costs_another_caller_nothing", || {
+            let pool = Arc::new(Pool::new(3)?);
+            let (begun, open) = (Arc::new(Barrier::new(4)), Arc::new(Barrier::new(4)));
+            let over = Arc::new(Barrier::new(2));
+            let other = {
+                let (pool, begun) = (pool.clone(), begun.clone());
+                let (open, over) = (open.clone(), over.clone());
+                thread::spawn(move || {
+                    let parts = pool.share_out(3, move |i| {
+                        begun.wait();
+                        open.wait();
+                        assert_ne!(i, 1, "on purpose");
+                    });
+                    over.wait();
+                    parts
+                })
+            };
+            begun.wait();
+            // Begun before the panic, and over only after the other has its answer.
+            let parts = pool.share_out(20, move |i| {
+                match i {
+                    0 => drop(open.wait()),
+                    19 => drop(over.wait()),
+                    _ => {}
+                }
+                ("own", i)
+            });
+            assert_eq!(parts, Some((0..20).map(|i| ("own", i)).collect()));
+            assert_eq!(other.join().ok(), Some(None));
             Ok(())
         })
     }
@@ -433,6 +468,42 @@ mod tests {
                 }
             }
             assert!(hidden > 0, "the view hid nothing");
+            Ok(())
+        })
+    }
+
+    /// `Stop` is asked inside each share, so one that panics is a panic inside the search.
+    #[test]
+    fn a_panic_inside_a_search_gives_no_answer() -> Result<()> {
+        in_time("a_panic_inside_a_search_gives_no_answer", || {
+            let blocks = Blocks::from_rows(made_up(20, 1000)).map_err(|e| format!("{e:?}"))?;
+            let pool = Pool::new(4)?;
+            for (sort, view) in [
+                (Sort::Path, View::All),
+                (Sort::Size, View::All),
+                (Sort::Path, View::Tidy),
+            ] {
+                let what = wanted("e", sort, view, 0)?;
+                // Panics when it is asked for this time, and gives how often it was asked.
+                let search = |bad: usize| {
+                    let asked = Arc::new(AtomicUsize::new(0));
+                    let counts = Arc::clone(&asked);
+                    let stop: Stop = Arc::new(move || {
+                        assert_ne!(counts.fetch_add(1, Ordering::Relaxed), bad, "on purpose");
+                        false
+                    });
+                    let total = blocks.search(&what, &pool, &stop).map(|hits| hits.total());
+                    (total, asked.load(Ordering::Relaxed))
+                };
+                let (whole, times) = search(usize::MAX);
+                assert!(whole.is_ok_and(|total| total > 0) && times > 8);
+                for bad in [0, times / 2, times - 1] {
+                    let (total, _) = search(bad);
+                    assert_eq!(total, Err(Stopped::ShareLost), "{bad} of {times}");
+                }
+                // The pool goes on, and the answer is whole again.
+                assert_eq!(search(usize::MAX), (whole, times));
+            }
             Ok(())
         })
     }
