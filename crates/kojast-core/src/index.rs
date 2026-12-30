@@ -1,7 +1,7 @@
 //! The one door to the entries of a root. The engine, the walk and the saved file know
-//! [`Index`] and not what holds the entries: today a sorted map ([`Map`]). It can hold the
-//! compact index instead ([`Blocks`]), and the tests run the live rules over either. In shadow
-//! mode it holds both and compares them (`shadow.rs`).
+//! [`Index`] and not what holds the entries: the compact index ([`Blocks`]). It can hold a
+//! sorted map instead ([`Map`]), which the tests compare with, and run the live rules over
+//! either. In shadow mode it holds both and compares them (`shadow.rs`).
 
 mod map;
 #[cfg(any(test, feature = "shadow-mode"))]
@@ -38,11 +38,10 @@ enum Held {
 
 impl Default for Held {
     fn default() -> Self {
-        Held::Map(Map::default())
+        Held::Blocks(Blocks::default())
     }
 }
 
-/// An index that is held by the blocks. The product makes none yet (task W26b).
 impl From<Blocks> for Index {
     fn from(blocks: Blocks) -> Self {
         Index(Held::Blocks(blocks))
@@ -74,8 +73,14 @@ impl fmt::Display for Misfit {
 impl std::error::Error for Misfit {}
 
 impl Index {
-    /// From rows in any order. An error if one comes twice or without its folder.
+    /// From rows in any order. An error if one comes twice or without its folder, or if its
+    /// name is longer than the index can hold.
     pub fn from_rows(rows: Vec<Row>) -> Result<Self, Misfit> {
+        Ok(Blocks::from_rows(rows)?.into())
+    }
+
+    /// The same, held by the map: for tests and timings, which compare with it.
+    pub fn from_rows_in_a_map(rows: Vec<Row>) -> Result<Self, Misfit> {
         Ok(Index(Held::Map(Map::from_rows(rows)?)))
     }
 

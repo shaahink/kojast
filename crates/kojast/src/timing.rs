@@ -111,8 +111,10 @@ fn say_size(what: &str, blocks: &Blocks) {
 #[test]
 #[ignore = "measures and judges nothing"]
 fn the_standard_questions() -> Result<()> {
-    let index = index()?;
+    let mut index = index()?;
     let (packed, listed) = (packed(&index)?, by_listing(&index)?);
+    // What answers below as "map".
+    index.entries = Index::from_rows_in_a_map(index.entries.rows().collect())?;
     say_size("packed", &packed);
     say_size("by listing", &listed);
 

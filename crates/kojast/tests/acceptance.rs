@@ -925,6 +925,48 @@ fn a_saved_file_with_a_name_longer_than_the_index_holds_is_refused() -> TestResu
     Ok(())
 }
 
+/// The file as it is read into the blocks, and the same entries in the map: the JSON of each
+/// answer is the same. Enough files for several blocks, and names of many kinds.
+#[test]
+fn a_saved_file_answers_as_the_map_does() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    let mut files = TREE.iter().map(ToString::to_string).collect::<Vec<_>>();
+    files.extend((0..3000).map(|n| format!("many/{}/File {n}.TXT", n % 7)));
+    files.extend(["Été/Ärger E.txt", "سلام/کتاب.pdf", "İ/ı.e", "a b/c d"].map(String::from));
+    let sized = files.iter().enumerate();
+    let sized = Vec::from_iter(sized.map(|(n, path)| (path.as_str(), n as u64 % 90)));
+    save(&index_of(&sized), &file)?;
+    let blocks = load(&file)?;
+    let mut map = load(&file)?;
+    map.entries = Index::from_rows_in_a_map(blocks.entries.rows().collect())?;
+    for text in [
+        "",
+        "e",
+        "E",
+        "file 29",
+        "TXT",
+        "é",
+        "کتاب",
+        "bin",
+        "\"a b\"",
+        "none such",
+    ] {
+        for (sort, limit) in [
+            (Sort::Path, 0),
+            (Sort::Path, 9),
+            (Sort::Size, 0),
+            (Sort::Size, 9),
+        ] {
+            for view in [View::All, View::Tidy] {
+                let of = |index| viewed(index, view, text, sort, limit);
+                assert_eq!(of(&blocks), of(&map), "{text}, {sort:?}, {limit}, {view:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Files of a tree, `/` between folders. What `tidy` hides of it is in [`CLUTTER`].
 const TREE: &[&str] = &[
     "git/.git/config",

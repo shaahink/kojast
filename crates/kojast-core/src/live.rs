@@ -1069,38 +1069,41 @@ pub(crate) mod tests {
     }
 
     /// A touch comes with every name made in the root, so its cost must not grow with the
-    /// index. Only the one listing that follows many touches looks at all of it.
+    /// index. Only the one listing that follows many touches looks at all of it: at each path in
+    /// the map, and in the blocks at no path, which is why they count nothing here.
     #[test]
-    fn a_touch_looks_at_nothing_below_that_was_not_refused() {
+    fn a_touch_looks_at_nothing_below_that_was_not_refused() -> Result<(), Misfit> {
         const FOLDERS: usize = 1000;
         let all: Vec<String> = (0..FOLDERS).map(|i| format!("d{i}")).collect();
         let root: Vec<_> = all.iter().map(|name| (name.as_str(), folder())).collect();
-        let mut live = live_with(&root);
-        for (path, point) in asked(&mut live) {
-            live.take_listing(&path, point, names(&[]));
-        }
-        assert_eq!(live.waiting(), 0);
-        visits();
-        for _ in 0..FOLDERS {
-            event(&mut live, "", Change::Touched, folder());
-        }
-        assert_eq!(visits(), 0);
-        fill(&mut live, "", names(&root));
-        assert_eq!(visits(), FOLDERS, "once by the listing");
-        fill(&mut live, "", names(&root));
-        assert_eq!((visits(), live.waiting()), (FOLDERS, 0));
+        for (mut live, by_listing) in both_with(&root)?.into_iter().zip([FOLDERS, 0]) {
+            for (path, point) in asked(&mut live) {
+                live.take_listing(&path, point, names(&[]));
+            }
+            assert_eq!(live.waiting(), 0);
+            visits();
+            for _ in 0..FOLDERS {
+                event(&mut live, "", Change::Touched, folder());
+            }
+            assert_eq!(visits(), 0);
+            fill(&mut live, "", names(&root));
+            assert_eq!(visits(), by_listing, "once by the listing");
+            fill(&mut live, "", names(&root));
+            assert_eq!((visits(), live.waiting()), (by_listing, 0));
 
-        // One that waits is found all the same.
-        event(&mut live, "d7", Change::Unsure, folder());
-        let d7 = point(&mut live, "d7");
-        visits();
-        for _ in 0..FOLDERS {
-            event(&mut live, "", Change::Touched, folder());
+            // One that waits is found all the same.
+            event(&mut live, "d7", Change::Unsure, folder());
+            let d7 = point(&mut live, "d7");
+            visits();
+            for _ in 0..FOLDERS {
+                event(&mut live, "", Change::Touched, folder());
+            }
+            assert_eq!(visits(), 0);
+            live.take_listing(Path::new("d7"), d7, Listing::Refused("no".into()));
+            assert!(lists(&mut live).contains(&"d7".into()));
+            assert!(live.refused.is_empty(), "{:?}", live.refused);
         }
-        assert_eq!(visits(), 0);
-        live.take_listing(Path::new("d7"), d7, Listing::Refused("no".into()));
-        assert!(lists(&mut live).contains(&"d7".into()));
-        assert!(live.refused.is_empty(), "{:?}", live.refused);
+        Ok(())
     }
 
     /// The folder that was touched may itself have been listed again meanwhile, or failed.

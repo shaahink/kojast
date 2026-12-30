@@ -79,15 +79,6 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
-/// How many threads search, with the one that owns the index. The map has no shares to give
-/// away, so that one does it all; shadow mode also asks the blocks.
-fn searchers() -> usize {
-    match cfg!(feature = "shadow-mode") {
-        true => usual_count(),
-        false => 1,
-    }
-}
-
 /// How long a search may take (`docs/decisions.md`, K69). Nothing is applied meanwhile, and
 /// nobody else is answered.
 const SEARCH_PATIENCE: Duration = Duration::from_secs(5);
@@ -97,6 +88,7 @@ pub(crate) struct Watcher {
     feed: Feed,
     pub live: Live,
     listers: Listers,
+    /// As many as there are listers, with the thread that owns the index.
     searchers: Pool,
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
@@ -131,7 +123,7 @@ impl Watcher {
             feed,
             live,
             listers,
-            searchers: Pool::new(searchers())?,
+            searchers: Pool::new(usual_count())?,
             unapplied,
             root_alone_since: None,
             age: Age(started),
