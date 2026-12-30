@@ -21,20 +21,30 @@ line in bench/results/index.jsonl. Nothing that exists is overwritten.
      cargo xtask bench-report             # bench/RESULTS.md
 
 It refuses on battery, and when another program takes more than a tenth of a processor in a sample of
-ten seconds. -InUse goes on all the same and marks the record: such a record decides no gate and is
-left out of the report. The names of busy programs go to the screen and to the log, not to the record.
-Then the Linux machine of Docker drops its file cache, two runs of `kojast index` bring the tree into
-the system's, two minutes of rest follow, and the script runs in the foreground.
+ten seconds, or programs that came and went in it take half of one. -Wait MINUTES samples again every
+minute for so long, and then measures all the same; -InUse measures at once. Both mark the record as
+in use. When the session has ended the machine is looked at once more; if it is busy then, the record
+is marked as disturbed. A run with -Root, -Scratch, -Burst, -Recovery, -Rest, -Corpus or -Cache other
+than the default is a trial. A record that is in use, disturbed, a trial, or has a section that failed
+decides nothing: bench-compare says so and bench-report leaves it out. The names of busy programs go to
+the screen and to the log, not to the record.
 
-Only builds made by -Build are taken, because only for them is it known what they were built from.
+Before the session the Linux machine of Docker drops its file cache, two runs of `kojast index` bring
+the tree into the system's, two minutes of rest follow, and the script runs in the foreground. Only
+builds made by -Build are taken, because only for them is it known what they were built from.
+
+Exit codes:  0  measured, and whole
+             1  measured, and a section failed; the record says which
+             2  refused, and nothing measured: busy, on battery, a log or record of this name is there,
+                a build that is not known, wrong arguments
 
   -Scenario     code, whole-drive (nothing is changed on the disk), linux (the corpus, in the
                 container), linux-few-watches (only what the engine does with 10,000 watches allowed)
   -Everything   the running Everything 1.4 is asked in the same session
-  -Bursts N     rounds with bursts and a loss of events, 1 to 3; there are three rounds
+  -Bursts N     rounds with bursts and a loss of events, 2 or 4; as many begin with each build
   -Cache unknown  no dropping, no warm-up and no rest: the cache is as it happens to be
   -RunId        in place of date-time-commit-scenario-system
-  For trying out: -Root, -Scratch, -Results, -Rest, -Burst, -Recovery, -Corpus.
+  -Results      another folder than bench/results
 #>
 [CmdletBinding(DefaultParameterSetName = 'Measure')]
 param(
@@ -47,8 +57,9 @@ param(
     [Parameter(ParameterSetName = 'Measure')] [string]$Old,
     [Parameter(ParameterSetName = 'Measure')] [switch]$Everything,
     [Parameter(ParameterSetName = 'Measure')] [switch]$InUse,
+    [Parameter(ParameterSetName = 'Measure')] [ValidateRange(0, 600)] [int]$Wait = 0,
     [Parameter(ParameterSetName = 'Measure')] [ValidateSet('warm', 'unknown')] [string]$Cache = 'warm',
-    [Parameter(ParameterSetName = 'Measure')] [ValidateRange(1, 3)] [int]$Bursts = 1,
+    [Parameter(ParameterSetName = 'Measure')] [ValidateSet(2, 4)] [int]$Bursts = 2,
     [Parameter(ParameterSetName = 'Measure')] [ValidatePattern('^[a-z0-9-]+$')] [string]$RunId,
     [Parameter(ParameterSetName = 'Measure')] [string]$Root,
     [Parameter(ParameterSetName = 'Measure')] [string]$Scratch,
@@ -59,13 +70,15 @@ param(
     [Parameter(ParameterSetName = 'Measure')] [string]$Corpus = 'ifs-corpus'
 )
 $ErrorActionPreference = 'Stop'
+# Whatever stops this script by itself has left no record.
+trap { [Console]::Error.WriteLine("REFUSED: $_"); exit 2 }
 $PSNativeCommandUseErrorActionPreference = $false
 $repository = Split-Path $PSScriptRoot
 $image = 'ifs-bench:tools'
 
 function Stop-Refused([string]$why) {
     [Console]::Error.WriteLine("REFUSED: $why")
-    exit 1
+    exit 2
 }
 
 function Get-Commit([string]$name) {
@@ -81,7 +94,10 @@ function New-Build([string]$commit, [string]$system) {
     $program = Join-Path $folder $name
     if (Test-Path "$program.json") { "$program is there already"; return }
     $source = Join-Path $folder 'source'
-    if (Test-Path $source) { Remove-Item -Recurse -Force $source }
+    # A new folder for what Cargo makes. In one shared by two commits it can take the older commit, whose
+    # files bear an older time, for what it has built already, and give the other's program.
+    $built = Join-Path $folder 'build'
+    foreach ($left in $source, $built) { if (Test-Path $left) { Remove-Item -Recurse -Force $left } }
     $null = New-Item -ItemType Directory -Force $source
     git -C $repository archive --output "$folder/source.tar" $commit
     if ($LASTEXITCODE) { Stop-Refused "git archive ended with $LASTEXITCODE" }
@@ -91,18 +107,20 @@ function New-Build([string]$commit, [string]$system) {
     if ($system -eq 'windows') {
         Push-Location $source # its own toolchain file and settings count
         try {
-            cargo build --locked --release -p kojast --target-dir "$repository/target/baseline/build" | Out-Host
+            cargo build --locked --release -p kojast --target-dir $built | Out-Host
             $code = $LASTEXITCODE
             $rustc = rustc --version
         } finally { Pop-Location }
         if ($code) { Stop-Refused "the build of $commit ended with $code" }
-        Copy-Item "$repository/target/baseline/build/release/kojast.exe" $program
+        Copy-Item "$built/release/kojast.exe" $program
+        Remove-Item -Recurse -Force $built
     } else {
         $user = '/build/kojast-user'
-        $command = "install -d -o 1000 -g 1000 $user && cd /src && exec setpriv --reuid 1000 --regid 1000 " +
+        $target = "$user/baseline-$commit"
+        $command = "install -d -o 1000 -g 1000 $user && rm -rf $target && cd /src && exec setpriv --reuid 1000 --regid 1000 " +
             "--clear-groups env HOME=$user CARGO_HOME=$user/cargo RUSTUP_HOME=$user/rustup " +
-            "CARGO_TARGET_DIR=$user/baseline bash -c 'cargo build --locked --release -p kojast >&2 && " +
-            "cp $user/baseline/release/kojast /out/kojast && rustc --version'"
+            "CARGO_TARGET_DIR=$target bash -c 'cargo build --locked --release -p kojast >&2 && " +
+            "cp $target/release/kojast /out/kojast && rm -rf $target && rustc --version'"
         $rustc = docker run --rm -v "${source}:/src:ro" -v "${folder}:/out" -v ifs-build:/build $image bash -c $command
         if ($LASTEXITCODE) { Stop-Refused "the build of $commit in the container ended with $LASTEXITCODE" }
     }
@@ -124,15 +142,20 @@ function Read-Build([string]$program, [bool]$inContainer) {
     $facts
 }
 
-# Processor time by program, for all processes, also those that Get-Process may not look into.
+# Processor time by process, also of those that Get-Process may not look into, and of the processors as a whole.
 function Get-ProcessorTime {
     $times = @{}
     foreach ($process in Get-CimInstance Win32_PerfRawData_PerfProc_Process) {
-        if ($process.Name -notin '_Total', 'Idle' -and $process.IDProcess -ne $PID) {
+        if ($process.Name -notin '_Total', 'Idle') {
             $times[$process.IDProcess] = @(($process.Name -replace '#\d+$'), $process.PercentProcessorTime)
         }
     }
-    $times
+    $processors = @(Get-CimInstance Win32_PerfRawData_PerfOS_Processor | Where-Object Name -ne '_Total')
+    $still = $processors | ForEach-Object { $_.PercentIdleTime + $_.PercentInterruptTime + $_.PercentDPCTime } |
+        Measure-Object -Sum
+    # In units of 100 ns, of one processor.
+    @{ byProcess = $times; still = $still.Sum
+        whole = ($processors | Measure-Object -Sum Timestamp_Sys100NS).Sum }
 }
 
 function Get-BusyProgram([int]$seconds = 10) {
@@ -140,16 +163,30 @@ function Get-BusyProgram([int]$seconds = 10) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Seconds $seconds
     $after = Get-ProcessorTime
-    $elapsed = $clock.Elapsed.TotalSeconds
+    $elapsed = $clock.Elapsed.TotalSeconds * 1e7
     $used = @{}
-    foreach ($id in $after.Keys) {
-        $name, $time = $after[$id]
+    $known = 0
+    foreach ($id in $after.byProcess.Keys) {
+        $name, $time = $after.byProcess[$id]
         # One that started meanwhile, or took over the id of another, counts from nought.
-        if ($before.ContainsKey($id) -and $before[$id][0] -eq $name) { $time -= $before[$id][1] }
-        $used[$name] += $time / 1e7 / $elapsed
+        $was = $before.byProcess[$id]
+        if ($was -and $was[0] -eq $name) { $time -= $was[1] }
+        $known += $time
+        if ($id -ne $PID) { $used[$name] += $time / $elapsed }
     }
+    # A build is many short programs: what the processors did and no program that is still there accounts for.
+    $worked = ($after.whole - $before.whole) - ($after.still - $before.still)
+    $gone = ($worked - $known) / $elapsed
+    Write-Verbose ('unaccounted for: {0:N2} of a processor' -f $gone)
     $used.GetEnumerator() | Where-Object Value -gt 0.1 | Sort-Object Value -Descending |
         ForEach-Object { '{0} {1:P0} of a processor' -f $_.Key, $_.Value }
+    if ($gone -gt 0.5) { 'programs that came and went {0:P0} of a processor' -f $gone }
+}
+
+# Why this is no moment to measure; nothing if it is one.
+function Get-Disturbance {
+    if ([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -ne 'Online') { 'the machine is on battery' }
+    Get-BusyProgram
 }
 
 if ($Build) {
@@ -165,6 +202,9 @@ if ($Scenario -eq 'linux-few-watches' -and $Old) { Stop-Refused 'linux-few-watch
 $builds = [ordered]@{}
 if ($Old) { $builds.old = Read-Build $Old $inContainer; $Old = (Resolve-Path $Old).Path }
 $builds.new = Read-Build $New $inContainer
+if ($Old -and $builds.old.commit -ne $builds.new.commit -and $builds.old.sha256 -eq $builds.new.sha256) {
+    Stop-Refused "$($builds.old.commit) and $($builds.new.commit) are one and the same file, so one of the two is not what it says"
+}
 $New = (Resolve-Path $New).Path
 if (-not $Results) { $Results = Join-Path $repository 'bench/results' }
 $null = New-Item -ItemType Directory -Force "$Results/raw"
@@ -179,16 +219,30 @@ if ($inContainer) {
 }
 
 Add-Type -AssemblyName System.Windows.Forms
-$onMains = [Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Online'
-if (-not $onMains -and -not $InUse) { Stop-Refused 'the machine is on battery; -InUse measures and marks the record' }
-$busy = @(Get-BusyProgram)
-if ($busy) {
-    if (-not $InUse) {
-        Stop-Refused "the machine is busy: $($busy -join ', '); -InUse measures and marks the record"
+$waited = [Diagnostics.Stopwatch]::StartNew()
+while ($true) {
+    $why = @(Get-Disturbance)
+    if (-not $why) { break }
+    $why = $why -join ', '
+    if ($InUse) { "not quiet, and measured all the same: $why"; break }
+    if ($waited.Elapsed.TotalMinutes -ge $Wait) {
+        if (-not $Wait) { Stop-Refused "the machine is busy: $why; -Wait waits, -InUse measures and marks the record" }
+        "not quiet after $Wait minutes, so measured with the record marked as in use: $why"
+        $InUse = $true
+        break
     }
-    "busy, and measured all the same: $($busy -join ', ')"
+    "waiting for a quiet machine, $([int]$waited.Elapsed.TotalMinutes) of $Wait minutes: $why"
+    Start-Sleep -Seconds 50 # and ten for the sample
 }
 
+if (-not $inContainer) {
+    $usualRoot = $Scenario -eq 'code' ? 'C:\Code' : 'C:\'
+    if (-not $Root) { $Root = $usualRoot }
+}
+$isTrial = ($Root -and $Root -ne $usualRoot) -or $Scratch -or $Burst -ne 20000 -or $Recovery -ne 20000 -or
+    $Rest -ne 120 -or $Corpus -ne 'ifs-corpus' -or $Cache -ne 'warm'
+$system = Get-CimInstance Win32_OperatingSystem
+$processor = @(Get-CimInstance Win32_Processor)
 $status = git -C $repository status --porcelain -- bench tools ':!bench/results' ':!bench/RESULTS.md' ':!bench/targets.toml'
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 $run = [ordered]@{
@@ -198,14 +252,21 @@ $run = [ordered]@{
     dirty          = [bool]$status
     rustc          = $builds.new.rustc
     scenario       = $Scenario
-    power          = $onMains ? 'mains' : 'battery'
+    power          = [Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Online' ? 'mains' : 'battery'
     elevated       = $principal.IsInRole('Administrators')
-    free_memory    = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1024
+    free_memory    = $system.FreePhysicalMemory * 1024
+    machine        = [ordered]@{ processor = $processor[0].Name.Trim()
+        logical_processors = ($processor | Measure-Object -Sum NumberOfLogicalProcessors).Sum
+        memory = $system.TotalVisibleMemorySize * 1024 }
     cache          = $Cache
     in_use         = [bool]$InUse
+    trial          = [bool]$isTrial
     subjects       = $builds
 }
-if ($inContainer) { $run.image = docker image inspect --format '{{.Id}}' $image }
+if ($inContainer) {
+    $run.tree = "the volume $Corpus"
+    $run.image = docker image inspect --format '{{.Id}}' $image
+}
 
 if ($Cache -eq 'warm') {
     # After a build in the container this holds some gigabytes. Only if it runs: asking would start it.
@@ -215,13 +276,17 @@ if ($Cache -eq 'warm') {
     }
 } else { $Rest = -1 }
 
+# The script writes here. What it wrote is moved to where it stays when the machine was looked at once more.
+$staged = Join-Path $repository "target/measure/results-$PID"
+$null = New-Item -ItemType Directory -Force "$staged/raw"
+
 $env:KOJAST_RUN = $run | ConvertTo-Json -Compress -Depth 5
 $arguments = @('--rest', $Rest, '--burst', $Burst, '--recovery', $Recovery,
     '--bursts', ($Scenario -eq 'whole-drive' ? 0 : $Bursts))
 Push-Location $repository
 try {
     if ($inContainer) {
-        $mounts = @('-v', "${repository}:/src:ro", '-v', "${Results}:/results", '-v', "${Corpus}:/watched/corpus:ro",
+        $mounts = @('-v', "${repository}:/src:ro", '-v', "${staged}:/results", '-v', "${Corpus}:/watched/corpus:ro",
             '-v', '/watched/burst', '-v', "${New}:/builds/new:ro")
         $arguments += @('--root', '/watched', '--results', '/results', '--scratch', '/watched/burst/bench',
             '--temporary', '/tmp', '--new', '/tmp/new/kojast')
@@ -245,16 +310,36 @@ try {
             "${prefix}python3 bench/linux/kojast_engine.py $arguments"
         docker run --rm -e KOJAST_RUN @mounts $image bash -c $command
     } else {
-        if (-not $Root) { $Root = $Scenario -eq 'code' ? 'C:\Code' : 'C:\' }
         if (-not $Scratch) { $Scratch = Join-Path $repository 'target/measure' }
         $temporary = Join-Path $repository 'target/measure'
         $null = New-Item -ItemType Directory -Force $temporary
-        $arguments += @('--root', $Root, '--results', $Results, '--scratch', $Scratch, '--temporary', $temporary,
+        $arguments += @('--root', $Root, '--results', $staged, '--scratch', $Scratch, '--temporary', $temporary,
             '--new', $New) + @(if ($Old) { '--old', $Old }) + @(if ($Everything) { '--everything' })
         python bench/windows/kojast_vs_everything.py @arguments
     }
-    exit $LASTEXITCODE
+    $code = $LASTEXITCODE
 } finally {
     Pop-Location
     $env:KOJAST_RUN = $null
 }
+
+$record, $log = "$staged/raw/$RunId.json", "$staged/raw/$RunId.log"
+if (-not (Test-Path $record)) { Stop-Refused 'the script left no record' }
+Start-Sleep -Seconds 15 # for what the session itself set going
+$why = @(Get-Disturbance)
+$text = [IO.File]::ReadAllText($record)
+$open = '"disturbed": null'
+if (($text -split $open, 0, 'SimpleMatch').Count -ne 2) { Stop-Refused "the record in $staged has no open mark" }
+[IO.File]::WriteAllText($record, $text.Replace($open, """disturbed"": $(($why.Count -gt 0).ToString().ToLower())"))
+$said = 'after the session: ' + ($why ? "DISTURBED, $($why -join ', ')" : 'the machine is quiet')
+[IO.File]::AppendAllText($log, "$said`n")
+# Move is an error if the file is there.
+foreach ($file in $log, $record) { [IO.File]::Move($file, "$Results/raw/$(Split-Path -Leaf $file)") }
+$done = $text | ConvertFrom-Json -DateKind String
+$line = [ordered]@{ run = $done.run; started = $done.started; commit = $done.commit; scenario = $done.scenario
+    system = $done.system; record = "raw/$RunId.json" } | ConvertTo-Json -Compress
+[IO.File]::AppendAllText("$Results/index.jsonl", "$line`n")
+Remove-Item -Recurse $staged
+$said
+"record: $RunId"
+exit $code
