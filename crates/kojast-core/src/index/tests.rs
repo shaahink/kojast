@@ -11,11 +11,45 @@ pub fn entry(kind: Kind) -> Entry {
     }
 }
 
+impl From<Map> for Index {
+    fn from(map: Map) -> Self {
+        Index(Held::Map(map))
+    }
+}
+
+impl From<Blocks> for Index {
+    fn from(blocks: Blocks) -> Self {
+        Index(Held::Blocks(blocks))
+    }
+}
+
+impl TryFrom<Index> for Map {
+    type Error = String;
+
+    fn try_from(index: Index) -> Result<Self, String> {
+        match index.0 {
+            Held::Map(map) => Ok(map),
+            Held::Blocks(_) => Err("these are blocks".into()),
+        }
+    }
+}
+
+impl TryFrom<Index> for Blocks {
+    type Error = String;
+
+    fn try_from(index: Index) -> Result<Self, String> {
+        match index.0 {
+            Held::Blocks(blocks) => Ok(blocks),
+            Held::Map(_) => Err("this is a map".into()),
+        }
+    }
+}
+
 impl Index {
     /// The same entries, held by the map and by the blocks.
     pub fn both(rows: Vec<Row>) -> Result<[Index; 2], Misfit> {
         let blocks = Blocks::from_rows(rows.clone())?;
-        Ok([Index::from_rows(rows)?, Index(Held::Blocks(blocks))])
+        Ok([Index::from_rows(rows)?, blocks.into()])
     }
 }
 

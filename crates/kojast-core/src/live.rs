@@ -724,7 +724,7 @@ fn pause_after(failed: u8) -> Option<Duration> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
 
     use super::*;
@@ -740,6 +740,27 @@ mod tests {
         fn take_listing(&mut self, folder: &Path, point: u64, listing: Listing) {
             assert_eq!(self.listed(folder, point, listing), Ok(()));
         }
+    }
+
+    /// For the check of the blocks: this index after a listing of `folder`, and all else that
+    /// the rule did. Everything in the folder was refused before, which shows what it forgets.
+    pub fn reconciled(
+        index: Index,
+        folder: &Path,
+        touched: &BTreeSet<OsString>,
+        names: &[(OsString, Look)],
+    ) -> Result<(Index, String), Misfit> {
+        let paths = index.rows().map(|row| row.path);
+        let inside = paths.filter(|path| path.parent() == Some(folder));
+        let mut live = Live {
+            refused: inside.map(|path| (path, "no".into())).collect(),
+            index,
+            ..Live::default()
+        };
+        let is_new = live.reconcile(folder, touched, names.to_vec())?;
+        let (refused, failed, work) = (live.refused, live.failed, live.work);
+        let rest = format!("{is_new}, refused {refused:?}, failed {failed:?}, {work:?}");
+        Ok((live.index, rest))
     }
 
     /// The visits since this was last called.
