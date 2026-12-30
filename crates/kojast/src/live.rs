@@ -137,9 +137,13 @@ struct Open {
     point: u64,
     /// Until the listing is applied: the names that events have touched since.
     waiting: Option<BTreeSet<OsString>>,
-    /// An event about the folder itself came while its listing was awaited, or a touch of
-    /// one above it. A refusal does not stand then.
+    /// An event about the folder itself came while its listing was awaited. A refusal does
+    /// not stand then.
     touched: bool,
+    /// The point of its last touch, or 0. A refusal of a folder below that was asked for
+    /// before it does not stand either. That folder looks here, so that a touch need not
+    /// look at all that is open below.
+    last_touch: u64,
     /// The folder was touched while its listing was awaited: one more is to follow.
     once_more: bool,
     tries: Tries,
@@ -274,11 +278,8 @@ impl Live {
     /// The reason may have been `folder`, which has changed.
     fn ask_for_what_was_refused_below(&mut self, folder: &Path) {
         let is_below = |path: &PathBuf| path != folder;
-        let from = (Bound::Excluded(folder), Bound::Unbounded);
-        let open = self.open.range_mut::<Path, _>(from);
-        for (_, open) in open.take_while(|(path, _)| path.starts_with(folder)) {
-            count_visit();
-            open.touched = open.waiting.is_some();
+        if let Some(open) = self.open.get_mut(folder) {
+            open.last_touch = self.point;
         }
         let mut shut = below(&self.refused, folder);
         shut.extend(below(&self.unwatched, folder));
@@ -350,7 +351,9 @@ impl Live {
             Listing::Gone => self.remove(folder),
             // Rule 4: it may be listable since that event. Another refusal with no
             // event before it stands, so this does not go on without end.
-            Listing::Refused(_) if is_touched => self.read_again(folder),
+            Listing::Refused(_) if is_touched || self.is_touched_above(folder, point) => {
+                self.read_again(folder);
+            }
             Listing::Failed(why) => self.not_listed(folder, tries, &why),
             Listing::Refused(why) => {
                 for path in below(&self.entries, folder) {
@@ -369,6 +372,14 @@ impl Live {
             }
         }
         self.scanned |= self.waiting == 0;
+    }
+
+    /// Whether a folder above `folder` was touched after `point`.
+    fn is_touched_above(&self, folder: &Path, point: u64) -> bool {
+        let above = folder.ancestors().skip(1);
+        above
+            .filter_map(|path| self.open.get(path))
+            .any(|open| open.last_touch > point)
     }
 
     /// Rule 4: the listing of `folder` failed, and that says nothing about it.
@@ -530,6 +541,7 @@ impl Live {
             point: self.point,
             waiting: Some(BTreeSet::new()),
             touched: false,
+            last_touch: self.open.get(folder).map_or(0, |open| open.last_touch),
             once_more: false,
             tries,
         };
