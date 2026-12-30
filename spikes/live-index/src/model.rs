@@ -3,7 +3,7 @@
 //! their few lines are repeated here).
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
@@ -93,15 +93,32 @@ impl Model {
         }
     }
 
-    fn put(&mut self, path: PathBuf, entry: Entry) {
+    /// Makes the names directly in `folder` these, as `reconcile` in `live.rs` does it.
+    pub fn reconcile(&mut self, folder: &[u8], names: &[(Vec<u8>, Entry)]) {
+        let folder = to_path(folder);
+        let listed: BTreeSet<&[u8]> = names.iter().map(|(name, _)| &name[..]).collect();
+        for path in below(&self.0.entries, &folder) {
+            let name = path.file_name().map(|name| name.as_encoded_bytes());
+            let is_listed = name.is_some_and(|name| listed.contains(name));
+            if path.parent() == Some(&folder) && !is_listed {
+                self.remove(&path);
+            }
+        }
+        for (name, entry) in names {
+            self.put(folder.join(to_path(name)), *entry);
+        }
+    }
+
+    pub fn put(&mut self, path: PathBuf, entry: Entry) {
         let was_folder = self.0.entries.get(&path).map(|e| e.kind) == Some(Kind::Folder);
         if entry.kind != Kind::Folder && was_folder {
             self.remove(&path);
         }
-        self.0.entries.insert(path, entry);
+        // As `live.rs`: the key is a copy, with no room left over.
+        self.0.entries.insert(path.as_path().to_path_buf(), entry);
     }
 
-    fn remove(&mut self, path: &Path) {
+    pub fn remove(&mut self, path: &Path) {
         for path in below(&self.0.entries, path) {
             self.0.entries.remove(&path);
         }

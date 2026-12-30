@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use kojast::{Entry, Kind};
 
 use crate::ask::{Answer, Ask, Row};
+use crate::block::Columns;
 use crate::blocks::{BLOCK_MAX, Blocks};
 use crate::change::Change;
 use crate::check;
@@ -219,7 +220,7 @@ pub fn run(root: &Path) {
     let start_entries = model.0.entries.len();
     // For the processes that only hold an index, further down.
     let initial = blocks.clone();
-    let (changes, time) = mixed(&mut model, &mut random);
+    let (changes, time) = mixed(&mut model, &mut random, CHANGES);
     println!("  map    {:.0}", ms(time));
     let (time, ()) = timed(|| changes.iter().for_each(|change| delta.apply(change)));
     println!("  delta  {:.0}", ms(time));
@@ -251,9 +252,9 @@ pub fn run(root: &Path) {
     );
     compare_all(&model, &blocks, &delta);
     // Again, with changes before it and during it.
-    let (before, _) = mixed(&mut model, &mut random);
+    let (before, _) = mixed(&mut model, &mut random, CHANGES);
     before.iter().for_each(|change| delta.apply(change));
-    let (during, _) = mixed(&mut model, &mut random);
+    let (during, _) = mixed(&mut model, &mut random, CHANGES);
     println!("  with {CHANGES} changes in the delta, and {CHANGES} more coming while it goes on:");
     delta = with_questions("delta", delta, &during, &ask, true);
     before
@@ -268,7 +269,7 @@ pub fn run(root: &Path) {
     tried::run(&initial);
     let mut rounds = vec![changes, before, during];
     while rounds.len() < 5 {
-        rounds.push(mixed(&mut model, &mut random).0);
+        rounds.push(mixed(&mut model, &mut random, CHANGES).0);
     }
     drop(model);
     memory(&["blocks", "delta", "map"], &initial, &rounds);
@@ -283,7 +284,7 @@ pub fn run_memory(root: &Path, rounds: usize) {
     );
     let mut random = Random(17);
     let rounds: Vec<_> = (0..rounds)
-        .map(|_| mixed(&mut model, &mut random).0)
+        .map(|_| mixed(&mut model, &mut random, CHANGES).0)
         .collect();
     drop(model);
     memory(&["blocks"], &initial, &rounds);
@@ -541,7 +542,7 @@ fn compare_all(model: &Model, blocks: &Blocks, delta: &Delta) {
 }
 
 /// The folder with the fewest entries below it that are at least `wanted`.
-fn folder_with(wanted: usize, blocks: &Blocks) -> (Vec<u8>, usize) {
+pub fn folder_with(wanted: usize, blocks: &Blocks) -> (Vec<u8>, usize) {
     let mut open: Vec<(Vec<u8>, usize)> = Vec::new();
     let mut best = (Vec::new(), usize::MAX);
     let mut seen = 0;
@@ -561,15 +562,15 @@ fn folder_with(wanted: usize, blocks: &Blocks) -> (Vec<u8>, usize) {
         });
     }
     open.into_iter().for_each(|folder| close(folder, seen));
-    assert!(
-        !best.0.is_empty(),
-        "no folder has {wanted} entries below it"
-    );
+    if best.0.is_empty() {
+        assert!(wanted > 1, "no folder has anything below it");
+        return folder_with(wanted / 2, blocks); // No folder is so large.
+    }
     best
 }
 
-/// Makes changes to the map and returns them, with the time the map took for them.
-fn mixed(model: &mut Model, random: &mut Random) -> (Vec<Change>, Duration) {
+/// Makes `count` changes to the map and returns them, with the time the map took for them.
+pub fn mixed(model: &mut Model, random: &mut Random, count: usize) -> (Vec<Change>, Duration) {
     let step = model.0.entries.len() / 400_000 + 1;
     let mut files = Vec::new();
     let mut folders = Vec::new();
@@ -584,7 +585,7 @@ fn mixed(model: &mut Model, random: &mut Random) -> (Vec<Change>, Duration) {
     let mut used = HashSet::new();
     let mut changes = Vec::new();
     let mut spent = Duration::ZERO;
-    while changes.len() < CHANGES {
+    while changes.len() < count {
         let number = random.next();
         let file = random.pick(&files);
         let folder = random.pick(&folders);

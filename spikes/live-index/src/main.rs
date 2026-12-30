@@ -6,6 +6,9 @@
 //! `live-index-spike measure ROOT` walks a tree and prints sizes, counts and times, and
 //! never a name. `memory ROOT ROUNDS` does only the last part of it, for the
 //! blocks alone, with so many rounds of 100,000 changes.
+//!
+//! The second experiment (W24a) is `measure-2.ps1` with `scan.rs`, `held.rs`, `second.rs`,
+//! `fixed.rs` and `pool.rs`.
 
 mod ask;
 mod bits;
@@ -14,12 +17,19 @@ mod blocks;
 mod change;
 mod check;
 mod delta;
+mod fixed;
+mod held;
 mod hold;
 mod measure;
 mod model;
 mod path;
+mod pool;
 mod random;
+mod scan;
+mod second;
 mod tried;
+
+use std::path::Path;
 
 use check::{Counts, Fault};
 
@@ -54,13 +64,35 @@ fn main() {
         }
         // Started by `measure`, to hold one index in a process of its own.
         ["hold", what] => hold::run(what),
+        // The second experiment (W24a), driven by `measure-2.ps1`.
+        ["record", root, file] => scan::record(Path::new(root), Path::new(file)),
+        ["make-tree", root, files] => scan::make_tree(Path::new(root), number(files)),
+        ["make-up", what, from, to, entries] => {
+            let what = match what {
+                "many" => scan::MadeUp::Many,
+                "non-latin" => scan::MadeUp::NonLatin,
+                _ => panic!("many or non-latin"),
+            };
+            scan::make_up(what, Path::new(from), Path::new(to), number(entries));
+        }
+        ["prepare", work, rounds, changes] => {
+            second::prepare(Path::new(work), number(rounds), number(changes));
+        }
+        ["part", what, work, record, ref told @ ..] => {
+            second::part(what, Path::new(work), Path::new(record), told);
+        }
+        ["alone", what, how, work] => held::alone(what, how, Path::new(work)),
         _ => {
             eprintln!(
-                "usage: live-index-spike check [SEEDS] [STEPS] [--fault] | measure ROOT | memory ROOT ROUNDS"
+                "usage: live-index-spike check [SEEDS] [STEPS] [--fault] | measure ROOT | memory ROOT ROUNDS; for the rest see measure-2.ps1"
             );
             std::process::exit(2);
         }
     }
+}
+
+fn number(text: &str) -> usize {
+    text.parse().expect("a number")
 }
 
 fn check_seeds(seeds: usize, steps: usize, fault: Fault) {

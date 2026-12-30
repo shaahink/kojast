@@ -2,16 +2,21 @@
 //! changes go straight into the block they belong to. There is no delta and no merge.
 //! The blocks are shared: a copy of the list is a snapshot of the index, and a change
 //! copies a block first if a snapshot still holds it.
+//!
+//! How a block keeps its columns is open (`Store`): in a buffer each as in the first
+//! experiment, or all in one buffer of fixed size (`fixed.rs`).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use kojast::{Entry, Kind};
 use rayon::prelude::*;
 
 use crate::ask::{Answer, Ask, Row, Text};
-use crate::block::Block;
+use crate::block::{Block, Columns, Store};
+use crate::pool::Way;
 use crate::{bits, path};
 
 /// The most entries in a block. See the report for the sizes tried.
@@ -23,17 +28,23 @@ pub type Place = (usize, usize);
 /// A matching entry and what it is ordered by; the greatest comes first.
 pub type Hit = (u64, Reverse<Place>);
 
+/// The blocks of the first experiment.
+pub type Blocks = BlocksOf<Block>;
+
+/// Entries with their names, in some order.
+pub type Named = Vec<(Vec<u8>, Entry)>;
+
 #[derive(Clone)]
-pub struct Blocks {
-    pub list: Vec<Arc<Block>>,
+pub struct BlocksOf<B> {
+    pub list: Vec<Arc<B>>,
     max: usize,
     /// Whether a query is shared out over the threads.
     pub parallel: bool,
 }
 
-impl Blocks {
+impl<B: Store> BlocksOf<B> {
     pub fn new(max: usize) -> Self {
-        Blocks {
+        BlocksOf {
             list: Vec::new(),
             max,
             parallel: true,
@@ -42,7 +53,7 @@ impl Blocks {
 
     /// From entries in path order.
     pub fn build(max: usize, entries: impl Iterator<Item = (impl AsRef<[u8]>, Entry)>) -> Self {
-        let mut blocks = Blocks::new(max);
+        let mut blocks = Self::new(max);
         let mut block = Block::default();
         for (path, entry) in entries {
             let path = path.as_ref();
@@ -55,7 +66,7 @@ impl Blocks {
     /// For [`Blocks::build`] in pieces: `path` comes after all that was pushed before.
     pub fn push(&mut self, block: &mut Block, path: &[u8], entry: Entry) {
         let name = path::name(path);
-        if !block.has_room(self.max, 1, name.len()) {
+        if !B::fits(block, self.max, name.len()) {
             self.finish(std::mem::take(block));
         }
         if block.len() == 0 {
@@ -64,10 +75,9 @@ impl Blocks {
         block.push(path::depth(path), name, entry);
     }
 
-    pub fn finish(&mut self, mut block: Block) {
+    pub fn finish(&mut self, block: Block) {
         if block.len() > 0 {
-            block.shrink();
-            self.list.push(Arc::new(block));
+            self.list.push(Arc::new(B::from_block(block)));
         }
     }
 
@@ -78,7 +88,7 @@ impl Blocks {
     pub fn find(&self, path: &[u8]) -> Result<Place, Place> {
         let after = self
             .list
-            .partition_point(|block| path::compare(&block.first, path).is_le());
+            .partition_point(|block| path::compare(block.first(), path).is_le());
         let Some(at) = after.checked_sub(1) else {
             return Err((0, 0));
         };
@@ -140,7 +150,7 @@ impl Blocks {
         }
         let name = path::name(path);
         let (mut at_block, mut at) = (at_block, at);
-        if !self.list[at_block].has_room(self.max, 1, name.len()) {
+        if !self.list[at_block].has_room(self.max, name.len()) {
             let half = self.list[at_block].len() / 2;
             self.split((at_block, half));
             if at > half {
@@ -150,7 +160,7 @@ impl Blocks {
         let block = Arc::make_mut(&mut self.list[at_block]);
         block.insert(at, path::depth(path), name, entry);
         if at == 0 {
-            block.first = path.to_vec();
+            block.set_first(path.to_vec());
         }
     }
 
@@ -176,7 +186,7 @@ impl Blocks {
     }
 
     /// Takes whole blocks out, after making `from` and `to` borders between blocks.
-    fn take_out(&mut self, from: Place, to: Place) -> Vec<Arc<Block>> {
+    fn take_out(&mut self, from: Place, to: Place) -> Vec<Arc<B>> {
         // The later one first, so that the earlier place stays right.
         let to = self.split(to);
         let before = self.list.len();
@@ -194,7 +204,7 @@ impl Blocks {
         }
         if at < self.list[block].len() {
             let old = &self.list[block];
-            let head = old.part(0..at, old.first.clone());
+            let head = old.part(0..at, old.first().to_vec());
             let tail = old.part(at..old.len(), old.path(at));
             self.list[block] = Arc::new(head);
             self.list.insert(block + 1, Arc::new(tail));
@@ -209,7 +219,7 @@ impl Blocks {
             return;
         }
         let next = &self.list[at];
-        if self.list[at - 1].has_room(self.max * 3 / 4, next.len(), next.names_len()) {
+        if self.list[at - 1].joins(self.max, next) {
             let next = self.list.remove(at);
             Arc::make_mut(&mut self.list[at - 1]).append(&next);
         }
@@ -267,6 +277,106 @@ impl Blocks {
         }
     }
 
+    /// The same as one change: what is listed as it is known is not touched, and new names
+    /// that stand side by side are put in together. Says how many entries it changed.
+    pub fn set_children(&mut self, folder: &[u8], mut listed: Named) -> usize {
+        if !listed.is_sorted_by(|a, b| a.0 < b.0) {
+            listed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
+        let (mut edited, mut gone) = (Vec::new(), Vec::new());
+        // Each run of new names has no known name between them that stays.
+        let mut runs: Vec<Named> = vec![Vec::new()];
+        let mut names = listed.into_iter().peekable();
+        self.each_child(folder, |place, name, entry| {
+            while let Some(new) = names.next_if(|(listed, _)| listed[..] < *name) {
+                runs.last_mut().expect("never empty").push(new);
+            }
+            match names.next_if(|(listed, _)| listed[..] == *name) {
+                Some((name, now)) => {
+                    if now != entry {
+                        let loses_below = entry.kind == Kind::Folder && now.kind != entry.kind;
+                        edited.push((place, loses_below.then_some(name), now));
+                    }
+                    if runs.last().is_some_and(|run| !run.is_empty()) {
+                        runs.push(Vec::new());
+                    }
+                }
+                None => gone.push(path::join(folder, name)),
+            }
+        });
+        runs.last_mut().expect("never empty").extend(names);
+        let new: usize = runs.iter().map(Vec::len).sum();
+        let changed = edited.len() + gone.len() + new;
+        // Places first, while they are right.
+        for ((block, at), loses_below, entry) in &edited {
+            if loses_below.is_none() {
+                Arc::make_mut(&mut self.list[*block]).set(*at, *entry);
+            }
+        }
+        for (_, name, entry) in edited {
+            if let Some(name) = name {
+                self.put(&path::join(folder, &name), entry);
+            }
+        }
+        gone.iter().for_each(|path| self.remove(path));
+        runs.iter().for_each(|run| self.insert_run(folder, run));
+        changed
+    }
+
+    /// Puts in names of one folder that belong side by side.
+    fn insert_run(&mut self, folder: &[u8], run: &[(Vec<u8>, Entry)]) {
+        let Some((name, _)) = run.first() else {
+            return;
+        };
+        let mut path = path::join(folder, name);
+        let Err((at_block, at)) = self.find(&path) else {
+            unreachable!("the names are new");
+        };
+        if self.list.is_empty() {
+            self.list.push(Arc::default());
+        }
+        let old = &self.list[at_block];
+        let mut open = old.copy(0..at, old.first().to_vec());
+        let mut new = Self::new(self.max);
+        let start = path.len() - name.len();
+        for (name, entry) in run {
+            path.truncate(start);
+            path.extend_from_slice(name);
+            new.push(&mut open, &path, *entry);
+        }
+        if at < old.len() {
+            let tail = old.copy(at..old.len(), old.path(at));
+            if B::fits_all(&open, self.max, &tail) {
+                open.add(&tail);
+            } else {
+                new.finish(std::mem::replace(&mut open, tail));
+            }
+        }
+        new.finish(open);
+        let end = at_block + new.list.len();
+        self.list.splice(at_block..=at_block, new.list);
+        self.join(end);
+        self.join(end - 1);
+        self.join(at_block);
+    }
+
+    /// Calls `f` for each entry directly in `folder`, with its place and name.
+    fn each_child(&self, folder: &[u8], mut f: impl FnMut(Place, &[u8], Entry)) {
+        let (mut place, end) = self.below(folder);
+        let mut name = Vec::new();
+        while place < end {
+            let block = &self.list[place.0];
+            if place.1 == block.len() {
+                place = (place.0 + 1, 0);
+                continue;
+            }
+            name.clear();
+            name.extend(block.name(place.1));
+            f(place, &name, block.entry(place.1));
+            place = self.end_of(place);
+        }
+    }
+
     /// The names directly in `folder`.
     fn names_in(&self, folder: &[u8]) -> Vec<Vec<u8>> {
         let (mut place, end) = self.below(folder);
@@ -285,7 +395,7 @@ impl Blocks {
     /// Writes all blocks anew, full and without gaps between them in memory. Nothing needs
     /// this to be right; it is for seeing how much memory the changes left unused.
     pub fn pack(&mut self) {
-        let mut new = Blocks::new(self.max);
+        let mut new = Self::new(self.max);
         let mut open = Block::default();
         for block in std::mem::take(&mut self.list) {
             block.each_path(|at, path| new.push(&mut open, path, block.entry(at)));
@@ -311,50 +421,47 @@ impl Blocks {
         Answer { total, rows }
     }
 
+    /// As [`BlocksOf::answer`], with the threads that `way` says. `self` is a snapshot.
+    pub fn answer_by(self: &Arc<Self>, ask: &Ask, way: &Way) -> Answer {
+        let search = self.search_for(ask);
+        let blocks = search.blocks.clone();
+        let threads = if matches!(way, Way::One) {
+            1
+        } else {
+            way.threads() * 4
+        };
+        let share = blocks.len().div_ceil(threads).max(1);
+        let count = blocks.len().div_ceil(share);
+        let (index, dead) = (Arc::clone(self), Dead::default());
+        let parts = way.share_out(count, move |i| {
+            let from = blocks.start + i * share;
+            index.search_some(&search, &dead, from..blocks.end.min(from + share))
+        });
+        let (total, hits) = gather(parts, ask);
+        let rows = hits.iter().map(|(_, Reverse(place))| self.row(*place));
+        Answer {
+            total,
+            rows: rows.collect(),
+        }
+    }
+
+    fn search_for(&self, ask: &Ask) -> Search {
+        let (from, to) = self.below(&ask.below);
+        Search {
+            text: Text::new(&ask.text),
+            from,
+            to,
+            blocks: from.0..self.list.len().min(to.0 + 1),
+            most: ask.most(),
+            by_size: ask.by_size,
+        }
+    }
+
     /// How many entries match, and the first of them in the order asked for.
     pub fn search(&self, ask: &Ask, dead: &Dead) -> (usize, Vec<Hit>) {
-        let text = Text::new(&ask.text);
-        let (from, to) = self.below(&ask.below);
-        let blocks = from.0..self.list.len().min(to.0 + 1);
-        let most = ask.most();
-        let search_some = |blocks: std::ops::Range<usize>| {
-            let mut found = Vec::new();
-            let mut total = 0;
-            let mut largest = BinaryHeap::new();
-            let mut path_order = Vec::new();
-            for i in blocks {
-                let block = &self.list[i];
-                block.search(&text, &mut found);
-                if i == from.0 || i == to.0 {
-                    let start = if i == from.0 { from.1 } else { 0 };
-                    let end = if i == to.0 { to.1 } else { block.len() };
-                    bits::keep(&mut found, start, end);
-                }
-                dead.take_from(i, &mut found);
-                total += bits::count(&found);
-                if ask.by_size {
-                    for at in bits::each(&found) {
-                        let hit = (block.size_rank(at), Reverse((i, at)));
-                        if largest.len() < most {
-                            largest.push(Reverse(hit));
-                        } else if largest.peek().is_some_and(|Reverse(least)| hit > *least) {
-                            largest.pop();
-                            largest.push(Reverse(hit));
-                        }
-                    }
-                } else if path_order.len() < most {
-                    let room = most - path_order.len();
-                    path_order.extend(
-                        bits::each(&found)
-                            .take(room)
-                            .map(|at| (0, Reverse((i, at)))),
-                    );
-                }
-            }
-            path_order.extend(largest.into_iter().map(|Reverse(hit)| hit));
-            (total, path_order)
-        };
-        let parts: Vec<(usize, Vec<Hit>)> = if self.parallel {
+        let search = self.search_for(ask);
+        let blocks = search.blocks.clone();
+        let parts: Vec<Part> = if self.parallel {
             let share = blocks
                 .len()
                 .div_ceil(rayon::current_num_threads() * 4)
@@ -363,33 +470,65 @@ impl Blocks {
             let shares = starts
                 .into_par_iter()
                 .map(|at| at..blocks.end.min(at + share));
-            shares.map(search_some).collect()
+            shares
+                .map(|some| self.search_some(&search, dead, some))
+                .collect()
         } else {
-            vec![search_some(blocks)]
+            vec![self.search_some(&search, dead, blocks)]
         };
-        let total = parts.iter().map(|(total, _)| total).sum();
-        let mut hits: Vec<Hit> = parts.into_iter().flat_map(|(_, hits)| hits).collect();
-        if ask.by_size {
-            hits.par_sort_unstable_by(|a, b| b.cmp(a));
+        gather(parts, ask)
+    }
+
+    fn search_some(&self, search: &Search, dead: &Dead, blocks: Range<usize>) -> Part {
+        let (from, to, most) = (search.from, search.to, search.most);
+        let mut found = Vec::new();
+        let mut total = 0;
+        let mut largest = BinaryHeap::new();
+        let mut path_order = Vec::new();
+        for i in blocks {
+            let block = &self.list[i];
+            block.search(&search.text, &mut found);
+            if i == from.0 || i == to.0 {
+                let start = if i == from.0 { from.1 } else { 0 };
+                let end = if i == to.0 { to.1 } else { block.len() };
+                bits::keep(&mut found, start, end);
+            }
+            dead.take_from(i, &mut found);
+            total += bits::count(&found);
+            if search.by_size {
+                for at in bits::each(&found) {
+                    let hit = (block.size_rank(at), Reverse((i, at)));
+                    if largest.len() < most {
+                        largest.push(Reverse(hit));
+                    } else if largest.peek().is_some_and(|Reverse(least)| hit > *least) {
+                        largest.pop();
+                        largest.push(Reverse(hit));
+                    }
+                }
+            } else if path_order.len() < most {
+                let room = most - path_order.len();
+                path_order.extend(
+                    bits::each(&found)
+                        .take(room)
+                        .map(|at| (0, Reverse((i, at)))),
+                );
+            }
         }
-        hits.truncate(most);
-        (total, hits)
+        path_order.extend(largest.into_iter().map(|Reverse(hit)| hit));
+        (total, path_order)
     }
 
     pub fn bytes(&self) -> usize {
         let blocks: usize = self.list.iter().map(|block| block.bytes()).sum();
-        self.list.capacity() * size_of::<Arc<Block>>() + blocks
+        self.list.capacity() * size_of::<Arc<B>>() + blocks
     }
 
     /// What must hold after every change; for the checks.
     pub fn assert_sound(&self) {
         let mut before: Option<Vec<u8>> = None;
         for block in &self.list {
-            assert!(
-                block.len() > 0 && block.has_room(self.max, 0, 0),
-                "a block's size"
-            );
-            assert_eq!(block.first, block.path(0), "a block's first path");
+            assert!(block.len() > 0 && block.len() <= self.max, "a block's size");
+            assert_eq!(block.first(), block.path(0), "a block's first path");
             for at in 0..block.len() {
                 let path = block.path(at);
                 assert_eq!(path::depth(&path), block.depth(at), "a depth");
@@ -401,6 +540,34 @@ impl Blocks {
             }
         }
     }
+}
+
+/// What a question comes to on one state of the blocks.
+struct Search {
+    text: Text,
+    from: Place,
+    to: Place,
+    blocks: Range<usize>,
+    most: usize,
+    by_size: bool,
+}
+
+/// How many matches some blocks have, and the first of them.
+type Part = (usize, Vec<Hit>);
+
+fn gather(parts: Vec<Part>, ask: &Ask) -> Part {
+    let total = parts.iter().map(|(total, _)| total).sum();
+    let mut hits: Vec<Hit> = parts.into_iter().flat_map(|(_, hits)| hits).collect();
+    if ask.by_size {
+        // Few, unless all rows are asked for.
+        if hits.len() > 10_000 {
+            hits.par_sort_unstable_by(|a, b| b.cmp(a));
+        } else {
+            hits.sort_unstable_by(|a, b| b.cmp(a));
+        }
+    }
+    hits.truncate(ask.most());
+    (total, hits)
 }
 
 /// Which entries of blocks that never change are gone. Empty: none.
