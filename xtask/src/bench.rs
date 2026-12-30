@@ -777,7 +777,9 @@ ratio = 1.1
         Ok(())
     }
 
-    /// The same record: `old` and `new` were one program.
+    /// The same record: `old` and `new` were one program. It is the one run with a quiet
+    /// machine to its end, and it does not show that every ratio is steady: that of
+    /// a burst asked after its last file is 0.75 here and was 1.32 in the next run, see `w21.md`.
     #[test]
     fn a_build_measured_against_itself_is_within_the_limits() -> Result<()> {
         let record = parse_record(include_str!("../tests/records/small-tree.json"))?;
