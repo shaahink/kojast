@@ -119,7 +119,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W33 the flaky socket test; every red run recorded | | done |
 | Ground | W21 measuring as one command, with records and one file of targets | | done; the row `burst_made_asked_after` is not steady and decides nothing yet (X20) |
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | done; the nightly job runs from `main` only (X9) |
-| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
+| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | done; `docs/knowledge.md` is a page of pointers (`tracker/phase-3/w36b.md`) |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |
 | Ground | W22 what the cold review left | W34 | done; decisions K57 to K59 by the run |

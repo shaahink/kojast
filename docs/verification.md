@@ -50,7 +50,7 @@ The scripts are in `bench/`, their raw output in `bench/results/raw/`, the resul
 
 The blocks, which the engine does not use yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
 
-The targets are in `bench/targets.toml`; until task W21 creates it, in `tracker/phase-3/plan.md`, "Targets".
+The targets are in `bench/targets.toml`. One command measures a scenario and leaves one record, `tools/measure.ps1`; `cargo xtask bench-compare` judges a record against the targets, and against Everything where it was asked in the same session; `cargo xtask bench-report` writes `bench/RESULTS.md` from the records, and the gate's step `bench records` is red when a record and the page disagree.
 
 ## 4. Planned, not built
 
@@ -62,4 +62,3 @@ The section is that of `reports/Verification proposal 2026-12-28.md`.
 - Runs that kill the engine, damage the saved file or take a volume away (2.5)
 - A standing comparison of counts with Everything and plocate; the bench scripts compare counts when they are run (2.6)
 - Generated trees of 100,000, 10 million and 30 million entries, one of long unique names and one of non-Latin names (3.1)
-- One JSON record per measurement and a command that fails on a regression: task W21 (3.4)
