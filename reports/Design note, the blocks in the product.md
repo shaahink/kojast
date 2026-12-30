@@ -78,8 +78,8 @@ W35 and W30 merge first and change these places: W23 redoes this on the merged f
 | **Names** | Lower case and a bit per capital; others whole beside. The `code` tree in other scripts: not packed 77.7 against 46.7; packed 79.5 against 54.9, and of these 24.6, 11.7 are the longer names with their bits, about 10 the second copies (fill). **It stays so in this phase:** one buffer is worse as the product holds it (86.4), and no other layout was measured | W40 reports it, without a must |
 | **Listing** | One change. Nothing changed, no block rewritten (listed-again). Fills `drive` in 4.0 s, name by name 14.0 (fill) | W25 |
 | **Who answers; `complete`** | The owner; from W26c the client's thread. "All the feed has delivered is applied" | W26c: `inbox.rs` goes; W38: in the protocol's text |
-| **Threads** | Our own pool: 146 lines, 150 allowed. Slowest 1% on `drive`, `e` and by size: one client 5.7 and 8.5 ms, must 40 and 50. **Eight clients miss it:** 49.4 and 70.0; `rayon` 54.2 and 75.7 (threads). The choice stands | W43 builds it; W26c judges eight clients again, off the owner |
-| **Packing after the scan** | **None,** against the plan's rule: it raises memory, `code` 46.7 to 54.9, `drive` 50.7 to 55.3, `corpus` 39.9 to 45.9 (fill) | W26b: `scan_is_over` checks the depths: up by one at most, only after a folder |
+| **Threads** | Our own pool: 146 lines, 150 allowed. Slowest 1% on `drive`, `e` and by size: one client 5.7 and 8.5 ms, must 40 and 50. **Eight clients miss it:** 49.4 and 70.0; `rayon` 54.2 and 75.7 (threads). The choice stands. At ten million entries one thread misses the must for `e` (87.9 ms, must 50), so there the pool is needed; with one client it is slower than `rayon` (19.4 against 17.1) and inside the must | W43 builds it; W26c judges eight clients again, off the owner |
+| **Packing after the scan** | **None,** against the plan's rule: it raises memory, `code` 46.7 to 54.9, `drive` 50.7 to 55.3, `corpus` 39.9 to 45.9, ten million 48.1 to 57.9 (fill) | W26b: `scan_is_over` checks the depths: up by one at most, only after a folder |
 | **Packing later** | At 1.3 times a fresh packing, which does not see the growth: after two million changes they are at 1.07 and 1.08 | Also after as many changes as entries: chosen, never measured at that point. 32 blocks at a time: 4 to 11 ms [estimate from the average of a whole packing]; W25 times it |
 | **Refused, failed, unwatched** | Side tables by path | W26c copies a table for a state only if it changed |
 | **`open`** | A flag bit of the entry; more only for folders that wait | W27 |
@@ -102,7 +102,7 @@ So no order is left to get wrong. The test runs a hook between the halves of `pu
 
 **The root** has a second lock, around what `check_root` needs (`place`, `listable`), which leaves `Feed`. Whoever looks holds it over the look, `raise` and the message to the owner. Otherwise one client takes the change (`feed/windows.rs:111`), and a second sees none, reads count 0 and says `complete`. The client's thread looks before each answer, then calls `read`, as strict as today. The owner applies the news. If the root is gone, that is noted under the lock, no later question is answered, and the message makes the owner end the engine with today's error. The test is the same hook, between look and `raise`.
 
-**The owner publishes** when its queue is empty, else 20 ms after the last time; until then answers truly say `behind`. 20 ms is under half of what a question may take during a burst (50). **A search stops** after 5 s with an error line (S3): a client has 30 s in all (K37), and the slowest 1% on one thread is 44 ms. Both are chosen.
+**The owner publishes** when its queue is empty, else 20 ms after the last time; until then answers truly say `behind`. 20 ms is under half of what a question may take during a burst (50). **A search stops** after 5 s with an error line (S3): a client has 30 s in all (K37), and the slowest 1% on one thread is 44 ms on `drive`, 193 at ten million. Both are chosen.
 
 ## 4. Shadow mode (W26a)
 
@@ -116,7 +116,7 @@ It compares everything after every change in churn, whose trees are small. On `C
 
 | Point of the gate | Reads |
 |---|---|
-| 1, the records | **Open:** ten million entries. [open: record, `e`, bytes per entry.] The others exist; `threads-corpus-linux` was `in_use` and decides nothing |
+| 1, the records | All exist; `threads-corpus-linux` was `in_use` and decides nothing |
 | 2, the two figures | **Go.** Every median is at most 6.98 ms (20 allowed); filled by listing and packed, `code` 54.9, `drive` 55.3 (65 allowed) |
 | 2, the stop rule | **Open:** no question over 1.5 times Everything's, see below |
 | 3, each point by its rule | Yes, but packing after the scan goes against the rule: a decision by the run |
@@ -138,6 +138,12 @@ It compares everything after every change in churn, whose trees are small. On `C
 | largest | 1.24 | 3.29 | 2.19 | [open] |
 
 Of Everything there are two older figures: no match 14 ms, `e` 13 (`plan.md`; 1.5 times is 19.5), over a connection and its 1.19 million entries. The prototype was timed inside its process. This session's baseline rows fill the column. The honest comparison is Gate B's, where the product too is asked over its pipe.
+
+**Ten million made-up entries** (10,000,482, Windows; memory measured once):
+
+- Memory (fill, "blocks, by listing"): 48.1 bytes per entry filled, 57.9 packed; must 80, stretch 60. The peak of the process is 632 MB; the map, filled by name, 3,115.
+- `e` takes 16.8 ms (must 50, stretch 25), by size 25.0 (no target); on one thread 87.9 and 118.6 (questions).
+- Eight clients, our own pool, median and slowest 1% (threads): `e` 145 and 184 ms, by size 207 and 266; `rayon` 183 and 214, 259 and 309. No target is set for eight at this size.
 
 **A risk of the design: memory after long churn** (changes-memory, "blocks"):
 
@@ -216,7 +222,7 @@ Ready for `docs/decisions.md`; each is of 2026-12-30, by the run, W24.
 
 | Decision | Rule | Reason |
 |---|---|---|
-| The index is not packed after the first scan; only its depths are checked | simpler | Packing raises memory by 4.7 to 8.2 bytes per entry. It goes against the plan's rule |
+| The index is not packed after the first scan; only its depths are checked | simpler | Packing raises memory by 4.7 to 9.8 bytes per entry. It goes against the plan's rule |
 | It is packed at 1.3 times a fresh packing, or after as many changes as entries | honest | The first trigger does not see the growth. The second is chosen, not measured; W40 judges it |
 | Packing goes by 32 blocks between messages | faster | An estimated 4 to 11 ms, under the 20 a question may wait |
 | One buffer per block is not built | simpler | It costs memory after changes on every tree |
@@ -225,7 +231,7 @@ Ready for `docs/decisions.md`; each is of 2026-12-30, by the run, W24.
 | Each client's thread looks at the root, under a second lock that covers look, count and message | honest | Two clients could otherwise give a false `complete`; a look by the owner alone would let answers be old |
 | Only the owner ends the engine; no question is answered once the root is known to be gone | honest | As today |
 | The state is published when the queue is empty, else every 20 ms | simpler | Under half of the 50 ms a question may take in a burst; answers say `behind` until then |
-| A search stops after 5 s with an error line | honest | S3: no question may hold a thread without end. Well inside a client's 30 s; the slowest measured takes 44 ms |
+| A search stops after 5 s with an error line | honest | S3: no question may hold a thread without end. Well inside a client's 30 s; the slowest 1% at ten million entries is 309 ms, with eight clients on `rayon` |
 | At most 64 words, those within another dropped; more is an error line | honest | S3. A client can see it. Leaving words out silently would give wrong answers; 64 is chosen |
 | `Index` holds entries only; `SavedIndex` in `kojast` has the rest | simpler | The live rules own the lists of problems |
 | A listing is given as a map; the last of a doubled name counts, and only a loaded file is refused for one | honest | As today; the blocks would hold both |
