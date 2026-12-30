@@ -1,0 +1,992 @@
+Kojast and Everything, build 1448e67
+
+Counts and timings only. No name or path from below the root is in this file. MiB is 1024 times 1024 bytes.
+run             2026-12-30-0750-1448e67-code-windows
+command         bench/windows/kojast_vs_everything.py --rest 120 --burst 20000 --recovery 20000 --bursts 6 --root C:\Code --results C:\Code\kojast\target\measure\results-2420 --scratch C:\Code\kojast\target\measure --temporary C:\Code\kojast\target\measure --new C:\Code\kojast\target\baseline\1448e67\kojast.exe --old C:\Code\kojast\target\baseline\7c4512b\kojast.exe --everything
+old             commit 7c4512b, rustc 1.101.0 (4fe83d837 2026-12-22), bytes 1459712, sha256 01a748af18109b928602309148c081f1290430644312b07374444e17592966ba
+new             commit 1448e67, rustc 1.101.0 (4fe83d837 2026-12-22), bytes 1673728, sha256 c8ebd41ebe7fac3e0c278a47bcec5529a86da25b3bc1dc0b848302e9550155d7
+started         2026-12-30T07:52:13+0000
+scripts commit  1448e67
+dirty           False
+power           mains
+elevated        False
+in use          False
+trial           False
+machine         {'processor': '11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz', 'logical_processors': 8, 'memory': 16867217408}
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 7.1 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      143.0 MiB private memory
+busiest         in a 10 s sample, processor time: LightBulb 0.2 s, WindowsTerminal 0.1 s, pwsh 0.0 s, chrome 0.0 s, MicrosoftStartFeedProvider 0.0 s
+
+EVERYTHING
+  1.4.1.1032, 1207522 entries, 116281 of them under the root, 47 exclusion patterns (withheld)
+  Everything                         private   143.0 MiB  working set   139.3 MiB  peak working set   419.3 MiB  processor  7145.5 s  (1 of 2 processes readable)
+
+WARM-UP
+Two runs of `kojast index` on the same root bring the tree into the file cache, then a rest. The first
+shows a colder cache, how cold is not known.
+  kojast index: 4.1 4.0 s; then 120 s of rest
+
+ROUND 1, old: a scan, and an engine alone
+  first scan 6.69 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 174.9 MiB, resident 176.4 MiB, peak 176.4 MiB; 269 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      10.67 s to change the disk; right   6.17 s after the last change,  16.84 s after the first (49 searches)
+           the first answer after the last change: 11342 of 20001, status partial, state behind, reasons behind, pending 25977, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.57 s to change the disk; right   0.14 s after the last change,   4.72 s after the first (2 searches)
+           the first answer after the last change: 0 of 1, status partial, state behind, reasons behind, pending 3, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.35 s to change the disk; right  10.33 s after the last change,  20.68 s after the first (80 searches)
+           the first answer after the last change: 5714 of 20001, status partial, state behind, reasons behind, pending 42853, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.87 s to change the disk; right   0.13 s after the last change,   5.00 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   175.73  min    67.74  slowest of 93   227.79  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 186.6 MiB, resident 188.0 MiB, peak 188.0 MiB; 287 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 186.6 MiB, resident 188.0 MiB, peak 188.0 MiB; 287 bytes held per entry, 682535 entries
+  engine held            8.65 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.42 s after the engine went on; the loss was first seen in a status: 0.33 s (46 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 190.4 MiB, resident 191.2 MiB, peak 256.2 MiB; 284 bytes held per entry, 702535 entries
+
+ROUND 1, new: a scan, and an engine alone
+  first scan 7.92 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.5 MiB, resident 179.1 MiB, peak 179.1 MiB; 273 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.07 s to change the disk; right   6.75 s after the last change,  17.82 s after the first (49 searches)
+           the first answer after the last change: 11153 of 20001, status partial, state behind, reasons behind, pending 26544, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.96 s to change the disk; right   0.16 s after the last change,   5.12 s after the first (2 searches)
+           the first answer after the last change: 0 of 1, status partial, state behind, reasons behind, pending 3, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.65 s to change the disk; right  10.63 s after the last change,  21.28 s after the first (79 searches)
+           the first answer after the last change: 5601 of 20001, status partial, state behind, reasons behind, pending 43199, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.60 s to change the disk; right   0.13 s after the last change,   4.73 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   180.31  min    86.27  slowest of 90   226.42  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 190.6 MiB, resident 192.0 MiB, peak 192.0 MiB; 293 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 190.6 MiB, resident 192.0 MiB, peak 192.0 MiB; 293 bytes held per entry, 682535 entries
+  engine held            7.88 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.76 s after the engine went on; the loss was first seen in a status: 0.25 s (48 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 194.1 MiB, resident 194.7 MiB, peak 201.8 MiB; 290 bytes held per entry, 702535 entries
+
+ROUND 2, new: a scan, and an engine alone
+  first scan 8.09 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 176.4 MiB, resident 178.0 MiB, peak 178.0 MiB; 271 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      10.64 s to change the disk; right   6.74 s after the last change,  17.38 s after the first (48 searches)
+           the first answer after the last change: 11263 of 20001, status partial, state behind, reasons behind, pending 26216, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.67 s to change the disk; right   0.13 s after the last change,   4.80 s after the first (2 searches)
+           the first answer after the last change: 0 of 1, status partial, state behind, reasons behind, pending 3, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.41 s to change the disk; right  10.99 s after the last change,  21.40 s after the first (79 searches)
+           the first answer after the last change: 5467 of 20001, status partial, state behind, reasons behind, pending 43603, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.72 s to change the disk; right   0.15 s after the last change,   4.86 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   174.80  min    77.20  slowest of 92   242.90  ms
+  after the bursts       events applied 160036, times the feed lost events 0; since the line before 160035 and 0
+  memory after the bursts: held 190.3 MiB, resident 191.6 MiB, peak 191.6 MiB; 292 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160047, times the feed lost events 0
+  memory before: held 190.3 MiB, resident 191.6 MiB, peak 191.6 MiB; 292 bytes held per entry, 682535 entries
+  engine held            8.62 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.53 s after the engine went on; the loss was first seen in a status: 0.21 s (47 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160050, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 194.1 MiB, resident 193.8 MiB, peak 201.3 MiB; 290 bytes held per entry, 702535 entries
+
+ROUND 2, old: a scan, and an engine alone
+  first scan 7.29 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 174.3 MiB, resident 175.7 MiB, peak 175.7 MiB; 268 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.40 s to change the disk; right   6.64 s after the last change,  18.04 s after the first (49 searches)
+           the first answer after the last change: 11330 of 20001, status partial, state behind, reasons behind, pending 26015, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.79 s to change the disk; right   0.14 s after the last change,   4.94 s after the first (2 searches)
+           the first answer after the last change: 1 of 1, status partial, state behind, reasons behind, pending 2, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.32 s to change the disk; right  11.25 s after the last change,  21.57 s after the first (81 searches)
+           the first answer after the last change: 5658 of 20001, status partial, state behind, reasons behind, pending 43010, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.80 s to change the disk; right   0.09 s after the last change,   4.89 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   173.62  min    73.50  slowest of 90   230.59  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 185.8 MiB, resident 187.0 MiB, peak 187.0 MiB; 285 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 185.8 MiB, resident 187.0 MiB, peak 187.0 MiB; 285 bytes held per entry, 682535 entries
+  engine held            8.33 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.69 s after the engine went on; the loss was first seen in a status: 0.33 s (47 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 188.3 MiB, resident 189.9 MiB, peak 255.9 MiB; 281 bytes held per entry, 702535 entries
+
+ROUND 3, old: a scan, and an engine alone
+  first scan 7.38 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 175.0 MiB, resident 176.5 MiB, peak 176.5 MiB; 269 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.47 s to change the disk; right   6.41 s after the last change,  17.88 s after the first (47 searches)
+           the first answer after the last change: 11386 of 20001, status partial, state behind, reasons behind, pending 25847, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    5.18 s to change the disk; right   0.15 s after the last change,   5.32 s after the first (2 searches)
+           the first answer after the last change: 1 of 1, status partial, state behind, reasons behind, pending 1, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.91 s to change the disk; right  10.89 s after the last change,  21.79 s after the first (80 searches)
+           the first answer after the last change: 5642 of 20001, status partial, state behind, reasons behind, pending 43077, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.71 s to change the disk; right   0.09 s after the last change,   4.80 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   182.58  min    80.09  slowest of 93   247.94  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 186.9 MiB, resident 188.3 MiB, peak 188.3 MiB; 287 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 186.9 MiB, resident 188.3 MiB, peak 188.3 MiB; 287 bytes held per entry, 682535 entries
+  engine held            8.31 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.44 s after the engine went on; the loss was first seen in a status: 0.35 s (46 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 189.0 MiB, resident 190.5 MiB, peak 257.4 MiB; 282 bytes held per entry, 702535 entries
+
+ROUND 3, new: a scan, and an engine alone
+  first scan 8.03 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.2 MiB, resident 178.9 MiB, peak 178.9 MiB; 272 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.14 s to change the disk; right   7.21 s after the last change,  18.36 s after the first (50 searches)
+           the first answer after the last change: 11084 of 20001, status partial, state behind, reasons behind, pending 26753, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.79 s to change the disk; right   0.15 s after the last change,   4.94 s after the first (2 searches)
+           the first answer after the last change: 1 of 1, status partial, state behind, reasons behind, pending 2, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.81 s to change the disk; right  11.02 s after the last change,  21.83 s after the first (79 searches)
+           the first answer after the last change: 5581 of 20001, status partial, state behind, reasons behind, pending 43260, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.96 s to change the disk; right   0.09 s after the last change,   5.05 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   181.50  min    77.83  slowest of 89   264.61  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 190.7 MiB, resident 192.2 MiB, peak 192.2 MiB; 293 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160045, times the feed lost events 0
+  memory before: held 190.7 MiB, resident 192.2 MiB, peak 192.2 MiB; 293 bytes held per entry, 682535 entries
+  engine held            8.63 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.86 s after the engine went on; the loss was first seen in a status: 0.20 s (49 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160048, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 193.1 MiB, resident 193.7 MiB, peak 202.0 MiB; 288 bytes held per entry, 702535 entries
+
+ROUND 4, new: a scan, and an engine alone
+  first scan 8.28 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 176.9 MiB, resident 178.7 MiB, peak 178.7 MiB; 272 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      12.04 s to change the disk; right   6.97 s after the last change,  19.01 s after the first (49 searches)
+           the first answer after the last change: 11123 of 20001, status partial, state behind, reasons behind, pending 26636, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.55 s to change the disk; right   0.13 s after the last change,   4.69 s after the first (2 searches)
+           the first answer after the last change: 1 of 1, status partial, state behind, reasons behind, pending 2, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.65 s to change the disk; right  10.97 s after the last change,  21.61 s after the first (78 searches)
+           the first answer after the last change: 5674 of 20001, status partial, state behind, reasons behind, pending 42981, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.78 s to change the disk; right   0.15 s after the last change,   4.93 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   182.19  min    87.17  slowest of 91   237.10  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 189.8 MiB, resident 191.3 MiB, peak 191.3 MiB; 292 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160045, times the feed lost events 0
+  memory before: held 189.8 MiB, resident 191.3 MiB, peak 191.3 MiB; 292 bytes held per entry, 682535 entries
+  engine held            8.10 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.99 s after the engine went on; the loss was first seen in a status: 0.28 s (49 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160048, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 194.2 MiB, resident 194.5 MiB, peak 201.2 MiB; 290 bytes held per entry, 702535 entries
+
+ROUND 4, old: a scan, and an engine alone
+  first scan 7.51 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 173.9 MiB, resident 175.7 MiB, peak 175.7 MiB; 267 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.12 s to change the disk; right   7.14 s after the last change,  18.26 s after the first (49 searches)
+           the first answer after the last change: 11436 of 20001, status partial, state behind, reasons behind, pending 25694, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.78 s to change the disk; right   0.13 s after the last change,   4.92 s after the first (2 searches)
+           the first answer after the last change: 0 of 1, status partial, state behind, reasons behind, pending 3, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.52 s to change the disk; right  10.90 s after the last change,  21.42 s after the first (80 searches)
+           the first answer after the last change: 5716 of 20001, status partial, state behind, reasons behind, pending 42856, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.97 s to change the disk; right   0.16 s after the last change,   5.13 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   176.16  min    92.36  slowest of 91   237.73  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 185.9 MiB, resident 187.5 MiB, peak 187.5 MiB; 286 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 185.9 MiB, resident 187.5 MiB, peak 187.5 MiB; 286 bytes held per entry, 682535 entries
+  engine held            8.46 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.76 s after the engine went on; the loss was first seen in a status: 0.33 s (48 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 190.2 MiB, resident 190.3 MiB, peak 256.4 MiB; 284 bytes held per entry, 702535 entries
+
+ROUND 5, old: a scan, and an engine alone
+  first scan 7.49 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 174.5 MiB, resident 176.1 MiB, peak 176.1 MiB; 268 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.43 s to change the disk; right   6.57 s after the last change,  18.00 s after the first (49 searches)
+           the first answer after the last change: 11308 of 20001, status partial, state behind, reasons behind, pending 26080, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.96 s to change the disk; right   0.14 s after the last change,   5.09 s after the first (2 searches)
+           the first answer after the last change: 0 of 1, status partial, state behind, reasons behind, pending 3, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.55 s to change the disk; right  11.19 s after the last change,  21.75 s after the first (80 searches)
+           the first answer after the last change: 5608 of 20001, status partial, state behind, reasons behind, pending 43180, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.67 s to change the disk; right   0.12 s after the last change,   4.79 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   185.86  min    92.94  slowest of 89   255.06  ms
+  after the bursts       events applied 160036, times the feed lost events 0; since the line before 160035 and 0
+  memory after the bursts: held 186.1 MiB, resident 187.6 MiB, peak 187.6 MiB; 286 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160047, times the feed lost events 0
+  memory before: held 186.1 MiB, resident 187.6 MiB, peak 187.6 MiB; 286 bytes held per entry, 682535 entries
+  engine held            8.54 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.46 s after the engine went on; the loss was first seen in a status: 0.37 s (46 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160050, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 188.9 MiB, resident 190.0 MiB, peak 257.0 MiB; 282 bytes held per entry, 702535 entries
+
+ROUND 5, new: a scan, and an engine alone
+  first scan 8.22 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.4 MiB, resident 179.0 MiB, peak 179.0 MiB; 273 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.18 s to change the disk; right   7.41 s after the last change,  18.59 s after the first (50 searches)
+           the first answer after the last change: 11152 of 20001, status partial, state behind, reasons behind, pending 26546, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.81 s to change the disk; right   0.14 s after the last change,   4.95 s after the first (2 searches)
+           the first answer after the last change: 1 of 1, status partial, state behind, reasons behind, pending 2, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      11.10 s to change the disk; right  11.67 s after the last change,  22.77 s after the first (80 searches)
+           the first answer after the last change: 5558 of 20001, status partial, state behind, reasons behind, pending 43329, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.99 s to change the disk; right   0.15 s after the last change,   5.14 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   190.20  min    94.47  slowest of 90   243.82  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 191.5 MiB, resident 192.8 MiB, peak 193.0 MiB; 294 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 191.5 MiB, resident 192.8 MiB, peak 193.0 MiB; 294 bytes held per entry, 682535 entries
+  engine held            8.81 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      9.81 s after the engine went on; the loss was first seen in a status: 0.20 s (49 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 193.6 MiB, resident 194.2 MiB, peak 202.6 MiB; 289 bytes held per entry, 702535 entries
+
+ROUND 6, new: a scan, and an engine alone
+  first scan 8.20 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.1 MiB, resident 178.5 MiB, peak 178.5 MiB; 272 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.29 s to change the disk; right   7.16 s after the last change,  18.45 s after the first (49 searches)
+           the first answer after the last change: 11209 of 20001, status partial, state behind, reasons behind, pending 26378, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    5.09 s to change the disk; right   0.24 s after the last change,   5.33 s after the first (2 searches)
+           the first answer after the last change: 1 of 1, status partial, state behind, reasons behind, pending 2, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.47 s to change the disk; right  11.53 s after the last change,  21.99 s after the first (79 searches)
+           the first answer after the last change: 5683 of 20001, status partial, state behind, reasons behind, pending 42955, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.95 s to change the disk; right   0.09 s after the last change,   5.04 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   173.50  min    77.13  slowest of 91   241.53  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 190.4 MiB, resident 191.6 MiB, peak 191.6 MiB; 292 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 190.4 MiB, resident 191.6 MiB, peak 191.6 MiB; 292 bytes held per entry, 682535 entries
+  engine held            8.85 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      11.85 s after the engine went on; the loss was first seen in a status: 0.21 s (59 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 194.4 MiB, resident 194.5 MiB, peak 201.3 MiB; 290 bytes held per entry, 702535 entries
+
+ROUND 6, old: a scan, and an engine alone
+  first scan 7.58 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 174.7 MiB, resident 176.3 MiB, peak 176.3 MiB; 268 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  20000 files made in a new folder, then removed; asked after
+  made      11.97 s to change the disk; right   6.97 s after the last change,  18.94 s after the first (51 searches)
+           the first answer after the last change: 11152 of 20001, status partial, state behind, reasons behind, pending 26547, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.85 s to change the disk; right   0.15 s after the last change,   5.01 s after the first (2 searches)
+           the first answer after the last change: 1 of 1, status partial, state behind, reasons behind, pending 2, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.84 s to change the disk; right  11.39 s after the last change,  22.24 s after the first (83 searches)
+           the first answer after the last change: 5441 of 20001, status partial, state behind, reasons behind, pending 43682, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+  removed    4.92 s to change the disk; right   0.15 s after the last change,   5.07 s after the first (1 searches)
+           the first answer after the last change: 1 of 1, status complete, state live, reasons none, pending 0, unwatched 0
+           answers that said nothing was missing while the count was wrong: 0
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median   177.96  min    66.76  slowest of 91   232.99  ms
+  after the bursts       events applied 160035, times the feed lost events 0; since the line before 160034 and 0
+  memory after the bursts: held 186.6 MiB, resident 188.1 MiB, peak 188.1 MiB; 287 bytes held per entry, 682531 entries
+The engine is held, so that nothing reads the feed, while 20000 files are made in a new folder under
+C:\Code\kojast\target\measure, and after them a few known changes. The feed runs over, and the engine
+has to list the whole root again. The clock starts when it goes on. Its status is asked at once and then every
+0.2 s; when that says `live` with nothing pending, one search has to give the exact count below the folder
+and one the exact paths of the known changes. Then the clock stops, and 2 s later both must be the same. If the
+feed lost nothing, this section fails. Answers that say `live` with nothing pending while the index is wrong are
+counted. After the engine has noticed the loss, one is enough for this section to fail. Before that, it cannot
+know of events that it has not yet read from the system: such an answer is wrong too, and is counted apart.
+  before                 events applied 160046, times the feed lost events 0
+  memory before: held 186.6 MiB, resident 188.1 MiB, peak 188.1 MiB; 287 bytes held per entry, 682535 entries
+  engine held            8.62 s; meanwhile 20000 files made, then 1 removed, 1 renamed, 1 made in a subfolder
+  right and says so      10.17 s after the engine went on; the loss was first seen in a status: 0.30 s (49 status questions)
+  said to be live with nothing pending while the index was wrong: 0 answers before the engine had noticed the loss, 0 after
+  after                  events applied 160049, times the feed lost events 1; since the line before 3 and 1
+  memory after: held 189.8 MiB, resident 191.3 MiB, peak 256.6 MiB; 283 bytes held per entry, 702535 entries
+
+ROUND 7, old: a scan, and an engine alone
+  first scan 7.38 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 174.1 MiB, resident 175.6 MiB, peak 175.6 MiB; 267 bytes held per entry, 682531 entries
+  after the scan         events applied 1, times the feed lost events 0
+  memory after all rows: held 175.6 MiB, resident 177.1 MiB, peak 336.8 MiB; 270 bytes held per entry, 682531 entries
+
+ROUND 7, new: a scan, and an engine alone
+  first scan 8.62 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.1 MiB, resident 178.4 MiB, peak 178.4 MiB; 272 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 178.6 MiB, resident 180.0 MiB, peak 339.7 MiB; 274 bytes held per entry, 682531 entries
+
+ROUND 8, new: a scan, and an engine alone
+  first scan 8.43 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 176.4 MiB, resident 177.9 MiB, peak 177.9 MiB; 271 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 177.9 MiB, resident 179.5 MiB, peak 339.1 MiB; 273 bytes held per entry, 682531 entries
+
+ROUND 8, old: a scan, and an engine alone
+  first scan 7.54 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 173.6 MiB, resident 175.4 MiB, peak 175.4 MiB; 267 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 175.1 MiB, resident 177.0 MiB, peak 336.7 MiB; 269 bytes held per entry, 682531 entries
+
+ROUND 9, old: a scan, and an engine alone
+  first scan 7.39 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 174.7 MiB, resident 176.5 MiB, peak 176.5 MiB; 268 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 176.2 MiB, resident 178.1 MiB, peak 337.8 MiB; 271 bytes held per entry, 682531 entries
+
+ROUND 9, new: a scan, and an engine alone
+  first scan 8.13 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 176.9 MiB, resident 178.5 MiB, peak 178.5 MiB; 272 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 178.4 MiB, resident 180.0 MiB, peak 339.7 MiB; 274 bytes held per entry, 682531 entries
+
+ROUND 10, new: a scan, and an engine alone
+  first scan 8.31 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.5 MiB, resident 178.7 MiB, peak 178.7 MiB; 273 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 179.0 MiB, resident 180.3 MiB, peak 340.0 MiB; 275 bytes held per entry, 682531 entries
+
+ROUND 10, old: a scan, and an engine alone
+  first scan 7.57 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 173.5 MiB, resident 175.3 MiB, peak 175.3 MiB; 267 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 175.1 MiB, resident 176.9 MiB, peak 336.6 MiB; 269 bytes held per entry, 682531 entries
+
+ROUND 11, old: a scan, and an engine alone
+  first scan 7.48 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 175.8 MiB, resident 177.6 MiB, peak 177.6 MiB; 270 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 177.3 MiB, resident 179.1 MiB, peak 338.8 MiB; 272 bytes held per entry, 682531 entries
+
+ROUND 11, new: a scan, and an engine alone
+  first scan 8.10 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.1 MiB, resident 178.3 MiB, peak 178.3 MiB; 272 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 178.6 MiB, resident 179.9 MiB, peak 339.6 MiB; 274 bytes held per entry, 682531 entries
+
+ROUND 12, new: a scan, and an engine alone
+  first scan 8.08 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 177.3 MiB, resident 178.6 MiB, peak 178.6 MiB; 272 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 178.8 MiB, resident 180.1 MiB, peak 339.8 MiB; 275 bytes held per entry, 682531 entries
+
+ROUND 12, old: a scan, and an engine alone
+  first scan 7.58 s, state live, 682531 entries, 0 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 174.5 MiB, resident 176.2 MiB, peak 176.2 MiB; 268 bytes held per entry, 682531 entries
+  after the scan         events applied 0, times the feed lost events 0
+  memory after all rows: held 176.0 MiB, resident 177.8 MiB, peak 337.5 MiB; 270 bytes held per entry, 682531 entries
+
+A BURST OF CHANGES 1, everything
+  20000 files made in a new folder, then removed; asked after
+  made       8.47 s to change the disk; right   1.15 s after the last change,   9.62 s after the first (84 searches)
+           the first answer after the last change: 16790 of 20001
+  removed    4.27 s to change the disk; right   0.87 s after the last change,   5.13 s after the first (58 searches)
+           the first answer after the last change: 780 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      11.21 s to change the disk; right   0.89 s after the last change,  12.10 s after the first (78 searches)
+           the first answer after the last change: 19131 of 20001
+  removed    4.68 s to change the disk; right   0.62 s after the last change,   5.30 s after the first (47 searches)
+           the first answer after the last change: 2694 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median    11.96  min     8.89  slowest 1%   336.15, slowest of 912   511.95  ms
+
+A BURST OF CHANGES 2, everything
+  20000 files made in a new folder, then removed; asked after
+  made       9.18 s to change the disk; right   0.77 s after the last change,   9.95 s after the first (64 searches)
+           the first answer after the last change: 18481 of 20001
+  removed    4.46 s to change the disk; right   0.73 s after the last change,   5.19 s after the first (62 searches)
+           the first answer after the last change: 1446 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.60 s to change the disk; right   0.54 s after the last change,  11.14 s after the first (32 searches)
+           the first answer after the last change: 18173 of 20001
+  removed    5.09 s to change the disk; right   0.99 s after the last change,   6.07 s after the first (69 searches)
+           the first answer after the last change: 145 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median    11.68  min     8.63  slowest 1%   346.50, slowest of 931   542.56  ms
+
+A BURST OF CHANGES 3, everything
+  20000 files made in a new folder, then removed; asked after
+  made       9.01 s to change the disk; right   0.86 s after the last change,   9.86 s after the first (76 searches)
+           the first answer after the last change: 18487 of 20001
+  removed    4.20 s to change the disk; right   0.89 s after the last change,   5.09 s after the first (65 searches)
+           the first answer after the last change: 430 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      11.30 s to change the disk; right   0.80 s after the last change,  12.10 s after the first (72 searches)
+           the first answer after the last change: 18799 of 20001
+  removed    4.90 s to change the disk; right   0.46 s after the last change,   5.35 s after the first (20 searches)
+           the first answer after the last change: 3391 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median    12.22  min     8.97  slowest 1%   333.00, slowest of 919   504.53  ms
+
+A BURST OF CHANGES 4, everything
+  20000 files made in a new folder, then removed; asked after
+  made       9.05 s to change the disk; right   0.79 s after the last change,   9.84 s after the first (66 searches)
+           the first answer after the last change: 18325 of 20001
+  removed    4.22 s to change the disk; right   0.90 s after the last change,   5.12 s after the first (70 searches)
+           the first answer after the last change: 797 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      11.31 s to change the disk; right   0.79 s after the last change,  12.10 s after the first (63 searches)
+           the first answer after the last change: 18953 of 20001
+  removed    5.22 s to change the disk; right   0.90 s after the last change,   6.12 s after the first (69 searches)
+           the first answer after the last change: 508 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median    12.12  min     9.02  slowest 1%   331.88, slowest of 949   478.82  ms
+
+A BURST OF CHANGES 5, everything
+  20000 files made in a new folder, then removed; asked after
+  made       8.61 s to change the disk; right   1.01 s after the last change,   9.62 s after the first (85 searches)
+           the first answer after the last change: 19347 of 20001
+  removed    4.30 s to change the disk; right   0.70 s after the last change,   4.99 s after the first (59 searches)
+           the first answer after the last change: 2060 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      10.56 s to change the disk; right   0.55 s after the last change,  11.11 s after the first (31 searches)
+           the first answer after the last change: 17983 of 20001
+  removed    5.05 s to change the disk; right   1.02 s after the last change,   6.07 s after the first (80 searches)
+           the first answer after the last change: 0 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median    11.67  min     9.25  slowest 1%   310.68, slowest of 922   563.83  ms
+
+A BURST OF CHANGES 6, everything
+  20000 files made in a new folder, then removed; asked after
+  made       8.91 s to change the disk; right   0.87 s after the last change,   9.78 s after the first (77 searches)
+           the first answer after the last change: 18844 of 20001
+  removed    4.07 s to change the disk; right   0.99 s after the last change,   5.06 s after the first (67 searches)
+           the first answer after the last change: 72 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  20000 files made in a new folder, then removed; asked throughout
+  made      11.11 s to change the disk; right   0.90 s after the last change,  12.01 s after the first (83 searches)
+           the first answer after the last change: 19026 of 20001
+  removed    4.96 s to change the disk; right   0.40 s after the last change,   5.36 s after the first (9 searches)
+           the first answer after the last change: 3396 of 1
+           attempts to remove a file that the system refused, and were repeated: 0
+  a question during the changes          median    11.90  min     9.06  slowest 1%   312.72, slowest of 941   527.45  ms
+
+QUESTIONS
+All engines are alive and asked in turn. From writing the request until the reply's last byte: the default
+request, which counts every match and sends the first 100 rows. Another program: its first 100 rows.
+  search_cargo_toml, everything          median    15.54  min    14.99  slowest of 20    18.75  ms
+  search_cargo_toml, everything_root     median     9.32  min     8.78  slowest of 20    12.68  ms
+  search_cargo_toml, old                 median    75.04  min    71.00  slowest of 20    83.09  ms
+  search_cargo_toml, new                 median    77.14  min    74.26  slowest of 20    85.28  ms
+  search_readme, everything              median    18.59  min    17.80  slowest of 20    21.18  ms
+  search_readme, everything_root         median     9.91  min     9.40  slowest of 20    14.45  ms
+  search_readme, old                     median    79.14  min    75.62  slowest of 20    92.35  ms
+  search_readme, new                     median    80.60  min    75.67  slowest of 20    94.07  ms
+  search_readme_upper, everything        median    18.31  min    17.58  slowest of 20    24.97  ms
+  search_readme_upper, everything_root   median     9.73  min     9.34  slowest of 20    13.06  ms
+  search_readme_upper, old               median    79.60  min    74.75  slowest of 20   116.24  ms
+  search_readme_upper, new               median    80.59  min    75.32  slowest of 20   131.10  ms
+  search_test, everything                median    19.18  min    18.84  slowest of 20    21.52  ms
+  search_test, everything_root           median    10.03  min     9.57  slowest of 20    11.60  ms
+  search_test, old                       median    81.06  min    77.79  slowest of 20    91.84  ms
+  search_test, new                       median    84.17  min    77.80  slowest of 20    95.04  ms
+  search_index, everything               median    19.11  min    18.72  slowest of 20    23.03  ms
+  search_index, everything_root          median     9.94  min     9.43  slowest of 20    11.69  ms
+  search_index, old                      median    81.51  min    76.79  slowest of 20    90.26  ms
+  search_index, new                      median    82.74  min    77.67  slowest of 20    94.54  ms
+  search_rs, everything                  median    20.38  min    19.52  slowest of 20    26.49  ms
+  search_rs, everything_root             median    10.45  min     9.77  slowest of 20    17.34  ms
+  search_rs, old                         median    80.98  min    74.74  slowest of 20   115.34  ms
+  search_rs, new                         median    82.52  min    76.71  slowest of 20   118.90  ms
+  search_json, everything                median    18.73  min    18.05  slowest of 20    22.65  ms
+  search_json, everything_root           median    10.22  min     9.46  slowest of 20    14.15  ms
+  search_json, old                       median    77.24  min    71.56  slowest of 20   102.78  ms
+  search_json, new                       median    78.34  min    71.54  slowest of 20   117.52  ms
+  search_co, everything                  median    17.82  min    17.00  slowest of 20    20.87  ms
+  search_co, everything_root             median    10.05  min     9.60  slowest of 20    11.95  ms
+  search_co, old                         median    81.48  min    76.39  slowest of 20    90.99  ms
+  search_co, new                         median    83.62  min    79.54  slowest of 20   100.73  ms
+  search_e, everything                   median    12.67  min    11.12  slowest 1%    15.61, slowest of 100    15.84  ms
+  search_e, everything_root              median     9.57  min     8.91  slowest 1%    12.94, slowest of 100    13.46  ms
+  search_e, old                          median    76.41  min    70.71  slowest 1%    87.36, slowest of 100    99.72  ms
+  search_e, new                          median    77.98  min    68.95  slowest 1%    92.21, slowest of 100   146.14  ms
+  search_package_json, everything        median    18.42  min    17.40  slowest of 20    20.03  ms
+  search_package_json, everything_root   median     9.63  min     9.24  slowest of 20    10.58  ms
+  search_package_json, old               median    77.74  min    71.45  slowest of 20    84.17  ms
+  search_package_json, new               median    78.96  min    72.57  slowest of 20    81.01  ms
+  search_no_match, everything            median    14.78  min    13.57  slowest 1%    17.62, slowest of 100    18.89  ms
+  search_no_match, everything_root       median     9.30  min     8.68  slowest 1%    11.70, slowest of 100    11.80  ms
+  search_no_match, old                   median    70.61  min    64.13  slowest 1%    84.49, slowest of 100    85.65  ms
+  search_no_match, new                   median    73.36  min    66.53  slowest 1%    86.75, slowest of 100   107.42  ms
+  search_everything, everything          median     4.48  min     4.25  slowest of 20     5.04  ms
+  search_everything, everything_root     median     7.98  min     7.74  slowest of 20     8.90  ms
+  search_everything, old                 median    63.09  min    61.78  slowest of 20    68.05  ms
+  search_everything, new                 median    63.02  min    58.94  slowest of 20    64.87  ms
+  search_e_by_size, everything           median    20.28  min    19.02  slowest 1%    22.46, slowest of 100    25.32  ms
+  search_e_by_size, old                  median   251.99  min   154.15  slowest 1%   319.72, slowest of 100   375.07  ms
+  search_e_by_size, new                  median   252.36  min   156.04  slowest 1%   277.06, slowest of 100   286.90  ms
+  status, old                            median     0.13  min     0.12  slowest 1%     0.17, slowest of 100     0.18  ms
+  status, new                            median     0.13  min     0.12  slowest 1%     0.16, slowest of 100     0.16  ms
+  A whole program run, 100 rows printed at most:
+  one_command, everything                median   128.17  min   119.81  slowest of 20   154.20  ms
+  one_command, old                       median    86.44  min    79.87  slowest of 20   146.23  ms
+  one_command, new                       median    89.47  min    81.21  slowest of 20   123.64  ms
+  memory after the questions, old: held 176.1 MiB, resident 178.4 MiB, peak 195.9 MiB; 271 bytes held per entry, 682537 entries
+  memory after the questions, new: held 179.8 MiB, resident 181.7 MiB, peak 199.2 MiB; 276 bytes held per entry, 682537 entries
+
+A CHANGE ON THE DISK, until each has it
+A file with a new name is made, then removed, for one program at a time, after a wait of 0.3 to 1.9 s drawn at
+random. The program is asked for the name without pause; the clock stops when a search returns the change.
+  file made, everything                  median    86.56  min    10.17  slowest of 10   764.26  ms
+  file removed, everything               median   185.44  min    10.14  slowest of 10   529.74  ms
+  file made, old                         median   119.91  min   116.12  slowest of 10   126.81  ms
+  file removed, old                      median    59.73  min    57.21  slowest of 10    63.53  ms
+  file made, new                         median   121.95  min   119.51  slowest of 10   137.43  ms
+  file removed, new                      median    61.62  min    59.75  slowest of 10    64.39  ms
+
+MATCHES, each over all it holds
+  search            kojast  everything  difference
+  cargo.toml           178        1348  -1170
+  readme              9578        2993  +6585
+  README              9578        2993  +6585
+  test               18218       32479  -14261
+  index              37435        7645  +29790
+  .rs                 2372       37414  -35042
+  .json              31477       49568  -18091
+  co                 51775      150963  -99188
+  e                 508329      800833  -292504
+  package json       11854        2941  +8913
+  zzqqxxyyzz             0           0  +0
+  (empty)           682537     1207529  -524992
+
+COUNTS AND PATHS COMPARED
+  (empty): +20 in Kojast; only in Kojast 20, only in Everything 0, of which 0 do not have the letters asked for as typed
+Kojast's matches, the same after leaving out what Everything's exclusion list leaves out, and Everything's
+matches limited to the root. The last two should be equal if both see the same disk and match alike.
+  search            kojast  after exclusions  everything  difference
+  cargo.toml           178               178         178  +0
+  readme              9578               455         455  +0
+  README              9578               455         455  +0
+  test               18218              4590        4590  +0
+  index              37435              1140        1140  +0
+  .rs                 2372              2047        2047  +0
+  .json              31477             11517       11517  +0
+  co                 51775             11117       11117  +0
+  e                 508329             79595       79595  +0
+  package json       11854               153         153  +0
+  zzqqxxyyzz             0                 0           0  +0
+  (empty)           682537            116307      116287  +20
+
+KOJAST'S VIEW `tidy` beside the exclusion list
+The view hides what tools make, by rules of its own; the list is what this machine's owner chose. So the
+first count and the other two need not be equal. `hidden` is what the view hid; with the first count it makes
+all of Kojast's matches, unless the disk changed between the two questions.
+  search         kojast, tidy  after exclusions  everything    hidden
+  cargo.toml              177               178         178         1
+  readme                  463               455         455      9115
+  README                  463               455         455      9115
+  test                   4640              4590        4590     13578
+  index                  1195              1140        1140     36240
+  .rs                    2138              2047        2047       234
+  .json                 10009             11517       11517     21468
+  co                    11051             11117       11117     40724
+  e                     72123             79595       79595    436206
+  package json            157               153         153     11697
+  zzqqxxyyzz                0                 0           0         0
+  (empty)              108339            116307      116287    574198
+
+The empty search path by path, case ignored; the two answers are a few seconds apart:
+  only in Kojast           20, of which on the disk now 20, of those folders 0, files with more than one name (hard links) 20
+  only in Everything        0, of which on the disk now 0, of those folders 0, files with more than one name (hard links) 0
+
+EVERY SEARCH PATH BY PATH, as the empty one above. Equal counts can hide one path missing on each side; this
+cannot. `disk`: on the disk when looked at, a few seconds later; `folders` and `links` (files with more than one
+name) are among those. `joined`: paths of Kojast that differ from another one only in case.
+                         only in Kojast          |       only in Everything        |
+  search           paths    disk folders   links |   paths    disk folders   links | joined
+  cargo.toml           0       0       0       0 |       0       0       0       0 |      0
+  readme               0       0       0       0 |       0       0       0       0 |      0
+  README               0       0       0       0 |       0       0       0       0 |      0
+  test                 0       0       0       0 |       0       0       0       0 |      0
+  index                0       0       0       0 |       0       0       0       0 |      0
+  .rs                  0       0       0       0 |       0       0       0       0 |      0
+  .json                0       0       0       0 |       0       0       0       0 |      0
+  co                   0       0       0       0 |       0       0       0       0 |      0
+  e                    0       0       0       0 |       0       0       0       0 |      0
+  package json         0       0       0       0 |       0       0       0       0 |      0
+  zzqqxxyyzz           0       0       0       0 |       0       0       0       0 |      0
+  (empty)             20      20       0      20 |       0       0       0       0 |      0
+
+A SEARCH DURING THE FIRST SCAN 1, old
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 88, unwatched 0
+    1.05 s  everything: total 116215, status partial, state scanning, reasons scanning, pending 10822, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 10858, unwatched 0
+    2.12 s  everything: total 204063, status partial, state scanning, reasons scanning, pending 13744, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 14151, unwatched 0
+    3.20 s  everything: total 310222, status partial, state scanning, reasons scanning, pending 15505, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 15562, unwatched 0
+    4.31 s  everything: total 409303, status partial, state scanning, reasons scanning, pending 12244, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 12230, unwatched 0
+    5.45 s  everything: total 521483, status partial, state scanning, reasons scanning, pending 10560, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 10358, unwatched 0
+    6.63 s  everything: total 621418, status partial, state scanning, reasons scanning, pending 7542, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 6806, unwatched 0
+    7.75 s  everything: total 682531, status complete, state live, reasons none, pending 0, unwatched 0
+            no match:   total 0, status complete, state live, reasons none, pending 0, unwatched 0
+  14 answers during the scan; in the end 682531 entries, status complete, state live, reasons none, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+A SEARCH DURING THE FIRST SCAN 1, new
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 88, unwatched 0
+    1.04 s  everything: total 100091, status partial, state scanning, reasons scanning, pending 12371, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 12119, unwatched 0
+    2.10 s  everything: total 181635, status partial, state scanning, reasons scanning, pending 11705, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 11615, unwatched 0
+    3.18 s  everything: total 261182, status partial, state scanning, reasons scanning, pending 15909, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 16248, unwatched 0
+    4.29 s  everything: total 358415, status partial, state scanning, reasons scanning, pending 15288, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 15137, unwatched 0
+    5.43 s  everything: total 460826, status partial, state scanning, reasons scanning, pending 11744, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 11901, unwatched 0
+    6.58 s  everything: total 556016, status partial, state scanning, reasons scanning, pending 12636, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 11979, unwatched 0
+    7.78 s  everything: total 643622, status partial, state scanning, reasons scanning, pending 2550, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 1771, unwatched 0
+    8.92 s  everything: total 682531, status complete, state live, reasons none, pending 0, unwatched 0
+            no match:   total 0, status complete, state live, reasons none, pending 0, unwatched 0
+  16 answers during the scan; in the end 682531 entries, status complete, state live, reasons none, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+A SEARCH DURING THE FIRST SCAN 2, new
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 88, unwatched 0
+    1.04 s  everything: total 98737, status partial, state scanning, reasons scanning, pending 12686, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 12786, unwatched 0
+    2.10 s  everything: total 182772, status partial, state scanning, reasons scanning, pending 11796, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 11792, unwatched 0
+    3.17 s  everything: total 267494, status partial, state scanning, reasons scanning, pending 16268, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 16195, unwatched 0
+    4.27 s  everything: total 360728, status partial, state scanning, reasons scanning, pending 15199, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 15099, unwatched 0
+    5.40 s  everything: total 455440, status partial, state scanning, reasons scanning, pending 11744, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 11803, unwatched 0
+    6.55 s  everything: total 547041, status partial, state scanning, reasons scanning, pending 11069, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 12467, unwatched 0
+    7.74 s  everything: total 633976, status partial, state scanning, reasons scanning, pending 3563, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 2844, unwatched 0
+    8.86 s  everything: total 682531, status complete, state live, reasons none, pending 0, unwatched 0
+            no match:   total 0, status complete, state live, reasons none, pending 0, unwatched 0
+  16 answers during the scan; in the end 682531 entries, status complete, state live, reasons none, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+A SEARCH DURING THE FIRST SCAN 2, old
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 88, unwatched 0
+    1.05 s  everything: total 122650, status partial, state scanning, reasons scanning, pending 8826, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 8636, unwatched 0
+    2.11 s  everything: total 216811, status partial, state scanning, reasons scanning, pending 15120, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 15205, unwatched 0
+    3.20 s  everything: total 324294, status partial, state scanning, reasons scanning, pending 15423, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 15367, unwatched 0
+    4.32 s  everything: total 427205, status partial, state scanning, reasons scanning, pending 12504, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 12325, unwatched 0
+    5.46 s  everything: total 536987, status partial, state scanning, reasons scanning, pending 10389, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 10054, unwatched 0
+    6.65 s  everything: total 628563, status partial, state scanning, reasons scanning, pending 4968, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 3848, unwatched 0
+    7.77 s  everything: total 682531, status complete, state live, reasons none, pending 0, unwatched 0
+            no match:   total 0, status complete, state live, reasons none, pending 0, unwatched 0
+  14 answers during the scan; in the end 682531 entries, status complete, state live, reasons none, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+MACHINE AFTERWARDS
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 7.9 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      143.5 MiB private memory
+busiest         in a 10 s sample, processor time: LightBulb 0.2 s, claude 0.1 s, TextInputHost 0.1 s, svchost 0.0 s, taskhostw 0.0 s
+
+FIGURES, medians; the samples are in the record. `ratio` is new over old.
+                                     unit                 everything everything_root             old             new  ratio
+  memory_now                         MiB                      143.03                                                
+  memory_now_per_entry               bytes_per_entry          124.20                                                
+  peak_resident_lifetime             MiB                      419.30                                                
+  first_scan                         s                                                          7.48            8.16   1.09
+  memory_after_scan                  MiB                                                      174.46          177.13   1.02
+  memory_per_entry                   bytes_per_entry                                          268.03          272.13   1.02
+  resident_after_scan                MiB                                                      176.14          178.54   1.01
+  events_lost                        count                                                      0.00            0.00
+  burst_made_asked_after             s                          0.86                            6.60            7.07   1.07
+  burst_removed_asked_after          s                          0.88                            0.14            0.15   1.03
+  burst_made_asked_throughout        s                          0.79                           11.05           11.01   1.00
+  burst_removed_asked_throughout     s                          0.76                            0.12            0.14   1.12
+  question_during_burst              ms                        11.94                          177.64          180.18   1.01
+  memory_after_burst                 MiB                                                      186.38          190.50   1.02
+  recovery                           s                                                          9.57            9.84   1.03
+  peak_resident_all_rows             MiB                                                      337.16          339.70   1.01
+  matches_cargo_toml                 count                   1348.00          178.00          178.00          178.00   1.00
+  search_cargo_toml                  ms                        15.54            9.32           75.04           77.14   1.03
+  matches_readme                     count                   2993.00          455.00         9578.00         9578.00   1.00
+  search_readme                      ms                        18.59            9.91           79.14           80.60   1.02
+  matches_readme_upper               count                   2993.00          455.00         9578.00         9578.00   1.00
+  search_readme_upper                ms                        18.31            9.73           79.60           80.59   1.01
+  matches_test                       count                  32479.00         4590.00        18218.00        18218.00   1.00
+  search_test                        ms                        19.18           10.03           81.06           84.17   1.04
+  matches_index                      count                   7645.00         1140.00        37435.00        37435.00   1.00
+  search_index                       ms                        19.11            9.94           81.51           82.74   1.02
+  matches_rs                         count                  37414.00         2047.00         2372.00         2372.00   1.00
+  search_rs                          ms                        20.38           10.45           80.98           82.52   1.02
+  matches_json                       count                  49568.00        11517.00        31477.00        31477.00   1.00
+  search_json                        ms                        18.73           10.22           77.24           78.34   1.01
+  matches_co                         count                 150963.00        11117.00        51775.00        51775.00   1.00
+  search_co                          ms                        17.82           10.05           81.48           83.62   1.03
+  matches_e                          count                 800833.00        79595.00       508329.00       508329.00   1.00
+  search_e                           ms                        12.67            9.57           76.41           77.98   1.02
+  matches_package_json               count                   2941.00          153.00        11854.00        11854.00   1.00
+  search_package_json                ms                        18.42            9.63           77.74           78.96   1.02
+  matches_no_match                   count                      0.00            0.00            0.00            0.00
+  search_no_match                    ms                        14.78            9.30           70.61           73.36   1.04
+  matches_everything                 count                1207529.00       116287.00       682537.00       682537.00   1.00
+  search_everything                  ms                         4.48            7.98           63.09           63.02   1.00
+  search_e_by_size                   ms                        20.28                          251.99          252.36   1.00
+  status                             ms                                                         0.13            0.13   1.03
+  one_command                        ms                       128.17                           86.44           89.47   1.04
+  memory_after_questions             MiB                                                      176.07          179.78   1.02
+  file_made_seen                     ms                        86.56                          119.91          121.95   1.02
+  file_removed_seen                  ms                       185.44                           59.73           61.62   1.03
+  matches_difference_all_cargo_toml  count                                                                  -1170.00
+  matches_difference_all_readme      count                                                                   6585.00
+  matches_difference_all_readme_upper count                                                                   6585.00
+  matches_difference_all_test        count                                                                 -14261.00
+  matches_difference_all_index       count                                                                  29790.00
+  matches_difference_all_rs          count                                                                 -35042.00
+  matches_difference_all_json        count                                                                 -18091.00
+  matches_difference_all_co          count                                                                 -99188.00
+  matches_difference_all_e           count                                                                -292504.00
+  matches_difference_all_package_json count                                                                   8913.00
+  matches_difference_all_no_match    count                                                                      0.00
+  matches_difference_all_everything  count                                                                -524992.00
+  matches_difference_cargo_toml      count                                                                      0.00
+  matches_difference_readme          count                                                                      0.00
+  matches_difference_readme_upper    count                                                                      0.00
+  matches_difference_test            count                                                                      0.00
+  matches_difference_index           count                                                                      0.00
+  matches_difference_rs              count                                                                      0.00
+  matches_difference_json            count                                                                      0.00
+  matches_difference_co              count                                                                      0.00
+  matches_difference_e               count                                                                      0.00
+  matches_difference_package_json    count                                                                      0.00
+  matches_difference_no_match        count                                                                      0.00
+  matches_difference_everything      count                                                                     20.00
+  first_answer_during_scan           ms                                                         0.46            0.47   1.02
+
+ended           2026-12-30T08:24:01+0000
+SECTIONS THAT FAILED: 0
+after the session: the machine is quiet

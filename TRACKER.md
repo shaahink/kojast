@@ -119,7 +119,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Stretch | Task | Needs | Status |
 |---|---|---|---|
 | Ground | W33 the flaky socket test; every red run recorded | | done |
-| Ground | W21 measuring as one command, with records and one file of targets | | done; the first rows of the product were taken at the close and not before, against the rule that the figure comes first (X42, X44): `C:\Code` and the whole drive, with Everything in the same session. None for Linux since Docker stopped (X33). The row `burst_made_asked_after` is not steady and decides nothing yet (X20) |
+| Ground | W21 measuring as one command, with records and one file of targets | | done; the first rows of the product were taken at the close and not before, against the rule that the figure comes first (X42, X44): `C:\Code` and the whole drive, each with the phase's start, the head and Everything in one session. None for Linux since Docker stopped (X33). The row `burst_made_asked_after` is not steady and decides nothing yet (X20) |
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | done; the nightly job runs from `main` only (X9) |
 | Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | done; `docs/knowledge.md` is a page of pointers (`tracker/phase-3/w36b.md`) |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
