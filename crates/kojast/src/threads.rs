@@ -1,5 +1,5 @@
-//! Starting a thread that nobody waits for: for the engine, its listers, what serves other
-//! programs, and the client.
+//! Starting a thread that nobody waits for: for the engine, its listers, the pool that
+//! searches, what serves other programs, and the client.
 
 use std::thread;
 

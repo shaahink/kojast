@@ -20,7 +20,7 @@ const ASKED_EVERY: usize = 4096;
 
 /// Every entry of one root, by its path. What each function does is said at the one of the
 /// same name of [`Index`](super::Index).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Map {
     pub(crate) entries: BTreeMap<PathBuf, Entry>,
 }

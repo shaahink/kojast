@@ -1,9 +1,10 @@
 //! Kojast: walk a folder tree into an index, keep it equal to the disk, save it,
 //! load it, and search it by name.
 //!
-//! What the index must hold is defined in `docs/matches.md`. The index, the search in it and the rules that keep it true are in
-//! `kojast-core`, and so is the compact index, `Blocks`. That and the pool are checked,
-//! and the engine does not use them yet: its `Index` is a map of paths.
+//! What the index must hold is defined in `docs/matches.md`. The index, the search in it and
+//! the rules that keep it true are in `kojast-core`, and so is the compact index, `Blocks`. The
+//! engine does not answer from that yet: its `Index` is a map of paths, and in shadow mode
+//! (`shadow.rs`, for the checks only) both.
 
 mod answer;
 mod ask;
@@ -21,6 +22,8 @@ mod misleading;
 mod pool;
 mod protocol;
 mod serve;
+#[cfg(feature = "shadow-mode")]
+mod shadow;
 mod store;
 mod threads;
 #[cfg(test)]

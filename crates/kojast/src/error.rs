@@ -39,8 +39,11 @@ pub enum Error {
     Search(Stopped),
     /// Something was listed that the index has no place for, so it can no longer be right.
     Misfit(Misfit),
-    /// A walker thread could not be started or did not finish.
+    /// A thread could not be started or did not finish.
     Worker(String),
+    /// In shadow mode: the map and the blocks are not the same.
+    #[cfg(feature = "shadow-mode")]
+    Differs(String),
 }
 
 impl Error {
@@ -74,7 +77,9 @@ impl fmt::Display for Error {
             Error::Query(why) => write!(f, "{why}"),
             Error::Search(why) => write!(f, "{why}"),
             Error::Misfit(why) => write!(f, "the index cannot hold what was listed: {why}"),
-            Error::Worker(why) => write!(f, "a walker thread failed: {why}"),
+            Error::Worker(why) => write!(f, "a thread failed: {why}"),
+            #[cfg(feature = "shadow-mode")]
+            Error::Differs(why) => write!(f, "SHADOW MODE HAS FOUND A DIFFERENCE: {why}"),
         }
     }
 }
@@ -91,6 +96,8 @@ impl std::error::Error for Error {
             | Error::Search(_)
             | Error::Misfit(_)
             | Error::Worker(_) => None,
+            #[cfg(feature = "shadow-mode")]
+            Error::Differs(_) => None,
         }
     }
 }

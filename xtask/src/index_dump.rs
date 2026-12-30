@@ -15,7 +15,12 @@ use crate::compare::{Kind, Listing, Row};
 /// as well for them to build. All are explained in `crates/kojast/Cargo.toml`.
 pub const DROPS_ENTRIES: &str = "deliberate-fault-drops-every-hundredth-entry";
 pub const IGNORES_EVENTS: &str = "deliberate-fault-ignores-every-fiftieth-event";
+pub const BLOCKS_KEEP: &str = "deliberate-fault-blocks-keep-old-details";
 pub const FAULT_ALLOWED: &str = "KOJAST_ALLOW_DELIBERATE_FAULT";
+
+/// The feature that has the engine compare its map with the blocks, and its variable.
+pub const SHADOW: &str = "shadow-mode";
+pub const SHADOW_ALLOWED: &str = "KOJAST_ALLOW_SHADOW_MODE";
 
 /// What the index said about a root.
 #[derive(Debug)]
@@ -29,8 +34,9 @@ pub struct Dump {
     pub failed: usize,
 }
 
-/// Builds `kojast`, with one deliberate fault if asked, and returns the program.
-pub fn build(fault: Option<&str>) -> Result<PathBuf> {
+/// Builds `kojast` with these features, a deliberate fault or [`SHADOW`], and returns the
+/// program.
+pub fn build(features: &[&str]) -> Result<PathBuf> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
     let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
     let mut build = Command::new(cargo);
@@ -39,15 +45,20 @@ pub fn build(fault: Option<&str>) -> Result<PathBuf> {
         .args(["--message-format", "json-render-diagnostics"])
         .arg("--manifest-path")
         .arg(manifest);
-    if let Some(fault) = fault {
+    if !features.is_empty() {
         // Built in a place of its own, so that it never replaces the good program.
         let this = std::env::current_exe()?;
         let beside = this.parent().ok_or("this program is in no folder")?;
         build
-            .args(["--features", fault])
+            .args(["--features", &features.join(",")])
             .env(FAULT_ALLOWED, "1")
+            .env(SHADOW_ALLOWED, "1")
             .arg("--target-dir")
-            .arg(beside.join(fault));
+            .arg(beside.join(features.join("+")));
+    }
+    if features.contains(&SHADOW) {
+        // Everything is compared all the time. The checks of a debug build stay on.
+        build.env("CARGO_PROFILE_DEV_OPT_LEVEL", "2");
     }
     let output = build.stderr(Stdio::inherit()).output()?;
     if !output.status.success() {

@@ -6,8 +6,8 @@ How we know that the index is right: the checks that exist, as of the start of p
 
 | Command | Runs |
 |---|---|
-| `cargo xtask check` | On this system: format, lints, all tests, compare, compare with the fault, churn with seeds 1 to 10, churn with the fault for the same seeds, the tests of the live rules with a fault in each rule, and the check that the bench records and `bench/RESULTS.md` agree |
-| `cargo xtask check --quick` | The same without the three faulted steps, and churn with seed 1 only |
+| `cargo xtask check` | On this system: format, lints, all tests, compare, compare with the fault, churn with seeds 1 to 10, churn with the fault for the same seeds, churn in shadow mode with seeds 1 to 10, the same with a fault in the blocks with seeds 1 to 3, the tests of the live rules with a fault in each rule, and the check that the bench records and `bench/RESULTS.md` agree |
+| `cargo xtask check --quick` | The same without the faulted steps, and churn with seed 1 only, in shadow mode with seeds 1 to 3 |
 | `pwsh tools/gate.ps1` | The full gate on Windows, and on Linux in a container as an ordinary user. `-Quick` and `-System windows` or `linux` narrow it |
 
 It goes on after a red step, prints one line per step at the end, and exits with 1 if any was red.
@@ -27,6 +27,8 @@ It goes on after a red step, prints one line per step at the end, and exits with
 | The product as a user meets it | Commands, answers, the engine, its clients | `cargo test --locked -p kojast --test acceptance --test watch --test serve` |
 | Compare | That the index of `kojast index` equals the disk, three ways | `cargo xtask compare ROOT`, with ROOT empty or missing |
 | Churn | That the index of `kojast watch` equals the disk after changes made while it ran | `cargo xtask churn --seed N --ops 200` |
+| Shadow mode in churn | That in the running engine the blocks hold the same entries as the map after every change, are sound, and give the same answer to every question | `cargo xtask churn --shadow --seeds 100`; on both systems `pwsh tools/gate.ps1 -Shadow churn` |
+| Shadow mode on a real tree | The same through one first scan and one burst of 20,000 files, compared near each change and in full after the scan and the burst | `pwsh tools/gate.ps1 -Shadow tree`: `C:\Code` on Windows, the corpus on Linux; or `cargo xtask shadow ROOT --scratch DIR`, with DIR in ROOT |
 | Compare and churn, faulted | That the two can see a fault | the same with `--with-deliberate-fault` |
 | Rules, faulted | That the tests of the live rules see a fault in each | a step of `cargo xtask check` |
 
@@ -34,7 +36,15 @@ It goes on after a red step, prints one line per step at the end, and exits with
 
 **Churn** makes a tree and changes it from a seed: the first half while the first scan runs, the rest on a live index. The scan is held until the first change is made and the first question asked, so at least one change always falls into it. Then it writes a marker file, waits until the marker has come through the feed and nothing is pending, and compares the same three ways. A red seed can be run again: the seed alone decides the changes. A red result is never retried.
 
-**The faulted variants** are builds of Kojast that are wrong on purpose. For compare, the walk drops every hundredth entry that is no folder (a folder that is lost would be an error, because of what is in it); it must be found. For churn, the engine ignores every fiftieth event; at least 5 of the 10 seeds must find it, because a seed can miss it by chance. Such a build is not possible by accident (`crates/kojast/Cargo.toml`).
+**Shadow mode** is a build of the engine that holds its index twice, as the map it answers from and as the blocks, makes every change to both, and asks both every question (`crates/kojast-core/src/index/shadow.rs`, `crates/kojast/src/shadow.rs`). At the first difference it ends with an error that names the path, and the check is red with exit code 1. Only `xtask` builds it; the feature alone does not build. What is compared:
+
+- *In churn,* after every change of the index: every entry, the number of them, and whether the blocks are sound (`is_sound`). Half of the changes to the disk are each followed by the question for the status and all by a search, each text by path and by size, with `all` and with `tidy`.
+- *On a real tree,* after every change of the index: the entry it named and all below it, the blocks it can have written and their neighbours, and the number of entries. After the scan, after the burst and after its removal: everything, as in churn, and 28 questions. It also checks that the index has as many names of the burst as were made.
+- *Every answer:* rows, order, total, and what the view hid. The blocks are asked through the pool, with as many threads as the machine runs at once, eight at the most.
+
+What it cannot see: a mistake in `live.rs`, which tells both sides the same (churn and the live rules look for that); the questions `get` and `has_below` that `live.rs` asks about one path only after an error or a refused folder, which no run of churn or of a real tree has met so far (they are compared in the tests of the core); packing, which the engine does not do yet; and on a real tree damage far from every change that is gone again before the next full comparison.
+
+**The faulted variants** are builds of Kojast that are wrong on purpose. For compare, the walk drops every hundredth entry that is no folder (a folder that is lost would be an error, because of what is in it); it must be found. For churn, the engine ignores every fiftieth event; at least 5 of the 10 seeds must find it, because a seed can miss it by chance. For shadow mode, the blocks go on with the old details of an entry that has changed; each of 3 seeds must find it. Such a build is not possible by accident (`crates/kojast/Cargo.toml`).
 
 **The faulted rules** are eight more such builds, each with one rule of `live.rs` broken (`crates/kojast-core/src/fault.rs`), and for each the one test that must then be red: a listing that wins over later events (rule 4), a new folder that is not read again and a void listing that counts (both rule 5), a passing error that counts as a refusal (rule 4), a touched folder that is not listed again and a refusal below it that stands (both rule 6), a folder that is watched only after it was listed (rule 3), and a folder in the place of another that is taken for the same (rule 6). The first six tests are in `kojast-core`; the last two are in `kojast`, whose features of the same names switch the faults on, and are built on Linux only: the feed of Windows watches the whole root at once, so there they change nothing.
 
@@ -51,7 +61,7 @@ These faults were first made by hand in phases one and two. The others made then
 
 What a touch on the root of a large tree costs is taken by `bench/touch_root.py`, on both systems, once with each program. The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `bench/RESULTS.md`. Nothing fails on a timing.
 
-The blocks, which the engine does not use yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib timing:: -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
+The blocks, which the engine does not answer from yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib timing:: -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
 
 The same blocks are asked through the pool of threads, 200 times for each of three questions, by `cargo test --release -p kojast --lib pool::tests::the_time -- --ignored --nocapture`, with the same `KOJAST_INDEX_FILE`; it prints the median and the slowest 1%.
 
@@ -61,7 +71,6 @@ The targets are in `bench/targets.toml`. One command measures a scenario and lea
 
 The section is that of `reports/Verification proposal 2026-12-28.md`.
 
-- A model checked against the index at every step in the running engine: the blocks are checked against the map as a module (section 2, task W25); side by side in the engine, shadow mode, is task W26a (2.1)
 - A simulated file system that misbehaves on purpose (2.2)
 - Fuzzing of everything that reads foreign bytes (2.3)
 - Runs that kill the engine, damage the saved file or take a volume away (2.5)

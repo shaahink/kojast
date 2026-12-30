@@ -24,6 +24,11 @@ deliberate-fault-touched-folder-is-not-listed = []
 deliberate-fault-refusal-below-stands = []
 deliberate-fault-every-folder-is-the-same = []
 deliberate-fault-passing-error-is-a-refusal = []
+# In the blocks, for the step "shadow, faulted".
+deliberate-fault-blocks-keep-old-details = []
+# `Index` can hold the map and the blocks and compare them (`src/index/shadow.rs`). For
+# `cargo xtask` only: guarded as the faults are, by KOJAST_ALLOW_SHADOW_MODE.
+shadow-mode = []
 
 # Nothing that depends on a system (`docs/engineering.md`, section 3).
 [dependencies]

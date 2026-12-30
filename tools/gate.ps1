@@ -4,16 +4,34 @@ for Linux, as "Running on both systems" in TRACKER.md has it. What the gate chec
 xtask/src/check.rs, not here. Exits with 1 if either system was red.
 
   pwsh tools/gate.ps1 [-System windows|linux|both] [-Quick]
+
+Or in place of the gate one run in shadow mode, where the engine compares its map with the
+blocks (docs/verification.md, section 2):
+
+  pwsh tools/gate.ps1 -Shadow churn [-Seeds 100]
+  pwsh tools/gate.ps1 -Shadow tree [-Root C:\Code]
+
+"tree" is one scan and one burst. On Windows of -Root, which must hold this repository, as the
+files of the burst are made below its folder target; on Linux of the corpus.
 #>
 param(
     [ValidateSet('windows', 'linux', 'both')] [string]$System = 'both',
-    [switch]$Quick
+    [switch]$Quick,
+    [ValidateSet('churn', 'tree')] [string]$Shadow,
+    [int]$Seeds = 100,
+    [string]$Root = 'C:\Code'
 )
 $ErrorActionPreference = 'Stop'
 # A red exit code is judged below, and must not stop the other system from running.
 $PSNativeCommandUseErrorActionPreference = $false
 $repository = Split-Path $PSScriptRoot
-$check = @('cargo', 'xtask', 'check') + @(if ($Quick) { '--quick' })
+$check, $linuxCheck = foreach ($tree in @($Root, "$repository/target/shadow"), @('/watched', '/watched/burst/shadow')) {
+    , (@('cargo', 'xtask') + $(switch ($Shadow) {
+        'churn' { 'churn', '--shadow', '--seeds', "$Seeds" }
+        'tree' { 'shadow', $tree[0], '--scratch', $tree[1] }
+        default { @('check') + @(if ($Quick) { '--quick' }) }
+    }))
+}
 $codes = [ordered]@{}
 
 # A full drive once took Docker's data disk with it (X33): nothing is built when little is left.
@@ -39,11 +57,16 @@ if ($System -ne 'windows') {
     $command = "install -d -o 1000 -g 1000 $user /tmp/kojast && cd /src && " +
         'exec setpriv --reuid 1000 --regid 1000 --clear-groups env ' +
         "HOME=$user CARGO_HOME=$user/cargo RUSTUP_HOME=$user/rustup " +
-        "CARGO_TARGET_DIR=$target TMPDIR=/tmp/kojast $check"
-    docker run --rm -v "${repository}:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c $command
+        "CARGO_TARGET_DIR=$target TMPDIR=/tmp/kojast $linuxCheck"
+    $mounts = @('-v', "${repository}:/src:ro", '-v', 'ifs-build:/build', '-v', '/tmp/kojast')
+    if ($Shadow -eq 'tree') {
+        $mounts += @('-v', 'ifs-corpus:/watched/corpus:ro', '-v', '/watched/burst')
+        $command = 'install -d -o 1000 -g 1000 /watched/burst && ' + $command
+    }
+    docker run --rm @mounts ifs-bench:tools bash -c $command
     $codes.linux = $LASTEXITCODE
 }
 
 ''
-foreach ($name in $codes.Keys) { "gate on ${name}: exit code $($codes[$name])" }
+foreach ($name in $codes.Keys) { "$($Shadow ? "shadow mode, $Shadow," : 'gate') on ${name}: exit code $($codes[$name])" }
 exit [int](@($codes.Values | Where-Object { $_ -ne 0 }).Count -gt 0)

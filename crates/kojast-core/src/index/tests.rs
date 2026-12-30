@@ -17,19 +17,13 @@ impl From<Map> for Index {
     }
 }
 
-impl From<Blocks> for Index {
-    fn from(blocks: Blocks) -> Self {
-        Index(Held::Blocks(blocks))
-    }
-}
-
 impl TryFrom<Index> for Map {
     type Error = String;
 
     fn try_from(index: Index) -> Result<Self, String> {
         match index.0 {
             Held::Map(map) => Ok(map),
-            Held::Blocks(_) => Err("these are blocks".into()),
+            Held::Blocks(_) | Held::Both(_) => Err("this is no map alone".into()),
         }
     }
 }
@@ -40,7 +34,7 @@ impl TryFrom<Index> for Blocks {
     fn try_from(index: Index) -> Result<Self, String> {
         match index.0 {
             Held::Blocks(blocks) => Ok(blocks),
-            Held::Map(_) => Err("this is a map".into()),
+            Held::Map(_) | Held::Both(_) => Err("these are no blocks alone".into()),
         }
     }
 }
@@ -69,6 +63,29 @@ fn tree() -> Result<[Index; 2], Misfit> {
 fn paths(index: &Index) -> Vec<String> {
     let shown = |row: Row| row.path.to_string_lossy().replace('\\', "/");
     index.rows().map(shown).collect()
+}
+
+/// A clone is the snapshot that answers are to be given from (`docs/decisions.md`, K60 to K83).
+/// The functions about packing do nothing for a map.
+#[test]
+fn a_clone_stays_as_it_is_and_packing_changes_no_entry() -> Result<(), Misfit> {
+    let [map, blocks] = tree()?;
+    let mut shadow = Index::in_shadow(Compared::Everything);
+    for row in map.rows() {
+        // With the separator of the system, as the engine gives paths; the map keeps them as given.
+        shadow.put(&row.path.components().collect::<PathBuf>(), row.entry)?;
+    }
+    for mut index in [map, blocks, shadow] {
+        let (then, before) = (index.clone(), paths(&index));
+        index.scan_is_over()?;
+        assert!(!index.is_loose());
+        index.remove("d/e".as_ref());
+        while !index.pack_some(1)? {}
+        assert_eq!(paths(&index), ["d", "d/empty", "d/f", "d2"]);
+        assert_eq!(paths(&then), before);
+        assert_eq!(index.shadow().and_then(Shadow::difference), None);
+    }
+    Ok(())
 }
 
 /// X35, first point: `Live` says of a folder that was given up either that it may be old or

@@ -9,11 +9,8 @@
 //! with the map (`model.rs`). Ported from `spikes/live-index`; what was decided is in
 //! `reports/Design note, the blocks in the product.md`.
 //!
-//! Only the tests use the blocks until the engine holds them beside its map (task W26a).
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the engine uses it from task W26a on")
-)]
+//! The engine holds them beside its map in shadow mode only (`index/shadow.rs`), until it
+//! answers from them (task W26b).
 #![deny(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
 mod bits;
@@ -27,11 +24,11 @@ mod tidy;
 #[cfg(test)]
 mod check;
 #[cfg(test)]
-mod fault;
+pub(crate) mod fault;
 #[cfg(test)]
 mod random;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::ffi::OsString;
 use std::ops::Range;
@@ -336,6 +333,10 @@ impl Blocks {
     /// Whether all that must hold after every change does hold: the counts, the depths, the
     /// first path of each block and the order. Goes over every entry, so it is not to be
     /// asked after each change of a large index.
+    #[cfg_attr(
+        not(any(test, feature = "shadow-mode")),
+        expect(dead_code, reason = "only tests and shadow mode ask")
+    )]
     pub(crate) fn is_sound(&self) -> Result<(), Unsound> {
         for (at, block) in self.list.iter().enumerate() {
             let is_within = block.has_room(self.limits, 0, 0);
@@ -371,6 +372,39 @@ impl Blocks {
             }
         }
         Ok(())
+    }
+
+    /// The numbers of the blocks that a change at or below `path` can have written, and of
+    /// two more on each side: a change can write one more on each, by joining, and next to
+    /// those are the neighbours. All of them for a path that no entry has, as that of the root.
+    #[cfg(any(test, feature = "shadow-mode"))]
+    pub(crate) fn near(&self, path: &Path) -> Range<usize> {
+        let bytes = path::to_bytes(path).unwrap_or_default(); // Dropped: no entry has it.
+        let (first, last) = match self.find(&bytes) {
+            _ if bytes.is_empty() => (0, self.list.len()),
+            Ok(place) => (place.0, self.end_of(place).0),
+            Err(place) => (place.0, place.0),
+        };
+        first.saturating_sub(2)..self.list.len().min(last + 3)
+    }
+
+    /// The entries of these blocks, and the paths they lie between: that of the first one, and
+    /// that of the next after the last. `None` where the blocks begin or end.
+    #[cfg(any(test, feature = "shadow-mode"))]
+    pub(crate) fn rows_in(
+        &self,
+        blocks: Range<usize>,
+    ) -> (impl Iterator<Item = Row> + '_, [Option<PathBuf>; 2]) {
+        let border = |at: usize| {
+            let block = self.list.get(at).filter(|_| at > 0);
+            block.map(|block| PathBuf::from(path::to_os(block.first.clone())))
+        };
+        let borders = [border(blocks.start), border(blocks.end)];
+        let list = self.list[blocks].iter();
+        (
+            list.flat_map(|block| rows_of(block, 0..block.len())),
+            borders,
+        )
     }
 
     /// Where the entry with this path is, or where it would have to be put in.
@@ -435,6 +469,9 @@ impl Blocks {
 
     /// Changes everything about an entry but its name.
     fn set(&mut self, (block, at): Place, entry: Entry) {
+        if crate::fault::BLOCKS_KEEP_DETAILS {
+            return;
+        }
         Arc::make_mut(&mut self.blocks_mut()[block]).set(at, entry);
         self.count(1);
     }

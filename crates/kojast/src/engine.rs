@@ -26,10 +26,13 @@ use kojast_core::{Stop, Stopped, Wanted, fault};
 use crate::answer::search_trusting;
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
-use crate::lister::Listers;
+use crate::lister::{Listers, usual_count};
+use crate::pool::Pool;
 use crate::protocol::{
     Following, Problems, Refusal, Report, Request, State, Taken, Trust, to_line,
 };
+#[cfg(feature = "shadow-mode")]
+use crate::shadow;
 use crate::walk::{is_gone, look, not_seen};
 use crate::{Error, Problem, Query, unix_seconds};
 
@@ -76,6 +79,15 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
+/// How many threads search, with the one that owns the index. The map has no shares to give
+/// away, so that one does it all; shadow mode also asks the blocks.
+fn searchers() -> usize {
+    match cfg!(feature = "shadow-mode") {
+        true => usual_count(),
+        false => 1,
+    }
+}
+
 /// How long a search may take (`docs/decisions.md`, K69). Nothing is applied meanwhile, and
 /// nobody else is answered.
 const SEARCH_PATIENCE: Duration = Duration::from_secs(5);
@@ -85,6 +97,7 @@ pub(crate) struct Watcher {
     feed: Feed,
     live: Live,
     listers: Listers,
+    searchers: Pool,
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
     /// Since when the root is left alone, or when it was last asked for since then.
@@ -108,12 +121,17 @@ impl Watcher {
         unapplied: Arc<AtomicUsize>,
         started: i64,
         or_else: String,
-    ) -> Self {
-        Watcher {
+    ) -> Result<Self, Error> {
+        #[cfg(not(feature = "shadow-mode"))]
+        let live = Live::new();
+        #[cfg(feature = "shadow-mode")]
+        let live = shadow::live()?;
+        Ok(Watcher {
             root,
             feed,
-            live: Live::new(),
+            live,
             listers,
+            searchers: Pool::new(searchers())?,
             unapplied,
             root_alone_since: None,
             age: Age(started),
@@ -121,7 +139,7 @@ impl Watcher {
             or_else,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
             fault: every_fiftieth::Fault::new(),
-        }
+        })
     }
 
     /// Until an error, or until our own input has ended.
@@ -134,6 +152,8 @@ impl Watcher {
                 Some(Next::Question(question)) => {
                     self.check_root()?;
                     let answer = self.answer(&question.line, question.bound)?;
+                    #[cfg(feature = "shadow-mode")]
+                    shadow::agreed(&self.live)?;
                     // Dropped: who does not wait for it any more has left.
                     drop(question.reply.send(answer));
                 }
@@ -156,6 +176,8 @@ impl Watcher {
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
             }
+            #[cfg(feature = "shadow-mode")]
+            shadow::agreed(&self.live)?;
             // Nothing was in hand after a wait, and then this says nothing.
             inbox.took(begin.elapsed());
             if self.live.root_is_gone {
@@ -208,6 +230,7 @@ impl Watcher {
         if let Err(e) = self.try_watch(folder)
             && !is_gone(&e)
         {
+            // One that is closed by now is not named.
             self.live.not_watched(folder, e.to_string());
         }
     }
@@ -276,6 +299,10 @@ impl Watcher {
 
     /// The line that answers `line`, of at most `bound` bytes.
     fn answer(&mut self, line: &str, bound: usize) -> Result<Vec<u8>, Error> {
+        #[cfg(feature = "shadow-mode")]
+        if line == shadow::COMPARE {
+            return Ok(shadow::compare(&self.live));
+        }
         match Request::read(line) {
             Ok(Request::Search(request)) => self.search(&(&request).into(), bound),
             Ok(Request::Status(request)) => self.status(request.problems, bound),
@@ -301,7 +328,8 @@ impl Watcher {
         };
         let (begin, patience) = (Instant::now(), self.patience);
         let stop: Stop = Arc::new(move || begin.elapsed() >= patience);
-        match search_trusting(self.live.index(), trust, query, &wanted, &stop) {
+        let index = self.live.index();
+        match search_trusting(index, trust, query, &wanted, &self.searchers, &stop) {
             Ok(found) => to_line(&found, bound, &self.or_else),
             Err(Stopped::Asked) => Ok(Refusal::SearchStopped(patience.as_secs()).line()),
             // A thread of the search has failed, which ends the engine as with a lister.
@@ -421,6 +449,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    use kojast_core::Caller;
     use kojast_core::live::{Event, Listing, Live, Look, Work};
     use serde_json::{Value, json};
 
@@ -479,7 +508,7 @@ mod tests {
     ) -> Result<Answer<'a>, String> {
         let wanted = Wanted::new(query).map_err(|e| e.to_string())?;
         let go_on: Stop = Arc::new(|| false);
-        let found = search_trusting(live.index(), trust, query, &wanted, &go_on);
+        let found = search_trusting(live.index(), trust, query, &wanted, &Caller, &go_on);
         found.map_err(|e| e.to_string())
     }
 
@@ -647,7 +676,7 @@ mod tests {
             shown: folder.clone(),
             disk: disk.clone(),
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
         watcher.do_work()?;
         let (root, point, listing) = listed.recv_timeout(limit)?;
         watcher.listed(&root, point, listing?)?;
@@ -697,7 +726,7 @@ mod tests {
             shown: folder.clone(),
             disk,
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
         let (send, ended) = channel();
         start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
         let ended = ended.recv_timeout(Duration::from_secs(30));
@@ -763,7 +792,7 @@ mod tests {
             shown: folder.clone(),
             disk,
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
         prepare(&mut watcher);
         let (send, ended) = channel();
         start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
