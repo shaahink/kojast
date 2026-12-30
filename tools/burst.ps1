@@ -25,7 +25,7 @@ $baseline = Join-Path $checkout 'target/baseline'
 $made = Join-Path $checkout 'target/measure-burst'
 $below = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
 if (-not [IO.Path]::GetFullPath($made).StartsWith($below, [StringComparison]::OrdinalIgnoreCase)) {
-    throw "$made is not below $Root: the engine would not see the files"
+    throw "$made is not below ${Root}: the engine would not see the files"
 }
 
 function Ask($engine, [string]$line) {
@@ -35,7 +35,7 @@ function Ask($engine, [string]$line) {
 foreach ($round in 1..$Rounds) {
     foreach ($build in $Builds) {
         $program = Join-Path $baseline "$build/kojast.exe"
-        if (-not (Test-Path -LiteralPath $program)) { throw "no build at $program: pwsh tools/measure.ps1 -Build $build" }
+        if (-not (Test-Path -LiteralPath $program)) { throw "no build at ${program}: pwsh tools/measure.ps1 -Build $build" }
         if (Test-Path -LiteralPath $made) { Remove-Item -LiteralPath $made -Recurse -Force -Confirm:$false }
         $start = [System.Diagnostics.ProcessStartInfo]::new($program, "watch --root `"$Root`"")
         $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.UseShellExecute = $false

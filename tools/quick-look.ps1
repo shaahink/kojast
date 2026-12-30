@@ -40,7 +40,7 @@ $all = @{}
 foreach ($round in 1..$Rounds) {
     foreach ($build in $Builds) {
         $program = Join-Path $baseline "$build/kojast.exe"
-        if (-not (Test-Path -LiteralPath $program)) { throw "no build at $program: pwsh tools/measure.ps1 -Build $build" }
+        if (-not (Test-Path -LiteralPath $program)) { throw "no build at ${program}: pwsh tools/measure.ps1 -Build $build" }
         $start = [System.Diagnostics.ProcessStartInfo]::new($program, "watch --root `"$Root`"")
         $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.UseShellExecute = $false
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
