@@ -933,6 +933,13 @@ mod tests {
         }
         assert_eq!(live.waiting(), 0);
         assert_eq!(live.unwatched.keys().collect::<Vec<_>>(), [&system("d")]);
+        // The same if each has it read again.
+        let mut live = tree();
+        for _ in 0..4 {
+            event(&mut live, "d", Change::Unsure, folder());
+            fill(&mut live, "d", failed());
+        }
+        assert_eq!((live.waiting(), live.unwatched.len()), (0, 1));
     }
 
     #[test]
