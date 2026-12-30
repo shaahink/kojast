@@ -68,6 +68,10 @@ The same blocks are asked through the pool of threads, 200 times for each of thr
 
 The targets are in `bench/targets.toml`. One command measures a scenario and leaves one record, `tools/measure.ps1` (its arguments and exit codes are at its head); `cargo xtask bench-compare` judges a record against the targets, and against Everything where it was asked in the same session; `cargo xtask bench-report` writes `bench/RESULTS.md` from the records, and the gate's step `bench records` is red when a record and the page disagree.
 
+Beside the official sessions there are three tools that decide no gate and leave no record. `tools/quick-look.ps1` starts two builds by turns on one tree and prints the first scan, the memory and four questions with the ratio of the second build to the first: a few minutes, to find a slowdown before a session is spent on it. `tools/burst.ps1` makes 20,000 files below a watched tree and prints how long after the last one the index is right, hardly asked or, with `-Flood`, asked without pause. `tools/keep-awake.ps1` keeps Windows awake for a run that nobody watches. Each says at its head how it is started.
+
+Before a push, `tools/outgoing.ps1` searches the lines the push would add for paths below a home folder and for the names in a list that is kept outside the repository (below the user's home folder, or where `KOJAST_PRIVATE_NAMES` says). It ends with 1 if it finds one, and with 2 if it has no list, since a search that knows no names would call anything clean.
+
 ## 4. Planned, not built
 
 The section is that of `reports/Verification proposal 2026-12-28.md`.
