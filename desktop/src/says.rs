@@ -143,8 +143,11 @@ pub fn reason(word: &str, trust: &Trust) -> String {
     };
     let unwatched = trust.unwatched.as_ref().map_or(0, |list| list.count) as u64;
     match word {
-        "scanning" => format!("The first scan is not over: {}.", waiting()),
-        "behind" => format!("The index is behind: {}.", waiting()),
+        "scanning" => format!(
+            "The first scan is not over, so names are still missing: {}.",
+            waiting()
+        ),
+        "behind" => format!("The index is behind the disk: {}.", waiting()),
         "degraded" => format!(
             "{} cannot be watched; changes in them are not seen.",
             some(unwatched, "folder", "folders")
