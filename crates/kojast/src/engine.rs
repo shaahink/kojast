@@ -348,6 +348,7 @@ mod every_fiftieth {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
+    use std::ffi::OsString;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -362,7 +363,7 @@ mod tests {
     };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
-    use crate::protocol::{Refusal, Sort};
+    use crate::protocol::{PROTOCOL, Refusal, Sort, hello};
     use crate::threads::start;
     use crate::{Entry, Hints, Index, Kind, Reply, search};
 
@@ -678,6 +679,88 @@ mod tests {
             r#"{{"status":"complete","state":"saved","reasons":[],"pending":null,"unwatched_folders":null,"root":"r","taken_at":1,"age_seconds":8,"refused_folders":{none},"failed_entries":{none},{found}"#
         );
         assert_eq!(String::from_utf8(line)?, expected);
+        Ok(())
+    }
+
+    /// A name that is not valid Unicode, and its JSON.
+    fn odd() -> (OsString, &'static str) {
+        #[cfg(unix)]
+        return (
+            std::os::unix::ffi::OsStringExt::from_vec(vec![b'b', 0xFF]),
+            r#"{"bytes":[98,255]}"#,
+        );
+        #[cfg(windows)]
+        return (
+            std::os::windows::ffi::OsStringExt::from_wide(&[0x62, 0xD800]),
+            r#"{"units":[98,55296]}"#,
+        );
+    }
+
+    /// As above, for the names that JSON cannot hold as they are, for an engine that has
+    /// nothing to warn of, and for its first line.
+    #[test]
+    fn odd_names_and_a_complete_answer_are_byte_for_byte_those_of_version_1() -> TestResult {
+        let (odd, odd_json) = odd();
+        let mut live = Live::new();
+        let entry = |kind, size, modified| {
+            Look::Entry(Entry {
+                kind,
+                size,
+                modified,
+            })
+        };
+        let names = vec![
+            (
+                "a\u{202e}\u{1}\u{7f}\"".into(),
+                entry(Kind::File, Some(5), -1),
+            ),
+            (odd.clone(), entry(Kind::Link, None, 7)),
+        ];
+        list(&mut live, "", Listing::Names(names))?;
+        let query = Query {
+            text: "",
+            sort: Sort::Path,
+            limit: 0,
+            view: View::All,
+            problems: 0,
+        };
+        let trust_of = |taken| trust(&live, 0, query.problems, taken);
+        let answer = search_trusting(
+            &live.entries,
+            trust_of(Taken::at(Path::new(&odd), 9, 9)),
+            &query,
+        );
+        let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
+        let none = r#"{"count":0,"first":[]}"#;
+        let head = format!(
+            r#""status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{none}"#
+        );
+        let escaped = r#"{"path":"a\u202e\u0001\u007f\"","kind":"file","size":5,"modified":-1}"#;
+        let expected = format!(
+            r#"{{{head},"root":{odd_json},"taken_at":9,"age_seconds":0,"refused_folders":{none},"failed_entries":{none},"total":2,"truncated":false,"limit":0,"view":"all","hidden":0,"results":[{escaped},{{"path":{odd_json},"kind":"link","size":null,"modified":7}}]}}"#
+        );
+        assert_eq!(line, expected + "\n");
+        let reply: Reply = serde_json::from_str(&line)?;
+        let hints = Hints::default();
+        assert_eq!(
+            reply.to_text(query.sort, hints),
+            answer.to_text(query.sort, hints)
+        );
+
+        let line = String::from_utf8(to_line(&report(&live, 0, 0), usize::MAX, "")?)?;
+        let expected = format!(
+            r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0}}"#
+        );
+        assert_eq!(line, expected + "\n");
+
+        let line = String::from_utf8(hello(
+            Path::new("a\u{202e}\u{1}"),
+            Path::new(&odd),
+            PROTOCOL,
+        )?)?;
+        let expected =
+            format!(r#"{{"watching":"a\u202e\u0001","resolved":{odd_json},"protocol":1}}"#);
+        assert_eq!(line, expected + "\n");
         Ok(())
     }
 

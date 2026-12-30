@@ -398,12 +398,12 @@ fn a_line_too_long_or_not_text_is_an_error_and_the_engine_goes_on() -> Result<()
         let mut client = engine.connect()?;
         write!(client.get_mut(), "{longest}x")?;
         let said = error(&line_from(&mut client)?);
-        assert!(said.contains("longer than 1000 bytes"), "{said}");
+        assert_eq!(said, "the line is longer than 1000 bytes");
         // Who sends all of it before reading is told as well, and not cut off.
         let mut client = engine.connect()?;
         client.get_mut().write_all(&vec![b'x'; 5 << 20])?;
         let said = error(&line_from(&mut client)?);
-        assert!(said.contains("longer than 1000 bytes"), "{said}");
+        assert_eq!(said, "the line is longer than 1000 bytes");
 
         let mut client = engine.connect()?;
         client.get_mut().write_all(b"search \xff\n")?;

@@ -518,6 +518,7 @@ pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Kind;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -548,6 +549,30 @@ mod tests {
             error_in(br#"{"total":1,"results":[{"path":"error"}]}"#)?,
             None
         );
+        Ok(())
+    }
+
+    /// The two errors about a bound. The others: `each_error_is_byte_for_byte_that_of_version_1`.
+    #[test]
+    fn an_error_about_a_bound_is_byte_for_byte_that_of_version_1() -> TestResult {
+        let line = String::from_utf8(Refusal::LineTooLong(65536).line())?;
+        let expected = r#"{"error":"the line is longer than 65536 bytes"}"#;
+        assert_eq!(line, format!("{expected}\n"));
+        let line = String::from_utf8(to_line(&"longer", 7, ", or \"else\" \u{202e}")?)?;
+        let expected = r#"{"error":"the answer would be larger than 7 bytes; ask for less, with limit and problems, or \"else\" \u202e"}"#;
+        assert_eq!(line, format!("{expected}\n"));
+        Ok(())
+    }
+
+    /// The words that no other test has as they are sent.
+    #[test]
+    fn each_state_reason_and_kind_has_the_word_of_version_1() -> TestResult {
+        use State::{Behind, Degraded, Live, Saved, Scanning};
+        let states = serde_json::to_string(&[Scanning, Behind, Degraded, Live, Saved])?;
+        assert_eq!(states, r#"["scanning","behind","degraded","live","saved"]"#);
+        let kinds = serde_json::to_string(&[Kind::File, Kind::Folder, Kind::Link, Kind::Other])?;
+        assert_eq!(kinds, r#"["file","folder","link","other"]"#);
+        assert_eq!(serde_json::to_string(&Reason::Behind)?, r#""behind""#);
         Ok(())
     }
 
