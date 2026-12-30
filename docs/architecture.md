@@ -44,7 +44,7 @@ The modules of `crates/kojast-core/src`:
 | `view.rs` | What a view hides, with the table of the rules |
 | `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
 | `fault.rs` | The deliberate faults in those rules, all off |
-| `problems.rs` | The lists of paths with problems, which a snapshot shares until one changes |
+| `problems.rs` | The lists of paths with problems: a tree whose nodes are shared with the snapshots, so a change copies some twenty of them and not the list (K146) |
 | `exact_path.rs` | How a path is written in JSON without loss |
 | `blocks.rs`, `blocks/` | **The compact index:** blocks of entries in path order, changed in place. The engine, `kojast index` and `kojast search --saved` hold their entries in it (section 10) |
 | `keys.rs` | What is below a folder, in anything sorted by path |
@@ -119,6 +119,7 @@ In the core, `live` uses `index`, `index` uses `search` and `view`, and so does 
 
 - A batch of the feed is counted as unapplied before it is sent to the owner. The count goes down only in the hold of the lock in which a snapshot that has the batch is stored, and an answer takes both in one hold (K65). So an answer about a snapshot that lacks a known change says `behind`.
 - Before each answer the asking thread looks at the root, under a second lock that covers the look, the count and the message to the owner (K66). Nobody can see "no news" while another thread has the news and has not counted it.
+- What is promised begins with the count: a question that looked at the root before news of a change came back from the system can still be answered `live` in the moment before the change is counted, and it was sent before that change was known.
 - `taken_at` is the last moment at which the index was live, kept when the first change after it is counted.
 
 While changes wait to be applied, a search has the thread that asks and no other, so that the owner has processors left (K142). A panic or a failed share on the thread that asks ends the engine (K143).

@@ -36,6 +36,7 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 - On Linux, a file system mounted over a folder that is watched brings no event: what it holds is not in the index until the folder is listed again, and the answer still says `complete` (task W30).
 - On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (`tracker/phase-3/findings.md`, X25).
 - On Windows, a change made through a short name that was set by hand (`fsutil file setshortname`) is missed, and the answer still says `complete` (`tracker/phase-3/findings.md`, X29).
+- Programs that ask `kojast watch --serve` for every row of a very large tree at the same time make it hold all those answers at once: eight took 1.3 GB over 2.8 million entries, where one took 0.3 (`tracker/phase-3/findings.md`, X72).
 - A folder below the root that was given up after such an error, and that gets no event afterwards, stays named until the engine is started again.
 
 ## Phase two, 2026-12-29 (`tracker/week-2.md`)
