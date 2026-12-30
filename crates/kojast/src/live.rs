@@ -35,13 +35,13 @@
 //!    below. **An error that is neither "gone" nor a refusal is no listing:** it says
 //!    nothing about any name. What is known stays, and the folder is asked for again, at
 //!    a new point, three times at the most. Then it is given up: closed with all below, as
-//!    after a refusal, but with its entries kept, and named. It is asked for anew by an
-//!    event about it, a touch of a folder above it, a loss, and once by the next listing of
-//!    any folder that succeeds. For the root there may be none of these, as nothing below it
-//!    is open, so it is asked for again and again (`ask_for_root`).
-//!    The same error for the details of one name: what is known of it stays, it is named,
-//!    and its folder is listed again once, later. That listing, or an event, has its details
-//!    and ends the naming, or it stays named.
+//!    after a refusal, but with its entries kept, and named. It is asked for once more by
+//!    each event about it and each touch of a folder above it, and in full after a loss
+//!    and, one time until it is listed, by the next listing of any folder that succeeds.
+//!    For the root there may be none of these, as nothing below it is open, so it is asked
+//!    for again and again (`ask_for_root`). The same error for the details of one name:
+//!    what is known of it stays, it is named, and its folder is listed again once, later.
+//!    That listing, or an event, has its details and ends the naming, or it stays named.
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
 //!    up and made anew, because a moved folder changes the path of every watch below.
@@ -157,7 +157,7 @@ struct Open {
 struct Tries {
     /// Since it was last listed or given up.
     failed: usize,
-    /// It was given up before, and nothing has happened to it since.
+    /// It was given up before, and has had the round that follows a listing that succeeds.
     is_last_round: bool,
 }
 
@@ -182,8 +182,8 @@ pub struct Live {
     pub scanned: bool,
     open: BTreeMap<PathBuf, Open>,
     /// Folders that were given up. Each is in `unwatched`, or in `failed` if nothing is
-    /// known below it. None is in `open`. A map only because `below` takes one.
-    given_up: BTreeMap<PathBuf, ()>,
+    /// known below it. None is in `open`. With [`Tries::is_last_round`].
+    given_up: BTreeMap<PathBuf, bool>,
     /// Those that are asked for once more when a listing succeeds, and perhaps some that
     /// are no longer given up.
     owed: BTreeSet<PathBuf>,
@@ -227,6 +227,7 @@ impl Live {
             Event::Name(path, change) => (path, change),
             Event::Lost => {
                 self.lost += 1;
+                self.given_up.clear(); // All of it is read as if for the first time.
                 self.read_again(Path::new(""));
                 return;
             }
@@ -315,7 +316,6 @@ impl Live {
         match self.open.get_mut(folder) {
             Some(open) if open.waiting.is_some() => {
                 (open.touched, open.once_more) = (true, true);
-                open.tries.is_last_round = false;
             }
             // If it is not watched, names in it can have changed without an event.
             Some(_) if !self.unwatched.contains_key(folder) => {
@@ -424,7 +424,8 @@ impl Live {
             false => &mut self.failed,
         };
         named.insert(folder.to_path_buf(), why);
-        self.given_up.insert(folder.to_path_buf(), ());
+        self.given_up
+            .insert(folder.to_path_buf(), tries.is_last_round);
         if !tries.is_last_round {
             self.owed.insert(folder.to_path_buf());
         }
@@ -436,7 +437,10 @@ impl Live {
             if self.given_up.contains_key(&folder) {
                 self.read_again(&folder);
                 if let Some(open) = self.open.get_mut(&folder) {
-                    open.tries.is_last_round = true;
+                    open.tries = Tries {
+                        failed: 0,
+                        is_last_round: true,
+                    };
                 }
             }
         }
@@ -542,21 +546,24 @@ impl Live {
     /// it stays until the listings correct it, and nothing is live before that.
     fn read_again(&mut self, folder: &Path) {
         // Not set back, or a folder that is touched in a loop would never be given up.
-        let failed = self.open.get(folder).map_or(0, |open| open.tries.failed);
-        if self.given_up.contains_key(folder) && !self.unwatched.contains_key(folder) {
-            self.failed.remove(folder);
+        let tries = self.open.get(folder).map(|open| open.tries);
+        let mut tries = tries.unwrap_or_default();
+        let mut pause = pause_after(tries.failed);
+        if let Some(is_last_round) = self.given_up.get(folder).copied() {
+            // Once and at once. With four tries for each event, a folder that fails for good
+            // where much happens would keep the index behind.
+            tries = Tries {
+                failed: PAUSES.len(),
+                is_last_round,
+            };
+            pause = None;
+            if !self.unwatched.contains_key(folder) {
+                self.failed.remove(folder);
+            }
         }
         self.close(folder);
         self.refused.remove(folder);
-        let is_last_round = false;
-        self.ask(
-            folder,
-            Tries {
-                failed,
-                is_last_round,
-            },
-            pause_after(failed),
-        );
+        self.ask(folder, tries, pause);
     }
 
     /// Asks for a listing of `folder`, which must not wait for one, at a new point.
