@@ -18,7 +18,7 @@ What was learned from other tools and from building this one: one or two sentenc
 - Keep per-entry links small: goz spends 24 of its 57 fixed bytes on links most entries do not need [code]. Source: trials.
 - 32-bit sizes and times with a small table for the rest are enough: 4 files in 1.1 million are over 4 GiB [measured; idea from anything]. Source: trials.
 - Do not grow buffers by doubling: anything's reported index memory doubled from 58.7 to 117.3 MB after four file changes [measured]. Source: trials.
-- **Do not pack the index after the first scan:** it raises private memory by 1.8 to 10.4 bytes per entry on every tree and hardly makes questions faster. It was expected to lower it. Source: experiment 2; K60.
+- **Do not pack the index after the first scan:** it raises private memory by 4.6 to 9.8 bytes per entry when the index was filled in the order of a scan (1.8 to 10.4 over every order of filling that was tried) and hardly makes questions faster. It was expected to lower it. Source: experiment 2; K60.
 - What the structures count is not what the process holds: after long use the heap keeps 1.5 to 1.8 times as much, so decide by private memory. "Return large freed blocks to the system" [code: goz] was not tried here. Source: experiment 2; K61.
 - One fixed buffer per block costs 13 to 32% more memory after 500,000 changes, not less. Source: experiment 2; K63.
 - The index is not the whole engine: about 28 bytes per entry stand beside it on Windows. (Corrected 2026-12-30: was 14.5 to 16.) Source: D1.

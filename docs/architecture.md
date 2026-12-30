@@ -57,6 +57,7 @@ The modules of `crates/kojast/src`:
 | `channel.rs`, `serve/` | What both sides need from the system: a pipe on Windows, a socket on Linux, "not built" elsewhere |
 | `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
+| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Ported and checked against the map, and not used by the engine yet (section 10) |
 
 Who uses whom. Each line uses only what stands in lines below it, so there is no circle:
 
@@ -143,7 +144,7 @@ A plain walk of the system drive without admin rights takes a median of 21.5 s, 
 
 ## 10. Next: the compact index
 
-Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). Task W24 writes the design note that will fill this section. Task W23 adds a crate, `kojast-core`, for the index, the search, the view and the live rules.
+Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). The design is `reports/Design note, the blocks in the product.md` (task W24). The blocks are in the tree as `crates/kojast/src/blocks`, checked against the map after each of many random changes (task W25, `docs/verification.md` section 2); the engine still answers from the map. Task W23 adds a crate, `kojast-core`, for the index, the search, the view and the live rules.
 
 ## 11. Not built, kept as proposal
 
