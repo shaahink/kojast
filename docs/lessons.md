@@ -36,7 +36,7 @@ What was learned from other tools and from building this one: one or two sentenc
 Version one needs no admin rights and uses none of this (K5).
 
 - Read the raw `$MFT` with one sequential reader feeding parallel parsers: names, sizes, dates and hard links in one pass [measured: anything; code: Lertaro]. Source: trials.
-- Compare the number of entries with Everything's on the same volume before trusting a scanner: anything missed 5.2% [measured]. Everything 1.4 itself leaves out second names of hard links. Source: trials; `tracker/week-2.md`, W10.
+- Compare the number of entries with Everything's on the same volume before trusting a scanner: anything missed 5.2% [measured]. Everything 1.4 itself leaves out second names of hard links [measured]. Source: trials; `bench/RESULTS.md`, week one.
 - Take care of extension records (the size of a fragmented file), update-sequence fix-ups, reused record numbers and hard links [code: Lertaro has faults in the first two]. Source: trials.
 - Note the journal's position before the scan and replay from it afterwards [code: goz, anything]. Source: trials.
 - Compare a saved position with `FirstUsn`: `LowestValidUsn` is 0 on a live journal and hides that it wrapped [code: Lertaro]. Source: trials.
