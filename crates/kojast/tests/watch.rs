@@ -2,6 +2,8 @@
 //! it cannot go on. Whether its index is right is proven by `cargo xtask churn` and
 //! the tests in `xtask/src/churn.rs`.
 
+#[cfg(any(target_os = "linux", windows))]
+mod answers;
 mod denied;
 
 use std::error::Error;
@@ -11,67 +13,17 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 #[cfg(any(target_os = "linux", windows))]
 mod on_a_real_tree {
+    use super::answers::{Answers, LIMIT};
     use super::denied::set_listable;
     use super::*;
     use kojast::{DEFAULT_LIMIT, DEFAULT_VIEW};
     use std::fs;
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{BufReader, Read, Write};
     use std::path::{Path, PathBuf};
     use std::process::{Child, ChildStdin, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::sync::mpsc::{Receiver, channel};
     use std::time::{Duration, Instant};
-
-    /// How long an answer may take, and anything else that is certain to come.
-    const LIMIT: Duration = Duration::from_secs(30);
-
-    /// The lines of a `kojast watch`, read with a limit, so that a lost answer ends the test
-    /// that waits for it and not the whole run.
-    struct Answers(Receiver<std::io::Result<String>>);
-
-    impl Answers {
-        fn of(out: impl Read + Send + 'static) -> Self {
-            let (send, answers) = channel();
-            std::thread::spawn(move || {
-                let mut lines = BufReader::new(out).lines();
-                while lines.next().is_some_and(|line| send.send(line).is_ok()) {}
-            });
-            Answers(answers)
-        }
-
-        /// `None` if it has ended.
-        fn next(&self) -> Result<Option<String>, Box<dyn Error>> {
-            self.within(LIMIT)
-        }
-
-        fn within(&self, limit: Duration) -> Result<Option<String>, Box<dyn Error>> {
-            match self.0.recv_timeout(limit) {
-                Ok(line) => Ok(Some(line?)),
-                Err(RecvTimeoutError::Disconnected) => Ok(None),
-                Err(RecvTimeoutError::Timeout) => Err(format!("no answer in {limit:?}").into()),
-            }
-        }
-
-        fn json(&self) -> Result<serde_json::Value, Box<dyn Error>> {
-            Ok(serde_json::from_str(&self.next()?.ok_or("it ended")?)?)
-        }
-    }
-
-    /// Nothing is ever said here, so no limit is too short.
-    #[test]
-    fn an_answer_that_does_not_come_is_an_error() -> TestResult {
-        let (silent, out) = std::io::pipe()?;
-        let (send, ended) = channel();
-        std::thread::spawn(move || {
-            let answer = Answers::of(silent).within(Duration::from_millis(1));
-            send.send(answer.map_err(|e| e.to_string()))
-        });
-        let answer = ended.recv_timeout(LIMIT);
-        drop(out);
-        let answer = answer.map_err(|_| "it waits without a limit")?;
-        assert!(answer.is_err(), "{answer:?}");
-        Ok(())
-    }
 
     struct Watch {
         folder: PathBuf,
