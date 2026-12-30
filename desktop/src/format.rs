@@ -146,6 +146,16 @@ pub fn parts(path: &Path) -> (String, String) {
     (text(path.file_name()), text(folder))
 }
 
+/// The folder of a row as the list shows it, from the root and the row's folder below
+/// it. Below a root that is a whole drive, or the top of the file system, it is the whole
+/// path. Below any other root it is the part below the root, since the root is the same
+/// for every row and would push what differs out of the column; what lies in the root
+/// itself is in `.`.
+pub fn folder(root: &Path, below: &str) -> String {
+    let _ = (root, below);
+    String::new()
+}
+
 /// Whether a character of a name can make it look like another name in a window: a control
 /// character, one that changes the direction of the text around it, a line separator, or
 /// one that takes no room. The list is that of the engine (`misleading.rs` in `kojast`)
@@ -330,5 +340,32 @@ mod tests {
             assert!(is_misleading(letter), "{letter:?}");
         }
         assert!(!is_misleading('\u{200c}') && !is_misleading('\u{200d}'));
+    }
+
+    #[test]
+    fn a_folder_is_shown_below_its_root() {
+        let root = Path::new("made-up").join("root");
+        assert_eq!(folder(&root, ""), ".");
+        assert_eq!(folder(&root, "notes"), "notes");
+        let below = Path::new("notes").join("2026");
+        let below = below.to_string_lossy();
+        assert_eq!(folder(&root, &below), below);
+        assert_eq!(folder(&root, "odd\u{202e}name"), "odd\\u{202e}name");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn below_a_whole_drive_a_folder_is_shown_with_it() {
+        let drive = Path::new("Q:\\");
+        assert_eq!(folder(drive, ""), "Q:\\");
+        assert_eq!(folder(drive, "notes\\2026"), "Q:\\notes\\2026");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn below_the_top_of_the_file_system_a_folder_is_shown_with_it() {
+        let top = Path::new("/");
+        assert_eq!(folder(top, ""), "/");
+        assert_eq!(folder(top, "notes/2026"), "/notes/2026");
     }
 }
