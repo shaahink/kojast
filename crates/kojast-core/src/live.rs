@@ -222,7 +222,15 @@ pub struct Live {
 impl Live {
     /// An empty index that asks for its root to be listed.
     pub fn new() -> Self {
-        let mut live = Live::default();
+        Live::over(Index::default())
+    }
+
+    /// The same with this index, which is empty and says what holds the entries.
+    pub fn over(index: Index) -> Self {
+        let mut live = Live {
+            index,
+            ..Live::default()
+        };
         live.read_again(Path::new(""));
         live
     }
@@ -527,9 +535,15 @@ impl Live {
         }
     }
 
-    /// `folder` could not be watched.
-    pub fn not_watched(&mut self, folder: &Path, why: String) {
-        self.unwatched.insert(folder.to_path_buf(), why);
+    /// `folder` could not be watched. Ignored, and then this says `false`, if the folder is not
+    /// open: it was closed since it was to be watched, so nobody would end the naming, and
+    /// what is read of it may have no folder in the index any more.
+    pub fn not_watched(&mut self, folder: &Path, why: String) -> bool {
+        let is_open = self.open.contains_key(folder);
+        if is_open {
+            self.unwatched.insert(folder.to_path_buf(), why);
+        }
+        is_open
     }
 
     /// Makes the names directly in `folder` those of its listing, except the ones
@@ -558,11 +572,14 @@ impl Live {
             self.forget(&folder.join(name));
         }
         // An old error stands if the listing says nothing of the name, or the same again. The
-        // name may have no entry, so the index does not know it.
+        // name may have no entry, so the index does not know it, and did not say that it went.
         for path in directly_in(&self.failed, folder) {
-            let is_kept = |name| touched.contains(name) || failed.contains(name);
-            if !path.file_name().is_some_and(is_kept) {
-                self.failed.remove(&path);
+            match path.file_name() {
+                Some(name) if touched.contains(name) || failed.contains(name) => {}
+                Some(name) if listed.contains_key(name) => {
+                    self.failed.remove(&path);
+                }
+                _ => self.forget(&path),
             }
         }
         let mut has_new_errors = false;
@@ -831,9 +848,7 @@ pub(crate) mod tests {
     /// [`live_with`], over the map and over the blocks.
     fn both_with(listing: &[(&str, Look)]) -> Result<[Live; 2], Misfit> {
         let over = |index| {
-            let mut live = live_with(&[]);
-            live.index = index;
-            live.take_event(Event::Lost, |_| Look::Nothing);
+            let mut live = Live::over(index);
             fill(&mut live, "", names(listing));
             live
         };
@@ -918,10 +933,12 @@ pub(crate) mod tests {
     fn a_folder_that_is_not_open_is_not_named_as_unwatched() -> Result<(), Misfit> {
         for mut live in both_with(&[("d", folder())])? {
             fill(&mut live, "d", names(&[]));
-            live.not_watched(&system("gone/x"), "no".into());
+            assert!(!live.not_watched(&system("gone/x"), "no".into()));
             assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
             event(&mut live, "", Change::Touched, folder());
             assert_eq!(lists(&mut live), [""]);
+            assert!(live.not_watched(&system("d"), "no".into()));
+            assert_eq!(live.unwatched.len(), 1);
         }
         Ok(())
     }
