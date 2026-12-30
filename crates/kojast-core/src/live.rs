@@ -256,8 +256,7 @@ impl Live {
     pub fn apply(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) -> Result<(), Misfit> {
         self.apply_one(event, look)?;
         // An event can take away the last folder that waited; no listing follows then.
-        self.scanned |= self.waiting == 0;
-        Ok(())
+        self.see_if_scanned()
     }
 
     fn apply_one(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) -> Result<(), Misfit> {
@@ -458,8 +457,23 @@ impl Live {
                 }
             }
         }
-        self.scanned |= self.waiting == 0;
+        self.see_if_scanned()
+    }
+
+    /// The end of the first scan, if this is it. The depths in the index are checked first, so
+    /// that no index with a wrong one is ever called live (`docs/decisions.md`, K74).
+    fn see_if_scanned(&mut self) -> Result<(), Misfit> {
+        if !self.scanned && self.waiting == 0 {
+            self.index.scan_is_over()?;
+            self.scanned = true;
+        }
         Ok(())
+    }
+
+    /// Packs so many blocks if the index is loose, or is being packed. Whether more is to be
+    /// done. An error is one as for [`apply`](Live::apply).
+    pub fn pack_some(&mut self, blocks: usize) -> Result<bool, Misfit> {
+        Ok(self.index.is_loose() && !self.index.pack_some(blocks)?)
     }
 
     /// Whether a folder above `folder` was touched after `point`.

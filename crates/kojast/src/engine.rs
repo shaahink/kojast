@@ -79,6 +79,10 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
+/// How many blocks are packed in one step, for which a question may have to wait: about 10 ms
+/// (`docs/decisions.md`, K62).
+const PACKED_AT_ONCE: usize = 32;
+
 /// How long a search may take (`docs/decisions.md`, K69). Nothing is applied meanwhile, and
 /// nobody else is answered.
 const SEARCH_PATIENCE: Duration = Duration::from_secs(5);
@@ -161,9 +165,13 @@ impl Watcher {
                 }
                 Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
+                    // Only now, so whatever comes waits for one step at the most, and an engine
+                    // that has much to do does not look at every block each time (K124).
+                    let is_packing = self.live.pack_some(PACKED_AT_ONCE)?;
                     // If it is live now, it is until something comes.
                     let state = trust(&self.live, self.unapplied(), 1, ()).state;
-                    let waited = inbox.wait(self.root_alone_since.map(|_| ROOT_PAUSE));
+                    let root = self.root_alone_since.map(|_| ROOT_PAUSE);
+                    let waited = inbox.wait(is_packing.then_some(Duration::ZERO).or(root));
                     waited.map_err(|_| Error::Worker("all of them ended".into()))?;
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
@@ -852,9 +860,54 @@ mod tests {
                 seen(Kind::Folder)
             })?;
         list(&mut watcher.live, "d", Listing::Names(files(2).collect()))?;
-        let created = Event::Name(Path::new("d").join("new"), Change::Appeared);
-        watcher.live.apply(created, |_| file(3))?;
+        for size in [3, 4] {
+            let new = Event::Name(Path::new("d").join("new"), Change::Appeared);
+            watcher.live.apply(new, |_| file(size))?;
+        }
         Ok((folder, watcher))
+    }
+
+    /// A change of the index and a question fall between every two steps.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn answers_are_right_between_the_steps_of_packing() -> TestResult {
+        let (folder, mut watcher) = loose_engine("kojast-steps")?;
+        let mut left = Vec::new();
+        let mut is_packing = true;
+        while is_packing {
+            is_packing = watcher.live.pack_some(super::PACKED_AT_ONCE)?;
+            // From both ends, so before and after the place where packing goes on.
+            for n in [left.len(), 39_999 - left.len()] {
+                let gone = Path::new("d").join(format!("file {n:05}"));
+                let gone = Event::Name(gone, Change::Vanished);
+                watcher.live.apply(gone, |_| Look::Nothing)?;
+            }
+            for (text, sort) in [("file", "path"), ("\"e 39\"", "path"), ("", "size")] {
+                let line = json!({"search": text, "sort": sort, "limit": 0, "view": "all"});
+                let answer = watcher.answer(&line.to_string(), usize::MAX)?;
+                let answer: Value = serde_json::from_slice(&answer)?;
+                let rows = answer["results"].as_array().ok_or("no rows")?;
+                let first = rows.first().ok_or("nothing found")?;
+                let gone = left.len() + 1;
+                let expected = match text {
+                    "file" => (40_000 - 2 * gone, format!("file {gone:05}")),
+                    "" => (40_002 - 2 * gone, "new".into()),
+                    _ => (1000 - gone, "file 39000".into()),
+                };
+                assert_eq!(answer["status"], "complete");
+                assert_eq!(first["path"], json!(Path::new("d").join(expected.1)));
+                assert_eq!(
+                    (rows.len(), &answer["total"]),
+                    (expected.0, &json!(expected.0))
+                );
+            }
+            left.push(watcher.live.index().is_loose());
+            assert!(left.len() < 100, "packing does not end");
+        }
+        fs::remove_dir_all(&folder)?;
+        assert!(left.len() > 2 && left.pop() == Some(false), "{left:?}");
+        assert!(left.iter().all(|is| *is), "{left:?}");
+        Ok(())
     }
 
     /// K61, K62. The engine is asked and stopped again and again, as only its owner can say
@@ -882,7 +935,7 @@ mod tests {
         let is_loose = watcher.live.index().is_loose();
         fs::remove_dir_all(&folder)?;
         assert!(was_loose && !is_loose, "{was_loose}, {is_loose}");
-        assert_eq!(found[0].0, 10);
+        assert_eq!(found[0].0, 14);
         assert!(found.iter().all(|one| *one == found[0]));
         Ok(())
     }
