@@ -6,7 +6,7 @@ How we know that the index is right: the checks that exist, as of the start of p
 
 | Command | Runs |
 |---|---|
-| `cargo xtask check` | On this system: format, lints, all tests, compare, compare with the fault, churn with seeds 1 to 10, churn with the fault for the same seeds, and the tests of the live rules with a fault in each rule |
+| `cargo xtask check` | On this system: format, lints, all tests, compare, compare with the fault, churn with seeds 1 to 10, churn with the fault for the same seeds, the tests of the live rules with a fault in each rule, and the check that the bench records and `bench/RESULTS.md` agree |
 | `cargo xtask check --quick` | The same without the three faulted steps, and churn with seed 1 only |
 | `pwsh tools/gate.ps1` | The full gate on Windows, and on Linux in a container as an ordinary user. `-Quick` and `-System windows` or `linux` narrow it |
 
@@ -46,22 +46,25 @@ These faults were first made by hand in phases one and two. The others made then
 
 ## 3. Measuring
 
-The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `docs/knowledge.md` section 2. Nothing fails on a timing.
+The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `bench/RESULTS.md`. Nothing fails on a timing.
 
 The blocks, which the engine does not use yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
 
+<<<<<<< HEAD
 The same blocks are asked through the pool of threads, 200 times for each of three questions, by `cargo test --release -p kojast --lib pool::tests::the_time -- --ignored --nocapture`, with the same `KOJAST_INDEX_FILE`; it prints the median and the slowest 1%.
 
 The targets are in `bench/targets.toml`; until task W21 creates it, in `tracker/phase-3/plan.md`, "Targets".
+=======
+The targets are in `bench/targets.toml`. One command measures a scenario and leaves one record, `tools/measure.ps1` (its arguments and exit codes are at its head); `cargo xtask bench-compare` judges a record against the targets, and against Everything where it was asked in the same session; `cargo xtask bench-report` writes `bench/RESULTS.md` from the records, and the gate's step `bench records` is red when a record and the page disagree.
+>>>>>>> origin/phase-3
 
 ## 4. Planned, not built
 
 The section is that of `reports/Verification proposal 2026-12-28.md`.
 
-- A model checked against the index at every step: phase three brings it for the compact index, tasks W25 and W26a (2.1)
+- A model checked against the index at every step in the running engine: the blocks are checked against the map as a module (section 2, task W25); side by side in the engine, shadow mode, is task W26a (2.1)
 - A simulated file system that misbehaves on purpose (2.2)
 - Fuzzing of everything that reads foreign bytes (2.3)
 - Runs that kill the engine, damage the saved file or take a volume away (2.5)
 - A standing comparison of counts with Everything and plocate; the bench scripts compare counts when they are run (2.6)
 - Generated trees of 100,000, 10 million and 30 million entries, one of long unique names and one of non-Latin names (3.1)
-- One JSON record per measurement and a command that fails on a regression: task W21 (3.4)

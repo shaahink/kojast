@@ -1,6 +1,6 @@
 # Kojast architecture
 
-What is built, as of the start of phase three (2026-12-29). Why it is so is in `docs/decisions.md`. The design of 2026-12-28, most of which is not built, is `reports/Design proposal 2026-12-28.md`; "the proposal" below means that file. Marks are those of `docs/knowledge.md`.
+What is built, as of the start of phase three (2026-12-29). Why it is so is in `docs/decisions.md`. The design of 2026-12-28, most of which is not built, is `reports/Design proposal 2026-12-28.md`; "the proposal" below means that file. Marks are those of `docs/lessons.md`.
 
 ## 1. What Kojast is
 
@@ -57,6 +57,7 @@ The modules of `crates/kojast/src`:
 | `channel.rs`, `serve/` | What both sides need from the system: a pipe on Windows, a socket on Linux, "not built" elsewhere |
 | `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
+| `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Ported and checked against the map, and not used by the engine yet (section 10) |
 
 Who uses whom. Each line uses only what stands in lines below it, so there is no circle:
 
@@ -139,11 +140,11 @@ Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of 
 
 ## 9. What it costs today
 
-A plain walk of the system drive without admin rights takes a median of 21.5 s, five runs, none known to be cold; 105 folders refused [measured, `docs/knowledge.md` 5d]. The engine's figures are in `docs/knowledge.md` section 2.
+A plain walk of the system drive without admin rights takes a median of 21.5 s, five runs, none known to be cold; 105 folders refused [measured, `reports/Research before the build, 2026-12.md` 5d]. The engine's figures are in `bench/RESULTS.md`.
 
 ## 10. Next: the compact index
 
-Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). Task W24 writes the design note that will fill this section. Task W23 adds a crate, `kojast-core`, for the index, the search, the view and the live rules.
+Phase three replaces the map of `index.rs` by small blocks of entries in path order, changed in place (`docs/decisions.md`, K31). The design is `reports/Design note, the blocks in the product.md` (task W24). The blocks are in the tree as `crates/kojast/src/blocks`, checked against the map after each of many random changes (task W25, `docs/verification.md` section 2); the engine still answers from the map. Task W23 adds a crate, `kojast-core`, for the index, the search, the view and the live rules.
 
 ## 11. Not built, kept as proposal
 

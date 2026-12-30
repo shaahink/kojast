@@ -119,7 +119,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W33 the flaky socket test; every red run recorded | | done |
 | Ground | W21 measuring as one command, with records and one file of targets | | done; the row `burst_made_asked_after` is not steady and decides nothing yet (X20) |
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | done; the nightly job runs from `main` only (X9) |
-| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
+| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | done; `docs/knowledge.md` is a page of pointers (`tracker/phase-3/w36b.md`) |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |
 | Ground | W22 what the cold review left | W34 | done; decisions K57 to K59 by the run |
@@ -130,7 +130,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W38 | todo |
 | Swap | W38 `watch.rs` in three; one protocol module | | done; decisions K85 to K87 by the run; what it leaves for W23 and W39 is in `tracker/phase-3/w38.md` |
 | Swap | W25 the blocks, ported test-first, checked against the map | | done as a module the engine does not use, in `crates/kojast/src/blocks`; W23 moves it; decisions K88 to K91 by the run; before the engine answers from it: X25 to X28, and the timings on the real trees |
-| Swap | W43 a pool of our own for searching | W25 | todo |
+| Swap | W43 a pool of our own for searching | W25 | done as a module the engine does not use: 77 lines, `crates/kojast/src/pool.rs`; decisions K92 and K93 by the run; the timings on the real trees are open |
 | Swap | W26a shadow mode: map and blocks side by side in the engine | W23, W25, W43; X26 to X28 closed first | todo |
 | Swap | W26b the engine answers from the blocks. **Gate B** | W26a | todo |
 | Harden | W26c answers from a snapshot, off the owner thread | W26b | todo |
@@ -144,7 +144,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 
 ## Figures by task
 
-Generated into `bench/RESULTS.md` from the records, from W21 on. Until then: `docs/knowledge.md` section 2 and `tracker/week-2.md`, "Figures by task", read with the corrections in `tracker/phase-3/findings.md` (D1 to D3).
+Generated into `bench/RESULTS.md` from the records, from W21 on. Before that: the same page, "Before the records", where the corrections D1 to D3 are made, and `tracker/week-2.md`, "Figures by task", read with those corrections in `tracker/phase-3/findings.md`.
 
 ## For the owner
 
