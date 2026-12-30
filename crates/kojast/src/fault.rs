@@ -1,0 +1,29 @@
+//! The deliberate faults in the rules of `live.rs`, one cargo feature each, all off. The
+//! gate builds each and checks that the test for that rule finds it (`cargo xtask check`,
+//! the step "rules, faulted"). They are explained in `Cargo.toml`.
+
+/// Rule 3: a folder is watched only when its listing is applied.
+pub const WATCHED_LAST: bool = cfg!(feature = "deliberate-fault-watches-after-listing");
+
+/// Rule 4: a listing wins over later events.
+pub const LISTING_WINS: bool = cfg!(feature = "deliberate-fault-listing-wins-over-events");
+
+/// Rule 5: a name that may now be another folder is not read again.
+pub const NOT_READ_AGAIN: bool = cfg!(feature = "deliberate-fault-new-folder-is-not-read");
+
+/// Rule 5: a listing that is void counts.
+pub const VOID_COUNTS: bool = cfg!(feature = "deliberate-fault-void-listing-counts");
+
+const ANY: bool = WATCHED_LAST || LISTING_WINS || NOT_READ_AGAIN || VOID_COUNTS;
+
+const _: () = assert!(
+    !ANY || option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
+    "this feature breaks Kojast on purpose; see crates/kojast/Cargo.toml"
+);
+
+/// A program built this way says so each time it runs.
+pub fn say() {
+    if ANY {
+        eprintln!("kojast: BUILT WITH A DELIBERATE FAULT in a rule of live.rs");
+    }
+}

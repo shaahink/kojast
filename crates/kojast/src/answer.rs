@@ -13,11 +13,10 @@ use crate::view::Tidy;
 use crate::{Entry, Index, Problem, Row, View, exact_path};
 
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
-/// That there is a limit by default is not approved yet: gate G1 in `TRACKER.md`.
+/// Why there is a limit by default: `docs/decisions.md`, K25.
 pub const DEFAULT_LIMIT: usize = 100;
 
-/// The view of a request that names none. Which one it should be is not decided yet:
-/// gate G6 in `TRACKER.md`.
+/// The view of a request that names none (`docs/decisions.md`, K30).
 pub const DEFAULT_VIEW: View = View::All;
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows

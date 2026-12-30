@@ -6,6 +6,7 @@
 
 #[path = "../src/feed/windows_calls.rs"]
 mod calls;
+mod denied;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -20,6 +21,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use calls::{Changes, open_to_ask, path_of};
+use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -184,7 +186,7 @@ fn has(seen: &[Seen], did: Did, name: impl AsRef<OsStr>) -> bool {
     seen.iter().any(|(d, n)| *d == did && n == name.as_ref())
 }
 
-/// `path` as `cmd` and `icacls` take it.
+/// `path` as `cmd` takes it.
 fn plain(path: &Path) -> Result<&str, Box<dyn Error>> {
     let path = path.to_str().ok_or("an odd path")?;
     Ok(path.strip_prefix(r"\\?\").unwrap_or(path))
@@ -195,35 +197,6 @@ fn run(program: &str, args: &[&str]) -> TestResult {
     match output.status.success() {
         true => Ok(()),
         false => Err(format!("{program} {args:?}: {output:?}").into()),
-    }
-}
-
-/// Takes rights away from everyone (S-1-1-0 in any language) until dropped.
-struct Denied(PathBuf);
-
-impl Denied {
-    /// The right to list a folder. The system must really refuse it then.
-    fn listing(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let denied = Denied::rights(folder, "RD")?;
-        let refused = fs::read_dir(&denied.0).map(drop).map_err(|e| e.kind());
-        assert_eq!(refused, Err(io::ErrorKind::PermissionDenied));
-        Ok(denied)
-    }
-
-    fn rights(path: PathBuf, rights: &str) -> Result<Self, Box<dyn Error>> {
-        let denied = Denied(path); // First, so that half a change is undone as well.
-        let change = format!("*S-1-1-0:({rights})");
-        run("icacls", &[plain(&denied.0)?, "/deny", &change])?;
-        Ok(denied)
-    }
-}
-
-impl Drop for Denied {
-    fn drop(&mut self) {
-        let given = plain(&self.0).and_then(|p| run("icacls", &[p, "/remove:d", "*S-1-1-0"]));
-        if let Err(e) = given {
-            eprintln!("could not give back access to {:?}: {e}", self.0);
-        }
     }
 }
 

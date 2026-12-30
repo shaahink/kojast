@@ -36,13 +36,14 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | Public items have a comment | Step "lints": `missing_docs` |
 | `unsafe` only in the files of a list | `rules.rs`: `unsafe_only_in_listed_files`; and `unsafe_code`, denied in `Cargo.toml` |
 | `cfg` for a system only in the files of a list | `rules.rs`: `cfg_for_a_system_only_in_listed_files` |
-| In product code, `.ok()`, `unwrap_or_default()` and `let _ =` have a comment `// Dropped:` that says why, on the line or alone on the line before | `rules.rs`: `what_is_dropped_says_why` |
+| In product code, `.ok()`, `unwrap_or_default()`, `let _ =` and `drop(...)` of what a call returns have a comment `// Dropped:` that says why, on the line or alone on the line before | `rules.rs`: `what_is_dropped_says_why` |
 | No path below a person's home folder in a text file; write `<name>` for the person | `rules.rs`: `no_path_below_a_home_folder` |
 | Direct dependencies are on a list, for each of our packages | `packages.rs`: `direct_dependencies_are_listed` |
 | Every package's licence can be met with MIT, Apache-2.0, BSD, ISC, Zlib or Unicode | `packages.rs`: `licences_are_permissive` |
 | `rust-version` is the compiler of `rust-toolchain.toml` | `packages.rs`: `rust_version_is_the_toolchain` |
-| A fact test that a comment names exists | `citations.rs`: `every_test_that_a_comment_names_exists` |
+| A fact test that a comment names exists, on a system the comment's line is built for; a shorter name in backticks is a word of the code | `citations.rs`: `every_test_that_a_comment_names_exists` |
 | Tests pass, and the index matches the disk | Steps "tests", "compare" and "churn", and the last two with a fault that they must find |
+| A rule of `live.rs` is guarded by a test | Step "rules, faulted": the rule is broken, and the test must be red |
 
 A new crate gets a line in `MAY_USE` in `packages.rs`, and its name in the commands at the top of `xtask/src/check.rs`. The lists of files cover all of `crates/` and `xtask/`.
 
@@ -50,7 +51,7 @@ Not checked yet:
 
 - `kojast-core` has no I/O, no threads and no dependency on a system: the crate comes with task W23, and its line in `MAY_USE` then says what it may use.
 - What the comment of a public item says: `missing_docs` sees only that there is one.
-- An error dropped in another way, as with `drop(...)`.
+- An error dropped in another way, as with `drop(name)` of a result that has a name.
 - That the documents are true: section 4, by review.
 - Anything in `spikes/`, apart from paths and the licences of `spikes/layout`, which is in the workspace.
 

@@ -7,6 +7,7 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 ### Fixed
 
 - A file name with characters that change direction, are invisible or control a terminal can no longer be shown as another name. The text output quotes and escapes it; JSON has them as `\uXXXX`, with the same value.
+- `kojast index` no longer counts a folder or file that was deleted while it ran as a problem, which made the index `partial`. If the root itself goes away meanwhile it is an error, and no index is saved.
 
 ## Phase two, 2026-12-29 (`tracker/week-2.md`)
 

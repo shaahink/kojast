@@ -6,8 +6,8 @@ How we know that the index is right: the checks that exist, as of the start of p
 
 | Command | Runs |
 |---|---|
-| `cargo xtask check` | On this system: format, lints, all tests, compare, compare with the fault, churn with seeds 1 to 10, churn with the fault for the same seeds |
-| `cargo xtask check --quick` | The same without the two faulted steps, and churn with seed 1 only |
+| `cargo xtask check` | On this system: format, lints, all tests, compare, compare with the fault, churn with seeds 1 to 10, churn with the fault for the same seeds, and the tests of the live rules with a fault in each rule |
+| `cargo xtask check --quick` | The same without the three faulted steps, and churn with seed 1 only |
 | `pwsh tools/gate.ps1` | The full gate on Windows, and on Linux in a container as an ordinary user. `-Quick` and `-System windows` or `linux` narrow it |
 
 It goes on after a red step, prints one line per step at the end, and exits with 1 if any was red.
@@ -19,19 +19,27 @@ It goes on after a red step, prints one line per step at the end, and exits with
 | Check | What it shows | Command |
 |---|---|---|
 | Fact tests | That Linux and Windows behave as the code relies on, asked of the real system | `cargo test --locked -p kojast --test disk_facts --test inotify_facts --test windows_facts --test serve_facts`; for the listing tools `cargo test --locked -p xtask --test listing_facts` |
-| Citations | That every fact test named in a comment exists | `cargo test --locked -p xtask --test citations` |
+| Citations | That every fact test named in a comment exists, on a system that line is built for | `cargo test --locked -p xtask --test citations` |
 | The rules of the code | That the tree keeps the rules listed in `docs/engineering.md` section 2: paths, `unsafe`, `cfg`, dropped errors, dependencies, licences, the compiler | `cargo test --locked -p xtask --test rules --test packages` |
 | The live rules | That `live.rs` keeps its ordering rules, event by event, without a disk | `cargo test --locked -p kojast --lib live::` |
 | The product as a user meets it | Commands, answers, the engine, its clients | `cargo test --locked -p kojast --test acceptance --test watch --test serve` |
 | Compare | That the index of `kojast index` equals the disk, three ways | `cargo xtask compare ROOT`, with ROOT empty or missing |
 | Churn | That the index of `kojast watch` equals the disk after changes made while it ran | `cargo xtask churn --seed N --ops 200` |
 | Compare and churn, faulted | That the two can see a fault | the same with `--with-deliberate-fault` |
+| Rules, faulted | That the tests of the live rules see a fault in each | a step of `cargo xtask check` |
 
 **Compare** builds a fixture with the awkward cases (links, junctions, a loop of links, hard links, open files, folders that refuse, odd names) and takes three lists of it: what the test driver made, what the system's own tools list (`find`; `dir` and .NET), and what Kojast has. The driver is checked against the system's tools first; if they disagree, the fault is in the test or the platform, and the exit code is 2, not 1. `xtask` does not use the `kojast` library, so the two share no code and no mistake in it.
 
-**Churn** makes a tree and changes it from a seed: the first half while the first scan runs, the rest on a live index. Then it writes a marker file, waits until the marker has come through the feed and nothing is pending, and compares the same three ways. A red seed can be run again: the seed alone decides the changes. A red result is never retried.
+**Churn** makes a tree and changes it from a seed: the first half while the first scan runs, the rest on a live index. The scan is held until the first change is made and the first question asked, so at least one change always falls into it. Then it writes a marker file, waits until the marker has come through the feed and nothing is pending, and compares the same three ways. A red seed can be run again: the seed alone decides the changes. A red result is never retried.
 
 **The faulted variants** are builds of Kojast that are wrong on purpose. For compare, the walk drops every hundredth entry; it must be found. For churn, the engine ignores every fiftieth event; at least 5 of the 10 seeds must find it, because a seed can miss it by chance. Such a build is not possible by accident (`crates/kojast/Cargo.toml`).
+
+**The faulted rules** are four more such builds, each with one rule of `live.rs` broken (`crates/kojast/src/fault.rs`), and for each the one test that must then be red: a listing that wins over later events (rule 4), a new folder that is not read again and a void listing that counts (both rule 5), and a folder that is watched only after it was listed (rule 3). The last is built on Linux only: the feed of Windows watches the whole root at once, so there it changes nothing.
+
+These faults were first made by hand in phases one and two. The others made then guard no rule of `live.rs` and are not kept as builds:
+
+- *In the feed of Windows* (`tracker/week-1.md`, W4, with the test that saw each): `watch` does not wait for the first read; an empty batch is dropped; any spelling of a name is accepted; short names are taken as they are; lost access is not asked for; a moved root is not asked for; access to the root is not asked for.
+- *In the engine and its clients* (`tracker/week-2.md`, W16, "Faults put in on purpose", and the three checks taken out after its review): 23, in `serve.rs`, `ask.rs`, `inbox.rs` and `watch.rs`.
 
 **Relied on and not tested** is listed where it was found: `tracker/week-1.md` under W5, and `reports/Design note, asking the running engine.md`, section 10.
 

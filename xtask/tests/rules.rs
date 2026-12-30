@@ -4,10 +4,14 @@
 //! they are on the disk; none asks `git`, which has no answer where the gate runs in a
 //! container.
 
+mod rust_text;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
+
+use rust_text::{apart, end_of_first, end_of_item, words};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -25,8 +29,10 @@ const WITH_CFG: &[&str] = &[
     "crates/kojast/src/main.rs", "crates/kojast/src/serve.rs",
     "crates/kojast/src/serve/tests.rs", "crates/kojast/src/store.rs",
     "crates/kojast/src/view.rs", "crates/kojast/tests/acceptance.rs",
+    "crates/kojast/tests/denied/mod.rs",
     "crates/kojast/tests/disk_facts.rs", "crates/kojast/tests/inotify_facts.rs",
     "crates/kojast/tests/serve.rs", "crates/kojast/tests/serve_facts.rs",
+    "crates/kojast/src/watch.rs",
     "crates/kojast/tests/watch.rs", "crates/kojast/tests/windows_facts.rs",
     "xtask/src/churn.rs", "xtask/src/decisions.rs", "xtask/src/fixture.rs",
     "xtask/src/index_dump.rs", "xtask/src/main.rs", "xtask/src/os_listing.rs",
@@ -64,81 +70,6 @@ fn files(folders: &[&str], kinds: &[&str]) -> Result<Vec<(String, String)>> {
     Ok(all)
 }
 
-/// Rust text taken apart: the code, with strings empty, and the comments. Both have the
-/// lines of the text. A comment within a comment ends both.
-fn apart(text: &str) -> (String, String) {
-    let (mut code, mut comments) = (String::new(), String::new());
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let comment = if rest.starts_with("//") {
-            Some(rest.find('\n').unwrap_or(rest.len()))
-        } else if rest.starts_with("/*") {
-            Some(rest.find("*/").map_or(rest.len(), |at| at + 2))
-        } else {
-            None
-        };
-        let length = comment.or_else(|| literal(rest));
-        let (part, after) = rest.split_at(length.unwrap_or(first.len_utf8()));
-        let line_ends = "\n".repeat(part.matches('\n').count());
-        let (of_code, of_comments) = match (comment, length) {
-            (Some(_), _) => (line_ends, part.into()),
-            (None, Some(_)) => (format!("\"\"{line_ends}"), line_ends),
-            (None, None) => (part.into(), line_ends),
-        };
-        code.push_str(&of_code);
-        comments.push_str(&of_comments);
-        rest = after;
-    }
-    (code, comments)
-}
-
-/// How long the string or character is that `text` begins with, if it does.
-fn literal(text: &str) -> Option<usize> {
-    if let Some(after) = text.strip_prefix('r') {
-        let quoted = after.trim_start_matches('#');
-        let hashes = after.len() - quoted.len();
-        let end = format!("\"{}", "#".repeat(hashes));
-        let inside = quoted.strip_prefix('"')?;
-        return Some(1 + hashes + 1 + inside.find(&end)? + end.len());
-    }
-    if text.starts_with('"') {
-        let mut is_escaped = false;
-        for (at, c) in text.char_indices().skip(1) {
-            match c {
-                _ if is_escaped => is_escaped = false,
-                '\\' => is_escaped = true,
-                '"' => return Some(at + 1),
-                _ => {}
-            }
-        }
-    }
-    let inside = text.strip_prefix('\'')?;
-    if inside.starts_with('\\') {
-        return Some(1 + 2 + inside.get(2..)?.find('\'')? + 1);
-    }
-    let length = inside.chars().next()?.len_utf8();
-    inside[length..].starts_with('\'').then_some(length + 2) // Or it is a lifetime.
-}
-
-fn words(code: &str) -> impl Iterator<Item = &str> {
-    code.split(|c: char| !c.is_alphanumeric() && c != '_')
-}
-
-/// Where the first thing in brackets ends, or the text before `,` or `;` if that is first.
-fn end_of_first(code: &str) -> usize {
-    let mut depth = 0;
-    for (at, c) in code.char_indices() {
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' if depth <= 1 => return at + 1,
-            ')' | ']' | '}' => depth -= 1,
-            ',' | ';' if depth == 0 => return at + 1,
-            _ => {}
-        }
-    }
-    code.len()
-}
-
 fn has_unsafe(code: &str) -> bool {
     words(code).any(|word| word == "unsafe")
 }
@@ -151,10 +82,31 @@ fn has_cfg(code: &str) -> bool {
         .any(|piece| words(&piece[..end_of_first(piece)]).any(|word| of_system.contains(&word)))
 }
 
+/// The lines where `drop(` is given what a call returns.
+fn drops_of_calls(code: &str) -> BTreeSet<usize> {
+    let is_of_name = |c: char| c.is_alphanumeric() || c == '_';
+    let is_call = |(at, _): (usize, &str)| {
+        let (before, after) = (&code[..at], &code[at + "drop".len()..]);
+        let given = &after[1..end_of_first(after)];
+        !before.ends_with(is_of_name)
+            && !before.ends_with("fn ")
+            && given
+                .split('(')
+                .rev()
+                .skip(1)
+                .any(|name| name.ends_with(|c| is_of_name(c) || c == '>'))
+    };
+    let calls = code.match_indices("drop(").filter(|found| is_call(*found));
+    calls
+        .map(|(at, _)| code[..at].matches('\n').count())
+        .collect()
+}
+
 /// The lines of product code that drop an error or a missing value and do not say why.
 fn dropped(text: &str) -> Vec<usize> {
     let (code, comments) = apart(text);
     let code = without_tests(&code);
+    let calls = drops_of_calls(&code);
     let (code, comments): (Vec<_>, Vec<_>) = (code.lines().collect(), comments.lines().collect());
     let says_why = |n: usize| {
         let comment = comments.get(n).map_or("", |comment| comment.trim());
@@ -164,7 +116,7 @@ fn dropped(text: &str) -> Vec<usize> {
     let is_alone = |n: usize| code[n].trim().is_empty();
     let drops = [".ok()", "unwrap_or_default()", "let _ ="];
     (0..code.len())
-        .filter(|n| drops.iter().any(|form| code[*n].contains(form)))
+        .filter(|n| calls.contains(n) || drops.iter().any(|form| code[*n].contains(form)))
         .filter(|n| !says_why(*n) && !(*n > 0 && is_alone(*n - 1) && says_why(*n - 1)))
         .map(|n| n + 1)
         .collect()
@@ -175,11 +127,7 @@ fn without_tests(code: &str) -> String {
     let mark = "#[cfg(test)]";
     let (mut kept, mut rest) = (String::new(), code);
     while let Some((before, item)) = rest.split_once(mark) {
-        let mut end = 0;
-        // Other attributes, the parameters and the body are each in brackets.
-        while !item[..end].ends_with(['}', ';', ',']) && end < item.len() {
-            end += end_of_first(&item[end..]);
-        }
+        let end = end_of_item(item);
         kept.push_str(before);
         kept.push_str(&"\n".repeat(item[..end].matches('\n').count()));
         rest = &item[end..];
@@ -270,6 +218,17 @@ fn what_is_dropped_says_why() -> Result<()> {
     Ok(())
 }
 
+/// Told by the name of "everyone" that `icacls` is given.
+#[test]
+fn a_right_to_a_folder_is_taken_away_in_one_file() -> Result<()> {
+    let everyone = ["*S-1", "1-0"].join("-"); // Or this file would have it too.
+    let files = files(&["crates", "xtask"], &["rs"])?;
+    let with = files.iter().filter(|(_, text)| text.contains(&everyone));
+    let with: BTreeSet<_> = with.map(|(file, _)| file.as_str()).collect();
+    assert_eq!(with, BTreeSet::from(["crates/kojast/tests/denied/mod.rs"]));
+    Ok(())
+}
+
 #[test]
 #[rustfmt::skip]
 fn a_home_folder_is_seen_in_every_spelling() {
@@ -325,4 +284,16 @@ fn a_drop_without_a_reason_is_seen() {
     let tests = "#[cfg(test)]\nmod tests {\n    fn a(b: [u8; 2]) { c.ok(); }\n}\nd.ok();\n\
                  #[cfg(test)]\n#[path = \"e\"]\nfn f(g: u8) {\n    h.ok();\n}\ni.ok();";
     assert_eq!(dropped(tests), [5, 11]);
+}
+
+/// What a call gives may be an error. That a value with a name is one cannot be seen here.
+#[test]
+fn a_result_given_to_drop_is_seen() {
+    let bare = "drop(a.send(b));\nmem::drop(c(\"d\"));\ne => drop(\n    f::<G>(),\n),";
+    assert_eq!(dropped(bare), [1, 2, 3]);
+    let with_reason = "// Dropped: why.\ndrop(a.send(b));\ndrop(c()); // Dropped: why.";
+    assert!(dropped(with_reason).is_empty());
+    let no_calls = "drop(a);\ndrop((b, c.d));\nfn drop(&mut self) {}\nraindrop(e());\n\
+                    drop_the_rest(f());\ng.map(drop);";
+    assert!(dropped(no_calls).is_empty());
 }

@@ -158,7 +158,7 @@ fn answer(
     // Neither system lets a client of the standard library stop waiting by itself.
     let started = start(move || {
         let root = root.as_deref();
-        // If nobody listens, it was too late.
+        // Dropped: if nobody listens, it was too late, and `ask` has said so.
         drop(send.send(exchange(&folder, root, &request, &user, until, &pass_over)));
     });
     started.map_err(|e| failed(e.to_string()))?;
@@ -259,7 +259,7 @@ fn running(
         match looked {
             Ok(Look::Runs(engine)) => all.push((engine.watching, path)),
             Ok(_) => {}
-            // If nobody listens, the client has given up.
+            // Dropped: if nobody listens, the client has given up.
             Err(why) => drop(pass_over.send(format!("passed over: {why}"))),
         }
     }

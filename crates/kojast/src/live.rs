@@ -40,7 +40,7 @@ use std::ffi::{OsStr, OsString};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
-use crate::{Entry, Kind};
+use crate::{Entry, Kind, fault};
 
 /// Names directly in the root that start with this are sync markers: a test makes
 /// one and waits until the feed has delivered it (`docs/matches.md`, decision 8).
@@ -185,7 +185,9 @@ impl Live {
         let Some(open) = self.open.get_mut(folder) else {
             return;
         };
-        if let Some(touched) = &mut open.waiting {
+        if let Some(touched) = &mut open.waiting
+            && !fault::LISTING_WINS
+        {
             touched.insert(name.to_os_string()); // Rule 4.
         }
         let is_marker = name.as_encoded_bytes().starts_with(MARKER.as_bytes());
@@ -200,7 +202,7 @@ impl Live {
         let Some(open) = self.open.get_mut(folder) else {
             return; // Rule 5: no longer wanted.
         };
-        if open.point != point {
+        if open.point != point && !fault::VOID_COUNTS {
             return; // Rule 5: a newer listing has been asked for.
         }
         let Some(touched) = open.waiting.take() else {
@@ -283,6 +285,7 @@ impl Live {
                     self.remove(path);
                 }
                 self.entries.insert(path.to_path_buf(), entry);
+                let again = again && !fault::NOT_READ_AGAIN;
                 if entry.kind == Kind::Folder && (again || !self.open.contains_key(path)) {
                     self.read_again(path);
                 }

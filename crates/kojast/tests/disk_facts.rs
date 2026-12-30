@@ -4,6 +4,8 @@
 //! the test in a comment. Run as an ordinary user, on NTFS or ext4.
 #![cfg(any(target_os = "linux", windows))]
 
+mod denied;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::ffi::OsString;
@@ -14,6 +16,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -74,7 +78,7 @@ fn run(command: &mut Command) -> TestResult {
     }
 }
 
-/// `path` as `cmd`, `icacls` and `attrib` take it.
+/// `path` as `cmd` and `attrib` take it.
 #[cfg(windows)]
 fn plain(path: &Path) -> Result<&str, Box<dyn Error>> {
     let path = path.to_str().ok_or("an odd path")?;
@@ -92,43 +96,6 @@ fn link_to_folder(target: &Path, link: &Path) -> TestResult {
     let mut mklink = Command::new("cmd");
     mklink.args(["/d", "/c", "mklink", "/J"]);
     run(mklink.arg(plain(link)?).arg(plain(target)?))
-}
-
-/// Takes away the right to list a folder until dropped.
-struct Denied(PathBuf);
-
-impl Denied {
-    fn new(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let denied = Denied(folder); // First, so that half a change is undone as well.
-        set_listable(&denied.0, false)?;
-        Ok(denied)
-    }
-}
-
-impl Drop for Denied {
-    fn drop(&mut self) {
-        if let Err(e) = set_listable(&self.0, true) {
-            eprintln!("could not give back access to {:?}: {e}", self.0);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn set_listable(folder: &Path, listable: bool) -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = if listable { 0o700 } else { 0o000 };
-    let mode = fs::Permissions::from_mode(mode);
-    Ok(fs::set_permissions(folder, mode)?)
-}
-
-/// S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
-#[cfg(windows)]
-fn set_listable(folder: &Path, listable: bool) -> TestResult {
-    let change = match listable {
-        true => ["/remove:d", "*S-1-1-0"],
-        false => ["/deny", "*S-1-1-0:(RD)"],
-    };
-    run(Command::new("icacls").arg(plain(folder)?).args(change))
 }
 
 /// Sets the modified time of a folder, so that no test has to wait for the clock.
@@ -225,7 +192,7 @@ fn a_folder_that_may_not_be_listed_says_permission_denied() -> TestResult {
     let temp = Temp::new()?;
     fs::create_dir(temp.at("d"))?;
     fs::write(temp.at("d").join("hidden"), "x")?;
-    let denied = Denied::new(temp.at("d"))?;
+    let denied = Denied::listing(temp.at("d"))?;
     let refused = fs::read_dir(temp.at("d")).map(drop);
     assert_eq!(
         refused.map_err(|e| e.kind()),

@@ -4,6 +4,8 @@
 //! No test here skips itself. The unreadable-folder tests fail when run by a user
 //! who can read everything (root), because they would prove nothing.
 
+mod denied;
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
@@ -14,6 +16,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+use denied::Denied;
 use kojast::{
     Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Index, Kind, Problem, Query, Row, Sort,
     Status, View, walk,
@@ -45,44 +48,7 @@ impl Drop for TempDir {
     }
 }
 
-/// Takes away this user's right to `dir`, and gives it back when dropped.
-struct Denied(PathBuf);
-
-impl Denied {
-    /// `mode` is the Unix mode to set; Windows always denies listing.
-    fn new(dir: &Path, mode: u32) -> io::Result<Self> {
-        let denied = Denied(dir.to_path_buf());
-        set_denied(dir, Some(mode))?;
-        Ok(denied)
-    }
-}
-
-impl Drop for Denied {
-    fn drop(&mut self) {
-        if let Err(e) = set_denied(&self.0, None) {
-            eprintln!("could not restore access to {:?}: {e}", self.0);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn set_denied(dir: &Path, mode: Option<u32>) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = mode.unwrap_or(0o700);
-    fs::set_permissions(dir, fs::Permissions::from_mode(mode))
-}
-
-#[cfg(windows)]
-fn set_denied(dir: &Path, mode: Option<u32>) -> io::Result<()> {
-    // S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
-    let change: &[&str] = match mode {
-        Some(_) => &["/deny", "*S-1-1-0:(RD)"],
-        None => &["/remove:d", "*S-1-1-0"],
-    };
-    run(Command::new("icacls").arg(plain(dir)).args(change)).map(drop)
-}
-
-/// `dir` without the `\\?\` prefix, which cmd and icacls do not all accept.
+/// `dir` without the `\\?\` prefix, which cmd does not accept.
 #[cfg(windows)]
 fn plain(dir: &Path) -> PathBuf {
     match dir.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
@@ -295,13 +261,7 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
     fs::create_dir_all(&secret)?;
     write_file(&secret.join("hidden.txt"), 1, 0)?;
     write_file(&root.join("open.txt"), 1, 0)?;
-    let _restore = Denied::new(&secret, 0o000)?;
-    let denied = fs::read_dir(&secret).map(drop).map_err(|e| e.kind());
-    assert_eq!(
-        denied,
-        Err(io::ErrorKind::PermissionDenied),
-        "this user can read everything; run the tests as an ordinary user"
-    );
+    let _restore = Denied::listing(&secret)?;
 
     let index = walk(&root)?;
     assert_eq!(paths(&index.refused), [Path::new("secret")]);
@@ -346,7 +306,7 @@ fn entry_that_cannot_be_read_is_counted() -> TestResult {
     let dir = temp.0.join("names-only");
     fs::create_dir(&dir)?;
     write_file(&dir.join("file"), 1, 0)?;
-    let _restore = Denied::new(&dir, 0o400)?;
+    let _restore = Denied::all_but(&dir, 0o400)?;
     let denied = fs::metadata(dir.join("file"))
         .map(drop)
         .map_err(|e| e.kind());

@@ -3,6 +3,8 @@
 //! behaviours names the test in a comment. Run as an ordinary user.
 #![cfg(target_os = "linux")]
 
+mod denied;
+
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -16,6 +18,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use denied::Denied;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
 use rustix::io::Errno;
 
@@ -332,10 +335,8 @@ fn a_folder_that_cannot_be_read_or_is_a_link_cannot_be_watched() -> TestResult {
     symlink(&folder, probe.at("link"))?;
     assert_eq!(probe.watch(&probe.at("link")), Err(Errno::NOTDIR));
     assert_eq!(probe.watch(&probe.at("gone")), Err(Errno::NOENT));
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000))?;
-    let watched = probe.watch(&folder);
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
-    assert_eq!(watched, Err(Errno::ACCESS), "run this as an ordinary user");
+    let _denied = Denied::listing(&folder)?;
+    assert_eq!(probe.watch(&folder), Err(Errno::ACCESS));
     Ok(())
 }
 
