@@ -1,0 +1,197 @@
+//! Timings, on request and on one thread, in this process alone; they judge nothing:
+//!
+//! `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture
+//! --test-threads 1`
+//!
+//! `KOJAST_INDEX_FILE` names a file that `kojast index --root DIR --index-file FILE` wrote.
+//! It holds names of the disk, so it stays outside the repository. Without it a tree is
+//! made up. Only questions, counts and times are printed, and never a name of the tree.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use super::Blocks;
+use super::search::{Caller, Stop, Wanted};
+use super::tests::tree;
+use crate::{Index, Query, Row, Sort, View, search};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// As many as a call of `pack_some` is to take (`docs/decisions.md`, K62).
+const PACKED_AT_ONCE: usize = 32;
+
+fn index() -> Result<Index> {
+    if let Some(file) = std::env::var_os("KOJAST_INDEX_FILE") {
+        return Ok(Index::load(Path::new(&file))?);
+    }
+    println!("a made-up tree; KOJAST_INDEX_FILE names a real one");
+    let entries = tree(300, 1000).into_iter().map(|row| (row.path, row.entry));
+    Ok(Index {
+        root: PathBuf::new(),
+        taken_at: 0,
+        refused: Vec::new(),
+        failed: Vec::new(),
+        entries: entries.collect(),
+    })
+}
+
+fn packed(index: &Index) -> Result<Blocks> {
+    let rows = index.entries.iter().map(|(path, entry)| Row {
+        path: path.clone(),
+        entry: *entry,
+    });
+    Ok(Blocks::from_rows(rows.collect()).map_err(|e| format!("{e:?}"))?)
+}
+
+/// Filled as a scan does it: a listing at a time, a folder before those in it.
+fn by_listing(index: &Index) -> Result<Blocks> {
+    let mut listings = BTreeMap::<(usize, &Path), BTreeMap<_, _>>::new();
+    for (path, entry) in &index.entries {
+        let folder = path.parent().ok_or("an entry without a folder")?;
+        let name = path.file_name().ok_or("an entry without a name")?;
+        let depth = folder.components().count();
+        let listing = listings.entry((depth, folder)).or_default();
+        listing.insert(name.to_os_string(), *entry);
+    }
+    let mut blocks = Blocks::default();
+    let start = Instant::now();
+    for ((_, folder), listed) in &listings {
+        let gone = blocks.set_children(folder, listed, &BTreeSet::new());
+        gone.map_err(|e| format!("{e:?}"))?;
+    }
+    println!("filled by {} listings: {:.1} ms", listings.len(), ms(start));
+    let start = Instant::now();
+    blocks.scan_is_over().map_err(|e| format!("{e:?}"))?;
+    println!("depths checked: {:.2} ms", ms(start));
+    Ok(blocks)
+}
+
+fn ms(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// The median and the slowest of so many times, in ms.
+fn times(count: usize, mut run: impl FnMut()) -> (f64, f64) {
+    let one = |_| {
+        let start = Instant::now();
+        run();
+        ms(start)
+    };
+    let mut times: Vec<f64> = (0..count).map(one).collect();
+    times.sort_by(f64::total_cmp);
+    let median = times.get(count / 2).copied().unwrap_or(0.0);
+    (median, times.last().copied().unwrap_or(0.0))
+}
+
+fn say_size(what: &str, blocks: &Blocks) {
+    let bytes = blocks.bytes() as f64 / blocks.len() as f64;
+    let (entries, count) = (blocks.len(), blocks.list.len());
+    println!("{what}: {entries} entries, {count} blocks, structures {bytes:.1} bytes per entry");
+}
+
+#[test]
+#[ignore = "measures and judges nothing"]
+fn the_standard_questions() -> Result<()> {
+    let index = index()?;
+    let (packed, listed) = (packed(&index)?, by_listing(&index)?);
+    say_size("packed", &packed);
+    say_size("by listing", &listed);
+
+    // A file name that few entries have, as in the prototype.
+    let is_rare = |name: &str| {
+        let query = question(name, Sort::Path, View::All);
+        name.is_ascii()
+            && !name.contains([' ', '"'])
+            && name.len() > 6
+            && ask(&packed, &query).is_ok_and(|total| total <= 10)
+    };
+    let names = index.entries.keys().step_by(1 + index.entries.len() / 200);
+    let mut names = names.filter_map(|path| path.file_name()?.to_str());
+    let exact = names.find(|name| is_rare(name)).unwrap_or("zqxjkvbw.txt");
+
+    println!("ms, one thread, with the first 100 rows: median, slowest");
+    println!(
+        "{:<18} {:>16} {:>16} {:>9}",
+        "", "packed", "by listing", "map"
+    );
+    for (what, text, sort, view) in [
+        ("no match", "zqxjkvbw", Sort::Path, View::All),
+        ("e", "e", Sort::Path, View::All),
+        ("e by size", "e", Sort::Size, View::All),
+        ("ending", ".js", Sort::Path, View::All),
+        ("exact file name", exact, Sort::Path, View::All),
+        ("package json", "package json", Sort::Path, View::All),
+        ("largest", "", Sort::Size, View::All),
+        ("no match, tidy", "zqxjkvbw", Sort::Path, View::Tidy),
+        ("e, tidy", "e", Sort::Path, View::Tidy),
+        ("e by size, tidy", "e", Sort::Size, View::Tidy),
+    ] {
+        let query = question(text, sort, view);
+        let total = search(&index, &query, 0).total;
+        let of = |blocks: &Blocks| -> Result<(f64, f64)> {
+            assert_eq!(ask(blocks, &query)?, total, "{what}");
+            Ok(times(51, || assert_eq!(ask(blocks, &query), Ok(total))))
+        };
+        let (packed, listed) = (of(&packed)?, of(&listed)?);
+        let map = times(5, || assert_eq!(search(&index, &query, 0).total, total));
+        println!(
+            "{what:<18} {:>8.3} {:>7.3} {:>8.3} {:>7.3} {:>9.1}   {total} matches",
+            packed.0, packed.1, listed.0, listed.1, map.0
+        );
+    }
+    Ok(())
+}
+
+fn question(text: &str, sort: Sort, view: View) -> Query<'_> {
+    Query {
+        text,
+        sort,
+        limit: 100,
+        view,
+        problems: 0,
+    }
+}
+
+/// Asks, builds the rows, and gives the total.
+fn ask(blocks: &Blocks, query: &Query) -> std::result::Result<usize, String> {
+    let stop: Stop = Arc::new(|| false);
+    let what = Wanted::new(query).map_err(|e| format!("{e:?}"))?;
+    let hits = blocks.search(&what, &Caller, &stop);
+    let hits = hits.map_err(|e| format!("{e:?}"))?;
+    assert!(hits.rows().count() <= 100);
+    Ok(hits.total())
+}
+
+#[test]
+#[ignore = "measures and judges nothing"]
+fn packing_32_blocks() -> Result<()> {
+    let mut blocks = by_listing(&index()?)?;
+    say_size("before", &blocks);
+    // Something must have changed, or it is not worth asking whether it is loose.
+    blocks.changes = Some(1);
+    let loose = times(101, || {
+        assert!(blocks.is_loose() || blocks.changes == Some(1))
+    });
+    println!("is_loose: {:.3} ms, slowest {:.3}", loose.0, loose.1);
+    let (mut all, start) = (Vec::new(), Instant::now());
+    loop {
+        let start = Instant::now();
+        let is_done = blocks.pack_some(PACKED_AT_ONCE);
+        all.push(ms(start));
+        if is_done.map_err(|e| format!("{e:?}"))? {
+            break;
+        }
+    }
+    let whole = ms(start);
+    all.sort_by(f64::total_cmp);
+    let (median, slowest) = (all[all.len() / 2], all[all.len() - 1]);
+    println!(
+        "packing {PACKED_AT_ONCE} blocks: median {median:.2} ms, slowest {slowest:.2}, {} calls, {whole:.1} ms in all",
+        all.len()
+    );
+    say_size("after", &blocks);
+    Ok(())
+}
