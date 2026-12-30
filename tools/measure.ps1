@@ -241,7 +241,7 @@ if (-not $inContainer) {
 }
 $isTrial = ($Root -and $Root -ne $usualRoot) -or $Scratch -or $Burst -ne 20000 -or $Recovery -ne 20000 -or
     $Rest -ne 120 -or $Corpus -ne 'ifs-corpus' -or $Cache -ne 'warm'
-$system = Get-CimInstance Win32_OperatingSystem
+$windows = Get-CimInstance Win32_OperatingSystem
 $processor = @(Get-CimInstance Win32_Processor)
 $status = git -C $repository status --porcelain -- bench tools ':!bench/results' ':!bench/RESULTS.md' ':!bench/targets.toml'
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -254,10 +254,10 @@ $run = [ordered]@{
     scenario       = $Scenario
     power          = [Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Online' ? 'mains' : 'battery'
     elevated       = $principal.IsInRole('Administrators')
-    free_memory    = $system.FreePhysicalMemory * 1024
+    free_memory    = $windows.FreePhysicalMemory * 1024
     machine        = [ordered]@{ processor = $processor[0].Name.Trim()
-        logical_processors = ($processor | Measure-Object -Sum NumberOfLogicalProcessors).Sum
-        memory = $system.TotalVisibleMemorySize * 1024 }
+        logical_processors = [int]($processor | Measure-Object -Sum NumberOfLogicalProcessors).Sum
+        memory = $windows.TotalVisibleMemorySize * 1024 }
     cache          = $Cache
     in_use         = [bool]$InUse
     trial          = [bool]$isTrial

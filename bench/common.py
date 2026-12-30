@@ -441,8 +441,9 @@ def burst(label, folder, count, look, throughout=False):
     `look(text)` gives (matches, the first match's file name or None, whether the index says it is up to date, what the
     answer says of itself or None). It is asked without pause from the last change on, and with `throughout` from the
     first one on. Returns the seconds from the last change until it was right, for the files made and for the files
-    removed, and the milliseconds of each question asked during the changes. One more file, made last, is the marker: changes are reported in their order, so
-    an index that has it has been told of everything before. Right means the exact count, the marker in it."""
+    removed, and the milliseconds of each question asked during the changes. One more file, made last, is the marker:
+    changes are reported in their order, so an index that has it has been told of everything before. Right means the
+    exact count, the marker in it."""
     require(not os.path.lexists(folder), "the folder for the burst is there already")
     stem = f"kojast-burst-{label}-{os.getpid()}-"
     after_making, after_removing = stem + "end-made.tmp", stem + "end-removed.tmp"
