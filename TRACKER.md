@@ -130,8 +130,9 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W38 | todo |
 | Swap | W38 `watch.rs` in three; one protocol module | | done; decisions K85 to K87 by the run; what it leaves for W23 and W39 is in `tracker/phase-3/w38.md` |
 | Swap | W25 the blocks, ported test-first, checked against the map | | done as a module the engine does not use, in `crates/kojast/src/blocks`; W23 moves it; decisions K88 to K91 by the run; before the engine answers from it: X25 to X28, and the timings on the real trees |
+| Swap | W44 the blocks at their usual limits, before the engine uses them | W25 | done: a second random check at 512 entries a block, with no wrong answer and no lost entry in 100 seeds on Windows; one fault in `is_loose` found and mended (K97); order can be checked outside tests; the scan mended (`tracker/phase-3/w44.md`) |
 | Swap | W43 a pool of our own for searching | W25 | todo |
-| Swap | W26a shadow mode: map and blocks side by side in the engine | W23, W25, W43; X26 to X28 closed first | todo |
+| Swap | W26a shadow mode: map and blocks side by side in the engine | W23, W25, W43, W44 | todo |
 | Swap | W26b the engine answers from the blocks. **Gate B** | W26a | todo |
 | Harden | W26c answers from a snapshot, off the owner thread | W26b | todo |
 | Harden | W26d answers written as they are made; the map leaves the product | W26c | todo |

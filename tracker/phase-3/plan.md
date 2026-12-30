@@ -156,6 +156,12 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 - **Done when:** the check is green for 100 seeds of 200 steps on both systems and red for each fault; a timing in the test's own process on `C:\Code` and the whole drive on one thread is within 1.5 times the prototype's 'blocks, packed, one thread' (records `questions`); `tidy`, which has no figure there, is no slower than on the map; packing 32 blocks is timed on both trees and on the non-Latin tree, at most 20 ms.
 - **Expected:** 1,300 to 1,500 lines. Second reader: yes.
 
+### W44. The blocks at their usual limits, before the engine uses them
+- **Findings:** X26, X27, X28 (the scan), by the second reader of W25. Added by the run on 2026-12-30.
+- **Do:** by a worker who did not write the blocks. (1) A second random check against the map at the usual limits (512 entries, 60,000 name bytes) with made-up names of up to about 250 bytes, folders of several thousand children, answers in several shares, snapshots, packing by ranges, `scan_is_over` and `is_loose`. (2) Order and the first names of blocks can be checked outside tests, `is_sound`. (3) After a match that runs over a name's end the scan goes on at the name's end. (4) Six more faults, each found. (5) A test that pins what the blocks do with a name like `a:b` (X25; W30 repairs the engine).
+- **Done when:** both checks are green for 100 seeds of 200 steps on both systems and red for each fault; the gate is green.
+- **Expected:** tests mostly. Second reader: no (it is the second reading).
+
 ### W43. A pool of our own for searching
 - **Findings:** P6; decision 7.
 - **Read:** `spikes/live-index/src/pool.rs`, module `own`; the note, sections 1 and 2.

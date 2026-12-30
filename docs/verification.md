@@ -12,7 +12,7 @@ How we know that the index is right: the checks that exist, as of the start of p
 
 It goes on after a red step, prints one line per step at the end, and exits with 1 if any was red.
 
-**CI** (`.github/workflows/ci.yml`) runs the quick gate on hosted Linux and Windows machines, for pull requests and for pushes to `main` and `phase-*`. The Linux job also checks that the code compiles for macOS. Weekly, and when started by hand, a job on a real Mac compiles, walks a tree of six entries and searches the saved index. The job `nightly` runs the full gate on both systems and then the integration tests of `kojast` 20 times, once a night on `main` and when started by hand on any branch (`gh workflow run ci.yml --ref BRANCH`).
+**CI** (`.github/workflows/ci.yml`) runs the quick gate on hosted Linux and Windows machines, for pull requests and for pushes to `main` and `phase-*`. The Linux job also checks that the code compiles for macOS. Weekly, and when started by hand, a job on a real Mac compiles, walks a tree of six entries and searches the saved index. The job `nightly` runs the full gate on both systems, then the two random checks of the blocks in full, and then the integration tests of `kojast` 20 times, once a night on `main` and when started by hand on any branch (`gh workflow run ci.yml --ref BRANCH`).
 
 ## 2. The checks
 
