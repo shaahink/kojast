@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use crate::misleading::{escaped, write_json};
@@ -500,10 +500,15 @@ impl Refusal {
     }
 }
 
-/// Why the engine could not answer, if that is what its `line` says.
+/// Why the engine could not answer, if its `line` has the field for it, whatever that holds.
 pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
+    /// An `Option` alone would take a `null` for a field that is not there.
+    fn there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<serde_json::Value>, D::Error> {
+        Deserialize::deserialize(from).map(Some)
+    }
     #[derive(Deserialize)]
     struct Answered {
+        #[serde(default, deserialize_with = "there")]
         error: Option<serde_json::Value>,
     }
     let Answered { error } = serde_json::from_slice(line)?;
