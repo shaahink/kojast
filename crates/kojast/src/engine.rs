@@ -103,6 +103,9 @@ pub(crate) struct Watcher {
     patience: Duration,
     /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
     or_else: String,
+    /// When a question has read the state and not begun to search.
+    #[cfg(test)]
+    amid_question: crate::snapshot::Hook,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
     fault: every_fiftieth::Fault,
 }
@@ -133,6 +136,8 @@ impl Watcher {
             age: Age(started),
             patience: SEARCH_PATIENCE,
             or_else,
+            #[cfg(test)]
+            amid_question: Default::default(),
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
             fault: every_fiftieth::Fault::new(),
         })
@@ -326,6 +331,8 @@ impl Watcher {
         let now = unix_seconds(SystemTime::now())?;
         let taken = Taken::at(&self.root.shown, self.age.taken_at(state, now), now);
         let trust = trust(&self.live, unapplied, query.problems, taken);
+        #[cfg(test)]
+        self.amid_question.call();
         let wanted = match Wanted::new(query) {
             Ok(wanted) => wanted,
             Err(why) => return Ok(Refusal::TooManyWords(why).line()),
@@ -826,6 +833,56 @@ mod tests {
             assert_eq!(answer, format!("{expected}\n"));
         }
         assert_eq!(after?["entries"], 1);
+        Ok(())
+    }
+
+    /// A question is held after it has read the state, while `d` waits to be listed. Then `d`
+    /// is listed, and another question must see that it was.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_question_that_is_held_does_not_hold_up_the_changes() -> TestResult {
+        let limit = Duration::from_secs(30);
+        let (list_d, may_list) = channel::<()>();
+        let may_list = Mutex::new(may_list);
+        let may_list = Arc::new(may_list);
+        let list = move |path: &Path| {
+            if path.ends_with("d") {
+                drop(may_list.lock().map(|may| may.recv_timeout(limit))); // Or in the end.
+            }
+            crate::lister::list(path)
+        };
+        let ((held, is_held), (go_on, may_go_on)) = (channel(), channel::<()>());
+        let may_go_on = Mutex::new(may_go_on);
+        let prepare = |watcher: &mut Watcher| {
+            watcher.amid_question.set(move || {
+                let _ = held.send(()); // The test may have ended.
+                drop(may_go_on.lock().map(|may| may.recv_timeout(2 * limit)));
+            });
+        };
+        let (folder, post) = engine_without_events("kojast-held-question", list, prepare)?;
+        let (send, answers) = channel();
+        let (asking, waiting) = (post.clone(), send.clone());
+        let line = r#"{"search":"","problems":1}"#.to_string();
+        start(move || {
+            let answer = question(&asking, line, usize::MAX);
+            drop(send.send(answer.ok_or_else(|| "the engine ended".to_string())));
+        })?;
+        is_held.recv_timeout(limit)?;
+        list_d.send(())?;
+        start(move || {
+            let settled = wait_for(&post, "live").map_err(|e| e.to_string());
+            drop(waiting.send(settled.map(|status| status.to_string().into_bytes())));
+        })?;
+        let settled = answers.recv_timeout(limit);
+        go_on.send(())?;
+        let held = answers.recv_timeout(limit);
+        fs::remove_dir_all(&folder)?;
+        settled.map_err(|_| "the held question holds up the engine")??;
+        let held: Value = serde_json::from_slice(&held??)?;
+        assert_eq!(
+            (&held["state"], &held["total"]),
+            (&json!("scanning"), &json!(1))
+        );
         Ok(())
     }
 

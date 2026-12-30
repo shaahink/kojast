@@ -392,7 +392,11 @@ mod tests {
         let latest = Latest::new(snapshot(true)?, || 1, gone);
         assert!(latest.read().is_some());
         let told = latest.look_at_root(|news| (news.is_err(), latest.read().is_some()));
-        assert_eq!(told, Some((true, true)), "told first, so it is not for nothing");
+        assert_eq!(
+            told,
+            Some((true, true)),
+            "told first, so it is not for nothing"
+        );
         assert!(latest.read().is_none());
         assert!(!latest.publish(snapshot(true)?, 0));
         Ok(())
