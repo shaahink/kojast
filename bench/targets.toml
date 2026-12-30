@@ -4,9 +4,12 @@
 #
 #   must, stretch          the median, in the metric's own unit; sizes in bytes
 #   must_p99, stretch_p99  the slowest 1% (the 99th percentile)
-#   ratio                  new over old, at most. ONLY THIS decides bench-compare's exit code
+#   ratio                  new over old, at most. ONLY THIS makes bench-compare red
+#   stretch_ratio          new over old, hoped for; said, never red
 #   of, must_of, stretch_of  the median over that of `of` in the same record, at most;
-#                          `of` is "everything", or another metric of the same subject
+#                          `of` is "everything", or another metric of the same subject.
+#                          Everything has two figures, over all it holds and limited to the
+#                          root: the harder of the two counts
 #
 # The ratio of 1.2 is the rule in TRACKER.md: worse by more than a fifth is not merged until
 # the cause is named. A "must" is never loosened without a line for the owner.
@@ -60,6 +63,7 @@ stretch_of = 1.0
 
 [code.first_scan] # 5.8 s
 ratio = 1.1
+stretch_ratio = 0.8
 
 # After a burst of 20,000 files. The figures of phase two, 6.6 to 7.2 s and Everything's 1.1 s, were
 # asked without pause from the last file on, which is `asked_after` here. 3.3 s after W26c, 1.5 s
@@ -127,6 +131,7 @@ ratio = 1.2
 
 [whole-drive.first_scan] # 29.3 s with a warm cache
 ratio = 1.1
+stretch_ratio = 0.8
 
 # The corpus in the container, 1.15 million entries. Its must for memory is 1.25 times the figure of
 # Windows at the close; it is reported and stops nothing, so there is no ratio.
@@ -142,6 +147,7 @@ ratio = 1.2
 
 [linux.first_scan]
 ratio = 1.1
+stretch_ratio = 0.8
 
 # Ten million made-up entries (W40).
 

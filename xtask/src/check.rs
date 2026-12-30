@@ -37,6 +37,7 @@ enum Run {
         seed: u64,
         with_fault: bool,
     },
+    BenchRecords,
 }
 
 /// One line of the summary.
@@ -81,6 +82,11 @@ fn steps(quick: bool) -> Vec<Step> {
         // churn that has stopped seeing the fault is red for none.
         steps.push(step("churn, faulted", fault_found(5), churn(true)));
     }
+    steps.push(step(
+        "bench records",
+        Wanted::Clean,
+        vec![Run::BenchRecords],
+    ));
     steps
 }
 
@@ -163,6 +169,7 @@ impl std::fmt::Display for Run {
             Run::Churn { seed, with_fault } => {
                 write!(f, "churn --seed {seed} {}", fault(with_fault))
             }
+            Run::BenchRecords => write!(f, "bench-report --check"),
         }
     }
 }
@@ -199,6 +206,7 @@ impl Run {
                 args.extend(with_fault.then(|| FAULT.into()));
                 exit_of(Command::new(this).args(args))
             }
+            Run::BenchRecords => exit_of(Command::new(this).args(["bench-report", "--check"])),
         }
     }
 }

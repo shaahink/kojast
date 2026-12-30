@@ -29,11 +29,11 @@ usage: cargo xtask check [--quick]
        cargo xtask bench-compare OLD NEW
        cargo xtask bench-compare RUN
 
-check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
-last two again with the deliberate fault, which must be found: by compare, and by
-churn with at least 5 of the 10 seeds. It goes on after a red step, prints one line
-per step at the end, and exits with 0 if all passed and 1 if not. --quick leaves out
-the faulted steps and runs churn with seed 1 only.
+check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, the last two
+again with the deliberate fault, and bench-report --check. The fault must be found by
+compare, and by churn with at least 5 of the 10 seeds. It goes on after a red step,
+prints one line per step at the end, and exits with 0 if all passed and 1 if not. --quick
+leaves out the faulted steps and runs churn with seed 1 only.
 
 compare builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what
@@ -51,10 +51,15 @@ every system. It prints the changes if anything goes wrong.
 
 bench-report writes the tables in bench/RESULTS.md from the records that
 tools/measure.ps1 wrote; with --check it writes nothing and exits with 1 if they are
-out of date. bench-compare takes two records, each a file or a run id, and exits with 1
-if a ratio of new to old passes its limit in bench/targets.toml or was not measured;
-with one record it compares the two builds measured in it, old and new. A missed target
-is said and does not change the exit code. Both exit with 3 if they could not judge.
+out of date, or if a record and the lines of index.jsonl do not go together.
+bench-compare takes two records, each a file or a run id, or one, and then compares the
+two builds measured in it, old and new. A missed target is said and is not red.
+exit codes of bench-compare:
+          0  every ratio of new to old is within its limit in bench/targets.toml
+          1  one is not, or was not measured at least twice on each side
+          2  the records decide nothing: in use, disturbed, a trial, a failed section,
+             or taken under different conditions
+          3  they could not be read
 
 exit codes of compare and churn:
           0  the index matches the disk
@@ -96,7 +101,9 @@ fn main() -> ExitCode {
         Command::Compare { root, with_fault } => {
             ("all fixtures".to_string(), compare_in(&root, with_fault))
         }
-        Command::BenchReport { check } => return bench_exit(bench::report(check)),
+        Command::BenchReport { check } => {
+            return bench_exit(bench::report(check).map(|is_good| u8::from(!is_good)));
+        }
         Command::BenchCompare { first, second } => {
             return bench_exit(bench::compare(&first, second.as_deref()));
         }
@@ -119,10 +126,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// 0 or 1 for a judgement, 3 for none.
-fn bench_exit(outcome: Result<bool>) -> ExitCode {
+fn bench_exit(outcome: Result<u8>) -> ExitCode {
     match outcome {
-        Ok(is_good) => ExitCode::from(u8::from(!is_good)),
+        Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("xtask: {e}");
             ExitCode::from(3)

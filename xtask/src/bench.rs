@@ -2,6 +2,12 @@
 //! `tools/measure.ps1` writes and `bench/targets.toml`, write the table in
 //! `bench/RESULTS.md`, and say whether a newer build is slower or larger than allowed.
 //! What a record holds is said in `bench/common.py`, which writes it.
+//!
+//! Exit codes of `bench-compare`: 0 within the limits; 1 a limit is passed, or a limited
+//! figure was not measured or not often enough; 2 the records decide nothing: in use,
+//! disturbed, a trial, a failed section, or two taken under different conditions; 3 they
+//! could not be read. Of `bench-report`: 0 written or up to date, 1 out of date or a record
+//! without its line in the index, 3 not readable.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -46,13 +52,13 @@ struct Record {
     disturbed: bool,
     trial: bool,
     failed: usize,
-    /// What two records must have in common to be compared: tree, cache, power, burst.
+    /// What two records must have in common to be compared.
     conditions: Vec<(&'static str, String)>,
     entries: BTreeMap<String, u64>,
     metrics: Vec<Metric>,
 }
 
-const KEYS: [&str; 7] = [
+const KEYS: [&str; 8] = [
     "must",
     "stretch",
     "must_p99",
@@ -60,6 +66,7 @@ const KEYS: [&str; 7] = [
     "ratio",
     "must_of",
     "stretch_of",
+    "stretch_ratio",
 ];
 
 /// The part of TOML that `bench/targets.toml` uses. Anything else is an error, so that no
@@ -141,19 +148,28 @@ fn parse_record(text: &str) -> Result<Record> {
                 .as_f64()
                 .ok_or("a metric without `median`")?,
             p99: metric["p99"].as_f64(),
-            n: 0,
+            n: usize::try_from(metric["n"].as_u64().ok_or("a metric without `n`")?)?,
         });
+    }
+    let marked = |key: &str| {
+        let mark = record[key].as_bool();
+        mark.ok_or(format!("a record without `{key}`"))
+    };
+    let mut conditions = Vec::new();
+    for key in ["scenario", "system", "tree", "cache", "power", "burst"] {
+        let value = record.get(key).ok_or(format!("a record without `{key}`"))?;
+        conditions.push((key, value.to_string()));
     }
     Ok(Record {
         run: word(&record, "run")?,
         commit: word(&record, "commit")?,
         scenario: word(&record, "scenario")?,
         system: word(&record, "system")?,
-        in_use: record["in_use"].as_bool().ok_or("no `in_use`")?,
-        disturbed: false,
-        trial: false,
+        in_use: marked("in_use")?,
+        disturbed: marked("disturbed")?,
+        trial: marked("trial")?,
         failed: record["failed"].as_array().ok_or("no `failed`")?.len(),
-        conditions: Vec::new(),
+        conditions,
         entries,
         metrics,
     })
@@ -166,97 +182,173 @@ impl Record {
     }
 }
 
-fn why_it_decides_nothing(_record: &Record) -> Vec<String> {
-    Vec::new()
+/// Why no gate may rest on this record.
+fn why_it_decides_nothing(record: &Record) -> Vec<String> {
+    let failed = format!("{} sections failed", record.failed);
+    let reasons = [
+        (record.in_use, "the machine was in use"),
+        (
+            record.disturbed,
+            "the machine was busy when the session ended",
+        ),
+        (record.trial, "a trial run"),
+        (record.failed > 0, failed.as_str()),
+    ];
+    let holding = reasons.iter().filter(|(holds, _)| *holds);
+    holding
+        .map(|(_, why)| format!("{}: {why}", record.run))
+        .collect()
 }
 
-fn differences(_old: &Record, _new: &Record) -> Vec<String> {
-    Vec::new()
+/// What keeps two records from being compared.
+fn differences(old: &Record, new: &Record) -> Vec<String> {
+    let pairs = old.conditions.iter().zip(&new.conditions);
+    let mut found: Vec<String> = pairs
+        .filter(|(old, new)| old != new)
+        .map(|((name, old), (_, new))| format!("{name} differs: {old} and {new}"))
+        .collect();
+    let entries = |record: &Record| record.entries.get("new").copied().unwrap_or(0);
+    let (one, other) = (entries(old), entries(new));
+    if one.abs_diff(other) * 10 > one.min(other) {
+        found.push(format!("entries differ by over a tenth: {one} and {other}"));
+    }
+    found
 }
 
-fn exit_code(_decides: bool, _is_within: bool) -> u8 {
-    0
+fn exit_code(decides: bool, is_within: bool) -> u8 {
+    match (decides, is_within) {
+        (false, _) => 2,
+        (true, is_within) => u8::from(!is_within),
+    }
 }
 
-fn unmatched(_indexed: &[String], _on_disk: &[String]) -> Vec<String> {
-    Vec::new()
+/// The records without a line in the index, and the lines without a record or given twice.
+fn unmatched(indexed: &[String], on_disk: &[String]) -> Vec<String> {
+    let no_line = on_disk.iter().filter(|name| !indexed.contains(name));
+    let mut found: Vec<String> = no_line
+        .map(|name| format!("{name} has no line in index.jsonl"))
+        .collect();
+    for (at, name) in indexed.iter().enumerate() {
+        if !on_disk.contains(name) {
+            found.push(format!("index.jsonl names {name}, which is not there"));
+        } else if indexed[..at].contains(name) {
+            found.push(format!("index.jsonl names {name} twice"));
+        }
+    }
+    found
 }
 
 /// What `bench-compare` prints, and whether every ratio is within its limit. The old figures
 /// are those of one subject of the first record, the new ones those of the build `new`. A
-/// missed target is said; only a ratio over its limit, or not measured, is red.
+/// target that is missed or was not measured is said; only a ratio over its limit, or not
+/// measured at least twice on each side, is red.
 fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> (String, bool) {
-    let (mut said, mut is_within) = (String::new(), true);
+    let (mut said, mut is_within, mut not_measured) = (String::new(), true, 0);
     for metric in new.metrics.iter().filter(|m| m.subject == "new") {
         let row = targets
             .rows
             .get(&(new.scenario.clone(), metric.name.clone()));
         let limit = row.and_then(|(target, _)| target.get("ratio"));
         let before = old.0.find(&metric.name, old.1);
+        let ratio = before.map(|before| metric.median / before.median);
         let mut notes = Vec::new();
-        if let (Some(before), "ms" | "s" | "bytes" | "bytes_per_entry") =
-            (before, metric.unit.as_str())
+        if let Some((before, ratio)) = before.zip(ratio)
+            && metric.unit != "count"
         {
-            let ratio = metric.median / before.median;
-            // Nought by nought is no number, and not within a limit.
-            let is_over = limit.is_some_and(|limit| ratio > *limit || ratio.is_nan());
-            is_within &= !is_over;
-            notes.push(format!("{:.2} times {}", ratio, shown(before)));
-            notes.extend(limit.map(|l| format!("{} {l}", if is_over { "OVER" } else { "within" })));
-        } else if limit.is_some() {
-            is_within = false;
-            notes.push("OVER: not measured in the old record".into());
+            notes.push(format!("{ratio:.2} times {}", shown(before)));
+        }
+        if let Some(limit) = limit {
+            let (verdict, is_red) = match (before, ratio) {
+                (Some(before), Some(ratio)) if before.n > 1 && metric.n > 1 => {
+                    // Nought by nought is no number, and not within a limit.
+                    let is_over = ratio > *limit || ratio.is_nan();
+                    let word = if is_over { "OVER" } else { "within" };
+                    (format!("{word} {limit}"), is_over)
+                }
+                (Some(before), _) => {
+                    let counts = format!("{} and {}", before.n, metric.n);
+                    (format!("RED: not enough samples, {counts}"), true)
+                }
+                (None, _) => ("RED: not measured in the old record".into(), true),
+            };
+            is_within &= !is_red;
+            notes.push(verdict);
         }
         if let Some((target, of)) = row {
-            notes.extend(misses(target, of.as_deref(), metric, new));
+            let (more, missing) = against(target, of.as_deref(), metric, new, ratio);
+            notes.extend(more);
+            not_measured += missing;
         }
         if !notes.is_empty() {
             let (name, notes) = (&metric.name, notes.join("; "));
-            let _ = writeln!(said, "  {name:<32} {:>8}  {notes}", shown(metric));
+            let _ = writeln!(said, "  {name:<36} {:>8}  {notes}", shown(metric));
         }
     }
     for ((scenario, name), (target, _)) in &targets.rows {
         if *scenario == new.scenario && new.find(name, "new").is_none() {
             let is_red = target.contains_key("ratio");
             is_within &= !is_red;
-            let what = if is_red { "OVER: " } else { "" };
-            let _ = writeln!(said, "  {name:<32} {:>8}  {what}not measured", "–");
+            not_measured += 1;
+            let what = if is_red { "RED: " } else { "" };
+            let _ = writeln!(said, "  {name:<36} {:>8}  {what}not measured", "–");
         }
     }
+    let were = if not_measured == 1 { " was" } else { "s were" };
+    let _ = writeln!(said, "  {not_measured} target{were} not measured");
     (said, is_within)
 }
 
-/// The targets of its row that a figure misses.
-fn misses(target: &Target, of: Option<&str>, metric: &Metric, record: &Record) -> Vec<String> {
-    let other = of.and_then(|of| match of {
-        "everything" => record.find(&metric.name, of),
-        _ => record.find(of, "new"),
-    });
-    let share = other.map(|other| metric.median / other.median);
-    let mut said: Vec<String> = share
-        .iter()
-        .map(|share| format!("{share:.2} times {}", of.unwrap_or_default()))
+/// The targets of its row that a figure misses or that were not measured, and how many
+/// were not.
+fn against(
+    target: &Target,
+    of: Option<&str>,
+    metric: &Metric,
+    record: &Record,
+    ratio: Option<f64>,
+) -> (Vec<String>, usize) {
+    // Everything has two figures, over all it holds and in the root. The harder one counts.
+    let others = match of {
+        Some("everything") => ["everything", "everything_root"]
+            .iter()
+            .filter_map(|subject| Some((*subject, record.find(&metric.name, subject)?)))
+            .collect(),
+        Some(of) => Vec::from_iter(record.find(of, "new").map(|other| (of, other))),
+        None => Vec::new(),
+    };
+    let shares = others.iter().map(|(_, other)| metric.median / other.median);
+    let mut said: Vec<String> = shares
+        .clone()
+        .zip(&others)
+        .map(|(share, (name, _))| format!("{share:.2} times {name}"))
         .collect();
+    let mut missing = 0;
     for (ending, figure) in [
         ("", Some(metric.median)),
         ("_p99", metric.p99),
-        ("_of", share),
+        ("_of", shares.reduce(f64::max)),
+        ("_ratio", ratio),
     ] {
         for word in ["must", "stretch"] {
-            let wanted = target.get(&format!("{word}{ending}"));
-            if let Some((wanted, figure)) = wanted.zip(figure)
-                && figure > *wanted
-            {
-                let what = match ending {
-                    "_p99" => format!(" for the slowest 1%, {figure:.1},"),
-                    _ => String::new(),
-                };
-                said.push(format!("{word} {wanted}{what} missed"));
+            let key = format!("{word}{ending}");
+            let Some(wanted) = target.get(&key) else {
+                continue;
+            };
+            let Some(figure) = figure else {
+                said.push(format!("{key} {wanted} not measured"));
+                missing += 1;
+                break;
+            };
+            if figure > *wanted {
+                said.push(match ending {
+                    "_p99" => format!("{key} {wanted} missed: {figure:.2}"),
+                    _ => format!("{key} {wanted} missed"),
+                });
                 break; // A must that is missed says enough.
             }
         }
     }
-    said
+    (said, missing)
 }
 
 /// The name of a unit in the table, and by how much its figures are divided.
@@ -278,10 +370,11 @@ fn shown(metric: &Metric) -> String {
 }
 
 /// The tables of `bench/RESULTS.md`, from the records in the order they were taken. Records
-/// marked in use, or with a section that failed, are left out.
+/// that decide nothing are left out.
 fn tables(targets: &Targets, records: &[Record]) -> String {
     let mut by_scenario: BTreeMap<(&str, &str), Vec<&Record>> = BTreeMap::new();
-    for record in records.iter().filter(|r| !r.in_use && r.failed == 0) {
+    let deciding = |record: &&Record| why_it_decides_nothing(record).is_empty();
+    for record in records.iter().filter(deciding) {
         let key = (record.scenario.as_str(), record.system.as_str());
         by_scenario.entry(key).or_default().push(record);
     }
@@ -308,7 +401,12 @@ fn tables(targets: &Targets, records: &[Record]) -> String {
         }
         let _ = writeln!(said, "- Now: `{}`, {}\n", now.run, held(now, "new"));
         said += "| Median | Everything | Phase's start | Now |\n|---|---|---|---|\n";
-        for metric in now.metrics.iter().filter(|m| m.subject == "new") {
+        // Then what only Everything has: its memory as it is now, not after a scan.
+        let theirs = reference.iter().flat_map(|r| &r.metrics);
+        let only_theirs =
+            theirs.filter(|m| m.subject == "everything" && now.find(&m.name, "new").is_none());
+        let ours = now.metrics.iter().filter(|m| m.subject == "new");
+        for metric in ours.chain(only_theirs) {
             if metric.unit == "count" {
                 continue;
             }
@@ -326,7 +424,7 @@ fn tables(targets: &Targets, records: &[Record]) -> String {
             };
             let before = of(start, "new").unwrap_or("–".into());
             let (name, unit) = (&metric.name, unit(&metric.unit).0);
-            let now = shown(metric);
+            let now = of(Some(now), "new").unwrap_or("–".into());
             let _ = writeln!(said, "| {name}, {unit} | {everything} | {before} | {now} |");
         }
     }
@@ -362,13 +460,25 @@ pub(crate) fn report(check: bool) -> Result<bool> {
     let bench = bench_folder();
     let targets = parse_targets(&read(&bench.join("targets.toml"))?)?;
     let results = bench.join("results");
-    let mut records = Vec::new();
+    let mut indexed = Vec::new();
     // Only added to, so its lines are in the order of the runs.
     for line in read(&results.join("index.jsonl"))?.lines() {
         let line: Value = serde_json::from_str(line)?;
         let name = line["record"].as_str().ok_or("a line without `record`")?;
-        records.push(read_record(&results.join(name))?);
+        indexed.push(name.to_string());
     }
+    let mut on_disk = Vec::new();
+    for item in fs::read_dir(results.join("raw"))? {
+        let name = item?.file_name().to_string_lossy().into_owned();
+        on_disk.extend(name.ends_with(".json").then(|| format!("raw/{name}")));
+    }
+    let unmatched = unmatched(&indexed, &on_disk);
+    if !unmatched.is_empty() {
+        println!("bench/results: {}", unmatched.join("; "));
+        return Ok(false);
+    }
+    let records = indexed.iter().map(|name| read_record(&results.join(name)));
+    let records: Vec<Record> = records.collect::<Result<_>>()?;
     let path = bench.join("RESULTS.md");
     let page = read(&path)?;
     let current = with_tables(&page, &tables(&targets, &records))?;
@@ -388,8 +498,8 @@ pub(crate) fn report(check: bool) -> Result<bool> {
 }
 
 /// Compares the build `new` of two records, or without a second one the two builds, `old`
-/// and `new`, of one.
-pub(crate) fn compare(first: &str, second: Option<&str>) -> Result<bool> {
+/// and `new`, of one. Returns the exit code.
+pub(crate) fn compare(first: &str, second: Option<&str>) -> Result<u8> {
     let bench = bench_folder();
     let targets = parse_targets(&read(&bench.join("targets.toml"))?)?;
     let open = |name: &str| match Path::new(name).extension() {
@@ -401,9 +511,6 @@ pub(crate) fn compare(first: &str, second: Option<&str>) -> Result<bool> {
         Some(second) => ("new", open(second)?),
         None => ("old", old.clone()),
     };
-    if (&old.scenario, &old.system) != (&new.scenario, &new.system) {
-        return Err("the two records are of different scenarios or systems".into());
-    }
     if !old.metrics.iter().any(|metric| metric.subject == subject) {
         return Err(format!("{} has no build called {subject}", old.run).into());
     }
@@ -411,24 +518,21 @@ pub(crate) fn compare(first: &str, second: Option<&str>) -> Result<bool> {
         "old: {}, build {subject}\nnew: {}, build new",
         old.run, new.run
     );
-    for record in [&old, &new].into_iter().skip(usize::from(second.is_none())) {
-        if record.in_use || record.failed > 0 {
-            let (run, failed) = (&record.run, record.failed);
-            println!(
-                "DECIDES NOTHING: {run}: in use {}, sections failed {failed}",
-                record.in_use
-            );
-        }
+    let mut why = why_it_decides_nothing(&new);
+    if second.is_some() {
+        why.extend(why_it_decides_nothing(&old));
+        why.extend(differences(&old, &new));
     }
     let (said, is_within) = judge(&targets, (&old, subject), &new);
     print!("{said}");
-    let verdict = if is_within {
-        "WITHIN THE LIMITS"
+    if !why.is_empty() {
+        println!("DECIDES NOTHING: {}", why.join("; "));
+    } else if is_within {
+        println!("bench-compare: WITHIN THE LIMITS");
     } else {
-        "OVER A LIMIT"
-    };
-    println!("bench-compare: {verdict}");
-    Ok(is_within)
+        println!("bench-compare: OVER A LIMIT");
+    }
+    Ok(exit_code(why.is_empty(), is_within))
 }
 
 #[cfg(test)]
@@ -661,14 +765,25 @@ ratio = 1.1
                 "{scenario}.{name}"
             );
         }
-        let said = tables(
-            &targets,
-            &[Record {
-                in_use: false,
-                ..record
-            }],
-        );
+        assert!(record.trial, "a small tree is a trial");
+        let deciding = Record {
+            in_use: false,
+            disturbed: false,
+            trial: false,
+            ..record
+        };
+        let said = tables(&targets, &[deciding]);
         assert!(said.contains("| memory_after_scan, MiB |"), "{said}");
+        Ok(())
+    }
+
+    /// The same record: `old` and `new` were one program.
+    #[test]
+    fn a_build_measured_against_itself_is_within_the_limits() -> Result<()> {
+        let record = parse_record(include_str!("../tests/records/small-tree.json"))?;
+        let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
+        let (said, is_within) = judge(&targets, (&record, "old"), &record);
+        assert!(is_within, "{said}");
         Ok(())
     }
 
