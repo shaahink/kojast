@@ -42,9 +42,9 @@ pub(crate) enum Message {
     /// has met a mistake in this program.
     Ended(Result<(), Error>),
     /// Both indexes are to be asked this too. The sender is for what has been compared, if
-    /// that was the question.
+    /// that was the question. True if the answer is searched for by one thread.
     #[cfg(feature = "shadow-mode")]
-    Compare(String, std::sync::mpsc::Sender<Vec<u8>>),
+    Compare(String, bool, std::sync::mpsc::Sender<Vec<u8>>),
 }
 
 /// How long a root that is not watched is left alone before it is asked for again. As the
@@ -161,8 +161,9 @@ impl Watcher {
                 Some(Message::Root(news)) => self.news_of_root(news)?,
                 Some(Message::Ended(how)) => return how,
                 #[cfg(feature = "shadow-mode")]
-                Some(Message::Compare(line, reply)) => {
-                    shadow::ask_both(&self.live, &line, &self.searchers, &reply);
+                Some(Message::Compare(line, by_one, reply)) => {
+                    let searchers = (!by_one).then_some(&self.searchers);
+                    shadow::ask_both(&self.live, &line, searchers, &reply);
                 }
             }
             // In a check the owner is hardly ever idle, so it packs after each turn too. No
@@ -1013,6 +1014,43 @@ mod tests {
         }
         assert!(watcher.publish()?);
         Ok((folder, watcher, Arc::new(questions), owner, messages))
+    }
+
+    /// A program that uses the library can still hold what answers when the owner has ended.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn nothing_is_answered_once_the_owner_is_gone() -> TestResult {
+        let (folder, watcher, questions, ..) = loose_engine("kojast-owner-gone")?;
+        let before = questions.answer("status", usize::MAX);
+        drop(watcher);
+        let after = questions.answer("status", usize::MAX);
+        fs::remove_dir_all(&folder)?;
+        assert!(before.is_some() && after.is_none());
+        Ok(())
+    }
+
+    /// K68. All messages are there from the start, so it is never idle, and the last one ends it.
+    /// Nothing was published for 20 ms, so the first change is, before the second is taken.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn changes_are_published_while_more_wait() -> TestResult {
+        let (folder, mut watcher, _questions, owner, messages) = loose_engine("kojast-busy")?;
+        for name in ["d", "e"] {
+            watcher.latest.raise();
+            let news = Event::Name(name.into(), Change::Vanished);
+            owner.send(Message::Root(Ok(news)))?;
+        }
+        owner.send(Message::Ended(Ok(())))?;
+        let long_ago = Instant::now().checked_sub(super::PUBLISHING_PAUSE);
+        watcher.published_at = long_ago.ok_or("the system has only just started")?;
+        watcher.serve(&messages)?;
+        let reading = watcher.latest.read();
+        fs::remove_dir_all(&folder)?;
+        let reading = reading.ok_or("it is over")?;
+        // None, if 20 ms went by with the second.
+        assert!(reading.unapplied < 2, "nothing was published");
+        assert_eq!(reading.snapshot.index.len(), 0);
+        Ok(())
     }
 
     /// A change of the index and a question fall between every two steps.

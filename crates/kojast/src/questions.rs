@@ -14,7 +14,7 @@ use kojast_core::{Caller, Stop, Stopped, Wanted};
 use crate::answer::search_trusting;
 use crate::engine::Message;
 use crate::pool::Pool;
-use crate::protocol::{Refusal, Request, State, Taken, to_line, to_line_until};
+use crate::protocol::{Refusal, Request, Taken, to_line, to_line_until};
 use crate::snapshot::{Latest, Reading};
 use crate::{Error, Query};
 
@@ -85,13 +85,13 @@ impl Questions {
         // What fails here is that the owner is gone, and `read` then says so.
         self.latest
             .look_at_root(|news| self.owner.send(Message::Root(news)).is_ok());
-        #[cfg(feature = "shadow-mode")]
-        if let Some(counts) = self.compared(line) {
-            return Ok(Some(counts));
-        }
         let Some(reading) = self.latest.read() else {
             return Ok(None);
         };
+        #[cfg(feature = "shadow-mode")]
+        if let Some(counts) = self.compared(line, reading.is_catching_up()) {
+            return Ok(Some(counts));
+        }
         let answer = match Request::read(line) {
             Ok(Request::Search(request)) => self.search(&reading, &(&request).into(), bound),
             Ok(Request::Status(request)) => {
@@ -115,10 +115,7 @@ impl Questions {
         };
         let stop = self.stop();
         let index = &snapshot.index;
-        // While changes wait, the other processors are for whoever applies them: questions
-        // without a pause on all of them made the index right 3 to 4 s later after a burst.
-        let is_catching_up = matches!(trust.state, State::Scanning | State::Behind);
-        let found = match is_catching_up {
+        let found = match reading.is_catching_up() {
             true => search_trusting(index, trust, query, &wanted, &Caller, &stop),
             false => search_trusting(index, trust, query, &wanted, &self.searchers, &stop),
         };
@@ -145,11 +142,13 @@ impl Questions {
     /// Has the owner ask both of its indexes for what `line` searches, without waiting for it.
     /// Gives an answer only if the line was for the comparison itself.
     #[cfg(feature = "shadow-mode")]
-    fn compared(&self, line: &str) -> Option<Vec<u8>> {
+    fn compared(&self, line: &str, by_one: bool) -> Option<Vec<u8>> {
         let (reply, compared) = std::sync::mpsc::channel();
-        let asked = self.owner.send(Message::Compare(line.into(), reply));
+        let asked = self
+            .owner
+            .send(Message::Compare(line.into(), by_one, reply));
         let is_waited_for = asked.is_ok() && line == crate::shadow::COMPARE;
-        // Dropped: the owner is gone, and `read` then says so.
+        // Dropped: the owner is gone, and the next `read` says so.
         is_waited_for.then(|| compared.recv().ok()).flatten()
     }
 }
@@ -232,6 +231,26 @@ mod tests {
         });
         let failed: Vec<_> = failed.collect();
         assert_eq!(failed, [Stopped::ShareLost.to_string()]);
+        Ok(())
+    }
+
+    /// K142. Told apart by what a panic inside the search becomes: on the thread that asks it is
+    /// one there, while a pool loses the share, on whichever thread.
+    #[test]
+    fn a_search_has_no_help_while_a_change_waits() -> Fallible<()> {
+        for (waiting, expected) in [
+            (0, "did not finish its part"),
+            (1, "an answer could not be made"),
+        ] {
+            let (mut questions, messages) = questions()?;
+            questions.stops_with_a_panic = true;
+            (0..waiting).for_each(|_| questions.latest.raise());
+            assert!(questions.answer("search file", usize::MAX).is_none());
+            let Ok(Message::Ended(Err(error))) = messages.try_recv() else {
+                return Err("no error".into());
+            };
+            assert!(error.to_string().contains(expected), "{waiting}: {error}");
+        }
         Ok(())
     }
 
