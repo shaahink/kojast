@@ -34,6 +34,7 @@ use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::{Listers, is_gone, look, usual_count};
 use crate::live::{Event, Listing, Live, Look, Work};
+use crate::misleading::{escaped, write_json};
 use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service, system};
 use crate::walk::folder_on_disk;
 use crate::{Answer, Error, Problem, Sort, State, View, unix_seconds};
@@ -531,7 +532,7 @@ fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
         bound,
         is_full: false,
     };
-    match serde_json::to_writer(&mut line, value) {
+    match write_json(&mut line, value) {
         Ok(()) => {
             line.bytes.push(b'\n');
             Ok(line.bytes)
@@ -546,7 +547,8 @@ fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
 }
 
 pub(crate) fn error_line(why: &str) -> Vec<u8> {
-    format!("{}\n", json!({ "error": why })).into_bytes()
+    let line = json!({ "error": why }).to_string();
+    format!("{}\n", escaped(&line)).into_bytes()
 }
 
 /// One write and one flush.

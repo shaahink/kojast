@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
+use crate::misleading::write_json;
 use crate::watch::{Post, error_line, question, start};
 use crate::{Error, exact_path};
 
@@ -129,7 +130,8 @@ pub(crate) fn hello(watching: &Path, resolved: &Path, protocol: u32) -> Result<V
         resolved: resolved.into(),
         protocol,
     };
-    let mut line = serde_json::to_vec(&hello).map_err(|e| Error::Service(e.to_string()))?;
+    let mut line = Vec::new();
+    write_json(&mut line, &hello).map_err(|e| Error::Service(e.to_string()))?;
     line.push(b'\n');
     Ok(line)
 }

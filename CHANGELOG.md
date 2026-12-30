@@ -4,7 +4,9 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 ## Unreleased: phase three
 
-Nothing yet.
+### Fixed
+
+- A file name with characters that change direction, are invisible or control a terminal can no longer be shown as another name. The text output quotes and escapes it; JSON has them as `\uXXXX`, with the same value.
 
 ## Phase two, 2026-12-29 (`tracker/week-2.md`)
 
