@@ -233,8 +233,6 @@ pub fn is_gone(error: &io::Error) -> bool {
     )
 }
 
-/// What goes away between two steps of the walk. Each step is given a disk on which that
-/// has happened already, so nothing has to happen in time.
 /// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1. Files
 /// can have such times (`the_disk_keeps_times_before_1970_and_parts_of_a_second`).
 pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
@@ -250,6 +248,8 @@ pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
     Ok(if before_1970 { -seconds } else { seconds })
 }
 
+/// What goes away between two steps of the walk. Each step is given a disk on which that
+/// has happened already, so nothing has to happen in time.
 #[cfg(test)]
 mod tests {
     use super::*;
