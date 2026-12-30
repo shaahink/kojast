@@ -21,6 +21,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use egui::mutex::Mutex;
 use egui::{Key, Modifiers, Ui};
 use kojast::View;
 
@@ -121,6 +122,8 @@ pub struct Window {
     message: Option<String>,
     attention: Attention,
     player: Option<Player>,
+    /// What the script has pressed and the next frame has not read yet.
+    pressed: Arc<Mutex<Vec<egui::Event>>>,
     /// What the script asked for at the beginning of this frame.
     command: Option<Command>,
     /// The pictures a script asked for, as the drawing hands them over.
@@ -129,6 +132,20 @@ pub struct Window {
     arrived: Vec<News>,
     /// When the frame before this one began.
     last_frame: Instant,
+}
+
+/// Gives what a script pressed to egui before it looks at the input of a frame, as if the
+/// system had sent it.
+struct Pressed(Arc<Mutex<Vec<egui::Event>>>);
+
+impl egui::Plugin for Pressed {
+    fn debug_name(&self) -> &'static str {
+        "the keys of a script"
+    }
+
+    fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        input.events.append(&mut self.0.lock());
+    }
 }
 
 /// A picture of the window, and the file it is for.
@@ -178,6 +195,10 @@ impl Window {
                 }
             }
         });
+        let pressed = Arc::new(Mutex::new(Vec::new()));
+        if player.is_some() {
+            ctx.add_plugin(Pressed(Arc::clone(&pressed)));
+        }
         let (wish, wishes) = channel();
         let (tell, news) = channel();
         let stopper = Stopper::default();
@@ -240,6 +261,7 @@ impl Window {
             message,
             attention: Attention::Focused,
             player,
+            pressed,
             command: None,
             pictures: channel(),
             arrived: Vec::new(),
@@ -414,6 +436,8 @@ impl Window {
     fn keys(&self, ctx: &egui::Context, page: isize) -> Keys {
         // While a folder is being typed, the arrows and Enter are that field's.
         let has_list = matches!(self.phase, Phase::Connecting | Phase::Running);
+        // A menu that is open closes on Escape, and keeps the key.
+        let has_menu = ctx.any_popup_open();
         ctx.input_mut(|input| {
             let mut pressed = |modifiers, key| input.consume_key(modifiers, key);
             let mut keys = Keys {
@@ -421,7 +445,7 @@ impl Window {
                 tidy: pressed(Modifiers::COMMAND, Key::T),
                 again: pressed(Modifiers::NONE, Key::F5),
                 help: pressed(Modifiers::NONE, Key::F1),
-                escape: pressed(Modifiers::NONE, Key::Escape),
+                escape: !has_menu && pressed(Modifiers::NONE, Key::Escape),
                 ..Keys::default()
             };
             if !has_list {
@@ -590,7 +614,9 @@ impl Window {
         self.last_frame = Instant::now();
     }
 
-    /// The script, if there is one, presses its keys before the frame looks at any.
+    /// The script, if there is one, goes on at the end of a frame, when what it did before
+    /// has been through that frame. Its keys and clicks reach the next frame where the
+    /// system's own come in ([`Pressed`]).
     fn play(&mut self, ctx: &egui::Context) {
         // With an engine it begins when the first list is there: before that the search
         // box may not have the keyboard yet. On the pages without an engine nothing is
@@ -599,15 +625,13 @@ impl Window {
             (Phase::Asking | Phase::Ended(_), _) => false,
             (_, None) => return,
             (_, Some(list)) => {
-                self.is_current(list) && self.waiting_since.is_none() && self.first_drawn.is_none()
+                self.is_current(list) && self.waiting_since.is_none() && self.drawn.is_none()
             }
         };
         let Some(player) = &mut self.player else {
             return;
         };
-        let mut keys = Vec::new();
-        let (command, next) = player.play(is_settled, &mut keys);
-        ctx.input_mut(|input| input.events.append(&mut keys));
+        let (command, next) = player.play(is_settled, &mut self.pressed.lock());
         self.command = command;
         match next {
             Next::Frame => ctx.request_repaint(),
@@ -627,7 +651,6 @@ impl egui_cpu::App for Window {
         let ctx = ui.ctx().clone();
         self.keep_distance(&ctx);
         self.write_pictures();
-        self.play(&ctx);
         self.take_news(&ctx);
         self.look_at_attention(&ctx);
         // The frame before this one drew a list for the first time, and has been given
@@ -736,6 +759,7 @@ impl egui_cpu::App for Window {
             self.drawn = Some(first);
             ctx.request_repaint();
         }
+        self.play(&ctx);
     }
 
     fn on_exit(&mut self, _ctx: &egui::Context) {

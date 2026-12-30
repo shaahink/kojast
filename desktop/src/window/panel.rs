@@ -262,13 +262,15 @@ fn problems(window: &mut Window, seen: &Seen, ui: &mut Ui) {
             continue;
         };
         let header = format!("{name}: {}", format::count(list.count as u64));
-        ui.collapsing(header, |ui| {
+        // Open from the start: who opens the panel of a partial index wants the paths.
+        let list_of = egui::CollapsingHeader::new(header).default_open(true);
+        list_of.show(ui, |ui| {
             ui.add(Label::new(RichText::new(meaning).weak()).wrap());
             // Only the rows in view are laid out: a drive can have thousands.
             let height = ui.text_style_height(&egui::TextStyle::Body);
             egui::ScrollArea::vertical()
                 .id_salt(name)
-                .max_height(220.0)
+                .max_height(150.0)
                 .show_rows(ui, height, list.first.len(), |ui, rows| {
                     for problem in list.first.get(rows).unwrap_or_default() {
                         let path = match problem.path.as_os_str().is_empty() {
