@@ -6,10 +6,6 @@
 //! That is harmless, because a listing is only ever compared with the events for names
 //! in its own folder since its own point (rule 4 of `live.rs`).
 
-#[cfg(test)]
-#[path = "../tests/denied/mod.rs"]
-pub(crate) mod denied;
-
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs;
@@ -195,13 +191,13 @@ fn not_listed(error: &io::Error) -> Listing {
 
 #[cfg(test)]
 mod tests {
-    use super::denied::Denied;
     use super::*;
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use kojast_core::live::{Change, Event, Live, Look, Work};
 
+    use crate::denied::Denied;
     use crate::walk::{look, not_seen};
     use crate::{Entry, Kind};
 

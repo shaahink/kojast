@@ -10,6 +10,9 @@ mod answer;
 mod ask;
 mod channel;
 mod console;
+#[cfg(test)]
+#[path = "../tests/denied/mod.rs"]
+mod denied;
 mod engine;
 mod error;
 mod feed;
