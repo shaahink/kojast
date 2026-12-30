@@ -24,13 +24,14 @@ const WITH_UNSAFE: &[&str] = &[
 /// The files that are not the same on every system. A new one is a decision.
 #[rustfmt::skip]
 const WITH_CFG: &[&str] = &[
-    "crates/kojast/src/answer.rs", "crates/kojast/src/blocks/path.rs",
+    "crates/kojast/src/answer.rs", "crates/kojast-core/src/blocks/path.rs",
     "crates/kojast/src/channel.rs",
-    "crates/kojast/src/exact_path.rs",
+    "crates/kojast-core/src/exact_path.rs", "crates/kojast-core/src/search.rs",
+    "crates/kojast-core/src/view.rs",
     "crates/kojast/src/feed.rs", "crates/kojast/src/lister.rs",
     "crates/kojast/src/main.rs", "crates/kojast/src/serve.rs",
     "crates/kojast/src/serve/tests.rs", "crates/kojast/src/store.rs",
-    "crates/kojast/src/view.rs", "crates/kojast/tests/acceptance.rs",
+    "crates/kojast/tests/acceptance.rs",
     "crates/kojast/tests/denied/mod.rs",
     "crates/kojast/tests/disk_facts.rs", "crates/kojast/tests/inotify_facts.rs",
     "crates/kojast/tests/serve.rs", "crates/kojast/tests/serve_facts.rs",
@@ -230,7 +231,7 @@ fn the_library_names_no_option_of_the_command_line() -> Result<()> {
         after.any(|after| after.starts_with(|c: char| c.is_ascii_lowercase()))
     };
     let mut wrong = Vec::new();
-    for (file, text) in files(&["crates/kojast/src"], &["rs"])? {
+    for (file, text) in files(&["crates/kojast/src", "crates/kojast-core/src"], &["rs"])? {
         if file.ends_with("/main.rs") || file.ends_with("/tests.rs") {
             continue;
         }

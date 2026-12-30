@@ -3,11 +3,10 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, exact_path};
+use crate::exact_path;
 
 /// What an entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,21 +71,6 @@ pub struct Index {
     /// Every entry, by path relative to the root. The root is not an entry.
     #[serde(with = "rows")]
     pub entries: BTreeMap<PathBuf, Entry>,
-}
-
-/// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1. Files
-/// can have such times (`the_disk_keeps_times_before_1970_and_parts_of_a_second`).
-pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
-    let (seconds, before_1970) = match time.duration_since(UNIX_EPOCH) {
-        Ok(after) => (after.as_secs(), false),
-        Err(e) => {
-            let before = e.duration();
-            let part = u64::from(before.subsec_nanos() > 0);
-            (before.as_secs().saturating_add(part), true)
-        }
-    };
-    let seconds = i64::try_from(seconds).map_err(|_| Error::Time)?;
-    Ok(if before_1970 { -seconds } else { seconds })
 }
 
 /// The entry map as a JSON list of rows, because JSON keys must be Unicode.

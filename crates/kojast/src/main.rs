@@ -13,9 +13,9 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use kojast::{
-    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, Index, NotAnswered,
-    OUTPUT_BUFFER, Query, Reply, Service, Sort, View, ask, error_in, search, service_folder,
-    unix_seconds, walk, watch, watch_and_serve,
+    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, NotAnswered, OUTPUT_BUFFER,
+    Query, Reply, Service, Sort, View, ask, error_in, load, request, save, search, service_folder,
+    status_text, unix_seconds, walk, watch, watch_and_serve,
 };
 
 /// How long a search waits for the engine.
@@ -252,10 +252,10 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                     file
                 }
             };
-            index.save(&file)?;
+            save(&index, &file)?;
             let now = unix_seconds(SystemTime::now())?;
             writeln!(out, "{} entries saved to {file:?}", index.entries.len())?;
-            write!(out, "{}", index.status_text(now))?;
+            write!(out, "{}", status_text(&index, now))?;
         }
         Command::Search {
             query,
@@ -280,7 +280,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 }
                 Source::Saved(file) => file.map_or_else(default_index_file, Ok)?,
             };
-            let index = Index::load(&file)?;
+            let index = load(&file)?;
             let now = unix_seconds(SystemTime::now())?;
             let answer = search(&index, &query, now);
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
@@ -349,7 +349,7 @@ fn refuse_inside(root: &Path, record: &Path) -> Result<(), String> {
 
 /// The answer of a running engine: its own line of JSON, or the text for people.
 fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
-    let asked = ask(&service_folder()?, root, &query.request(), PATIENCE);
+    let asked = ask(&service_folder()?, root, &request(query), PATIENCE);
     for engine in asked.passed_over {
         eprintln!("kojast: {engine}");
     }

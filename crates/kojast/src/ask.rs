@@ -7,10 +7,10 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use kojast_core::exact_path;
 use serde::{Deserialize, Serialize};
 
 use crate::channel::system;
-use crate::exact_path;
 use crate::protocol::{Hello, PROTOCOL};
 use crate::threads::start;
 use crate::walk::folder_on_disk;

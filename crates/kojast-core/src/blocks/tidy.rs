@@ -1,6 +1,5 @@
 //! The view `tidy` on the blocks: which entries it hides. What it means and why is in
-//! `view.rs`. The rules below are a copy of those there, which are private and end with
-//! the map; until then `the_rules_are_those_of_the_product` keeps the two alike.
+//! `view.rs`, with the rules.
 //!
 //! The folders it hides are found first, in one look at all names, and then each match is
 //! asked whether it is in one of them.
@@ -8,45 +7,8 @@
 use super::block::Block;
 use super::search::{Stop, Stopped, Threads};
 use super::{Blocks, Place, bits, path};
-
-/// One thing that the view hides.
-#[derive(Clone, Copy)]
-enum Rule {
-    /// A file of this name.
-    File(&'static str),
-    /// A folder of this name, wherever it is.
-    Folder(&'static str),
-    /// A folder of this name, if one of these files is beside it. `*` at the beginning
-    /// stands for any text.
-    FolderBeside(&'static str, &'static [&'static str]),
-    /// A folder of any name with a file of this name directly in it.
-    FolderHolding(&'static str),
-}
-
-use Rule::{File, Folder, FolderBeside, FolderHolding};
-
-const DOTNET: &[&str] = &["*.csproj", "*.fsproj", "*.vbproj"];
-
-const TIDY: &[Rule] = &[
-    Folder(".git"),
-    Folder("node_modules"),
-    Folder("__pycache__"),
-    Folder(".venv"),
-    FolderBeside("target", &["Cargo.toml", "pom.xml"]),
-    FolderBeside("bin", DOTNET),
-    FolderBeside("obj", DOTNET),
-    FolderHolding("CACHEDIR.TAG"),
-    File("Thumbs.db"),
-    File(".DS_Store"),
-];
-
-impl Rule {
-    fn name(self) -> &'static str {
-        match self {
-            File(name) | Folder(name) | FolderBeside(name, _) | FolderHolding(name) => name,
-        }
-    }
-}
+use crate::view::Rule::{self, File, Folder, FolderBeside, FolderHolding};
+use crate::view::TIDY;
 
 /// The hidden folders with all that is below them, in order and none within another.
 #[derive(Default)]
@@ -205,42 +167,21 @@ fn is_name(block: &Block, at: usize, wanted: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::super::Limits;
     use super::super::search::{Caller, Wanted};
     use super::super::tests::{file, folder, row};
     use super::*;
-    use crate::{Kind, Query, Sort, View};
+    use crate::{Entry, Kind, Query, Sort, View};
 
-    /// The text of a constant in some code, without comments and white space.
-    fn constant(code: &str, name: &str) -> String {
-        let from = code.split_once(&format!("const {name}:"));
-        let (text, _) = from
-            .and_then(|(_, rest)| rest.split_once("];"))
-            .unwrap_or(("", ""));
-        let lines = text
-            .lines()
-            .map(|line| line.split("//").next().unwrap_or(""));
-        lines.flat_map(str::split_whitespace).collect()
-    }
-
-    #[test]
-    fn the_rules_are_those_of_the_product() {
-        let (ours, theirs) = (include_str!("tidy.rs"), include_str!("../view.rs"));
-        for name in ["TIDY", "DOTNET"] {
-            assert!(constant(ours, name).len() > 30);
-            assert_eq!(constant(ours, name), constant(theirs, name));
-        }
-    }
-
-    /// Every rule, in blocks of every small size, so that a folder, what hides it and what
-    /// is in it are in different blocks.
-    #[test]
-    fn tidy_hides_across_the_borders_of_blocks() -> Result<(), String> {
-        let link = crate::Entry {
+    /// Every rule, with whether it hides the entry.
+    fn every_rule() -> [(&'static str, Entry, bool); 23] {
+        let link = Entry {
             kind: Kind::Link,
             ..folder()
         };
-        let rows = [
+        [
             (".git", folder(), true),
             (".git/a", folder(), true),
             (".git/a/b", file(1), true),
@@ -264,7 +205,38 @@ mod tests {
             ("target", folder(), false),
             ("target/x", file(1), false),
             ("z", file(1), false),
-        ];
+        ]
+    }
+
+    fn everything_tidy() -> Query<'static> {
+        Query {
+            text: "",
+            sort: Sort::Path,
+            limit: 0,
+            view: View::Tidy,
+            problems: 0,
+        }
+    }
+
+    /// The map goes by the same rules in its own way.
+    #[test]
+    fn the_rules_are_those_of_the_product() {
+        let rows = every_rule();
+        let map = rows.map(|(path, entry, _)| (path.into(), entry)).into();
+        let found = crate::search(&map, &everything_tidy());
+        let expected = rows.iter().filter(|(_, _, is_hidden)| !is_hidden);
+        let mut expected: Vec<_> = expected.map(|(path, _, _)| Path::new(path)).collect();
+        expected.sort();
+        let shown: Vec<_> = found.rows.iter().map(|found| found.path).collect();
+        assert_eq!(shown, expected);
+        assert_eq!(found.hidden, rows.len() - expected.len());
+    }
+
+    /// Every rule, in blocks of every small size, so that a folder, what hides it and what
+    /// is in it are in different blocks.
+    #[test]
+    fn tidy_hides_across_the_borders_of_blocks() -> Result<(), String> {
+        let rows = every_rule();
         let expected = rows.iter().filter(|(_, _, is_hidden)| !is_hidden);
         let mut expected: Vec<_> = expected
             .map(|(path, entry, _)| row(*path, *entry))
@@ -277,15 +249,8 @@ mod tests {
             };
             let all = rows.map(|(path, entry, _)| row(path, entry)).to_vec();
             let blocks = Blocks::with_limits(limits, all).map_err(|e| format!("{e:?}"))?;
-            let query = Query {
-                text: "",
-                sort: Sort::Path,
-                limit: 0,
-                view: View::Tidy,
-                problems: 0,
-            };
             let go_on: Stop = std::sync::Arc::new(|| false);
-            let what = Wanted::new(&query).map_err(|e| format!("{e:?}"))?;
+            let what = Wanted::new(&everything_tidy()).map_err(|e| format!("{e:?}"))?;
             let hits = blocks.search(&what, &Caller, &go_on);
             let hits = hits.map_err(|e| format!("{e:?}"))?;
             assert!(

@@ -20,14 +20,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::answer::{Query, search_trusting};
+use kojast_core::fault;
+use kojast_core::live::{Event, Listing, Live, Look, Work};
+
+use crate::answer::search_trusting;
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
-use crate::live::{Event, Listing, Live, Look, Work};
 use crate::protocol::{Following, Problems, Report, Request, State, Taken, Trust, to_line};
 use crate::walk::{is_gone, look, not_seen};
-use crate::{Error, Problem, fault, unix_seconds};
+use crate::{Error, Problem, Query, unix_seconds};
 
 pub(crate) enum Message {
     /// A batch from the feed, or why there will be no more.
@@ -359,7 +361,7 @@ fn look_for(path: &Path) -> Look {
 /// is the same on every system.
 #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
 mod every_fiftieth {
-    use crate::live::Event;
+    use kojast_core::live::Event;
 
     const _: () = assert!(
         option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
@@ -398,17 +400,16 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    use kojast_core::live::{Event, Listing, Live, Look, Work};
     use serde_json::{Value, json};
 
     use super::{
         Age, Feed, Inbox, Listers, Message, Post, Query, Root, State, Taken, Watcher, question,
         report, search_trusting, to_line, trust,
     };
-    use crate::View;
-    use crate::live::{Event, Listing, Live, Look, Work};
-    use crate::protocol::{PROTOCOL, Refusal, Sort, hello};
+    use crate::protocol::{PROTOCOL, Refusal, hello};
     use crate::threads::start;
-    use crate::{Entry, Hints, Index, Kind, Reply, search};
+    use crate::{Entry, Hints, Index, Kind, Reply, Sort, View, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
 

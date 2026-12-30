@@ -25,13 +25,13 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use kojast_core::live::{Change, Event};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
     FILE_ACTION_RENAMED_OLD_NAME,
 };
 
 use crate::Error;
-use crate::live::{Change, Event};
 use crate::walk::is_gone;
 use calls::{Changes, open_to_ask, path_of};
 

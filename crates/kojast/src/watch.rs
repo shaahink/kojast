@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::time::SystemTime;
 
+use kojast_core::fault;
+
 use crate::channel::system;
 use crate::console::{converse, write_line};
 use crate::engine::{Message, Post, Root, Watcher};
@@ -23,7 +25,7 @@ use crate::protocol::{PROTOCOL, hello};
 use crate::serve::{self, Complaints, Service};
 use crate::threads::start;
 use crate::walk::folder_on_disk;
-use crate::{Error, fault, unix_seconds};
+use crate::{Error, unix_seconds};
 
 /// Indexes `root` and keeps the index true until `commands` ends.
 ///
@@ -78,7 +80,9 @@ fn run(
     mut out: impl Write + Send + 'static,
     service: Option<(&Service, Complaints)>,
 ) -> Result<(), Error> {
-    fault::say();
+    if fault::ANY {
+        eprintln!("kojast: BUILT WITH A DELIBERATE FAULT in a rule of live.rs");
+    }
     let root = Root {
         shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
         disk: folder_on_disk(root)?,

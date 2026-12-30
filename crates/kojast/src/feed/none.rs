@@ -4,8 +4,9 @@
 use std::io;
 use std::path::Path;
 
+use kojast_core::live::Event;
+
 use crate::Error;
-use crate::live::Event;
 
 const NOT_BUILT: &str = "watching for changes is not built for this system yet";
 

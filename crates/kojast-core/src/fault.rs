@@ -26,7 +26,8 @@ pub const ALWAYS_THE_SAME: bool = cfg!(feature = "deliberate-fault-every-folder-
 /// Rule 4: an error that says nothing about a folder counts as a refusal.
 pub const PASSING_IS_REFUSAL: bool = cfg!(feature = "deliberate-fault-passing-error-is-a-refusal");
 
-const ANY: bool = WATCHED_LAST
+/// Whether any of them is on. A program built this way says so each time it runs.
+pub const ANY: bool = WATCHED_LAST
     || LISTING_WINS
     || NOT_READ_AGAIN
     || VOID_COUNTS
@@ -37,12 +38,5 @@ const ANY: bool = WATCHED_LAST
 
 const _: () = assert!(
     !ANY || option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
-    "this feature breaks Kojast on purpose; see crates/kojast/Cargo.toml"
+    "this feature breaks Kojast on purpose; see crates/kojast-core/Cargo.toml"
 );
-
-/// A program built this way says so each time it runs.
-pub fn say() {
-    if ANY {
-        eprintln!("kojast: BUILT WITH A DELIBERATE FAULT in a rule of live.rs");
-    }
-}

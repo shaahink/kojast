@@ -21,8 +21,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use kojast_core::live::Listing;
+
 use crate::Error;
-use crate::live::Listing;
 use crate::threads::start;
 use crate::walk::{is_gone, seen};
 
@@ -199,7 +200,8 @@ mod tests {
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use crate::live::{Change, Event, Live, Look, Work};
+    use kojast_core::live::{Change, Event, Live, Look, Work};
+
     use crate::walk::{look, not_seen};
     use crate::{Entry, Kind};
 
@@ -277,7 +279,7 @@ mod tests {
         let Listing::Names(names) = list(&temp.0) else {
             return Err("not listed".into());
         };
-        let [(name, crate::live::Look::Entry(entry))] = names.as_slice() else {
+        let [(name, kojast_core::live::Look::Entry(entry))] = names.as_slice() else {
             return Err(format!("{names:?}").into());
         };
         assert_eq!((name.to_str(), entry.kind), (Some("open"), Kind::File));

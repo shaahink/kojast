@@ -1,4 +1,4 @@
-//! Timings, on request and on one thread, in this process alone; they judge nothing. The
+//! Timings of the blocks, on request and on one thread, in this process alone; they judge nothing. The
 //! command is in `docs/verification.md`, section 3.
 //!
 //! `KOJAST_INDEX_FILE` names a file that `kojast index` wrote for a tree of the disk.
@@ -7,23 +7,46 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::Blocks;
-use super::search::{Caller, Stop, Wanted};
-use super::tests::tree;
-use crate::{Index, Query, Row, Sort, View, search};
+use kojast_core::blocks::Blocks;
+use kojast_core::blocks::search::{Caller, Stop, Wanted};
+
+use crate::{Entry, Index, Kind, Query, Row, Sort, View, search};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// As many as a call of `pack_some` is to take (`docs/decisions.md`, K62).
 const PACKED_AT_ONCE: usize = 32;
 
+/// `folders` folders with `files` files in each.
+fn tree(folders: usize, files: usize) -> Vec<Row> {
+    let entry = |kind, size| Entry {
+        kind,
+        size,
+        modified: 0,
+    };
+    let mut rows = Vec::new();
+    for i in 0..folders {
+        let folder = PathBuf::from(format!("folder {i:04}"));
+        rows.extend((0..files).map(|j| Row {
+            path: folder.join(format!("File {j:05}.txt")),
+            entry: entry(Kind::File, Some(j as u64)),
+        }));
+        rows.push(Row {
+            path: folder,
+            entry: entry(Kind::Folder, None),
+        });
+    }
+    rows
+}
+
 fn index() -> Result<Index> {
     if let Some(file) = std::env::var_os("KOJAST_INDEX_FILE") {
-        return Ok(Index::load(Path::new(&file))?);
+        return Ok(crate::load(Path::new(&file))?);
     }
     println!("a made-up tree; KOJAST_INDEX_FILE names a real one");
     let entries = tree(300, 1000).into_iter().map(|row| (row.path, row.entry));
@@ -86,7 +109,7 @@ fn times(count: usize, mut run: impl FnMut()) -> (f64, f64) {
 
 fn say_size(what: &str, blocks: &Blocks) {
     let bytes = blocks.bytes() as f64 / blocks.len() as f64;
-    let (entries, count) = (blocks.len(), blocks.list.len());
+    let (entries, count) = (blocks.len(), blocks.block_count());
     println!("{what}: {entries} entries, {count} blocks, structures {bytes:.1} bytes per entry");
 }
 
@@ -169,9 +192,12 @@ fn packing_32_blocks() -> Result<()> {
     let mut blocks = by_listing(&index()?)?;
     say_size("before", &blocks);
     // Something must have changed, or it is not worth asking whether it is loose.
-    blocks.changes = Some(1);
+    let mut first = blocks.rows().next().ok_or("the tree is empty")?;
+    first.entry.modified ^= 1;
+    let was = blocks.put(&first.path, first.entry);
+    was.map_err(|e| format!("{e:?}"))?;
     let loose = times(101, || {
-        assert!(blocks.is_loose() || blocks.changes == Some(1))
+        black_box(blocks.is_loose());
     });
     println!("is_loose: {:.3} ms, slowest {:.3}", loose.0, loose.1);
     let (mut all, start) = (Vec::new(), Instant::now());

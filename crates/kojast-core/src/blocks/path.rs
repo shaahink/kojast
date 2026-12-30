@@ -111,7 +111,7 @@ pub fn compare(a: &[u8], b: &[u8]) -> Ordering {
 }
 
 /// A name in lower case, as searches look at it: letter by letter, and with U+FFFD for
-/// what is not valid Unicode (`name_contains` in `answer.rs`).
+/// what is not valid Unicode (`name_contains` in `search.rs`).
 pub fn lower(name: &[u8]) -> Vec<u8> {
     if name.is_ascii() {
         return name.to_ascii_lowercase();

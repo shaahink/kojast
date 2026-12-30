@@ -14,11 +14,12 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use kojast_core::fault;
+use kojast_core::live::{Change, Event};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::Errno;
 
-use crate::live::{Change, Event};
-use crate::{Error, fault};
+use crate::Error;
 
 /// What to report about each folder. `MODIFY` is needed beside `CLOSE_WRITE` for a
 /// new size or time without a write (`every_kind_of_edit_is_reported_under_the_name_used`).

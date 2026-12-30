@@ -103,7 +103,7 @@ jobs:
       # 100 seeds of 200 steps for each of the two checks; the gate runs a few seeds only.
       - name: The blocks against the map, in full
         if: ${{ !cancelled() }}
-        run: cargo test --locked --release -p kojast --lib blocks::check -- --ignored --nocapture
+        run: cargo test --locked --release -p kojast-core --lib blocks::check -- --ignored --nocapture
       # A test that fails now and then shows itself here and not in a pull request.
       # In PowerShell on both systems. Under the Bash of Git for Windows these tests were
       # red in every run (52648239766): a folder that this user may not list could be

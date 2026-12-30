@@ -96,7 +96,7 @@ impl Model {
     }
 
     pub fn answer(&self, query: &Query) -> Reply {
-        let answer = search(&self.0, query, 0);
+        let answer = search(&self.0.entries, query);
         let row = |found: &crate::Found| Row {
             path: found.path.to_path_buf(),
             entry: *found.entry,
@@ -104,7 +104,7 @@ impl Model {
         Reply {
             total: answer.total,
             hidden: answer.hidden,
-            rows: answer.results.iter().map(row).collect(),
+            rows: answer.rows.iter().map(row).collect(),
         }
     }
 

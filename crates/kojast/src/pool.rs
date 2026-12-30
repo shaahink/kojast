@@ -15,8 +15,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
+use kojast_core::blocks::search::Threads;
+
 use crate::Error;
-use crate::blocks::search::Threads;
 use crate::threads::start;
 
 /// A call to help with one question.
@@ -125,10 +126,11 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use kojast_core::blocks::Blocks;
+    use kojast_core::blocks::search::{Caller, Stop, Stopped, Wanted};
+
     use super::*;
-    use crate::blocks::Blocks;
-    use crate::blocks::search::{Caller, Stop, Stopped, Wanted};
-    use crate::{Entry, Index, Kind, Query, Row, Sort, View};
+    use crate::{Entry, Kind, Query, Row, Sort, View};
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -563,7 +565,7 @@ mod tests {
     #[ignore = "measures and judges nothing"]
     fn the_time_of_three_questions() -> Result<()> {
         let rows = if let Some(file) = std::env::var_os("KOJAST_INDEX_FILE") {
-            let entries = Index::load(Path::new(&file))?.entries.into_iter();
+            let entries = crate::load(Path::new(&file))?.entries.into_iter();
             entries.map(|(path, entry)| Row { path, entry }).collect()
         } else {
             println!("a made-up tree; KOJAST_INDEX_FILE names a real one");

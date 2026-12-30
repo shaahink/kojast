@@ -1,0 +1,32 @@
+[package]
+name = "kojast-core"
+version = "0.0.0"
+description = "The index of Kojast, the search in it and the rules that keep it true: no I/O, no threads"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# For `cargo xtask check` and its step "rules, faulted" only: one rule of `live.rs` is broken in
+# each, see `src/fault.rs`. That a test finds it shows that the test guards it. Never a default,
+# and not enough by itself: unless KOJAST_ALLOW_DELIBERATE_FAULT is set during the build, the
+# build fails, so `--all-features` cannot turn one on by accident. `kojast` has features of the
+# same names that switch these on, and says so on stderr each time it runs.
+[features]
+deliberate-fault-watches-after-listing = []
+deliberate-fault-listing-wins-over-events = []
+deliberate-fault-new-folder-is-not-read = []
+deliberate-fault-void-listing-counts = []
+deliberate-fault-touched-folder-is-not-listed = []
+deliberate-fault-refusal-below-stands = []
+deliberate-fault-every-folder-is-the-same = []
+deliberate-fault-passing-error-is-a-refusal = []
+
+# Nothing that depends on a system (`docs/engineering.md`, section 3).
+[dependencies]
+# Substring search over the names of the compact index (`src/blocks`).
+memchr = "2"
+serde = { version = "1", features = ["derive"] }
