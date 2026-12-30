@@ -94,10 +94,15 @@ fn list_below(root: &Path, mut level: Vec<PathBuf>, all: &mut Found) -> Result<(
         let folders = found.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
         level = folders.map(|(path, _)| path.clone()).collect();
         all.append(found);
-        if all.gone.contains(Path::new("")) {
-            let gone = io::Error::from(io::ErrorKind::NotFound);
-            return Err(Error::io("list", root, gone));
-        }
+    }
+    if all.gone.is_empty() {
+        return Ok(());
+    }
+    // Perhaps the root itself, and all that was still to be listed with it.
+    folder_on_disk(root)?;
+    if all.gone.contains(Path::new("")) {
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        return Err(Error::io("list", root, gone));
     }
     all.entries.retain(|(path, _)| !all.gone.contains(path));
     Ok(())
