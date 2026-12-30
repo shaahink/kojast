@@ -272,7 +272,7 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
     assert_tree(&index, &expected);
     // Partial even when the refused folder has nothing to do with the query.
     assert_eq!(
-        search(&index, "open", Sort::Path, 0, 0).status,
+        search(&index, "open", Sort::Path, 0, 0).trust.status,
         Status::Partial
     );
 
@@ -318,7 +318,10 @@ fn entry_that_cannot_be_read_is_counted() -> TestResult {
 
     let index = walk(&temp.0)?;
     assert_eq!(paths(&index.failed), [Path::new("names-only/file")]);
-    assert_eq!(search(&index, "", Sort::Path, 0, 0).status, Status::Partial);
+    assert_eq!(
+        search(&index, "", Sort::Path, 0, 0).trust.status,
+        Status::Partial
+    );
     Ok(())
 }
 
@@ -725,8 +728,9 @@ fn the_help_says_how_much_an_engine_sends_and_how_to_get_the_rest() -> TestResul
 fn answer_states_its_status_and_age() {
     let index = index_of(&[]);
     let answer = search(&index, "nothing", Sort::Path, 0, 1090);
-    assert_eq!(answer.status, Status::Complete);
-    assert_eq!((answer.taken_at, answer.age_seconds), (1000, 90));
+    assert_eq!(answer.trust.status, Status::Complete);
+    let taken = &answer.trust.taken;
+    assert_eq!((taken.taken_at, taken.age_seconds), (1000, 90));
     let text = answer.to_text(Sort::Path);
     assert!(text.contains("0 matches"), "{text}");
     assert!(text.contains("complete"), "{text}");

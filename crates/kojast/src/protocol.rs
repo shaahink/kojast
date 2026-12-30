@@ -237,22 +237,64 @@ pub(crate) struct Following {
     pub unwatched: Problems,
 }
 
-/// How far an index can be trusted. Made in one place, [`Trust::judge`], for every
-/// answer that says it.
-#[derive(Serialize)]
-pub(crate) struct Trust {
+/// How far an answer can be trusted: the same fields in every answer that says it, made in
+/// one place, `Trust::judge`. `T` is what an answer to a search has in the middle of them,
+/// [`Taken`]; the answer to `status` has nothing there. In JSON all of it is one object.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Trust<T> {
+    /// Whether anything may be missing.
     pub status: Status,
+    /// How the index relates to the disk.
     pub state: State,
+    /// Every reason why something may be missing. Empty exactly if `status` is
+    /// `Complete`.
     pub reasons: Vec<Reason>,
+    /// Folders waiting to be listed, and batches of events waiting to be applied.
+    /// `None` for a saved index, which nobody keeps up with the disk.
     pub pending: Option<usize>,
+    /// Folders whose changes are not seen. `None` for a saved index: that is all.
     pub unwatched_folders: Option<Problems>,
+    /// Of which folder it is, and as of when.
+    #[serde(flatten)]
+    pub taken: T,
+    /// Folders that could not be listed.
     pub refused_folders: Problems,
+    /// Entries whose details could not be read.
     pub failed_entries: Problems,
 }
 
-impl Trust {
+/// Which folder an answer is about, and as of when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Taken {
+    /// The indexed folder; every other path is relative to it.
+    #[serde(with = "exact_path")]
+    pub root: PathBuf,
+    /// The last moment, in seconds since 1970 UTC, at which the index is known to have
+    /// had everything it can see: now if it is live, else the last moment it was, and the
+    /// start of the program if it never was. For a saved index the start of its walk.
+    pub taken_at: i64,
+    /// Seconds since then. Negative if the clock has been set back.
+    pub age_seconds: i64,
+}
+
+impl Taken {
+    pub(crate) fn at(root: &Path, taken_at: i64, now: i64) -> Self {
+        Taken {
+            root: root.into(),
+            taken_at,
+            age_seconds: now.saturating_sub(taken_at),
+        }
+    }
+}
+
+impl<T> Trust<T> {
     /// `following` is `None` for a saved index.
-    pub fn judge(following: Option<Following>, refused: Problems, failed: Problems) -> Self {
+    pub(crate) fn judge(
+        following: Option<Following>,
+        refused: Problems,
+        failed: Problems,
+        taken: T,
+    ) -> Self {
         let mut reasons = Vec::new();
         let mut state = State::Saved;
         if let Some(following) = &following {
@@ -285,6 +327,7 @@ impl Trust {
             reasons,
             pending,
             unwatched_folders,
+            taken,
             refused_folders: refused,
             failed_entries: failed,
         }
@@ -305,31 +348,9 @@ pub struct Found<'a> {
 /// The reply to one search. It borrows from the index that was searched.
 #[derive(Clone, Debug, Serialize)]
 pub struct Answer<'a> {
-    /// Whether anything may be missing.
-    pub status: Status,
-    /// How the index relates to the disk.
-    pub state: State,
-    /// Every reason why something may be missing. Empty exactly if `status` is
-    /// `Complete`.
-    pub reasons: Vec<Reason>,
-    /// Folders waiting to be listed, and batches of events waiting to be applied.
-    /// `None` for a saved index, which nobody keeps up with the disk.
-    pub pending: Option<usize>,
-    /// Folders whose changes are not seen. `None` for a saved index: that is all.
-    pub unwatched_folders: Option<Problems>,
-    /// The indexed folder; every other path is relative to it.
-    #[serde(with = "exact_path")]
-    pub root: &'a Path,
-    /// The last moment, in seconds since 1970 UTC, at which the index is known to have
-    /// had everything it can see: now if it is live, else the last moment it was, and the
-    /// start of the program if it never was. For a saved index the start of its walk.
-    pub taken_at: i64,
-    /// Seconds since then. Negative if the clock has been set back.
-    pub age_seconds: i64,
-    /// Folders that could not be listed.
-    pub refused_folders: Problems,
-    /// Entries whose details could not be read.
-    pub failed_entries: Problems,
+    /// How far it can be trusted, for which folder, and as of when.
+    #[serde(flatten)]
+    pub trust: Trust<Taken>,
     /// How many entries match and are not hidden by the view, sent or not.
     pub total: usize,
     /// Whether `results` holds fewer than `total`. This is not a reason for `Partial`:
@@ -348,17 +369,8 @@ pub struct Answer<'a> {
 /// An [`Answer`] that came from another process.
 #[derive(Debug, Deserialize)]
 pub struct Reply {
-    pub(crate) status: Status,
-    pub(crate) state: State,
-    pub(crate) reasons: Vec<Reason>,
-    pub(crate) pending: Option<usize>,
-    pub(crate) unwatched_folders: Option<Problems>,
-    #[serde(with = "exact_path")]
-    pub(crate) root: PathBuf,
-    pub(crate) taken_at: i64,
-    pub(crate) age_seconds: i64,
-    pub(crate) refused_folders: Problems,
-    pub(crate) failed_entries: Problems,
+    #[serde(flatten)]
+    pub(crate) trust: Trust<Taken>,
     pub(crate) total: usize,
     pub(crate) truncated: bool,
     pub(crate) limit: usize,
@@ -370,9 +382,8 @@ pub struct Reply {
 /// The answer to `status`.
 #[derive(Serialize)]
 pub(crate) struct Report {
-    /// The same fields as in the answer to a search.
     #[serde(flatten)]
-    pub trust: Trust,
+    pub trust: Trust<()>,
     pub entries: usize,
     /// The last sync marker whose creation came through the feed.
     pub marker: Option<String>,

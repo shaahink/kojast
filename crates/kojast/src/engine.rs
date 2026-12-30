@@ -20,12 +20,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Instant, SystemTime};
 
-use crate::answer::{Query, Searched, search_trusting};
+use crate::answer::{Query, search_trusting};
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
 use crate::live::{Event, Listing, Live, Look, Work};
-use crate::protocol::{Answer, Following, Problems, Report, Request, State, Trust, to_line};
+use crate::protocol::{Following, Problems, Report, Request, State, Taken, Trust, to_line};
 use crate::walk::{is_gone, look};
 use crate::{Error, Problem, fault, unix_seconds};
 
@@ -125,7 +125,7 @@ impl Watcher {
                 Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
                     // If it is live now, it is until something comes.
-                    let state = trust(&self.live, self.unapplied(), 1).state;
+                    let state = trust(&self.live, self.unapplied(), 1, ()).state;
                     let waited = inbox.wait();
                     waited.map_err(|_| Error::Worker("all of them ended".into()))?;
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
@@ -231,11 +231,13 @@ impl Watcher {
     }
 
     fn search(&mut self, query: &Query, bound: usize) -> Result<Vec<u8>, Error> {
-        let trust = trust(&self.live, self.unapplied(), query.problems);
+        // Read once: the age must go by the same state as the one that is said.
+        let unapplied = self.unapplied();
+        let state = trust(&self.live, unapplied, 1, ()).state;
         let now = unix_seconds(SystemTime::now())?;
-        let taken_at = self.age.taken_at(trust.state, now);
-        let found = find(&self.live, trust, &self.root.shown, taken_at, query, now);
-        to_line(&found, bound)
+        let taken = Taken::at(&self.root.shown, self.age.taken_at(state, now), now);
+        let trust = trust(&self.live, unapplied, query.problems, taken);
+        to_line(&search_trusting(&self.live.entries, trust, query), bound)
     }
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
@@ -259,44 +261,31 @@ impl Age {
 
 /// How far the index can be trusted. `unapplied` batches of the feed wait to be applied.
 /// Each list names `most` paths, or all if that is 0.
-fn trust(live: &Live, unapplied: usize, most: usize) -> Trust {
+fn trust<T>(live: &Live, unapplied: usize, most: usize, taken: T) -> Trust<T> {
     let following = Following {
         scanned: live.scanned,
         pending: live.waiting() + unapplied,
         unwatched: problems(&live.unwatched, most),
     };
     let refused = problems(&live.refused, most);
-    Trust::judge(Some(following), refused, problems(&live.failed, most))
+    Trust::judge(
+        Some(following),
+        refused,
+        problems(&live.failed, most),
+        taken,
+    )
 }
 
 /// The answer to `status`.
 fn report(live: &Live, unapplied: usize, most_problems: usize) -> Report {
     let marker = live.marker.as_ref();
     Report {
-        trust: trust(live, unapplied, most_problems),
+        trust: trust(live, unapplied, most_problems, ()),
         marker: marker.map(|name| name.to_string_lossy().into_owned()),
         events: live.events,
         lost: live.lost,
         entries: live.entries.len(),
     }
-}
-
-/// The answer to `search`. It borrows from the index: nothing is applied until it is
-/// turned into bytes.
-fn find<'a>(
-    live: &'a Live,
-    trust: Trust,
-    root: &'a Path,
-    taken_at: i64,
-    query: &Query,
-    now: i64,
-) -> Answer<'a> {
-    let searched = Searched {
-        root,
-        taken_at,
-        entries: &live.entries,
-    };
-    search_trusting(searched, trust, query, now)
 }
 
 fn problems(all: &BTreeMap<PathBuf, String>, most: usize) -> Problems {
@@ -361,7 +350,10 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Age, Feed, Listers, Query, Root, State, Watcher, find, report, to_line, trust};
+    use super::{
+        Age, Feed, Listers, Query, Root, State, Taken, Watcher, report, search_trusting, to_line,
+        trust,
+    };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::protocol::{Refusal, Sort};
@@ -415,9 +407,10 @@ mod tests {
             view: View::All,
             problems: 10,
         };
-        let trust = trust(live, unapplied, query.problems);
-        let taken_at = Age(1).taken_at(trust.state, 9);
-        let answer = find(live, trust, Path::new("r"), taken_at, &query, 9);
+        let taken_at = Age(1).taken_at(trust(live, unapplied, 1, ()).state, 9);
+        let taken = Taken::at(Path::new("r"), taken_at, 9);
+        let trust = trust(live, unapplied, query.problems, taken);
+        let answer = search_trusting(&live.entries, trust, &query);
         let answer = serde_json::to_value(answer)?;
         let is_complete = reasons.is_empty();
         let expected = if is_complete { "complete" } else { "partial" };
@@ -591,7 +584,8 @@ mod tests {
             problems: 0,
         };
         let root = Path::new("r\u{200f}");
-        let answer = find(&live, trust(&live, 0, 0), root, 1, &query, 9);
+        let trust = trust(&live, 0, 0, Taken::at(root, 1, 9));
+        let answer = search_trusting(&live.entries, trust, &query);
         let status = report(&live, 0, 0);
         let refusal = Refusal::NotUnderstood(why.into());
         for (line, value) in [
@@ -642,8 +636,9 @@ mod tests {
             r#""total":1,"truncated":false,"limit":1,"view":"tidy","hidden":0,"results":[{row}]}}"#
         );
 
-        let trust = trust(&live, 2, query.problems);
-        let answer = find(&live, trust, Path::new("r"), 1, &query, 9);
+        let taken = Taken::at(Path::new("r"), 1, 9);
+        let trust = trust(&live, 2, query.problems, taken);
+        let answer = search_trusting(&live.entries, trust, &query);
         let line = String::from_utf8(to_line(&answer, usize::MAX)?)?;
         let head = r#""status":"partial","state":"scanning","reasons":["scanning","degraded","denied","failed"],"pending":3"#;
         let expected = format!(

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::misleading::{is_misleading, write_json};
 use crate::protocol::{
-    Answer, Found, Problems, Reply, Request, SearchRequest, Sort, Status, Trust,
+    Answer, Found, Problems, Reply, Request, SearchRequest, Sort, Status, Taken, Trust,
 };
 use crate::view::Tidy;
 use crate::{Entry, Index, Row, View};
@@ -59,13 +59,6 @@ impl<'a> From<&'a SearchRequest> for Query<'a> {
     }
 }
 
-/// What a search looks through. The entries stay where they are, however many there are.
-pub(crate) struct Searched<'a> {
-    pub root: &'a Path,
-    pub taken_at: i64,
-    pub entries: &'a BTreeMap<PathBuf, Entry>,
-}
-
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
 /// Finds every entry whose name (not its folder) contains each fragment of the text, in
@@ -83,20 +76,15 @@ pub(crate) struct Searched<'a> {
 /// Case is ignored letter by letter in any script; accents still count. A part of
 /// a name that is not valid Unicode can only be matched by the text around it.
 pub fn search<'a>(index: &'a Index, query: &Query, now: i64) -> Answer<'a> {
-    let searched = Searched {
-        root: &index.root,
-        taken_at: index.taken_at,
-        entries: &index.entries,
-    };
-    search_trusting(searched, index.trust(query.problems), query, now)
+    let taken = Taken::at(&index.root, index.taken_at, now);
+    search_trusting(&index.entries, index.trust(query.problems, taken), query)
 }
 
 /// [`search`], with what is known about how far the entries can be trusted.
 pub(crate) fn search_trusting<'a>(
-    searched: Searched<'a>,
-    trust: Trust,
+    entries: &'a BTreeMap<PathBuf, Entry>,
+    trust: Trust<Taken>,
     query: &Query,
-    now: i64,
 ) -> Answer<'a> {
     let Query {
         text,
@@ -109,23 +97,22 @@ pub(crate) fn search_trusting<'a>(
     let most = if limit == 0 { usize::MAX } else { limit };
     let mut tidy = match view {
         View::All => None,
-        View::Tidy => Some(Tidy::new(searched.entries)),
+        View::Tidy => Some(Tidy::new(entries)),
     };
     let mut hidden = 0;
-    let entries = searched.entries.iter();
-    let mut matches =
-        entries
-            .map(|(path, entry)| Found { path, entry })
-            .filter(|&Found { path, entry }| {
-                let tidy = tidy.as_mut();
-                let is_hidden = tidy.map(|tidy| tidy.next_is_in_hidden_folder(path, entry));
-                if !name_contains(path, &fragments) {
-                    return false;
-                }
-                let is_hidden = is_hidden.is_some_and(|is| is || Tidy::hides_file(path, entry));
-                hidden += usize::from(is_hidden);
-                !is_hidden
-            });
+    let mut matches = entries
+        .iter()
+        .map(|(path, entry)| Found { path, entry })
+        .filter(|&Found { path, entry }| {
+            let tidy = tidy.as_mut();
+            let is_hidden = tidy.map(|tidy| tidy.next_is_in_hidden_folder(path, entry));
+            if !name_contains(path, &fragments) {
+                return false;
+            }
+            let is_hidden = is_hidden.is_some_and(|is| is || Tidy::hides_file(path, entry));
+            hidden += usize::from(is_hidden);
+            !is_hidden
+        });
     // In path order only what is sent is held; the rest is counted.
     let (results, total) = match sort {
         Sort::Path => {
@@ -143,16 +130,7 @@ pub(crate) fn search_trusting<'a>(
         }
     };
     Answer {
-        status: trust.status,
-        state: trust.state,
-        reasons: trust.reasons,
-        pending: trust.pending,
-        unwatched_folders: trust.unwatched_folders,
-        root: searched.root,
-        taken_at: searched.taken_at,
-        age_seconds: now.saturating_sub(searched.taken_at),
-        refused_folders: trust.refused_folders,
-        failed_entries: trust.failed_entries,
+        trust,
         total,
         truncated: results.len() < total,
         limit,
@@ -252,22 +230,22 @@ fn lower_letters(text: &str) -> impl Iterator<Item = char> + Clone {
 
 impl Index {
     /// Of the index by itself, as it was taken, with this many `problems` in each list.
-    fn trust(&self, problems: usize) -> Trust {
+    fn trust<T>(&self, problems: usize, taken: T) -> Trust<T> {
         let refused = Problems::of(self.refused.iter().cloned(), problems);
         let failed = Problems::of(self.failed.iter().cloned(), problems);
-        Trust::judge(None, refused, failed)
+        Trust::judge(None, refused, failed, taken)
     }
 
     /// Whether everything under the root was seen.
     pub fn status(&self) -> Status {
-        self.trust(1).status
+        self.trust(1, ()).status
     }
 
     /// The status for people: complete or partial and why, with every path that could
     /// not be read, and the age of the index at `now`.
     pub fn status_text(&self, now: i64) -> String {
-        let age = now.saturating_sub(self.taken_at);
-        status_text(&self.root, &self.trust(0), age)
+        let taken = Taken::at(&self.root, self.taken_at, now);
+        status_text(&self.trust(0, taken))
     }
 }
 
@@ -287,7 +265,7 @@ impl Answer<'_> {
                 let size = row.entry.size.map_or("-".into(), |size| size.to_string());
                 text += &format!("{size:>15}  ");
             }
-            text += &format!("{}\n", shown(&self.root.join(row.path)));
+            text += &format!("{}\n", shown(&self.trust.taken.root.join(row.path)));
         }
         let total = self.total;
         let matches = if total == 1 { "match" } else { "matches" };
@@ -303,16 +281,7 @@ impl Answer<'_> {
         } else {
             String::new()
         };
-        let trust = Trust {
-            status: self.status,
-            state: self.state,
-            reasons: self.reasons.clone(),
-            pending: self.pending,
-            unwatched_folders: self.unwatched_folders.clone(),
-            refused_folders: self.refused_folders.clone(),
-            failed_entries: self.failed_entries.clone(),
-        };
-        let status = status_text(self.root, &trust, self.age_seconds);
+        let status = status_text(&self.trust);
         text + &format!("{total} {matches}{cut}\n{hidden}{status}")
     }
 }
@@ -326,16 +295,7 @@ impl Reply {
     /// The same as [`Answer::to_text`].
     pub fn to_text(&self, sort: Sort) -> String {
         let answer = Answer {
-            status: self.status,
-            state: self.state,
-            reasons: self.reasons.clone(),
-            pending: self.pending,
-            unwatched_folders: self.unwatched_folders.clone(),
-            root: &self.root,
-            taken_at: self.taken_at,
-            age_seconds: self.age_seconds,
-            refused_folders: self.refused_folders.clone(),
-            failed_entries: self.failed_entries.clone(),
+            trust: self.trust.clone(),
             total: self.total,
             truncated: self.truncated,
             limit: self.limit,
@@ -347,7 +307,8 @@ impl Reply {
     }
 }
 
-fn status_text(root: &Path, trust: &Trust, age: i64) -> String {
+fn status_text(trust: &Trust<Taken>) -> String {
+    let root = &trust.taken.root;
     let (refused, failed) = (&trust.refused_folders, &trust.failed_entries);
     let none = Problems::default();
     let unwatched = trust.unwatched_folders.as_ref().unwrap_or(&none);
@@ -380,7 +341,11 @@ fn status_text(root: &Path, trust: &Trust, age: i64) -> String {
             text += &format!("  {what}: {more} more; --problems 0 names all\n");
         }
     }
-    text + &format!("index of {}, taken {}\n", shown(root), age_text(age))
+    text + &format!(
+        "index of {}, taken {}\n",
+        shown(root),
+        age_text(trust.taken.age_seconds)
+    )
 }
 
 /// A path on one line. A name that is not Unicode, or holds characters that mislead such

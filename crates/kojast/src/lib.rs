@@ -32,7 +32,7 @@ pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
 pub use protocol::{
     Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, Problems, Reason, Reply, Sort,
-    State, Status, error_in,
+    State, Status, Taken, Trust, error_in,
 };
 pub use serve::{Bounds, Service, service_folder};
 pub use view::View;
