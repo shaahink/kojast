@@ -47,7 +47,7 @@ The modules of `crates/kojast/src`:
 | `protocol.rs` | What an engine and a client say to each other, as types for both: the first line, the requests, the answers, how far they can be trusted, the errors; and how each becomes a line |
 | `console.rs` | The conversation on the engine's own standard input and output |
 | `live.rs` | The rules about what is newer than what. Data in, decisions out: no files, no threads |
-| `lister.rs` | The threads that list folders for the engine |
+| `lister.rs` | The threads that list folders for the engine. One that panics ends the engine with an error that names the folder |
 | `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
 | `inbox.rs` | Whose turn it is: questions, or events and listings |
 | `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |

@@ -10,9 +10,11 @@
 #[path = "../tests/denied/mod.rs"]
 pub(crate) mod denied;
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -48,11 +50,13 @@ pub struct Listers {
 
 impl Listers {
     /// Starts `count` threads that list folders below `root`. Each calls `hand_over`
-    /// with the folder, its point and the listing, and ends if that says `false`.
+    /// with the folder, its point and the listing, and ends if that says `false`. A lister
+    /// that panics hands over an error that names the folder, and ends: a panic is a
+    /// mistake in this program, and nobody else would list that folder.
     pub fn start(
         count: usize,
         root: &Path,
-        hand_over: impl Fn(PathBuf, u64, Listing) -> bool + Clone + Send + 'static,
+        hand_over: impl Fn(PathBuf, u64, Result<Listing, Error>) -> bool + Clone + Send + 'static,
     ) -> Result<Self, Error> {
         Self::start_with(count, root, list, hand_over)
     }
@@ -62,7 +66,7 @@ impl Listers {
         count: usize,
         root: &Path,
         list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
-        hand_over: impl Fn(PathBuf, u64, Listing) -> bool + Clone + Send + 'static,
+        hand_over: impl Fn(PathBuf, u64, Result<Listing, Error>) -> bool + Clone + Send + 'static,
     ) -> Result<Self, Error> {
         let (ask, asked) = channel::<(PathBuf, u64)>();
         let asked = Arc::new(Mutex::new(asked));
@@ -76,8 +80,12 @@ impl Listers {
             let next = move || asked.lock().ok()?.recv().ok();
             start(move || {
                 while let Some((folder, point)) = next() {
-                    let listing = list(&root.join(&folder));
-                    if fill.send(()).is_err() || !hand_over(folder, point, listing) {
+                    let path = root.join(&folder);
+                    // Nothing it could leave half done is used again: this thread ends.
+                    let listing = catch_unwind(AssertUnwindSafe(|| list(&path)));
+                    let listing = listing.map_err(|why| panicked(&path, why.as_ref()));
+                    let ends = listing.is_err();
+                    if fill.send(()).is_err() || !hand_over(folder, point, listing) || ends {
                         return;
                     }
                 }
@@ -131,6 +139,15 @@ fn pass_on_when_due(kept: &Receiver<(Instant, (PathBuf, u64))>, due: &Sender<(Pa
             }
         }
     }
+}
+
+/// The error for a panic while `folder` was listed; its whole path, as the root has no other
+/// name. `why` is what the panic carried, which is text unless somebody made it otherwise.
+fn panicked(folder: &Path, why: &(dyn Any + Send)) -> Error {
+    let text = why.downcast_ref::<String>().map(String::as_str);
+    let text = text.or_else(|| why.downcast_ref::<&str>().copied());
+    let why = text.unwrap_or("no reason given");
+    Error::Worker(format!("it panicked while listing {folder:?}: {why:?}"))
 }
 
 /// Who fills it waits while there are [`ROOM`] things in it.
@@ -187,7 +204,7 @@ mod tests {
     use crate::{Entry, Kind};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
-    type Handed = (PathBuf, u64, Listing);
+    type Handed = (PathBuf, u64, Result<Listing, Error>);
 
     /// How long to wait for a listing that must come.
     const LIMIT: Duration = Duration::from_secs(30);
@@ -327,7 +344,7 @@ mod tests {
             while live.waiting() > 0 {
                 let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
                 listers.taken()?;
-                live.listed(&folder, point, listing);
+                live.listed(&folder, point, listing?);
                 *times.entry(folder).or_insert(0) += 1;
                 ask(&mut live, &listers)?;
             }
@@ -387,7 +404,7 @@ mod tests {
             if live.waiting() > 0 {
                 let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
                 listers.taken()?;
-                live.listed(&folder, point, listing);
+                live.listed(&folder, point, listing?);
                 asked.extend(follow(&mut live, &mut feed, &listers)?);
                 continue;
             }
@@ -443,7 +460,7 @@ mod tests {
         ask(&mut live, &listers)?;
         let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
         listers.taken()?;
-        live.listed(&folder, point, listing);
+        live.listed(&folder, point, listing?);
         assert_eq!(ask(&mut live, &listers)?.len(), FOLDERS);
         let mut late = Vec::new();
         for _ in 0..FOLDERS {
@@ -467,7 +484,7 @@ mod tests {
         }
         late.sort_by(|a, b| b.0.cmp(&a.0));
         for (folder, point, listing) in late {
-            live.listed(&folder, point, listing);
+            live.listed(&folder, point, listing?);
         }
         assert_eq!(live.waiting(), 0);
         let walked = crate::walk(&temp.0)?;
@@ -492,11 +509,11 @@ mod tests {
                 listers.ask(PathBuf::new(), point)?;
             }
             for _ in 0..ROOM {
-                handed.recv_timeout(LIMIT)?;
+                handed.recv_timeout(LIMIT)?.2?;
             }
             for _ in 0..taken {
                 listers.taken()?;
-                handed.recv_timeout(LIMIT)?;
+                handed.recv_timeout(LIMIT)?.2?;
             }
             drop(listers);
             let more = handed.iter().count();

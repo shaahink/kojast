@@ -32,7 +32,8 @@ use crate::{Error, Problem, fault, unix_seconds};
 pub(crate) enum Message {
     /// A batch from the feed, or why there will be no more.
     Feed(io::Result<Vec<u8>>),
-    Listed(PathBuf, u64, Listing),
+    /// A listing of the folder, or that its lister panicked.
+    Listed(PathBuf, u64, Result<Listing, Error>),
     /// Our own input has ended and all of it is answered, or it broke, or our output. Not
     /// sent by an engine that serves others.
     InputEnded(Result<(), Error>),
@@ -124,7 +125,7 @@ impl Watcher {
                     self.unapplied.fetch_sub(1, Ordering::SeqCst);
                 }
                 Some(Next::Message(Message::Listed(folder, point, listing))) => {
-                    self.listed(&folder, point, listing)?;
+                    self.listed(&folder, point, listing?)?;
                 }
                 Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
@@ -560,12 +561,12 @@ mod tests {
         let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
         watcher.do_work()?;
         let (root, point, listing) = listed.recv_timeout(limit)?;
-        watcher.listed(&root, point, listing)?;
+        watcher.listed(&root, point, listing?)?;
 
         let (d, point, listing) = listed.recv_timeout(limit)?;
         assert_eq!(d, Path::new("d"));
         fs::write(disk.join("d").join("new"), "x")?;
-        watcher.listed(&d, point, listing)?;
+        watcher.listed(&d, point, listing?)?;
         // It comes after every earlier change.
         fs::write(disk.join(".kojast-sync-1"), "")?;
         while watcher.live.marker.is_none() {
