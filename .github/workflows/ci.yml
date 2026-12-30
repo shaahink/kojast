@@ -101,16 +101,22 @@ jobs:
       - name: The gate, full
         run: cargo xtask check
       # A test that fails now and then shows itself here and not in a pull request.
+      # In PowerShell on both systems. Under the Bash of Git for Windows these tests were
+      # red in every run (52648239766): a folder that this user may not list could be
+      # listed. Likely cause, not proven: that Bash switches on the backup and restore
+      # privileges of an administrator, and the programs it starts keep them.
       - name: The integration tests of kojast, 20 times
         if: ${{ !cancelled() }}
-        shell: bash
+        shell: pwsh
         run: |
-          red=0
-          for run in {1..20}; do
-            cargo test --locked -q --no-fail-fast -p kojast --test '*' || { red=$((red + 1)); echo "run $run was red"; }
-          done
-          echo "$red of 20 runs were red"
-          test "$red" -eq 0
+          $red = 0
+          foreach ($run in 1..20) {
+            cargo test --locked -q --no-fail-fast -p kojast --test '*'
+            if ($LASTEXITCODE -ne 0) { $red++; "run $run was red" }
+          }
+          "$red of 20 runs were red"
+          if ($red -ne 0) { exit 1 }
+          exit 0
 
   # No tests, compare or churn here: they are written for Linux and Windows, and there
   # is no change feed for macOS. This job shows that it compiles and walks a tree.
