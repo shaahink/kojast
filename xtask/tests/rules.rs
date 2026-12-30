@@ -326,3 +326,15 @@ fn a_drop_without_a_reason_is_seen() {
                  #[cfg(test)]\n#[path = \"e\"]\nfn f(g: u8) {\n    h.ok();\n}\ni.ok();";
     assert_eq!(dropped(tests), [5, 11]);
 }
+
+/// What a call gives may be an error. That a value with a name is one cannot be seen here.
+#[test]
+fn a_result_given_to_drop_is_seen() {
+    let bare = "drop(a.send(b));\nmem::drop(c(\"d\"));\ne => drop(\n    f::<G>(),\n),";
+    assert_eq!(dropped(bare), [1, 2, 3]);
+    let with_reason = "// Dropped: why.\ndrop(a.send(b));\ndrop(c()); // Dropped: why.";
+    assert!(dropped(with_reason).is_empty());
+    let no_calls = "drop(a);\ndrop((b, c.d));\nfn drop(&mut self) {}\nraindrop(e());\n\
+                    drop_the_rest(f());\ng.map(drop);";
+    assert!(dropped(no_calls).is_empty());
+}
