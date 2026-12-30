@@ -7,7 +7,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::misleading::{is_misleading, write_json};
-use crate::protocol::{Answer, Found, Problems, Reply, Sort, Status, Trust};
+use crate::protocol::{
+    Answer, Found, Problems, Reply, Request, SearchRequest, Sort, Status, Trust,
+};
 use crate::view::Tidy;
 use crate::{Entry, Index, Row, View};
 
@@ -28,6 +30,33 @@ pub struct Query<'a> {
     pub view: View,
     /// The most paths to name in each list of problems, 0 for all.
     pub problems: usize,
+}
+
+impl Query<'_> {
+    /// The line that asks an engine this, without its end. Every choice is in it, so that
+    /// the defaults are those of the client.
+    pub fn request(&self) -> String {
+        let request = SearchRequest {
+            search: self.text.into(),
+            limit: self.limit,
+            view: self.view,
+            sort: self.sort,
+            problems: self.problems,
+        };
+        Request::Search(request).line()
+    }
+}
+
+impl<'a> From<&'a SearchRequest> for Query<'a> {
+    fn from(request: &'a SearchRequest) -> Self {
+        Query {
+            text: &request.search,
+            sort: request.sort,
+            limit: request.limit,
+            view: request.view,
+            problems: request.problems,
+        }
+    }
 }
 
 /// What a search looks through. The entries stay where they are, however many there are.

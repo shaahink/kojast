@@ -321,17 +321,9 @@ fn refuse_inside(root: &Path, record: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The answer of a running engine: its own line of JSON, or the text for people. Every
-/// choice is sent, so that the defaults are those of this program.
+/// The answer of a running engine: its own line of JSON, or the text for people.
 fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
-    let request = serde_json::json!({
-        "search": query.text,
-        "sort": query.sort,
-        "limit": query.limit,
-        "view": query.view,
-        "problems": query.problems,
-    });
-    let asked = ask(&service_folder()?, root, &request.to_string(), PATIENCE);
+    let asked = ask(&service_folder()?, root, &query.request(), PATIENCE);
     for engine in asked.passed_over {
         eprintln!("kojast: {engine}");
     }

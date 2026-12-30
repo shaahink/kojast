@@ -26,7 +26,7 @@ use crate::Error;
 use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
 use crate::channel::system;
 use crate::engine::{Post, question};
-use crate::protocol::{NOT_TEXT, PROTOCOL, error_line};
+use crate::protocol::{PROTOCOL, Refusal, Request};
 use crate::threads::start;
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
@@ -137,7 +137,7 @@ pub(crate) fn claim(
                  short name"
             )));
         }
-        match ask(folder, Some(resolved), "status", left).answer {
+        match ask(folder, Some(resolved), &Request::status().line(), left).answer {
             Ok(_) => {
                 let why = format!("an engine already serves {watching:?}");
                 return Err(Error::Service(why));
@@ -242,7 +242,7 @@ fn talk(
     write_all(&mut stream, hello, until)?;
     let answer = match read_line(&mut stream, bounds.line, until)? {
         Line::None => return Ok(Owner::There),
-        Line::Wrong(why) => error_line(&why),
+        Line::Wrong(why) => why.line(),
         Line::Text(line) => match question(post, line, bounds.answer) {
             Some(answer) => answer,
             None => return Ok(Owner::Gone),
@@ -286,7 +286,7 @@ fn write_all(stream: &mut system::Stream, mut bytes: &[u8], until: Instant) -> i
 enum Line {
     Text(String),
     /// Not to be answered as a question; this is why.
-    Wrong(String),
+    Wrong(Refusal),
     /// The client has closed its end before the line had one.
     None,
 }
@@ -301,7 +301,7 @@ fn read_line(stream: &mut system::Stream, most: usize, until: Instant) -> io::Re
         let end = room[..length].iter().position(|byte| *byte == b'\n');
         line.extend(&room[..end.unwrap_or(length)]);
         if line.len() > most {
-            return Ok(Line::Wrong(format!("the line is longer than {most} bytes")));
+            return Ok(Line::Wrong(Refusal::LineTooLong(most)));
         }
         if end.is_some() {
             break;
@@ -311,5 +311,5 @@ fn read_line(stream: &mut system::Stream, most: usize, until: Instant) -> io::Re
         }
     }
     let text = String::from_utf8(line);
-    Ok(text.map_or_else(|_| Line::Wrong(NOT_TEXT.into()), Line::Text))
+    Ok(text.map_or(Line::Wrong(Refusal::NotText), Line::Text))
 }

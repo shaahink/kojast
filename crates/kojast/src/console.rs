@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use crate::Error;
 use crate::engine::{Post, Question};
-use crate::protocol::{NOT_TEXT, error_line};
+use crate::protocol::Refusal;
 use crate::threads::start;
 
 /// One write and one flush.
@@ -69,7 +69,7 @@ pub fn converse<W: Write + Send + 'static>(
                     bound: usize::MAX,
                     reply: reply.clone(),
                 }),
-                Err(_) => reply.send(error_line(NOT_TEXT)).is_ok(),
+                Err(_) => reply.send(Refusal::NotText.line()).is_ok(),
             };
             if !asked {
                 return;

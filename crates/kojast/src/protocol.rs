@@ -13,8 +13,6 @@ use crate::{Entry, Error, Problem, Row, View, exact_path};
 /// Goes up with every change to a line that a client or an engine sends.
 pub(crate) const PROTOCOL: u32 = 1;
 
-pub(crate) const NOT_TEXT: &str = "the line is not valid UTF-8";
-
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
 /// Why there is a limit by default: `docs/decisions.md`, K25.
 pub const DEFAULT_LIMIT: usize = 100;
@@ -52,11 +50,19 @@ pub(crate) fn hello(watching: &Path, resolved: &Path, protocol: u32) -> Result<V
     Ok(line)
 }
 
-/// A line of input that begins with `{`. A field that is unknown, missing or of the
-/// wrong kind is an error, so that a misspelt limit is not passed over.
-#[derive(Deserialize)]
+/// What a client asks. Both sides read and write it here.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Request {
+    Search(SearchRequest),
+    Status(StatusRequest),
+}
+
+/// A line that begins with `{`. A field that is unknown, missing or of the wrong kind is
+/// an error, so that a misspelt limit is not passed over. The error names the fields in
+/// the order they have here.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Request {
+pub(crate) struct SearchRequest {
     pub search: String,
     #[serde(default = "default_limit")]
     pub limit: usize,
@@ -69,13 +75,65 @@ pub(crate) struct Request {
 }
 
 /// The other form of such a line: one with a field `status`.
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StatusRequest {
     /// Must be true. It is there to say what is asked for.
-    pub status: bool,
+    status: bool,
     #[serde(default = "default_problems")]
     pub problems: usize,
+}
+
+impl Request {
+    /// The status, with the usual number of problems.
+    pub fn status() -> Self {
+        Request::Status(StatusRequest {
+            status: true,
+            problems: DEFAULT_PROBLEMS,
+        })
+    }
+
+    /// The line that asks this, without its end. In JSON the fields are in the order of
+    /// their names.
+    pub fn line(&self) -> String {
+        match self {
+            Request::Search(request) => json!(request).to_string(),
+            status if *status == Request::status() => "status".into(),
+            Request::Status(request) => json!(request).to_string(),
+        }
+    }
+
+    /// What `line` asks: JSON, or one of the two short forms `status` and `search TEXT`.
+    pub fn read(line: &str) -> Result<Self, Refusal> {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.starts_with('{') {
+            let not_understood = |e: serde_json::Error| Refusal::NotUnderstood(e.to_string());
+            // Which form it is has to be known first, else no error could name the field
+            // that is wrong.
+            let form = serde_json::from_str::<serde_json::Value>(line);
+            if form.is_ok_and(|form| form.get("status").is_some()) {
+                let request: StatusRequest = serde_json::from_str(line).map_err(not_understood)?;
+                if !request.status {
+                    return Err(Refusal::NotUnderstood("status can only be true".into()));
+                }
+                return Ok(Request::Status(request));
+            }
+            let request = serde_json::from_str(line).map_err(not_understood)?;
+            return Ok(Request::Search(request));
+        }
+        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match command {
+            "status" => Ok(Request::status()),
+            "search" => Ok(Request::Search(SearchRequest {
+                search: rest.into(),
+                limit: DEFAULT_LIMIT,
+                view: DEFAULT_VIEW,
+                sort: Sort::Path,
+                problems: DEFAULT_PROBLEMS,
+            })),
+            _ => Err(Refusal::UnknownCommand(command.into())),
+        }
+    }
 }
 
 fn default_sort() -> Sort {
@@ -367,18 +425,49 @@ pub(crate) fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, E
             line.bytes.push(b'\n');
             Ok(line.bytes)
         }
-        Err(_) if line.is_full => Ok(error_line(&format!(
-            "the answer would be larger than {bound} bytes; ask for less, with limit and \
-             problems, or for all of it from a saved index, which has no such bound: \
-             kojast index --root DIR, then kojast search QUERY --saved"
-        ))),
+        Err(_) if line.is_full => Ok(Refusal::AnswerTooLarge(bound).line()),
         Err(e) => Err(Error::io("write", Path::new("an answer"), e.into())),
     }
 }
 
-pub(crate) fn error_line(why: &str) -> Vec<u8> {
-    let line = json!({ "error": why }).to_string();
-    format!("{}\n", escaped(&line)).into_bytes()
+/// Why an engine gives an error in place of an answer. In version 1 of the protocol its
+/// line has one field, `error`, with the words below: they are for people, and which of
+/// these it is has no field of its own.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    NotText,
+    /// Longer than this many bytes.
+    LineTooLong(usize),
+    UnknownCommand(String),
+    /// JSON that is no request, and what is wrong with it.
+    NotUnderstood(String),
+    /// Larger than this many bytes.
+    AnswerTooLarge(usize),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::NotText => write!(f, "the line is not valid UTF-8"),
+            Refusal::LineTooLong(most) => write!(f, "the line is longer than {most} bytes"),
+            Refusal::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
+            Refusal::NotUnderstood(why) => write!(f, "request not understood: {why}"),
+            Refusal::AnswerTooLarge(bound) => write!(
+                f,
+                "the answer would be larger than {bound} bytes; ask for less, with limit and \
+                 problems, or for all of it from a saved index, which has no such bound: \
+                 kojast index --root DIR, then kojast search QUERY --saved"
+            ),
+        }
+    }
+}
+
+impl Refusal {
+    /// The line that says so, with its end.
+    pub fn line(&self) -> Vec<u8> {
+        let line = json!({ "error": self.to_string() }).to_string();
+        format!("{}\n", escaped(&line)).into_bytes()
+    }
 }
 
 /// Why the engine could not answer, if that is what its `line` says.
@@ -412,18 +501,54 @@ mod tests {
     #[test]
     fn an_error_is_told_by_its_field_wherever_it_stands() -> TestResult {
         for line in [
-            &error_line("no")[..],
-            br#"{"since":[1,{"a":2}],"error":"no"}"#,
-            br#" { "error" : "no", "since" : 1 } "#,
+            &Refusal::NotUnderstood("no".into()).line()[..],
+            br#"{"since":[1,{"a":2}],"error":"request not understood: no"}"#,
+            br#" { "error" : "request not understood: no", "since" : 1 } "#,
         ] {
-            let said = String::from_utf8_lossy(line);
-            assert_eq!(error_in(line)?.as_deref(), Some("no"), "{said}");
+            let (said, why) = (String::from_utf8_lossy(line), error_in(line)?);
+            assert_eq!(why.as_deref(), Some("request not understood: no"), "{said}");
         }
         // An answer with a row that has this name is none.
         assert_eq!(
             error_in(br#"{"total":1,"results":[{"path":"error"}]}"#)?,
             None
         );
+        Ok(())
+    }
+
+    /// The bytes that `kojast search` and a second engine sent before there was a type for
+    /// them, and an engine reads them as what was meant.
+    #[test]
+    fn each_request_is_byte_for_byte_that_of_version_1() -> TestResult {
+        let search = |search: &str, limit, view, sort, problems| {
+            Request::Search(SearchRequest {
+                search: search.into(),
+                limit,
+                view,
+                sort,
+                problems,
+            })
+        };
+        let some = StatusRequest {
+            status: true,
+            problems: 0,
+        };
+        for (request, line) in [
+            (
+                search("a \"b\" \u{202e}\u{e9}", 100, View::All, Sort::Path, 10),
+                "{\"limit\":100,\"problems\":10,\"search\":\"a \\\"b\\\" \u{202e}\u{e9}\",\
+                 \"sort\":\"path\",\"view\":\"all\"}",
+            ),
+            (
+                search("", 0, View::Tidy, Sort::Size, 0),
+                r#"{"limit":0,"problems":0,"search":"","sort":"size","view":"tidy"}"#,
+            ),
+            (Request::status(), "status"),
+            (Request::Status(some), r#"{"problems":0,"status":true}"#),
+        ] {
+            assert_eq!(request.line(), line);
+            assert_eq!(Request::read(line), Ok(request));
+        }
         Ok(())
     }
 }

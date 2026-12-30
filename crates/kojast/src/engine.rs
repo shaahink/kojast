@@ -25,10 +25,7 @@ use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
 use crate::live::{Event, Listing, Live, Look, Work};
-use crate::protocol::{
-    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Following, Problems, Report, Request,
-    Sort, State, StatusRequest, Trust, error_line, to_line,
-};
+use crate::protocol::{Answer, Following, Problems, Report, Request, State, Trust, to_line};
 use crate::walk::{is_gone, look};
 use crate::{Error, Problem, fault, unix_seconds};
 
@@ -222,48 +219,10 @@ impl Watcher {
 
     /// The line that answers `line`, of at most `bound` bytes.
     fn answer(&mut self, line: &str, bound: usize) -> Result<Vec<u8>, Error> {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.starts_with('{') {
-            let not_understood =
-                |why: String| Ok(error_line(&format!("request not understood: {why}")));
-            // Which form it is has to be known first, else no error could name the field
-            // that is wrong.
-            let form = serde_json::from_str::<serde_json::Value>(line);
-            if form.is_ok_and(|form| form.get("status").is_some()) {
-                return match serde_json::from_str::<StatusRequest>(line) {
-                    Ok(request) if request.status => self.status(request.problems, bound),
-                    Ok(_) => not_understood("status can only be true".into()),
-                    Err(e) => not_understood(e.to_string()),
-                };
-            }
-            return match serde_json::from_str::<Request>(line) {
-                Ok(request) => {
-                    let query = Query {
-                        text: &request.search,
-                        sort: request.sort,
-                        limit: request.limit,
-                        view: request.view,
-                        problems: request.problems,
-                    };
-                    self.search(&query, bound)
-                }
-                Err(e) => not_understood(e.to_string()),
-            };
-        }
-        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-        match command {
-            "status" => self.status(DEFAULT_PROBLEMS, bound),
-            "search" => {
-                let query = Query {
-                    text: rest,
-                    sort: Sort::Path,
-                    limit: DEFAULT_LIMIT,
-                    view: DEFAULT_VIEW,
-                    problems: DEFAULT_PROBLEMS,
-                };
-                self.search(&query, bound)
-            }
-            _ => Ok(error_line(&format!("unknown command {command:?}"))),
+        match Request::read(line) {
+            Ok(Request::Search(request)) => self.search(&(&request).into(), bound),
+            Ok(Request::Status(request)) => self.status(request.problems, bound),
+            Err(refusal) => Ok(refusal.line()),
         }
     }
 
@@ -402,12 +361,10 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{
-        Age, Feed, Listers, Query, Root, Sort, State, Watcher, error_line, find, report, to_line,
-        trust,
-    };
+    use super::{Age, Feed, Listers, Query, Root, State, Watcher, find, report, to_line, trust};
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
+    use crate::protocol::{Refusal, Sort};
     use crate::threads::start;
     use crate::{Entry, Index, Kind, Reply, search};
 
@@ -636,6 +593,7 @@ mod tests {
         let root = Path::new("r\u{200f}");
         let answer = find(&live, trust(&live, 0, 0), root, 1, &query, 9);
         let status = report(&live, 0, 0);
+        let refusal = Refusal::NotUnderstood(why.into());
         for (line, value) in [
             (
                 to_line(&answer, usize::MAX)?,
@@ -645,7 +603,7 @@ mod tests {
                 to_line(&status, usize::MAX)?,
                 serde_json::to_value(&status)?,
             ),
-            (error_line(why), json!({ "error": why })),
+            (refusal.line(), json!({ "error": refusal.to_string() })),
         ] {
             let line = String::from_utf8(line)?;
             assert!(line.contains(r"\u202e"), "{line:?}");
