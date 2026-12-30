@@ -402,7 +402,7 @@ mod on_a_real_tree {
         Ok(serde_json::json!([kind, size, modified]))
     }
 
-    /// Gate G3 of `TRACKER.md`: while the file is open its size and time may be old, and
+    /// K27 in `docs/decisions.md`: while the file is open its size and time may be old, and
     /// nothing is said about them here. That it is open during the whole scan is certain:
     /// it is opened before the program starts and closed after the index is live.
     #[test]
@@ -790,7 +790,8 @@ mod on_a_real_tree {
         Ok(())
     }
 
-    /// Linux does not notice this, see `TRACKER.md`.
+    /// Not on Linux: there the watch of the root ends when it cannot be listed, nobody
+    /// reports that it can be again, and the state stays `degraded`.
     #[cfg(windows)]
     #[test]
     fn a_root_that_can_be_listed_again_is_live_again() -> TestResult {

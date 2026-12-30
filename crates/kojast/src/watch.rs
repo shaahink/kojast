@@ -8,10 +8,11 @@
 //! queue, so batches of the feed are applied in order. Listings of different folders
 //! arrive in any order; each has its own point in the feed.
 //!
-//! Questions do not stand in that queue: the owner takes one question and one message in
-//! turn (`inbox.rs`). So an answer can come before the events that were there first. It
-//! then says `behind`, because those are counted before they are sent. The owner makes an
-//! answer into bytes, since it borrows from the index, and never waits for whoever asked.
+//! Questions do not stand in that queue: after each question the owner takes messages for
+//! about as long as the question took (`inbox.rs`). So an answer can come before the events
+//! that were there first. It then says `behind`, because those are counted before they are
+//! sent. The owner makes an answer into bytes, since it borrows from the index, and never
+//! waits for whoever asked.
 
 use std::collections::BTreeMap;
 use std::fs::File;

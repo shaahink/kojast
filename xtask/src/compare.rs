@@ -1,6 +1,6 @@
 //! The three-way comparison: data in, differences out. It reads no files and runs
-//! no programs. What counts as a difference is `docs/matches.md`; the parts of that
-//! page still open to change are in `decisions.rs`.
+//! no programs. What counts as a difference is `docs/matches.md`; the numbered decisions
+//! of that page are in `decisions.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};

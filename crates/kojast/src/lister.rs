@@ -96,8 +96,8 @@ fn room() -> (SyncSender<()>, Receiver<()>) {
 /// said is in the listing (`a_listing_after_the_last_event_of_a_name_is_final`). Under
 /// the other names of a file with hard links they stay old
 /// (`a_write_through_one_hard_link_is_reported_under_that_name_only`;
-/// `docs/matches.md`, decision 5). This is gate G3 of `TRACKER.md`: to ask for each entry
-/// again, put `look(&item.path())` in place of `seen(item.metadata())`.
+/// `docs/matches.md`, decision 5). That this is accepted is K27 in `docs/decisions.md`; to
+/// ask for each entry again, put `look(&item.path())` in place of `seen(item.metadata())`.
 ///
 /// On Linux a listing has no sizes and times, and `metadata` asks the system for them,
 /// by the name in the folder that is being listed.
@@ -257,8 +257,8 @@ mod tests {
         Ok(asked)
     }
 
-    /// Gate G3 of `TRACKER.md`. `the_listing_of_an_open_file_is_old_until_the_file_is_asked`
-    /// is why the size tells whether the file was asked.
+    /// K27 in `docs/decisions.md`. The size tells whether the file was asked, because of
+    /// `the_listing_of_an_open_file_is_old_until_the_file_is_asked`.
     #[cfg(windows)]
     #[test]
     fn a_file_is_not_opened_when_its_folder_is_listed() -> TestResult {
