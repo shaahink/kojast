@@ -271,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn the_full_gate_has_seven_steps_and_the_quick_one_five() {
+    fn the_full_gate_has_eight_steps_and_the_quick_one_six() {
         let churn = |seeds: std::ops::RangeInclusive<u64>, with_fault| -> Vec<Run> {
             seeds.map(|seed| Run::Churn { seed, with_fault }).collect()
         };
@@ -285,6 +285,7 @@ mod tests {
             "compare, faulted",
             "churn",
             "churn, faulted",
+            "bench records",
         ];
         assert_eq!(names, expected);
         assert_eq!(full[4].runs, [Run::Compare { with_fault: true }]);
@@ -295,7 +296,17 @@ mod tests {
 
         let quick = steps(true);
         let names: Vec<&str> = quick.iter().map(|step| step.name).collect();
-        assert_eq!(names, ["format", "lints", "tests", "compare", "churn"]);
+        assert_eq!(
+            names,
+            [
+                "format",
+                "lints",
+                "tests",
+                "compare",
+                "churn",
+                "bench records"
+            ]
+        );
         assert_eq!(quick[4].runs, churn(1..=1, false));
         assert!(quick.iter().all(|step| step.wanted == Wanted::Clean));
     }

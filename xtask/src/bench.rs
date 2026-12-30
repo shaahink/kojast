@@ -33,6 +33,7 @@ struct Metric {
     unit: String,
     median: f64,
     p99: Option<f64>,
+    n: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -42,7 +43,11 @@ struct Record {
     scenario: String,
     system: String,
     in_use: bool,
+    disturbed: bool,
+    trial: bool,
     failed: usize,
+    /// What two records must have in common to be compared: tree, cache, power, burst.
+    conditions: Vec<(&'static str, String)>,
     entries: BTreeMap<String, u64>,
     metrics: Vec<Metric>,
 }
@@ -136,6 +141,7 @@ fn parse_record(text: &str) -> Result<Record> {
                 .as_f64()
                 .ok_or("a metric without `median`")?,
             p99: metric["p99"].as_f64(),
+            n: 0,
         });
     }
     Ok(Record {
@@ -144,7 +150,10 @@ fn parse_record(text: &str) -> Result<Record> {
         scenario: word(&record, "scenario")?,
         system: word(&record, "system")?,
         in_use: record["in_use"].as_bool().ok_or("no `in_use`")?,
+        disturbed: false,
+        trial: false,
         failed: record["failed"].as_array().ok_or("no `failed`")?.len(),
+        conditions: Vec::new(),
         entries,
         metrics,
     })
@@ -155,6 +164,22 @@ impl Record {
         let is_it = |metric: &&Metric| metric.name == name && metric.subject == subject;
         self.metrics.iter().find(is_it)
     }
+}
+
+fn why_it_decides_nothing(_record: &Record) -> Vec<String> {
+    Vec::new()
+}
+
+fn differences(_old: &Record, _new: &Record) -> Vec<String> {
+    Vec::new()
+}
+
+fn exit_code(_decides: bool, _is_within: bool) -> u8 {
+    0
+}
+
+fn unmatched(_indexed: &[String], _on_disk: &[String]) -> Vec<String> {
+    Vec::new()
 }
 
 /// What `bench-compare` prints, and whether every ratio is within its limit. The old figures
@@ -428,12 +453,14 @@ ratio = 1.1
         let metrics: Vec<Value> = metrics
             .iter()
             .map(|(name, subject, unit, median)| {
-                serde_json::json!({"name": name, "subject": subject, "unit": unit, "n": 1,
-                    "median": median, "min": median, "max": median, "samples": [median]})
+                serde_json::json!({"name": name, "subject": subject, "unit": unit, "n": 100,
+                    "median": median, "min": median, "max": median, "p99": median * 1.1,
+                    "samples": [median]})
             })
             .collect();
         serde_json::json!({"schema": 1, "run": format!("run-{commit}"), "commit": commit,
-            "scenario": "code", "system": "windows", "in_use": false, "failed": [],
+            "scenario": "code", "system": "windows", "in_use": false, "disturbed": false,
+            "trial": false, "failed": [], "tree": "T", "cache": "warm", "power": "mains", "burst": 9,
             "subjects": {"new": {"entries": 650}, "everything": {"entries": 1190, "entries_root": 102}},
             "metrics": metrics})
         .to_string()
@@ -643,5 +670,149 @@ ratio = 1.1
         );
         assert!(said.contains("| memory_after_scan, MiB |"), "{said}");
         Ok(())
+    }
+
+    #[test]
+    fn a_slowest_1_percent_is_judged_or_said_to_be_missing() -> Result<()> {
+        let targets = parse_targets(&TARGETS.replace("stretch_p99 = 8", "must_p99 = 20"))?;
+        let said = |record: &Record| judge(&targets, (record, "new"), record).0;
+        let met = searched("a", 9.0, 10.0)?;
+        assert!(!said(&met).contains("must_p99"), "{}", said(&met));
+        let missed = searched("a", 19.0, 10.0)?;
+        let line = "must_p99 20 missed: 20.90";
+        assert!(said(&missed).contains(line), "{}", said(&missed));
+        let mut absent = met.clone();
+        absent.metrics.iter_mut().for_each(|m| m.p99 = None);
+        assert!(
+            said(&absent).contains("must_p99 20 not measured"),
+            "{}",
+            said(&absent)
+        );
+        assert!(
+            said(&absent).contains("1 target was not measured"),
+            "{}",
+            said(&absent)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_target_against_something_not_measured_is_said() -> Result<()> {
+        let targets = parse_targets(TARGETS)?;
+        let mut alone = searched("a", 9.0, 10.0)?;
+        alone.metrics.retain(|m| m.subject == "new");
+        let (said, is_within) = judge(&targets, (&alone, "new"), &alone);
+        assert!(is_within, "{said}");
+        assert!(said.contains("must_of 1 not measured"), "{said}");
+        Ok(())
+    }
+
+    #[test]
+    fn everything_is_judged_by_the_harder_of_its_two_figures() -> Result<()> {
+        let targets = parse_targets(TARGETS)?;
+        // Faster than Everything over all it holds, 13, and slower than in the root, 9.5.
+        let record = searched("a", 9.8, 10.0)?;
+        let (said, _) = judge(&targets, (&record, "new"), &record);
+        assert!(said.contains("0.75 times everything"), "{said}");
+        assert!(said.contains("1.03 times everything_root"), "{said}");
+        assert!(said.contains("must_of 1 missed"), "{said}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_ratio_from_one_sample_a_side_is_red() -> Result<()> {
+        let targets = parse_targets(TARGETS)?;
+        let whole = searched("a", 50.0, 10.0)?;
+        let mut thin = whole.clone();
+        thin.metrics.iter_mut().for_each(|m| m.n = 1);
+        for (old, new) in [(&whole, &thin), (&thin, &whole)] {
+            let (said, is_within) = judge(&targets, (old, "new"), new);
+            assert!(!is_within);
+            assert!(said.contains("not enough samples"), "{said}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stretch_for_the_ratio_is_said_and_not_red() -> Result<()> {
+        let row = "[code.first_scan]\nstretch_ratio = 0.8";
+        let targets = parse_targets(&TARGETS.replace("[code.first_scan]", row))?;
+        let old = searched("a", 50.0, 10.0)?;
+        let judged = |scan| Result::Ok(judge(&targets, (&old, "new"), &searched("b", 50.0, scan)?));
+        let (said, is_within) = judged(9.0)?;
+        assert!(
+            is_within && said.contains("stretch_ratio 0.8 missed"),
+            "{said}"
+        );
+        assert!(!judged(8.0)?.0.contains("stretch_ratio"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_that_decides_nothing_has_an_exit_code_of_its_own() -> Result<()> {
+        let good = searched("a", 50.0, 10.0)?;
+        assert_eq!(why_it_decides_nothing(&good), [""; 0]);
+        let spoil: [fn(&mut Record); 4] = [
+            |r| r.in_use = true,
+            |r| r.failed = 1,
+            |r| r.trial = true,
+            |r| r.disturbed = true,
+        ];
+        for spoil in spoil {
+            let mut record = good.clone();
+            spoil(&mut record);
+            let why = why_it_decides_nothing(&record);
+            assert_eq!(why.len(), 1, "{why:?}");
+            assert_eq!(exit_code(why.is_empty(), true), 2, "{why:?}");
+            assert_eq!(exit_code(why.is_empty(), false), 2, "{why:?}");
+        }
+        assert_eq!((exit_code(true, true), exit_code(true, false)), (0, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn records_taken_under_other_conditions_are_not_compared() -> Result<()> {
+        let text = record("a", &[("search_e", "new", "ms", 1.0)]);
+        let one = parse_record(&text)?;
+        assert_eq!(differences(&one, &one), [""; 0]);
+        for (from, to, name) in [
+            ("\"tree\":\"T\"", "\"tree\":\"U\"", "tree"),
+            ("\"burst\":9", "\"burst\":8", "burst"),
+            ("\"cache\":\"warm\"", "\"cache\":\"unknown\"", "cache"),
+            ("\"power\":\"mains\"", "\"power\":\"battery\"", "power"),
+            (
+                "\"scenario\":\"code\"",
+                "\"scenario\":\"linux\"",
+                "scenario",
+            ),
+            ("{\"entries\":650}", "{\"entries\":720}", "entries"),
+        ] {
+            let other = text.replace(from, to);
+            assert_ne!(other, text, "nothing replaced: {from}");
+            let found = differences(&one, &parse_record(&other)?);
+            assert!(
+                found.len() == 1 && found[0].contains(name),
+                "{name}: {found:?}"
+            );
+        }
+        let near = parse_record(&text.replace("{\"entries\":650}", "{\"entries\":700}"))?;
+        assert_eq!(differences(&one, &near), [""; 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_and_its_line_in_the_index_go_together() {
+        let names = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let both = names(&["raw/a.json", "raw/b.json"]);
+        assert_eq!(unmatched(&both, &both), [""; 0]);
+        for (indexed, on_disk) in [(&both[..1], &both[..]), (&both[..], &both[..1])] {
+            let found = unmatched(indexed, on_disk);
+            assert!(
+                found.len() == 1 && found[0].contains("raw/b.json"),
+                "{found:?}"
+            );
+        }
+        let twice = names(&["raw/a.json", "raw/a.json", "raw/b.json"]);
+        assert_eq!(unmatched(&twice, &both).len(), 1, "a line given twice");
     }
 }
