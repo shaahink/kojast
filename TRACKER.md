@@ -114,7 +114,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | todo |
 | Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
-| Ground | W41 names in output cannot mislead | | todo |
+| Ground | W41 names in output cannot mislead | | done |
 | Ground | W22 what the cold review left | W34 | todo |
 | Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | todo |
 | Ground | W24a a second experiment in the prototype | W21 | todo |
