@@ -288,4 +288,24 @@ pub(crate) mod tests {
         }
         Ok(())
     }
+
+    /// X52. With all rows wanted the sort can be of every entry.
+    #[test]
+    fn a_search_by_size_is_asked_once_more_before_it_sorts() -> Result<(), String> {
+        let blocks = Blocks::from_rows(tree(4, 1000)).map_err(|e| format!("{e:?}"))?;
+        for (sort, more) in [(Sort::Path, 0), (Sort::Size, 1)] {
+            let what = Wanted::new(&Query { sort, ..query("e") });
+            let what = what.map_err(|e| format!("{e:?}"))?;
+            let asked = Arc::new(AtomicUsize::new(0));
+            let count = Arc::clone(&asked);
+            let stop: Stop = Arc::new(move || {
+                count.fetch_add(1, Ordering::Relaxed);
+                false
+            });
+            let found = blocks.search(&what, &Caller, &stop);
+            found.map_err(|e| e.to_string())?;
+            assert_eq!(asked.load(Ordering::Relaxed), blocks.block_count() + more);
+        }
+        Ok(())
+    }
 }
