@@ -41,27 +41,124 @@ pub struct Shown<'a> {
 
 /// How many match, how many of them are in the list, and how many the view hides.
 pub fn counts(shown: &Shown) -> String {
-    let _ = (shown, count(0));
-    String::new()
+    let lists_all = shown.text.trim().is_empty();
+    let mut text = match (shown.total, lists_all) {
+        (0, true) => "No entries".to_string(),
+        (0, false) => "No name matches".to_string(),
+        (1, true) => "1 entry".to_string(),
+        (1, false) => "1 name matches".to_string(),
+        (total, true) => format!("{} entries", count(total)),
+        (total, false) => format!("{} names match", count(total)),
+    };
+    if (shown.held as u64) < shown.total {
+        text += &format!(" · the first {} are loaded", count(shown.held as u64));
+        text += match shown.more {
+            More::AllHeld => "",
+            More::AsScrolled => ", more as you scroll",
+            More::WindowFull => ", and this window loads no more: narrow the search",
+            More::EngineRefuses => ", and the engine sends no more at once",
+        };
+    }
+    if shown.hidden > 0 {
+        let hidden = count(shown.hidden);
+        text += &match (shown.total, shown.hidden) {
+            (0, 1) => " · 1 is hidden by the tidy view".to_string(),
+            (0, _) => format!(" · {hidden} are hidden by the tidy view"),
+            (_, 1) => " · 1 more is hidden by the tidy view".to_string(),
+            (_, _) => format!(" · {hidden} more are hidden by the tidy view"),
+        };
+    }
+    text
 }
 
 /// The order of the rows, and who gave it to them: the engine, or the window over every
 /// match. If the order chosen could not be given, why not.
 pub fn order(shown: &Shown) -> String {
-    let _ = (shown, MOST_ROWS);
-    String::new()
+    let says = shown.order.says();
+    if shown.order != shown.chosen {
+        return format!(
+            "{says}: {} are more than this window arranges {} (at most {}), and the engine \
+             orders by path and by size only",
+            count(shown.total),
+            shown.chosen.says(),
+            count(MOST_ROWS as u64)
+        );
+    }
+    match shown.order.of_engine() {
+        Some(_) => says.to_string(),
+        None => format!(
+            "{says}, arranged by this window over all {}",
+            count(shown.total)
+        ),
+    }
 }
 
 /// A state in a word or two, and what it means for an answer.
 pub fn state(state: &State) -> (String, &'static str) {
-    let _ = state;
-    (String::new(), "")
+    let (word, meaning) = match state {
+        State::Scanning => (
+            "First scan",
+            "The engine is reading the folders for the first time: not everything is in \
+             the index yet, and an answer can miss what it has not reached.",
+        ),
+        State::Behind => (
+            "Catching up",
+            "Changes on the disk, or folders to be listed again, wait to be applied: an \
+             answer can be older than the disk.",
+        ),
+        State::Degraded => (
+            "Degraded",
+            "Some folders cannot be watched, so changes in them are not seen. Nothing else \
+             waits.",
+        ),
+        State::Live => (
+            "Live",
+            "Every change the system has reported is in the index, and nothing waits.",
+        ),
+        State::Saved => (
+            "Saved",
+            "The index was loaded from a file and is followed by nobody: it is as the disk \
+             was when the file was made.",
+        ),
+        State::Other(word) => {
+            return (
+                word.clone(),
+                "This window does not know this state; the engine is newer than it.",
+            );
+        }
+    };
+    (word.to_string(), meaning)
 }
 
 /// One of the engine's reasons for `partial`, as a sentence with its count.
 pub fn reason(word: &str, trust: &Trust) -> String {
-    let _ = (word, trust);
-    String::new()
+    let some = |number: u64, one: &str, many: &str| match number {
+        1 => format!("1 {one}"),
+        number => format!("{} {many}", count(number)),
+    };
+    let waiting = || match trust.pending {
+        Some(1) => "1 folder or batch of events waits".to_string(),
+        Some(pending) => format!("{} folders and batches of events wait", count(pending)),
+        None => "nothing is known of what waits".to_string(),
+    };
+    let unwatched = trust.unwatched.as_ref().map_or(0, |list| list.count) as u64;
+    match word {
+        "scanning" => format!("The first scan is not over: {}.", waiting()),
+        "behind" => format!("The index is behind: {}.", waiting()),
+        "degraded" => format!(
+            "{} cannot be watched; changes in them are not seen.",
+            some(unwatched, "folder", "folders")
+        ),
+        "denied" => format!(
+            "{} may not be listed; what is in them is not in the index.",
+            some(trust.refused.count as u64, "folder", "folders")
+        ),
+        "failed" => format!(
+            "{} could not be read.",
+            some(trust.failed.count as u64, "entry", "entries")
+        ),
+        other => format!("{other} (a reason this window does not know)."),
+    }
 }
 
 #[cfg(test)]
@@ -164,12 +261,24 @@ mod tests {
     #[test]
     fn each_state_has_its_word_and_its_meaning() {
         for (state_of, title, part) in [
-            (State::Scanning, "First scan", "not everything is in the index yet"),
+            (
+                State::Scanning,
+                "First scan",
+                "not everything is in the index yet",
+            ),
             (State::Behind, "Catching up", "wait to be applied"),
             (State::Degraded, "Degraded", "cannot be watched"),
-            (State::Live, "Live", "Every change the system has reported is in the index"),
+            (
+                State::Live,
+                "Live",
+                "Every change the system has reported is in the index",
+            ),
             (State::Saved, "Saved", "followed by nobody"),
-            (State::Other("asleep".into()), "asleep", "does not know this state"),
+            (
+                State::Other("asleep".into()),
+                "asleep",
+                "does not know this state",
+            ),
         ] {
             let (word, meaning) = state(&state_of);
             assert_eq!(word, title);
@@ -193,10 +302,22 @@ mod tests {
             failed: problems(1),
         };
         for (word, text) in [
-            ("scanning", "The first scan is not over: 1,208 folders and batches of events wait."),
-            ("behind", "The index is behind: 1,208 folders and batches of events wait."),
-            ("degraded", "3 folders cannot be watched; changes in them are not seen."),
-            ("denied", "105 folders may not be listed; what is in them is not in the index."),
+            (
+                "scanning",
+                "The first scan is not over: 1,208 folders and batches of events wait.",
+            ),
+            (
+                "behind",
+                "The index is behind: 1,208 folders and batches of events wait.",
+            ),
+            (
+                "degraded",
+                "3 folders cannot be watched; changes in them are not seen.",
+            ),
+            (
+                "denied",
+                "105 folders may not be listed; what is in them is not in the index.",
+            ),
             ("failed", "1 entry could not be read."),
             ("tired", "tired (a reason this window does not know)."),
         ] {
