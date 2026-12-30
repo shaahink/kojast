@@ -72,18 +72,9 @@ pub fn counts(shown: &Shown) -> String {
 }
 
 /// The order of the rows, and who gave it to them: the engine, or the window over every
-/// match. If the order chosen could not be given, why not.
+/// match.
 pub fn order(shown: &Shown) -> String {
     let says = shown.order.says();
-    if shown.order != shown.chosen {
-        return format!(
-            "{says}: {} are more than this window arranges {} (at most {}), and the engine \
-             orders by path and by size only",
-            count(shown.total),
-            shown.chosen.says(),
-            count(MOST_ROWS as u64)
-        );
-    }
     match shown.order.of_engine() {
         Some(_) => says.to_string(),
         None => format!(
@@ -95,8 +86,16 @@ pub fn order(shown: &Shown) -> String {
 
 /// Why the rows are not in the order that was chosen, if they are not.
 pub fn not_arranged(shown: &Shown) -> Option<String> {
-    let _ = shown;
-    None
+    (shown.order != shown.chosen).then(|| {
+        format!(
+            "Not {}: {} match, and this window arranges at most {} by itself. The engine \
+             orders by path and by size only, so the list is {}.",
+            shown.chosen.says(),
+            count(shown.total),
+            count(MOST_ROWS as u64),
+            shown.order.says()
+        )
+    })
 }
 
 /// A state in a word or two, and what it means for an answer.

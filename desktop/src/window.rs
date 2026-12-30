@@ -561,12 +561,7 @@ impl Window {
         let held = list.listing.len();
         let is_near = last_in_view.is_some_and(|last| last + NEAR_THE_END >= held);
         let can = query::more_rows(held, list.limit, list.total as usize).is_some();
-        if is_near
-            && can
-            && !list.too_many
-            && self.no_more.is_none()
-            && self.more_wished != Some(list.serial)
-        {
+        if is_near && can && self.no_more.is_none() && self.more_wished != Some(list.serial) {
             self.more_wished = Some(list.serial);
             self.wish(Wish::More);
         }

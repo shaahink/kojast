@@ -80,11 +80,9 @@ pub struct List {
     pub cause: Cause,
     /// The rows.
     pub listing: Listing,
-    /// The order the rows are in: the one asked for, or by path if [`List::too_many`].
+    /// The order the rows are in: the one asked for, or by path if more match than the
+    /// window arranges by itself.
     pub order: Order,
-    /// More match than the window arranges by itself, so the order asked for could not
-    /// be given.
-    pub too_many: bool,
     /// How many match and are not hidden.
     pub total: u64,
     /// How many more match and are hidden by the view.
@@ -567,7 +565,6 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             cause,
             listing,
             order,
-            too_many,
             total,
             hidden,
             limit: want.limit,
@@ -891,7 +888,7 @@ mod tests {
             _ => None,
         })?;
         assert_eq!(names(&list), ["Beta Report.txt", "gamma report.rs"]);
-        assert_eq!((list.total, list.hidden, list.too_many), (2, 0, false));
+        assert_eq!((list.total, list.hidden, list.order), (2, 0, Order::USUAL));
         assert_eq!(list.root, std::path::absolute(&root)?);
         assert_eq!(list.trust.state, State::Live);
 
@@ -1126,10 +1123,7 @@ mod tests {
         })?;
         // All 5,000 are asked for, by path, and arranged: the oldest is the last by path.
         let list = window.list()?;
-        assert_eq!(
-            (list.listing.len(), list.total, list.too_many),
-            (5000, 5000, false)
-        );
+        assert_eq!((list.listing.len(), list.total), (5000, 5000));
         assert_eq!(list.order, oldest);
         let first = list.listing.row(0).map(|row| row.path.clone());
         assert_eq!(first, Some(PathBuf::from("f04999")));
@@ -1143,10 +1137,7 @@ mod tests {
         // Of 3,000,000 the window holds the first 200 by path, shows them so and says so.
         window.wish(Wish::Search(asked("many", oldest)))?;
         let list = window.list()?;
-        assert_eq!(
-            (list.listing.len(), list.total, list.too_many),
-            (200, 3_000_000, true)
-        );
+        assert_eq!((list.listing.len(), list.total), (200, 3_000_000));
         assert_eq!(list.order, Order::USUAL);
         let first = list.listing.row(0).map(|row| row.path.clone());
         assert_eq!(first, Some(PathBuf::from("f00000")));

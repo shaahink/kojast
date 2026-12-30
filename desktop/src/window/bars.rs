@@ -92,6 +92,19 @@ fn more_of(window: &Window, list: &List) -> More {
 }
 
 /// One line: how many match and in which order, and at the right what the answer took.
+/// What is on the screen of a list, for the sentences about it.
+fn shown<'a>(window: &Window, list: &'a List) -> Shown<'a> {
+    Shown {
+        text: &list.asked.text,
+        total: list.total,
+        held: list.listing.len(),
+        hidden: list.hidden,
+        order: list.order,
+        chosen: list.asked.order,
+        more: more_of(window, list),
+    }
+}
+
 fn result_line(window: &Window, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let Some(list) = &window.list else {
@@ -121,15 +134,7 @@ fn result_line(window: &Window, ui: &mut Ui) {
                     );
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let shown = Shown {
-                    text: &list.asked.text,
-                    total: list.total,
-                    held: list.listing.len(),
-                    hidden: list.hidden,
-                    order: list.order,
-                    chosen: list.asked.order,
-                    more: more_of(window, list),
-                };
+                let shown = shown(window, list);
                 let text = format!("{} · {}", says::counts(&shown), says::order(&shown));
                 // A list that answers an earlier text is still on the screen while the
                 // answer to this one is on its way.
@@ -171,6 +176,14 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
     }
     if opens_panel && !window.is_panel_open {
         window.toggle_panel();
+    }
+    let not_arranged = window.list.as_ref().and_then(|list| {
+        // Only of a list that answers what is chosen now.
+        let is_current = window.is_current(list);
+        says::not_arranged(&shown(window, list)).filter(|_| is_current)
+    });
+    if let Some(text) = not_arranged {
+        ui.add(Label::new(RichText::new(text).color(warn)).truncate());
     }
     if let Some(since) = window.waiting_since
         && since.elapsed().as_millis() >= SAYS_IT_WAITS
