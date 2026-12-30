@@ -238,6 +238,9 @@ mod tests {
             assert_eq!(name_bytes(OsStr::new(name)), None, "{name:?}");
         }
         assert_eq!(name_bytes(OsStr::new("a b")), Some(&b"a b"[..]));
+        // Windows takes this for a drive and what is in it.
+        let is_refused = name_bytes(OsStr::new("a:b")).is_none();
+        assert_eq!(is_refused, cfg!(windows));
         assert_eq!(to_bytes(Path::new("a/../b")), None);
         assert_eq!(to_bytes(Path::new("/a")), None);
         // `/` separates on both systems, and there is one form for a path.
