@@ -60,12 +60,12 @@
 
 use std::collections::btree_map::Entry as MapEntry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ffi::{OsStr, OsString};
-use std::ops::Bound;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{Entry, Kind, fault};
+use crate::keys::{below, directly_in};
+use crate::{Entry, Index, Kind, Misfit, fault};
 
 /// Names directly in the root that start with this are sync markers: a test makes
 /// one and waits until the feed has delivered it (`docs/matches.md`, decision 8).
@@ -187,8 +187,7 @@ struct Tries {
 /// The index of one root, and what is still to be done to make it true.
 #[derive(Default)]
 pub struct Live {
-    /// Every entry, by path relative to the root.
-    pub entries: BTreeMap<PathBuf, Entry>,
+    index: Index,
     /// Folders that may not be listed, and why.
     pub refused: BTreeMap<PathBuf, String>,
     /// What else could not be read, and why.
@@ -228,6 +227,11 @@ impl Live {
         live
     }
 
+    /// Every entry, by path relative to the root.
+    pub fn index(&self) -> &Index {
+        &self.index
+    }
+
     /// The next thing to do outside, if any.
     pub fn next_work(&mut self) -> Option<Work> {
         self.work.pop_front()
@@ -239,14 +243,16 @@ impl Live {
     }
 
     /// Applies the next event of the feed. `look` reads one path from the disk; it
-    /// is called now, after the event was received (rule 1).
-    pub fn apply(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) {
-        self.apply_one(event, look);
+    /// is called now, after the event was received (rule 1). An error means that the index
+    /// cannot be true any more.
+    pub fn apply(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) -> Result<(), Misfit> {
+        self.apply_one(event, look)?;
         // An event can take away the last folder that waited; no listing follows then.
         self.scanned |= self.waiting == 0;
+        Ok(())
     }
 
-    fn apply_one(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) {
+    fn apply_one(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) -> Result<(), Misfit> {
         self.point += 1;
         self.events += 1;
         let (path, change) = match event {
@@ -255,7 +261,7 @@ impl Live {
                 self.lost += 1;
                 self.given_up.clear(); // All of it is read as if for the first time.
                 self.read_again(Path::new(""));
-                return;
+                return Ok(());
             }
         };
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
@@ -264,7 +270,7 @@ impl Live {
                 Change::Touched => self.touch(Path::new("")),
                 _ => self.read_again(Path::new("")),
             }
-            return;
+            return Ok(());
         };
         if let Some(itself) = self.open.get_mut(&path) {
             itself.touched = itself.waiting.is_some(); // Rule 4, for a refusal.
@@ -273,7 +279,7 @@ impl Live {
         // In the last case it will be listed after this moment and so after the
         // change; in the others nothing below it belongs in the index.
         let Some(open) = self.open.get_mut(folder) else {
-            return;
+            return Ok(());
         };
         if let Some(touched) = &mut open.waiting
             && !fault::LISTING_WINS
@@ -288,7 +294,7 @@ impl Live {
         let again = !matches!(change, Change::Edited | Change::Touched);
         let seen = look(&path);
         let has_failed = matches!(seen, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
-        let is_new_error = self.put(&path, seen, again);
+        let is_new_error = self.put(&path, seen, again)?;
         // If it was not open, it is by now, and read again (rule 5).
         if change == Change::Touched && was_open && self.open.contains_key(&path) {
             self.touch(&path);
@@ -298,6 +304,7 @@ impl Live {
         if is_new_error || has_failed && self.open.get(folder).is_some_and(is_awaited) {
             self.list_later(folder);
         }
+        Ok(())
     }
 
     /// Rule 6. `folder` is the same as before, but its times or access changed, or one of
@@ -381,16 +388,17 @@ impl Live {
         }
     }
 
-    /// Applies the listing of `folder` that was asked for at `point`.
-    pub fn listed(&mut self, folder: &Path, point: u64, listing: Listing) {
+    /// Applies the listing of `folder` that was asked for at `point`. An error is one as for
+    /// [`apply`](Live::apply).
+    pub fn listed(&mut self, folder: &Path, point: u64, listing: Listing) -> Result<(), Misfit> {
         let Some(open) = self.open.get_mut(folder) else {
-            return; // Rule 5: no longer wanted.
+            return Ok(()); // Rule 5: no longer wanted.
         };
         if open.point != point && !fault::VOID_COUNTS {
-            return; // Rule 5: a newer listing has been asked for.
+            return Ok(()); // Rule 5: a newer listing has been asked for.
         }
         let Some(touched) = open.waiting.take() else {
-            return;
+            return Ok(());
         };
         let (is_touched, once_more) = (open.touched, open.once_more);
         let tries = open.tries;
@@ -403,7 +411,7 @@ impl Live {
             Listing::Names(names) => {
                 open.tries = Tries::default();
                 let is_owed = std::mem::replace(&mut open.later, Later::No) == Later::Owed;
-                let has_new_errors = self.reconcile(folder, &touched, names);
+                let has_new_errors = self.reconcile(folder, &touched, names)?;
                 if is_owed || has_new_errors {
                     self.list_later(folder); // It does for a touch as well.
                 } else if once_more {
@@ -428,16 +436,13 @@ impl Live {
             }
             Listing::Failed(why) => self.not_listed(folder, tries, &why),
             Listing::Refused(why) => {
-                for path in below(&self.entries, folder) {
-                    if path != folder {
-                        self.entries.remove(&path);
-                        self.refused.remove(&path);
-                    }
+                self.close(folder);
+                for name in self.index.clear_below(folder) {
+                    self.forget(&folder.join(name));
                 }
-                // What is wrong with its own details still is.
+                // Names without an entry. What is wrong with its own details still is.
                 self.failed
                     .retain(|path, _| path == folder || !path.starts_with(folder));
-                self.close(folder);
                 self.refused.insert(folder.to_path_buf(), why.clone());
                 if folder.as_os_str().is_empty() {
                     // No parent will report that it can be listed again.
@@ -446,6 +451,7 @@ impl Live {
             }
         }
         self.scanned |= self.waiting == 0;
+        Ok(())
     }
 
     /// Whether a folder above `folder` was touched after `point`.
@@ -469,13 +475,11 @@ impl Live {
         }
         self.close(folder);
         let why = format!("could not be listed, asked {} times: {why}", tries.failed);
-        let from = (Bound::Excluded(folder), Bound::Unbounded);
-        let next = self.entries.range::<Path, _>(from).next();
-        let has_below = next.is_some_and(|(path, _)| path.starts_with(folder));
         // No parent will report that the root can be listed again. And an error of its own
         // details stays in `failed`: that it can be listed again will not end that one.
         let is_failed = self.failed.contains_key(folder);
-        let named = match has_below || is_failed || folder.as_os_str().is_empty() {
+        let named = match self.index.has_below(folder) || is_failed || folder.as_os_str().is_empty()
+        {
             true => &mut self.unwatched,
             false => &mut self.failed,
         };
@@ -535,31 +539,50 @@ impl Live {
         folder: &Path,
         touched: &BTreeSet<OsString>,
         names: Vec<(OsString, Look)>,
-    ) -> bool {
-        let listed: BTreeSet<&OsStr> = names.iter().map(|(name, _)| name.as_os_str()).collect();
-        let mut known = directly_in(&self.entries, folder);
-        known.extend(directly_in(&self.failed, folder));
-        for path in known {
-            let Some(name) = path.file_name() else {
-                continue;
-            };
-            if !listed.contains(name) && !touched.contains(name) {
-                self.remove(&path);
+    ) -> Result<bool, Misfit> {
+        let (mut listed, mut errors) = (BTreeMap::new(), Vec::new());
+        // A name that is there twice has what was seen last.
+        let names = BTreeMap::from_iter(names).into_iter();
+        for (name, look) in names.filter(|(name, _)| !touched.contains(name)) {
+            match look {
+                Look::Nothing => {}
+                Look::Entry(entry) => drop(listed.insert(name, entry)), // Dropped: it is new.
+                error => errors.push((name, error)),
+            }
+        }
+        let is_passing =
+            |look: &Look| matches!(look, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
+        let passing = errors.iter().filter(|(_, look)| is_passing(look));
+        let failed = passing.map(|(name, _)| name.clone()).collect();
+        for name in self.index.set_children(folder, &listed, touched, &failed)? {
+            self.forget(&folder.join(name));
+        }
+        // An old error stands if the listing says nothing of the name, or the same again. The
+        // name may have no entry, so the index does not know it.
+        for path in directly_in(&self.failed, folder) {
+            let is_kept = |name| touched.contains(name) || failed.contains(name);
+            if !path.file_name().is_some_and(is_kept) {
+                self.failed.remove(&path);
             }
         }
         let mut has_new_errors = false;
-        for (name, look) in names {
-            if !touched.contains(&name) {
-                has_new_errors |= self.put(&folder.join(name), look, false);
+        for (name, error) in errors {
+            has_new_errors |= self.put(&folder.join(name), error, false)?;
+        }
+        let folders = listed.iter().filter(|(_, it)| it.kind == Kind::Folder);
+        for path in folders.map(|(name, _)| folder.join(name)) {
+            if !self.open.contains_key(&path) {
+                self.read_again(&path);
             }
         }
-        has_new_errors
+        Ok(has_new_errors)
     }
 
     /// Makes the index say what was seen at `path`. With `again`, a folder there is
     /// read again even if it is known. Whether that was an error that may pass, and
     /// nothing was wrong with `path` before.
-    fn put(&mut self, path: &Path, seen: Look, again: bool) -> bool {
+    fn put(&mut self, path: &Path, seen: Look, again: bool) -> Result<bool, Misfit> {
+        let is_folder = |entry: Option<Entry>| entry.is_some_and(|it| it.kind == Kind::Folder);
         match seen {
             Look::Nothing => self.remove(path),
             // Rule 4, for the details of one entry: what was known of it stays, and all that
@@ -569,39 +592,42 @@ impl Live {
                 let is_only_listing =
                     self.given_up.contains_key(path) && !self.unwatched.contains_key(path);
                 let is_new = is_only_listing || !self.failed.contains_key(path);
-                let is_folder = self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder);
-                if is_folder && (again || !self.open.contains_key(path)) {
+                let is_shut = again || !self.open.contains_key(path);
+                if is_shut && is_folder(self.index.get(path)) {
                     self.read_again(path);
                 }
                 self.failed.insert(path.to_path_buf(), why);
-                return is_new;
+                return Ok(is_new);
             }
             Look::Unreadable(why) | Look::Failed(why) => {
                 self.remove(path);
                 self.failed.insert(path.to_path_buf(), why);
             }
             Look::Entry(entry) => {
+                let was = self.index.put(path, entry)?;
                 self.failed.remove(path);
-                let was_folder = self.entries.get(path).map(|e| e.kind) == Some(Kind::Folder);
-                if entry.kind != Kind::Folder && was_folder {
-                    self.remove(path);
+                if entry.kind != Kind::Folder && is_folder(was) {
+                    self.forget(path);
                 }
-                self.entries.insert(path.to_path_buf(), entry);
                 let again = again && !fault::NOT_READ_AGAIN;
                 if entry.kind == Kind::Folder && (again || !self.open.contains_key(path)) {
                     self.read_again(path);
                 }
             }
         }
-        false
+        Ok(false)
     }
 
     /// Removes `path` and everything below it.
     fn remove(&mut self, path: &Path) {
+        self.index.remove(path);
+        self.forget(path);
+    }
+
+    /// `path` is no folder any more, or not there: nothing is known or asked about it and all
+    /// below it. The index has been told.
+    fn forget(&mut self, path: &Path) {
         self.close(path);
-        for path in below(&self.entries, path) {
-            self.entries.remove(&path);
-        }
         for problems in [&mut self.refused, &mut self.failed] {
             for path in below(problems, path) {
                 problems.remove(&path);
@@ -697,44 +723,44 @@ fn pause_after(failed: u8) -> Option<Duration> {
         .copied()
 }
 
-/// The keys at or below `path`. They are neighbours, because paths are ordered name
-/// by name.
-fn below<T>(map: &BTreeMap<PathBuf, T>, path: &Path) -> Vec<PathBuf> {
-    map.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
-        .map(|(key, _)| key)
-        .take_while(|key| key.starts_with(path))
-        .inspect(|_| count_visit())
-        .cloned()
-        .collect()
-}
-
-/// The keys one below `folder`. All below it are looked at and only these are copied: a
-/// folder that is listed again by itself can have the whole index below it.
-fn directly_in<T>(map: &BTreeMap<PathBuf, T>, folder: &Path) -> Vec<PathBuf> {
-    map.range::<Path, _>((Bound::Excluded(folder), Bound::Unbounded))
-        .map(|(key, _)| key)
-        .take_while(|key| key.starts_with(folder))
-        .inspect(|_| count_visit())
-        .filter(|key| key.parent() == Some(folder))
-        .cloned()
-        .collect()
-}
-
-/// Called for each key that is looked at to find what is below a folder. A test counts them.
-fn count_visit() {
-    #[cfg(test)]
-    tests::VISITS.with(|visits| visits.set(visits.get() + 1));
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::keys::VISITS;
 
-    thread_local! {
-        /// How often [`count_visit`] was called by this test: each has its own thread.
-        pub static VISITS: Cell<usize> = const { Cell::new(0) };
+    impl Live {
+        #[track_caller]
+        fn take_event(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) {
+            assert_eq!(self.apply(event, look), Ok(()));
+        }
+
+        #[track_caller]
+        fn take_listing(&mut self, folder: &Path, point: u64, listing: Listing) {
+            assert_eq!(self.listed(folder, point, listing), Ok(()));
+        }
+    }
+
+    /// For the check of the blocks: this index after a listing of `folder`, and all else that
+    /// the rule did. Everything in the folder was refused before, which shows what it forgets.
+    pub fn reconciled(
+        index: Index,
+        folder: &Path,
+        touched: &BTreeSet<OsString>,
+        names: &[(OsString, Look)],
+    ) -> Result<(Index, String), Misfit> {
+        let paths = index.rows().map(|row| row.path);
+        let inside = paths.filter(|path| path.parent() == Some(folder));
+        let mut live = Live {
+            refused: inside.map(|path| (path, "no".into())).collect(),
+            index,
+            ..Live::default()
+        };
+        let is_new = live.reconcile(folder, touched, names.to_vec())?;
+        let (refused, failed, work) = (live.refused, live.failed, live.work);
+        let rest = format!("{is_new}, refused {refused:?}, failed {failed:?}, {work:?}");
+        Ok((live.index, rest))
     }
 
     /// The visits since this was last called.
@@ -764,7 +790,7 @@ mod tests {
     }
 
     fn event(live: &mut Live, path: &str, change: Change, now: Look) {
-        live.apply(Event::Name(system(path), change), |_| now);
+        live.take_event(Event::Name(system(path), change), |_| now);
     }
 
     fn system(path: &str) -> PathBuf {
@@ -791,15 +817,116 @@ mod tests {
 
     fn paths(live: &Live) -> Vec<String> {
         let shown = |p: &PathBuf| p.to_string_lossy().replace('\\', "/");
-        live.entries.keys().map(shown).collect()
+        live.index.rows().map(|row| shown(&row.path)).collect()
     }
 
     /// An index whose root was listed and held `listing`.
     fn live_with(listing: &[(&str, Look)]) -> Live {
         let mut live = Live::new();
         let root = point(&mut live, "");
-        live.listed(Path::new(""), root, names(listing));
+        live.take_listing(Path::new(""), root, names(listing));
         live
+    }
+
+    /// [`live_with`], over the map and over the blocks.
+    fn both_with(listing: &[(&str, Look)]) -> Result<[Live; 2], Misfit> {
+        let over = |index| {
+            let mut live = live_with(&[]);
+            live.index = index;
+            live.take_event(Event::Lost, |_| Look::Nothing);
+            fill(&mut live, "", names(listing));
+            live
+        };
+        Ok(Index::both(Vec::new())?.map(over))
+    }
+
+    /// No folder may stay named as refused that is not there. The loss makes every listing before
+    /// it void, so only that of the folder above can say it.
+    #[test]
+    fn a_refused_folder_that_vanished_during_a_loss_is_not_named() -> Result<(), Misfit> {
+        for mut live in both_with(&[("d", folder())])? {
+            fill(&mut live, "d", Listing::Refused("no".into()));
+            assert_eq!(live.refused.len(), 1);
+            live.take_event(Event::Lost, |_| Look::Nothing);
+            fill(&mut live, "", names(&[]));
+            assert!(live.refused.is_empty() && live.waiting() == 0);
+            assert_eq!(paths(&live), [""; 0]);
+        }
+        Ok(())
+    }
+
+    /// X35, fourth point: what was refused below it is not in the index any more.
+    #[test]
+    fn a_refusal_ends_the_naming_of_what_was_refused_below() -> Result<(), Misfit> {
+        for mut live in both_with(&[("d", folder())])? {
+            fill(&mut live, "d", names(&[("e", folder())]));
+            fill(&mut live, "d/e", names(&[("f", folder())]));
+            fill(&mut live, "d/e/f", Listing::Refused("no".into()));
+            live.take_event(Event::Name("d".into(), Change::Unsure), |_| folder());
+            fill(&mut live, "d", Listing::Refused("no".into()));
+            assert_eq!(live.refused.keys().collect::<Vec<_>>(), [Path::new("d")]);
+            assert_eq!((paths(&live), live.waiting()), (vec!["d".into()], 0));
+        }
+        Ok(())
+    }
+
+    /// A name that is made again while the folder is read can be in its listing twice.
+    #[test]
+    fn the_last_that_a_listing_says_of_a_name_counts() -> Result<(), Misfit> {
+        let unreadable = || Look::Unreadable("no".into());
+        for (last, failed) in [(Look::Nothing, 0), (unreadable(), 1)] {
+            for mut live in both_with(&[("d", folder())])? {
+                let twice = [("x", file(1)), ("e", folder())];
+                let then = [("x", last.clone()), ("e", last.clone()), ("y", file(2))];
+                fill(&mut live, "d", names(&[&twice[..], &then].concat()));
+                assert_eq!(paths(&live), ["d", "d/y"]);
+                assert_eq!((live.failed.len(), live.waiting()), (2 * failed, 0));
+                // And the other way round.
+                live.take_event(Event::Lost, |_| Look::Nothing);
+                fill(&mut live, "", names(&[("d", folder())]));
+                fill(
+                    &mut live,
+                    "d",
+                    names(&[("x", last.clone()), ("x", file(1))]),
+                );
+                assert_eq!(paths(&live), ["d", "d/x"]);
+                assert!(live.failed.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    /// X35, third point: such a name is in no index, so only `failed` knows of it.
+    #[test]
+    fn a_failed_name_without_an_entry_goes_when_a_listing_lacks_it() -> Result<(), Misfit> {
+        for failed in [Look::Failed("no".into()), Look::Unreadable("no".into())] {
+            for mut live in both_with(&[("gone", failed.clone()), ("now", failed)])? {
+                assert_eq!((live.failed.len(), live.index.len()), (2, 0));
+                live.take_event(Event::Lost, |_| Look::Nothing);
+                fill(&mut live, "", names(&[("now", file(1))]));
+                assert!(live.failed.is_empty(), "{:?}", live.failed);
+                assert_eq!(paths(&live), ["now"]);
+            }
+        }
+        Ok(())
+    }
+
+    /// X35, fifth point. No disk has such a name, but the blocks can say of it that it is too
+    /// long, so it shows that an event passes a misfit on as a listing does.
+    #[test]
+    fn a_misfit_is_passed_on() -> Result<(), Misfit> {
+        let [_, mut live] = both_with(&[])?;
+        let long = "n".repeat(70_000);
+        let event = Event::Name(long.clone().into(), Change::Appeared);
+        let too_long = Err(Misfit::TooLong(long.into()));
+        assert_eq!(live.apply(event, |_| file(1)), too_long);
+        for mut live in both_with(&[("d", folder())])? {
+            let d = point(&mut live, "d");
+            let given = live.listed("d".as_ref(), d, names(&[("a/b", file(1))]));
+            let path = Path::new("d").join("a/b");
+            assert_eq!(given, Err(Misfit::NoFolder(path)));
+        }
+        Ok(())
     }
 
     /// Everything asked for, as it is.
@@ -820,7 +947,7 @@ mod tests {
     fn fill(live: &mut Live, path: &str, listing: Listing) {
         let point = point(live, path);
         assert!(point > 0, "{path:?} is not asked for");
-        live.listed(&system(path), point, listing);
+        live.take_listing(&system(path), point, listing);
     }
 
     /// `d` with the file `x` and the folder `e`, which has the file `y`; all listed.
@@ -844,7 +971,7 @@ mod tests {
             let point = live.point;
             assert_eq!(work, [Work::List(system(path), point)]);
             assert_eq!(live.waiting(), 1);
-            live.listed(&system(path), point, listing);
+            live.take_listing(&system(path), point, listing);
             assert_eq!((live.next_work(), live.waiting()), (None, 0));
             assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
         }
@@ -882,7 +1009,7 @@ mod tests {
                 event(&mut live, path, Change::Touched, folder());
             }
             assert_eq!(work(&mut live), []);
-            live.listed(&system(path), first, listing());
+            live.take_listing(&system(path), first, listing());
             assert_eq!(live.waiting(), 1);
             fill(&mut live, path, listing());
             assert_eq!((live.waiting(), live.next_work()), (0, None));
@@ -899,7 +1026,7 @@ mod tests {
         let root: Vec<_> = all.iter().map(|name| (name.as_str(), folder())).collect();
         let mut live = live_with(&root);
         for (path, point) in asked(&mut live) {
-            live.listed(&path, point, names(&[]));
+            live.take_listing(&path, point, names(&[]));
         }
         assert_eq!(live.waiting(), 0);
         visits();
@@ -920,7 +1047,7 @@ mod tests {
             event(&mut live, "", Change::Touched, folder());
         }
         assert_eq!(visits(), 0);
-        live.listed(Path::new("d7"), d7, Listing::Refused("no".into()));
+        live.take_listing(Path::new("d7"), d7, Listing::Refused("no".into()));
         assert!(lists(&mut live).contains(&"d7".into()));
         assert!(live.refused.is_empty(), "{:?}", live.refused);
     }
@@ -934,11 +1061,11 @@ mod tests {
             let e = point(&mut live, "d/e");
             event(&mut live, "d", Change::Touched, folder());
             fill(&mut live, "d", listing);
-            live.listed(&system("d/e"), e, Listing::Refused("no".into()));
+            live.take_listing(&system("d/e"), e, Listing::Refused("no".into()));
             assert!(lists(&mut live).contains(&"d/e".into()));
             // What is asked for after the touch is refused.
             let e = live.open[&system("d/e")].point;
-            live.listed(&system("d/e"), e, Listing::Refused("no".into()));
+            live.take_listing(&system("d/e"), e, Listing::Refused("no".into()));
             assert_eq!(live.refused.len(), 1);
         }
     }
@@ -972,7 +1099,7 @@ mod tests {
         let f = point(&mut live, "d/e/f");
         event(&mut live, "d", Change::Touched, folder());
         assert_eq!(lists(&mut live), ["d"]);
-        live.listed(&system("d/e/f"), f, refused());
+        live.take_listing(&system("d/e/f"), f, refused());
         assert_eq!(lists(&mut live), ["d/e/f"]);
 
         let mut live = tree();
@@ -1011,7 +1138,7 @@ mod tests {
         for (path, now) in [("d", folder()), ("d/x", file(2)), ("d/e", folder())] {
             event(&mut live, path, Change::Edited, now);
         }
-        live.listed(&system("d/e/f"), f, Listing::Refused("no".into()));
+        live.take_listing(&system("d/e/f"), f, Listing::Refused("no".into()));
         assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
         assert_eq!(live.refused.len(), 1);
     }
@@ -1146,7 +1273,7 @@ mod tests {
                     pauses.push(pause);
                 }
             }
-            live.listed(&system("d"), live.point, failed());
+            live.take_listing(&system("d"), live.point, failed());
         }
         assert_eq!(pauses.len(), 3);
         assert!(pauses.is_sorted_by(|a, b| a < b), "{pauses:?}");
@@ -1164,7 +1291,7 @@ mod tests {
             event(&mut live, path, change, folder());
             let points = asked(&mut live);
             let e = points.get(&system("d/e")).copied().unwrap_or(0);
-            live.listed(&system("d/e"), e, names(&[("new", file(1))]));
+            live.take_listing(&system("d/e"), e, names(&[("new", file(1))]));
             assert!(live.unwatched.is_empty(), "{path:?} {:?}", live.unwatched);
             assert_eq!(paths(&live), ["d", "d/e", "d/e/new", "d/x"]);
         }
@@ -1213,7 +1340,7 @@ mod tests {
         assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
         succeed(&mut live, "four");
         assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
-        live.apply(Event::Lost, |_| Look::Nothing);
+        live.take_event(Event::Lost, |_| Look::Nothing);
         fill(&mut live, "", names(&[("d", folder())]));
         fill(&mut live, "d", names(&[("e", folder())]));
         assert_eq!(fail_until_given_up(&mut live, "d/e"), 4);
@@ -1232,7 +1359,7 @@ mod tests {
                 event(&mut live, path, change, folder());
                 let point = live.point;
                 assert!(work(&mut live).contains(&Work::List(system("d/e"), point)));
-                live.listed(&system("d/e"), point, failed());
+                live.take_listing(&system("d/e"), point, failed());
                 assert_eq!((live.waiting(), live.unwatched.len()), (0, 1));
             }
         }
@@ -1240,7 +1367,7 @@ mod tests {
             let mut live = tree_without_e();
             event(&mut live, above, Change::Touched, folder());
             let e = point(&mut live, "d/e");
-            live.listed(&system("d/e"), e, failed());
+            live.take_listing(&system("d/e"), e, failed());
             assert_eq!((live.waiting(), live.unwatched.len()), (1, 1), "{above:?}");
         }
         let mut live = tree();
@@ -1257,7 +1384,7 @@ mod tests {
         for _ in 0..4 {
             let d = point(&mut live, "d");
             event(&mut live, "d", Change::Touched, folder());
-            live.listed(&system("d"), d, failed());
+            live.take_listing(&system("d"), d, failed());
         }
         assert_eq!(live.waiting(), 0);
         assert_eq!(live.unwatched.keys().collect::<Vec<_>>(), [&system("d")]);
@@ -1279,7 +1406,7 @@ mod tests {
         let named: Vec<_> = live.failed.iter().collect();
         let why = "could not be listed, asked 4 times: no".to_string();
         assert_eq!(named, [(&system("new"), &why)]);
-        assert!(live.entries.contains_key(&system("new")));
+        assert!(live.index.get(&system("new")).is_some());
         event(&mut live, "", Change::Touched, folder());
         assert!(lists(&mut live).contains(&"new".into()));
         assert!(live.failed.is_empty(), "{:?}", live.failed);
@@ -1335,9 +1462,12 @@ mod tests {
         assert_eq!(work(&mut live), [Work::ListLater("d".into(), point, last)]);
         // It has passed.
         let good = || names(&[("e", folder()), ("x", file(7))]);
-        live.listed(Path::new("d"), point, good());
+        live.take_listing(Path::new("d"), point, good());
         assert_eq!((live.failed.len(), live.waiting()), (0, 0));
-        assert_eq!(live.entries[&system("d/x")].size, Some(7));
+        assert_eq!(
+            live.index.get(&system("d/x")).and_then(|it| it.size),
+            Some(7)
+        );
 
         // It has not, and then it stays named, whatever happens to it.
         event(&mut live, "d/x", Change::Edited, error());
@@ -1380,7 +1510,11 @@ mod tests {
                 count += 1;
             }
             assert_eq!((live.failed.len(), live.waiting()), (0, 0), "{events}");
-            assert_eq!(live.entries[&system("d/x")].size, Some(7), "{events}");
+            assert_eq!(
+                live.index.get(&system("d/x")).and_then(|it| it.size),
+                Some(7),
+                "{events}"
+            );
         }
     }
 
@@ -1409,13 +1543,13 @@ mod tests {
                         true => names(&[("d", file(3))]),
                         false => Listing::Gone,
                     };
-                    live.listed(&path, point, listing);
+                    live.take_listing(&path, point, listing);
                 }
                 count += 1;
             }
             assert_eq!(live.waiting(), 0);
             assert!(live.failed.is_empty(), "{:?}", live.failed);
-            let kind = live.entries.get(Path::new("d")).map(|entry| entry.kind);
+            let kind = live.index.get(Path::new("d")).map(|entry| entry.kind);
             assert_eq!(kind, Some(Kind::File), "{is_named} {root_first}");
         }
     }
@@ -1456,11 +1590,11 @@ mod tests {
                     event(&mut live, name, Change::Edited, error());
                 }
                 assert_eq!((listings(&mut live), live.waiting()), (vec![], 1));
-                live.listed(Path::new("d"), point, bad());
+                live.take_listing(Path::new("d"), point, bad());
                 let later = Work::ListLater("d".into(), live.point, last);
                 assert_eq!(listings(&mut live), [later], "{path} {is_watched}");
                 // Once is enough while nothing happens.
-                live.listed(Path::new("d"), live.point, bad());
+                live.take_listing(Path::new("d"), live.point, bad());
                 let again = listings(&mut live);
                 assert!(!again.iter().any(|work| match work {
                     Work::List(path, _) | Work::ListLater(path, ..) => path == Path::new("d"),
@@ -1531,7 +1665,7 @@ mod tests {
                         true => names(&[("d", error())]),
                         false => failed(),
                     };
-                    live.listed(&path, point, listing);
+                    live.take_listing(&path, point, listing);
                     count += 1;
                 }
             }
@@ -1545,7 +1679,7 @@ mod tests {
         let mut live = Live::new();
         let root = point(&mut live, "");
         event(&mut live, "a", Change::Vanished, Look::Nothing);
-        live.listed(
+        live.take_listing(
             Path::new(""),
             root,
             names(&[("a", file(1)), ("b", file(1))]),
@@ -1560,20 +1694,23 @@ mod tests {
         let root = point(&mut live, "");
         event(&mut live, "new", Change::Appeared, file(1));
         event(&mut live, "edited", Change::Edited, file(9));
-        live.listed(Path::new(""), root, names(&[("edited", file(1))]));
+        live.take_listing(Path::new(""), root, names(&[("edited", file(1))]));
         assert_eq!(paths(&live), ["edited", "new"]);
-        assert_eq!(live.entries[Path::new("edited")].size, Some(9));
+        assert_eq!(
+            live.index.get(Path::new("edited")).and_then(|it| it.size),
+            Some(9)
+        );
     }
 
     #[test]
     fn a_listing_wins_over_what_was_known_before_it() {
         let mut live = live_with(&[("gone", file(1)), ("d", folder())]);
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
-        live.apply(Event::Lost, |_| Look::Nothing);
+        live.take_listing(Path::new("d"), d, names(&[("x", file(1))]));
+        live.take_event(Event::Lost, |_| Look::Nothing);
         assert_eq!((live.lost, live.waiting()), (1, 1), "not live after a loss");
         let root = point(&mut live, "");
-        live.listed(Path::new(""), root, names(&[("new", file(1))]));
+        live.take_listing(Path::new(""), root, names(&[("new", file(1))]));
         assert_eq!(paths(&live), ["new"]);
         assert_eq!(live.waiting(), 0);
     }
@@ -1582,14 +1719,14 @@ mod tests {
     fn after_a_loss_every_known_folder_is_read_again() {
         let mut live = live_with(&[("d", folder())]);
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
-        live.apply(Event::Lost, |_| Look::Nothing);
+        live.take_listing(Path::new("d"), d, names(&[("x", file(1))]));
+        live.take_event(Event::Lost, |_| Look::Nothing);
         let root = point(&mut live, "");
         // An edit of a folder that is about to be read again must not hide it.
         event(&mut live, "d", Change::Edited, folder());
-        live.listed(Path::new(""), root, names(&[("d", folder())]));
+        live.take_listing(Path::new(""), root, names(&[("d", folder())]));
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[]));
+        live.take_listing(Path::new("d"), d, names(&[]));
         assert_eq!(paths(&live), ["d"]);
     }
 
@@ -1600,9 +1737,9 @@ mod tests {
         event(&mut live, "d", Change::Vanished, folder());
         let new = point(&mut live, "d");
         assert!(new > old);
-        live.listed(Path::new("d"), old, names(&[("stale", file(1))]));
+        live.take_listing(Path::new("d"), old, names(&[("stale", file(1))]));
         assert_eq!((paths(&live), live.waiting()), (vec!["d".into()], 1));
-        live.listed(Path::new("d"), new, names(&[("fresh", file(1))]));
+        live.take_listing(Path::new("d"), new, names(&[("fresh", file(1))]));
         assert_eq!(paths(&live), ["d", "d/fresh"]);
     }
 
@@ -1610,7 +1747,7 @@ mod tests {
     fn a_folder_that_leaves_takes_everything_below_it() {
         let mut live = live_with(&[("d", folder()), ("d-not-below", file(1))]);
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[("e", folder())]));
+        live.take_listing(Path::new("d"), d, names(&[("e", folder())]));
         let e = point(&mut live, "d/e");
         event(&mut live, "d", Change::Vanished, Look::Nothing);
         let forgotten: Vec<Work> = std::iter::from_fn(|| live.next_work()).collect();
@@ -1618,7 +1755,7 @@ mod tests {
             forgotten,
             [Work::Forget("d".into()), Work::Forget(system("d/e"))]
         );
-        live.listed(&system("d/e"), e, names(&[("late", file(1))]));
+        live.take_listing(&system("d/e"), e, names(&[("late", file(1))]));
         event(&mut live, "d/e/late", Change::Edited, file(1));
         assert_eq!(paths(&live), ["d-not-below"]);
         assert_eq!(live.waiting(), 0);
@@ -1630,12 +1767,12 @@ mod tests {
     fn an_edit_after_a_folder_rename_changes_nothing() {
         let mut live = live_with(&[("d", folder())]);
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        live.take_listing(Path::new("d"), d, names(&[("x", file(1))]));
         event(&mut live, "d", Change::Vanished, Look::Nothing);
         event(&mut live, "moved", Change::Appeared, folder());
         event(&mut live, "moved", Change::Edited, folder());
         let moved = point(&mut live, "moved");
-        live.listed(Path::new("moved"), moved, names(&[("x", file(1))]));
+        live.take_listing(Path::new("moved"), moved, names(&[("x", file(1))]));
         assert_eq!(paths(&live), ["moved", "moved/x"]);
         // The same if it comes only after the listing.
         event(&mut live, "moved", Change::Edited, folder());
@@ -1650,13 +1787,13 @@ mod tests {
         let mut live = live_with(&[("d", folder())]);
         let old = point(&mut live, "d");
         event(&mut live, "d", Change::Edited, folder());
-        live.listed(Path::new("d"), old, Listing::Refused("no".into()));
+        live.take_listing(Path::new("d"), old, Listing::Refused("no".into()));
         assert!(live.refused.is_empty(), "it may be listable now");
         let new = point(&mut live, "d");
         assert!(new > old, "it is asked for again");
         assert_eq!(live.waiting(), 1);
         // With no event since it was asked for, a refusal stands.
-        live.listed(Path::new("d"), new, Listing::Refused("no".into()));
+        live.take_listing(Path::new("d"), new, Listing::Refused("no".into()));
         assert_eq!(live.refused.keys().collect::<Vec<_>>(), [Path::new("d")]);
         assert_eq!(live.waiting(), 0);
     }
@@ -1671,7 +1808,7 @@ mod tests {
         event(&mut live, "d", Change::Vanished, Look::Nothing);
         assert_eq!(live.waiting(), 0);
         assert!(live.scanned, "nothing waits to be listed");
-        live.listed(Path::new("d"), d, Listing::Gone);
+        live.take_listing(Path::new("d"), d, Listing::Gone);
         assert!(live.scanned);
     }
 
@@ -1679,7 +1816,7 @@ mod tests {
     #[test]
     fn a_loss_during_the_first_scan_does_not_end_it() {
         let mut live = Live::new();
-        live.apply(Event::Lost, |_| Look::Nothing);
+        live.take_event(Event::Lost, |_| Look::Nothing);
         assert_eq!((live.scanned, live.waiting()), (false, 1));
     }
 
@@ -1687,7 +1824,7 @@ mod tests {
     fn a_folder_that_becomes_something_else_is_emptied() {
         let mut live = live_with(&[("d", folder())]);
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        live.take_listing(Path::new("d"), d, names(&[("x", file(1))]));
         event(&mut live, "d", Change::Appeared, file(3));
         assert_eq!(paths(&live), ["d"]);
     }
@@ -1696,17 +1833,17 @@ mod tests {
     fn nothing_stays_or_arrives_below_a_refused_folder() {
         let mut live = live_with(&[("d", folder())]);
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        live.take_listing(Path::new("d"), d, names(&[("x", file(1))]));
         event(&mut live, "d", Change::Unsure, folder());
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, Listing::Refused("no".into()));
+        live.take_listing(Path::new("d"), d, Listing::Refused("no".into()));
         event(&mut live, "d/y", Change::Appeared, file(1));
         assert_eq!(paths(&live), ["d"]);
         assert_eq!(live.refused.len(), 1);
         // Access comes back.
         event(&mut live, "d", Change::Unsure, folder());
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[("x", file(1))]));
+        live.take_listing(Path::new("d"), d, names(&[("x", file(1))]));
         assert_eq!(paths(&live), ["d", "d/x"]);
         assert!(live.refused.is_empty());
     }
@@ -1716,11 +1853,11 @@ mod tests {
         let mut live = live_with(&[("a", file(1))]);
         event(&mut live, "", Change::Unsure, Look::Nothing);
         let root = point(&mut live, "");
-        live.listed(Path::new(""), root, Listing::Refused("no".into()));
+        live.take_listing(Path::new(""), root, Listing::Refused("no".into()));
         assert_eq!((live.unwatched.len(), paths(&live).len()), (1, 0));
         event(&mut live, "", Change::Unsure, Look::Nothing);
         let root = point(&mut live, "");
-        live.listed(Path::new(""), root, names(&[("a", file(1))]));
+        live.take_listing(Path::new(""), root, names(&[("a", file(1))]));
         assert_eq!((live.unwatched.len(), paths(&live).len()), (0, 1));
     }
 
@@ -1728,23 +1865,23 @@ mod tests {
     fn an_unreadable_entry_is_a_problem_until_it_is_read_or_gone() {
         let bad = || Look::Unreadable("no".into());
         let mut live = live_with(&[("a", bad()), ("b", bad())]);
-        assert_eq!((live.failed.len(), live.entries.len()), (2, 0));
+        assert_eq!((live.failed.len(), live.index.len()), (2, 0));
         event(&mut live, "a", Change::Edited, file(1));
         event(&mut live, "b", Change::Vanished, Look::Nothing);
-        assert_eq!((live.failed.len(), live.entries.len()), (0, 1));
+        assert_eq!((live.failed.len(), live.index.len()), (0, 1));
     }
 
     #[test]
     fn only_a_created_event_in_the_root_proves_a_marker() {
         let mut live = live_with(&[(".kojast-sync-1", file(0)), ("d", folder())]);
         let d = point(&mut live, "d");
-        live.listed(Path::new("d"), d, names(&[]));
+        live.take_listing(Path::new("d"), d, names(&[]));
         event(&mut live, ".kojast-sync-1", Change::Edited, file(0));
         event(&mut live, "d/.kojast-sync-1", Change::Appeared, file(0));
         assert_eq!(live.marker, None);
         event(&mut live, ".kojast-sync-2", Change::Appeared, file(0));
         assert_eq!(live.marker, Some(".kojast-sync-2".into()));
-        assert!(live.entries.contains_key(Path::new(".kojast-sync-2")));
+        assert!(live.index.get(Path::new(".kojast-sync-2")).is_some());
     }
 
     #[test]
@@ -1752,7 +1889,7 @@ mod tests {
         let mut live = live_with(&[("a", file(1))]);
         event(&mut live, "", Change::Unsure, Look::Nothing);
         let root = point(&mut live, "");
-        live.listed(Path::new(""), root, Listing::Gone);
+        live.take_listing(Path::new(""), root, Listing::Gone);
         assert!(live.root_is_gone);
         assert_eq!(paths(&live), ["a"]);
     }

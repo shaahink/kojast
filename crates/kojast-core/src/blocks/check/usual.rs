@@ -16,10 +16,8 @@ use std::ops::{Bound, RangeInclusive};
 use std::path::{Path, PathBuf};
 
 use super::super::fault::{self, Fault};
-use super::super::model::{Model, Reply};
 use super::super::path::name_bytes;
 use super::super::random::Random;
-use super::super::search::Caller;
 use super::super::search::tests::Many;
 use super::super::{Blocks, Limits, path, rows_of};
 use super::made_up::{
@@ -27,7 +25,8 @@ use super::made_up::{
     some_name, some_question, some_text, varied,
 };
 use super::{answer, asked_for, compare_rows, made_up};
-use crate::{Entry, Kind, Row};
+use crate::model::{Model, Reply};
+use crate::{Caller, Entry, Kind, Row};
 
 /// What the check has seen. It is printed, so that nobody takes it for more than it was.
 #[derive(Default)]
@@ -125,7 +124,7 @@ struct Both {
 impl Both {
     fn new() -> Self {
         Both {
-            model: Model::new(),
+            model: Model::default(),
             blocks: Blocks::default(),
             changes: None,
             is_packing: false,
@@ -153,7 +152,7 @@ impl Both {
 
     fn put(&mut self, path: &Path, entry: Entry) -> Result<(), String> {
         let before = self.len();
-        let expected = self.model.put(path, entry);
+        let expected = self.model.put(path, entry).map_err(|e| e.to_string())?;
         // One for the entry, if it is new or another, and one for each that was below it.
         let gone = before + usize::from(expected.is_none()) - self.len();
         self.count(usize::from(expected != Some(entry)) + gone);
@@ -193,9 +192,11 @@ impl Both {
                 None => new += 1,
             }
         }
-        let expected = self.model.set_children(folder, listed, keep);
+        let none = BTreeSet::new();
+        let expected = self.model.set_children(folder, listed, keep, &none);
+        let expected = expected.map_err(|why| why.to_string())?;
         self.count(differ + new + (before + new - self.len()));
-        let given = self.blocks.set_children(folder, listed, keep);
+        let given = self.blocks.set_children(folder, listed, keep, &none);
         match given {
             Ok(given) if given == expected => Ok(()),
             Ok(given) => {
@@ -582,11 +583,13 @@ fn run(seed: u64, extent: &Extent, counts: &mut Counts) -> Result<(), String> {
     for step in 0..extent.steps {
         if snapshot.is_none() && random.once_in(3) {
             let ask =
-                |question: &Question| (question.clone(), both.model.answer(&question.query()));
+                |question: &Question| Ok((question.clone(), both.model.answer(&question.query())?));
             snapshot = Some(Snapshot {
                 blocks: both.blocks.clone(),
                 rows: both.model.rows().collect(),
-                answers: (0..2).map(|_| ask(random.pick(&fixed))).collect(),
+                answers: (0..2)
+                    .map(|_| ask(random.pick(&fixed)))
+                    .collect::<Result<_, String>>()?,
                 left: random.below(6),
             });
         }
@@ -601,7 +604,7 @@ fn run(seed: u64, extent: &Extent, counts: &mut Counts) -> Result<(), String> {
             both.compare_whole(counts).map_err(context)?;
             for _ in 0..extent.asked_whole {
                 let question = random.pick(&fixed);
-                let expected = both.model.answer(&question.query());
+                let expected = both.model.answer(&question.query())?;
                 compare_answer(&both.blocks, question, &expected, &THREADS, counts)
                     .map_err(context)?;
             }
@@ -609,7 +612,7 @@ fn run(seed: u64, extent: &Extent, counts: &mut Counts) -> Result<(), String> {
         for _ in 0..extent.asked {
             let text = some_text(&mut random, both.model.entries());
             let question = some_question(&mut random, text);
-            let expected = both.model.answer(&question.query());
+            let expected = both.model.answer(&question.query())?;
             let threads = *random.pick(&THREADS);
             compare_answer(&both.blocks, &question, &expected, &[threads], counts)
                 .map_err(context)?;

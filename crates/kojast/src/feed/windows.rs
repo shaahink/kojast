@@ -293,7 +293,7 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lister::denied::Denied;
+    use crate::denied::Denied;
 
     fn record(next: u32, action: u32, name: &str) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_ne_bytes).collect();

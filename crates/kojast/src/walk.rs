@@ -2,7 +2,8 @@
 //! could not read. It does not follow links and does not watch for changes; what
 //! `engine.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kojast_core::live::Look;
 
-use crate::{Entry, Error, Index, Kind, Problem};
+use crate::{Entry, Error, Index, Kind, Problem, Row, SavedIndex};
 
 const THREADS: usize = 8;
 
@@ -27,6 +28,21 @@ struct Found {
 }
 
 impl Found {
+    /// What the listing of `folder` says of its names. If it has one twice, the last counts.
+    fn of(folder: &Path, names: Vec<(OsString, Look)>) -> Self {
+        let mut found = Found::default();
+        for (name, look) in BTreeMap::from_iter(names) {
+            found.add(folder.join(name), look);
+        }
+        found
+    }
+
+    /// The folders among the entries, which are to be listed next.
+    fn folders(&self) -> Vec<PathBuf> {
+        let folders = self.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
+        folders.map(|(path, _)| path.clone()).collect()
+    }
+
     fn append(&mut self, mut other: Found) {
         self.entries.append(&mut other.entries);
         self.refused.append(&mut other.refused);
@@ -34,9 +50,8 @@ impl Found {
         self.gone.append(&mut other.gone);
     }
 
-    /// Adds the name `path`, given what the system says about it.
-    fn add(&mut self, path: PathBuf, meta: io::Result<fs::Metadata>) {
-        match seen(meta) {
+    fn add(&mut self, path: PathBuf, look: Look) {
+        match look {
             Look::Entry(entry) => self.entries.push((path, entry)),
             Look::Nothing => {}
             Look::Unreadable(error) | Look::Failed(error) => {
@@ -52,7 +67,7 @@ impl Found {
 /// in the index. What went away during the walk is not there, and no problem: `kojast
 /// watch` sees it the same way. It is an error only if `root` is not a folder that can be
 /// reached, or goes away itself, or the walk itself could not run.
-pub fn walk(root: &Path) -> Result<Index, Error> {
+pub fn walk(root: &Path) -> Result<SavedIndex, Error> {
     let taken_at = unix_seconds(SystemTime::now())?;
     let shown_root = std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?;
     let disk_root = folder_on_disk(root)?;
@@ -65,13 +80,49 @@ pub fn walk(root: &Path) -> Result<Index, Error> {
 
     all.refused.sort_by(|a, b| a.path.cmp(&b.path));
     all.failed.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Index {
+    let entries = Index::from_rows(in_path_order(all.entries))?;
+    Ok(SavedIndex {
         root: shown_root,
         taken_at,
         refused: all.refused,
         failed: all.failed,
-        entries: BTreeMap::from_iter(all.entries),
+        entries,
     })
+}
+
+/// The same entries in path order, if those of a folder are side by side and in order, as
+/// [`Found::of`] leaves them: then the listings are only put into each other. To sort all
+/// paths took a third of `kojast index` for 684,000 entries. What has no place among them
+/// comes last, for [`Index::from_rows`] to judge.
+fn in_path_order(mut entries: Vec<(PathBuf, Entry)>) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(entries.len());
+    let mut listings = HashMap::new();
+    for listing in entries.chunk_by_mut(|a, b| a.0.parent() == b.0.parent()) {
+        let folder = listing.first().and_then(|(path, _)| path.parent());
+        let folder = folder.unwrap_or(Path::new("")).to_path_buf();
+        listings.insert(folder, listing.iter_mut());
+    }
+    let mut open = Vec::from_iter(listings.remove(Path::new("")));
+    while let Some(listing) = open.last_mut() {
+        let Some((path, entry)) = listing.next() else {
+            open.pop();
+            continue;
+        };
+        if entry.kind == Kind::Folder {
+            open.extend(listings.remove(path));
+        }
+        rows.push(Row {
+            path: std::mem::take(path),
+            entry: *entry,
+        });
+    }
+    // A path that was taken above is empty now. No entry has an empty path of its own: each
+    // is a folder's path and a name.
+    let left = entries
+        .into_iter()
+        .filter(|(path, _)| !path.as_os_str().is_empty());
+    rows.extend(left.map(|(path, entry)| Row { path, entry }));
+    rows
 }
 
 /// The full path of `root`, which must be a folder, in the form to read it by.
@@ -93,8 +144,7 @@ fn list_below(root: &Path, mut level: Vec<PathBuf>, all: &mut Found) -> Result<(
     // One level of folders at a time, so threads share nothing but a counter.
     while !level.is_empty() {
         let found = list_level(root, &level)?;
-        let folders = found.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
-        level = folders.map(|(path, _)| path.clone()).collect();
+        level = found.folders();
         all.append(found);
     }
     if all.gone.is_empty() {
@@ -110,20 +160,23 @@ fn list_below(root: &Path, mut level: Vec<PathBuf>, all: &mut Found) -> Result<(
     Ok(())
 }
 
-/// The deliberate fault described in `Cargo.toml`: exactly one entry in a hundred,
-/// by path order, is lost and nothing in the index admits it.
+/// The deliberate fault described in `Cargo.toml`: of the entries that are no folders
+/// exactly one in a hundred, by path order, is lost and nothing in the index admits it. A
+/// folder that is lost would be an error, because of what is in it.
 #[cfg(feature = "deliberate-fault-drops-every-hundredth-entry")]
 fn drop_every_hundredth(entries: &mut Vec<(PathBuf, Entry)>) {
     const _: () = assert!(
         option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
         "this feature breaks Kojast on purpose; see crates/kojast/Cargo.toml"
     );
-    eprintln!("kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry is dropped");
+    eprintln!(
+        "kojast: BUILT WITH A DELIBERATE FAULT: every hundredth entry that is no folder is dropped"
+    );
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut count = 0;
-    entries.retain(|_| {
-        count += 1;
-        count % 100 != 0
+    entries.retain(|(_, entry)| {
+        count += usize::from(entry.kind != Kind::Folder);
+        entry.kind == Kind::Folder || count % 100 != 0
     });
 }
 
@@ -166,19 +219,18 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
 /// halfway the folder counts as refused, and nothing below a refused folder is
 /// an entry (`docs/matches.md`, decision 7).
 fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
-    let mut found = Found::default();
+    let mut names = Vec::new();
     for item in fs::read_dir(root.join(folder))? {
         let item = item?;
-        let path = folder.join(item.file_name());
         // Describes a link itself, not its target
         // (`a_link_to_a_folder_is_described_itself_and_not_followed`). On Windows it comes
         // from the listing, which is right for closed files
         // (`a_listing_has_the_final_size_and_time_of_a_closed_file`) and can be old for
         // others (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`,
         // `a_write_through_one_hard_link_is_reported_under_that_name_only`).
-        found.add(path, item.metadata());
+        names.push((item.file_name(), seen(item.metadata())));
     }
-    Ok(found)
+    Ok(Found::of(folder, names))
 }
 
 /// The entry for something with this `meta`, which must not be that of a link's target.
@@ -283,15 +335,81 @@ mod tests {
         Ok(())
     }
 
+    /// A listing that is read while names change can have one twice. The last counts, as for
+    /// the engine.
+    #[test]
+    fn a_doubled_name_counts_once_and_a_doubled_folder_is_walked_once() {
+        let entry = |kind| {
+            Look::Entry(Entry {
+                kind,
+                size: None,
+                modified: 0,
+            })
+        };
+        let (file, folder) = (entry(Kind::File), entry(Kind::Folder));
+        let of = |looks: &[&Look]| {
+            let names = looks.iter().map(|look| ("d".into(), (*look).clone()));
+            Found::of(Path::new("in"), names.collect())
+        };
+        let path = Path::new("in").join("d");
+        assert_eq!(
+            of(&[&folder, &folder]).folders(),
+            std::slice::from_ref(&path)
+        );
+        let found = of(&[&folder, &file]);
+        assert_eq!((found.entries.len(), found.folders().len()), (1, 0));
+        // Gone since, and a refusal that has passed.
+        let denied = Look::Unreadable("no".into());
+        assert_eq!(of(&[&file, &Look::Nothing]).entries, []);
+        let found = of(&[&file, &denied]);
+        assert_eq!((found.entries.len(), found.failed.len()), (0, 1));
+        let found = of(&[&denied, &file]);
+        assert_eq!((found.entries.len(), found.failed.len()), (1, 0));
+    }
+
+    /// The levels as the threads hand them over: folders in any order, each with its own
+    /// entries side by side.
+    #[test]
+    fn listings_are_put_into_path_order_and_nothing_is_lost() {
+        let kinds = [
+            ("b", Kind::Folder),
+            ("b.x", Kind::File),
+            ("d", Kind::Folder),
+            ("d/a", Kind::Folder),
+            ("d/z", Kind::File),
+            ("b/c", Kind::Folder),
+            ("d/a/y", Kind::File),
+            ("b/c/x", Kind::File),
+        ];
+        let entry = |kind| Entry {
+            kind,
+            size: None,
+            modified: 0,
+        };
+        let entries = |more: &[(&str, Kind)]| {
+            let all = kinds.iter().chain(more);
+            Vec::from_iter(all.map(|(path, kind)| (PathBuf::from(path), entry(*kind))))
+        };
+        let sorted = |given| BTreeMap::from_iter(given).into_keys().collect::<Vec<_>>();
+        let paths = |rows: Vec<Row>| Vec::from_iter(rows.into_iter().map(|row| row.path));
+        assert_eq!(paths(in_path_order(entries(&[]))), sorted(entries(&[])));
+        // Two runs of one folder, and one that nobody listed: a misfit must not vanish here.
+        for more in [("b/c/y", Kind::File), ("no/x", Kind::File)] {
+            let mut given = paths(in_path_order(entries(&[more])));
+            given.sort();
+            assert_eq!(given, sorted(entries(&[more])));
+        }
+    }
+
     #[test]
     fn an_entry_that_vanished_before_it_was_read_is_gone() {
         let mut found = Found::default();
-        found.add("gone".into(), fs::symlink_metadata(nowhere("entry")));
+        found.add("gone".into(), look(&nowhere("entry")));
         assert!(found.failed.is_empty(), "{:?}", found.failed);
         assert!(found.entries.is_empty());
         // What is there and cannot be read is still admitted.
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
-        found.add("shut".into(), Err(denied));
+        found.add("shut".into(), seen(Err(denied)));
         assert_eq!(found.failed.len(), 1);
     }
 

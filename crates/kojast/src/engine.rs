@@ -20,14 +20,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use kojast_core::fault;
 use kojast_core::live::{Event, Listing, Live, Look, Work};
+use kojast_core::{Stop, Stopped, Wanted, fault};
 
 use crate::answer::search_trusting;
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
 use crate::lister::Listers;
-use crate::protocol::{Following, Problems, Report, Request, State, Taken, Trust, to_line};
+use crate::protocol::{
+    Following, Problems, Refusal, Report, Request, State, Taken, Trust, to_line,
+};
 use crate::walk::{is_gone, look, not_seen};
 use crate::{Error, Problem, Query, unix_seconds};
 
@@ -74,6 +76,10 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
+/// How long a search may take (`docs/decisions.md`, K69). Nothing is applied meanwhile, and
+/// nobody else is answered.
+const SEARCH_PATIENCE: Duration = Duration::from_secs(5);
+
 pub(crate) struct Watcher {
     root: Root,
     feed: Feed,
@@ -84,6 +90,8 @@ pub(crate) struct Watcher {
     /// Since when the root is left alone, or when it was last asked for since then.
     root_alone_since: Option<Instant>,
     age: Age,
+    /// [`SEARCH_PATIENCE`], but for a test.
+    patience: Duration,
     /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
     or_else: String,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
@@ -109,6 +117,7 @@ impl Watcher {
             unapplied,
             root_alone_since: None,
             age: Age(started),
+            patience: SEARCH_PATIENCE,
             or_else,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
             fault: every_fiftieth::Fault::new(),
@@ -174,7 +183,7 @@ impl Watcher {
                 // Another folder may have its path by now.
                 let is_about_root = matches!(&event, Event::Name(path, _) if path == Path::new(""));
                 let disk = &self.root.disk;
-                self.live.apply(event, |path| look_for(&disk.join(path)));
+                self.live.apply(event, |path| look_for(&disk.join(path)))?;
                 if is_about_root {
                     self.check_root()?; // Before its path is watched and listed again.
                 }
@@ -191,7 +200,7 @@ impl Watcher {
         if fault::WATCHED_LAST {
             self.watch(folder);
         }
-        self.live.listed(folder, point, listing);
+        self.live.listed(folder, point, listing)?;
         self.do_work()
     }
 
@@ -214,7 +223,7 @@ impl Watcher {
         let news = self.feed.check_root();
         if let Some(event) = news.map_err(|e| self.broken("keep watching", e))? {
             let disk = &self.root.disk;
-            self.live.apply(event, |path| look_for(&disk.join(path)));
+            self.live.apply(event, |path| look_for(&disk.join(path)))?;
             self.do_work()?;
         }
         Ok(())
@@ -286,8 +295,18 @@ impl Watcher {
         let now = unix_seconds(SystemTime::now())?;
         let taken = Taken::at(&self.root.shown, self.age.taken_at(state, now), now);
         let trust = trust(&self.live, unapplied, query.problems, taken);
-        let found = search_trusting(&self.live.entries, trust, query);
-        to_line(&found, bound, &self.or_else)
+        let wanted = match Wanted::new(query) {
+            Ok(wanted) => wanted,
+            Err(why) => return Ok(Refusal::TooManyWords(why).line()),
+        };
+        let (begin, patience) = (Instant::now(), self.patience);
+        let stop: Stop = Arc::new(move || begin.elapsed() >= patience);
+        match search_trusting(self.live.index(), trust, query, &wanted, &stop) {
+            Ok(found) => to_line(&found, bound, &self.or_else),
+            Err(Stopped::Asked) => Ok(Refusal::SearchStopped(patience.as_secs()).line()),
+            // A thread of the search has failed, which ends the engine as with a lister.
+            Err(why) => Err(Error::Search(why)),
+        }
     }
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
@@ -334,7 +353,7 @@ fn report(live: &Live, unapplied: usize, most_problems: usize) -> Report {
         marker: marker.map(|name| name.to_string_lossy().into_owned()),
         events: live.events,
         lost: live.lost,
-        entries: live.entries.len(),
+        entries: live.index().len(),
     }
 }
 
@@ -396,6 +415,8 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    #[cfg(any(target_os = "linux", windows))]
+    use std::sync::mpsc::Receiver;
     use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -404,12 +425,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Age, Feed, Inbox, Listers, Message, Post, Query, Root, State, Taken, Watcher, question,
-        report, search_trusting, to_line, trust,
+        Age, Feed, Inbox, Listers, Message, Post, Query, Refusal, Root, State, Stop, Taken, Trust,
+        Wanted, Watcher, question, report, search_trusting, to_line, trust,
     };
-    use crate::protocol::{PROTOCOL, Refusal, hello};
+    use crate::protocol::{PROTOCOL, hello};
     use crate::threads::start;
-    use crate::{Entry, Hints, Index, Kind, Reply, Sort, View, search};
+    use crate::{Answer, Entry, Hints, Index, Kind, Reply, SavedIndex, Sort, View, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -447,8 +468,19 @@ mod tests {
         });
         let (path, point) = next.ok_or("nothing is to be listed")?;
         assert_eq!(path, PathBuf::from(folder));
-        live.listed(&path, point, listing);
+        live.listed(&path, point, listing)?;
         Ok(())
+    }
+
+    fn answer_of<'a>(
+        live: &'a Live,
+        trust: Trust<Taken>,
+        query: &Query,
+    ) -> Result<Answer<'a>, String> {
+        let wanted = Wanted::new(query).map_err(|e| e.to_string())?;
+        let go_on: Stop = Arc::new(|| false);
+        let found = search_trusting(live.index(), trust, query, &wanted, &go_on);
+        found.map_err(|e| e.to_string())
     }
 
     /// The root holds the file `a` and these folders, which are not listed yet.
@@ -479,7 +511,7 @@ mod tests {
         let taken_at = Age(1).taken_at(trust(live, unapplied, 1, ()).state, 9);
         let taken = Taken::at(Path::new("r"), taken_at, 9);
         let trust = trust(live, unapplied, query.problems, taken);
-        let answer = search_trusting(&live.entries, trust, &query);
+        let answer = answer_of(live, trust, &query)?;
         let answer = serde_json::to_value(answer)?;
         let is_complete = reasons.is_empty();
         let expected = if is_complete { "complete" } else { "partial" };
@@ -538,7 +570,7 @@ mod tests {
         let mut live = root_listed(&[])?;
         let answer = assert_says((&live, 2, "a"), "behind", &["behind"], 1)?;
         assert_eq!(answer["pending"], 2);
-        live.apply(Event::Lost, |_| Look::Nothing);
+        live.apply(Event::Lost, |_| Look::Nothing)?;
         assert_says((&live, 0, "a"), "behind", &["behind"], 1)?;
         Ok(())
     }
@@ -629,9 +661,13 @@ mod tests {
         while watcher.live.marker.is_none() {
             watcher.apply(&batches.recv_timeout(limit)??)?;
         }
-        let is_found = watcher.live.entries.contains_key(&d.join("new"));
+        let is_found = watcher
+            .live
+            .index()
+            .rows()
+            .any(|row| row.path == d.join("new"));
         fs::remove_dir_all(&folder)?;
-        assert!(is_found, "{:?}", watcher.live.entries);
+        assert!(is_found, "{} entries", watcher.live.index().len());
         Ok(())
     }
 
@@ -676,14 +712,42 @@ mod tests {
         Ok(())
     }
 
-    /// An engine over a new folder that holds the folder `d`. No event reaches it. `prepare`
-    /// is called before it starts.
+    /// K74. The index cannot say where such an entry is, so no answer could be right. No
+    /// system lists a name with a separator in it; a mistake in this program could.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn an_entry_that_has_no_place_in_the_index_ends_the_engine() -> TestResult {
+        let list = |_: &Path| Listing::Names(vec![("nowhere/x".into(), seen(Kind::File))]);
+        let (folder, _post, ended) = engine_until_it_ends("kojast-misfit", list, |_| {})?;
+        let ended = ended.recv_timeout(Duration::from_secs(10));
+        fs::remove_dir_all(&folder)?;
+        let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
+        let error = error.ok_or("no error")?;
+        assert!(error.contains("nowhere"), "{error}");
+        Ok(())
+    }
+
     #[cfg(any(target_os = "linux", windows))]
     fn engine_without_events(
         name: &str,
         list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
         prepare: impl FnOnce(&mut Watcher),
     ) -> Result<(PathBuf, Post), Box<dyn Error>> {
+        let (folder, post, _) = engine_until_it_ends(name, list, prepare)?;
+        Ok((folder, post))
+    }
+
+    /// How an engine ended.
+    type How = Result<(), String>;
+
+    /// An engine over a new folder that holds the folder `d`, and how it ends. No event
+    /// reaches it. `prepare` is called before it starts.
+    #[cfg(any(target_os = "linux", windows))]
+    fn engine_until_it_ends(
+        name: &str,
+        list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
+        prepare: impl FnOnce(&mut Watcher),
+    ) -> Result<(PathBuf, Post, Receiver<How>), Box<dyn Error>> {
         let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("d"))?;
         let disk = fs::canonicalize(&folder)?;
@@ -701,8 +765,31 @@ mod tests {
         };
         let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
         prepare(&mut watcher);
-        start(move || drop(watcher.serve(inbox)))?;
-        Ok((folder, post))
+        let (send, ended) = channel();
+        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
+        Ok((folder, post, ended))
+    }
+
+    /// K69. The answer says so and has no rows, and the next question is answered.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_search_that_takes_too_long_is_an_error_line_and_the_engine_goes_on() -> TestResult {
+        let prepare = |watcher: &mut Watcher| watcher.patience = Duration::ZERO;
+        let list = crate::lister::list;
+        let (folder, post) = engine_without_events("kojast-slow-search", list, prepare)?;
+        let live = wait_for(&post, "live");
+        let mut answers = [r#"{"search":"d"}"#, r#"{"search":"","view":"tidy"}"#]
+            .map(|line| question(&post, line.into(), usize::MAX));
+        let after = wait_for(&post, "live");
+        fs::remove_dir_all(&folder)?;
+        live?;
+        for answer in answers.iter_mut() {
+            let answer = String::from_utf8(answer.take().ok_or("the engine ended")?)?;
+            let expected = r#"{"error":"the search was stopped after 0 seconds"}"#;
+            assert_eq!(answer, format!("{expected}\n"));
+        }
+        assert_eq!(after?["entries"], 1);
+        Ok(())
     }
 
     /// Asks for the status until the state is `state`, for 30 seconds at the most.
@@ -831,7 +918,7 @@ mod tests {
         };
         let root = Path::new("r\u{200f}");
         let trust = trust(&live, 0, 0, Taken::at(root, 1, 9));
-        let answer = search_trusting(&live.entries, trust, &query);
+        let answer = answer_of(&live, trust, &query)?;
         let status = report(&live, 0, 0);
         let refusal = Refusal::NotUnderstood(why.into());
         for (line, value) in [
@@ -884,7 +971,7 @@ mod tests {
 
         let taken = Taken::at(Path::new("r"), 1, 9);
         let trust = trust(&live, 2, query.problems, taken);
-        let answer = search_trusting(&live.entries, trust, &query);
+        let answer = answer_of(&live, trust, &query)?;
         let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
         let head = r#""status":"partial","state":"scanning","reasons":["scanning","degraded","denied","failed"],"pending":3"#;
         let expected = format!(
@@ -904,15 +991,15 @@ mod tests {
         );
         assert_eq!(line, expected + "\n");
 
-        let saved = Index {
+        let saved = SavedIndex {
             root: "r".into(),
             taken_at: 1,
             refused: Vec::new(),
             failed: Vec::new(),
-            entries: live.entries.clone(),
+            entries: Index::from_rows(live.index().rows().collect())?,
         };
         let mut line = Vec::new();
-        search(&saved, &query, 9).write_json(&mut line)?;
+        search(&saved, &query, 9)?.write_json(&mut line)?;
         let none = r#"{"count":0,"first":[]}"#;
         let expected = format!(
             r#"{{"status":"complete","state":"saved","reasons":[],"pending":null,"unwatched_folders":null,"root":"r","taken_at":1,"age_seconds":8,"refused_folders":{none},"failed_entries":{none},{found}"#
@@ -964,11 +1051,8 @@ mod tests {
             problems: 0,
         };
         let trust_of = |taken| trust(&live, 0, query.problems, taken);
-        let answer = search_trusting(
-            &live.entries,
-            trust_of(Taken::at(Path::new(&odd), 9, 9)),
-            &query,
-        );
+        let trust = trust_of(Taken::at(Path::new(&odd), 9, 9));
+        let answer = answer_of(&live, trust, &query)?;
         let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
         let none = r#"{"count":0,"first":[]}"#;
         let head = format!(

@@ -4,10 +4,9 @@
 //! copies a block first if a snapshot still holds it.
 //!
 //! The parts: `block.rs` keeps the entries of one block, `build.rs` makes blocks,
-//! `listing.rs` takes a folder's listing as one change. `search.rs`
-//! answers questions, with `words.rs` for the text and `tidy.rs` for the view. `path.rs` and
-//! `bits.rs` serve them all. `check.rs` compares it all with the product's map. Ported from
-//! `spikes/live-index`; what was decided is in
+//! `listing.rs` takes a folder's listing as one change, `search.rs` answers questions, with
+//! `tidy.rs` for the view. `path.rs` and `bits.rs` serve them all. `check.rs` compares it all
+//! with the map (`model.rs`). Ported from `spikes/live-index`; what was decided is in
 //! `reports/Design note, the blocks in the product.md`.
 //!
 //! Only the tests use the blocks until the engine holds them beside its map (task W26a).
@@ -24,19 +23,17 @@ mod listing;
 mod path;
 pub mod search;
 mod tidy;
-mod words;
 
 #[cfg(test)]
 mod check;
 #[cfg(test)]
 mod fault;
 #[cfg(test)]
-mod model;
-#[cfg(test)]
 mod random;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -44,7 +41,7 @@ use std::sync::Arc;
 use block::{Block, Name};
 use build::Builder;
 
-use crate::{Entry, Kind, Row};
+use crate::{Entry, Kind, Misfit, Row};
 
 /// How large a block may become.
 #[derive(Clone, Copy, Debug)]
@@ -71,17 +68,6 @@ impl Limits {
             name_bytes: self.name_bytes * 3 / 4,
         }
     }
-}
-
-/// An entry that the blocks cannot hold, or would show at a wrong path.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Misfit {
-    /// The folder it is in is not known, is no folder, or cannot be one.
-    NoFolder(PathBuf),
-    /// Two rows have this path.
-    Twice(PathBuf),
-    /// Its name has more bytes than a block, or it is in more than 65,535 folders.
-    TooLong(PathBuf),
 }
 
 /// What is wrong with blocks whose parts do not agree: a fault in this module, and never
@@ -195,7 +181,7 @@ impl Blocks {
     }
 
     /// What is known of `path`.
-    pub fn get(&self, path: &Path) -> Option<Entry> {
+    pub(crate) fn get(&self, path: &Path) -> Option<Entry> {
         match self.find(&path::to_bytes(path)?) {
             Ok((block, at)) => Some(self.list[block].entry(at)),
             Err(_) => None,
@@ -231,7 +217,7 @@ impl Blocks {
     }
 
     /// Removes the entry at `path` and everything below it. The root's path removes all.
-    pub fn remove(&mut self, path: &Path) {
+    pub(crate) fn remove(&mut self, path: &Path) {
         let Some(bytes) = path::to_bytes(path) else {
             return; // Nothing has such a path.
         };
@@ -242,12 +228,25 @@ impl Blocks {
         }
     }
 
-    /// Removes everything below `folder`, which stays.
-    pub fn clear_below(&mut self, folder: &Path) {
+    /// Removes everything below `folder`, which stays, and gives the names directly in it.
+    pub(crate) fn clear_below(&mut self, folder: &Path) -> Vec<OsString> {
         let below = path::to_bytes(folder).and_then(|bytes| self.below(&bytes));
-        if let Some((from, to)) = below {
-            self.take_out(from, to);
+        let Some((from, to)) = below else {
+            return Vec::new();
+        };
+        let (mut names, mut place) = (Vec::new(), from);
+        while place < to {
+            names.push(path::to_os(self.list[place.0].name(place.1).collect()));
+            place = self.end_of(place);
         }
+        self.take_out(from, to);
+        names
+    }
+
+    /// Whether anything is known below `folder`.
+    pub(crate) fn has_below(&self, folder: &Path) -> bool {
+        let below = path::to_bytes(folder).and_then(|bytes| self.below(&bytes));
+        below.is_some_and(|(from, to)| from < to)
     }
 
     /// To be called when the first scan is over: checks the depths of all entries, and

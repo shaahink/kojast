@@ -6,25 +6,28 @@
 pub const WATCHED_LAST: bool = cfg!(feature = "deliberate-fault-watches-after-listing");
 
 /// Rule 4: a listing wins over later events.
-pub const LISTING_WINS: bool = cfg!(feature = "deliberate-fault-listing-wins-over-events");
+pub(crate) const LISTING_WINS: bool = cfg!(feature = "deliberate-fault-listing-wins-over-events");
 
 /// Rule 5: a name that may now be another folder is not read again.
-pub const NOT_READ_AGAIN: bool = cfg!(feature = "deliberate-fault-new-folder-is-not-read");
+pub(crate) const NOT_READ_AGAIN: bool = cfg!(feature = "deliberate-fault-new-folder-is-not-read");
 
 /// Rule 5: a listing that is void counts.
-pub const VOID_COUNTS: bool = cfg!(feature = "deliberate-fault-void-listing-counts");
+pub(crate) const VOID_COUNTS: bool = cfg!(feature = "deliberate-fault-void-listing-counts");
 
 /// Rule 6: a folder that was touched is not listed again.
-pub const TOUCH_IS_NOTHING: bool = cfg!(feature = "deliberate-fault-touched-folder-is-not-listed");
+pub(crate) const TOUCH_IS_NOTHING: bool =
+    cfg!(feature = "deliberate-fault-touched-folder-is-not-listed");
 
 /// Rules 4 and 6: what was refused below a folder that was touched stays refused.
-pub const REFUSAL_BELOW_STANDS: bool = cfg!(feature = "deliberate-fault-refusal-below-stands");
+pub(crate) const REFUSAL_BELOW_STANDS: bool =
+    cfg!(feature = "deliberate-fault-refusal-below-stands");
 
 /// Rule 6, on Linux: a folder in the place of another is taken for the same.
 pub const ALWAYS_THE_SAME: bool = cfg!(feature = "deliberate-fault-every-folder-is-the-same");
 
 /// Rule 4: an error that says nothing about a folder counts as a refusal.
-pub const PASSING_IS_REFUSAL: bool = cfg!(feature = "deliberate-fault-passing-error-is-a-refusal");
+pub(crate) const PASSING_IS_REFUSAL: bool =
+    cfg!(feature = "deliberate-fault-passing-error-is-a-refusal");
 
 /// Whether any of them is on. A program built this way says so each time it runs.
 pub const ANY: bool = WATCHED_LAST

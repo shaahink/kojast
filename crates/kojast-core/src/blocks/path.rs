@@ -271,7 +271,16 @@ mod tests {
 
         let mut blocks = then;
         let listed = [("a:b".into(), file(1))].into();
-        let given = blocks.set_children("x".as_ref(), &listed, &Default::default());
+        let given = blocks.set_children(
+            "x".as_ref(),
+            &listed,
+            &Default::default(),
+            &Default::default(),
+        );
+        let map = crate::model::Model::from_rows(vec![row("x", folder())]);
+        let mut map = map.map_err(|why| why.to_string())?;
+        let none = Default::default();
+        assert_eq!(map.set_children("x".as_ref(), &listed, &none, &none), given);
         // Even the path in the error has lost its folder: joined, the name replaces it.
         assert_eq!(given, Err(Misfit::NoFolder("a:b".into())));
         assert!(blocks.rows().eq([row("x", folder())]));

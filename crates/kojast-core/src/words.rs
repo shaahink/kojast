@@ -1,5 +1,5 @@
 //! What is looked for: the words of a search. How its text is taken apart is said at
-//! `search` in `search.rs`.
+//! `Wanted::new` in `search.rs`.
 
 use crate::search::fragments;
 
@@ -10,6 +10,15 @@ pub const WORDS_MOST: usize = 64;
 /// A search has more than [`WORDS_MOST`] words, not counting those within another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooManyWords;
+
+impl std::fmt::Display for TooManyWords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the search has more than {WORDS_MOST} words, not counting those within another"
+        )
+    }
+}
 
 /// The words of a text in lower case, none empty and none within another: a name that has
 /// the longer has the shorter too. The longest is first: it is likely in the fewest names,

@@ -12,10 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use kojast_core::blocks::Blocks;
-use kojast_core::blocks::search::{Caller, Stop, Wanted};
+use kojast_core::{Blocks, Caller, Stop, Wanted};
 
-use crate::{Entry, Index, Kind, Query, Row, Sort, View, search};
+use crate::{Entry, Index, Kind, Query, Row, SavedIndex, Sort, View, search};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -44,43 +43,39 @@ fn tree(folders: usize, files: usize) -> Vec<Row> {
     rows
 }
 
-fn index() -> Result<Index> {
+fn index() -> Result<SavedIndex> {
     if let Some(file) = std::env::var_os("KOJAST_INDEX_FILE") {
         return Ok(crate::load(Path::new(&file))?);
     }
     println!("a made-up tree; KOJAST_INDEX_FILE names a real one");
-    let entries = tree(300, 1000).into_iter().map(|row| (row.path, row.entry));
-    Ok(Index {
+    Ok(SavedIndex {
         root: PathBuf::new(),
         taken_at: 0,
         refused: Vec::new(),
         failed: Vec::new(),
-        entries: entries.collect(),
+        entries: Index::from_rows(tree(300, 1000))?,
     })
 }
 
-fn packed(index: &Index) -> Result<Blocks> {
-    let rows = index.entries.iter().map(|(path, entry)| Row {
-        path: path.clone(),
-        entry: *entry,
-    });
-    Ok(Blocks::from_rows(rows.collect()).map_err(|e| format!("{e:?}"))?)
+fn packed(index: &SavedIndex) -> Result<Blocks> {
+    let rows = index.entries.rows().collect();
+    Ok(Blocks::from_rows(rows).map_err(|e| format!("{e:?}"))?)
 }
 
 /// Filled as a scan does it: a listing at a time, a folder before those in it.
-fn by_listing(index: &Index) -> Result<Blocks> {
-    let mut listings = BTreeMap::<(usize, &Path), BTreeMap<_, _>>::new();
-    for (path, entry) in &index.entries {
+fn by_listing(index: &SavedIndex) -> Result<Blocks> {
+    let mut listings = BTreeMap::<(usize, PathBuf), BTreeMap<_, _>>::new();
+    for Row { path, entry } in index.entries.rows() {
         let folder = path.parent().ok_or("an entry without a folder")?;
         let name = path.file_name().ok_or("an entry without a name")?;
         let depth = folder.components().count();
-        let listing = listings.entry((depth, folder)).or_default();
-        listing.insert(name.to_os_string(), *entry);
+        let listing = listings.entry((depth, folder.to_path_buf())).or_default();
+        listing.insert(name.to_os_string(), entry);
     }
-    let mut blocks = Blocks::default();
+    let (mut blocks, none) = (Blocks::default(), BTreeSet::new());
     let start = Instant::now();
     for ((_, folder), listed) in &listings {
-        let gone = blocks.set_children(folder, listed, &BTreeSet::new());
+        let gone = blocks.set_children(folder, listed, &none, &none);
         gone.map_err(|e| format!("{e:?}"))?;
     }
     println!("filled by {} listings: {:.1} ms", listings.len(), ms(start));
@@ -129,9 +124,10 @@ fn the_standard_questions() -> Result<()> {
             && name.len() > 6
             && ask(&packed, &query).is_ok_and(|total| total <= 10)
     };
-    let names = index.entries.keys().step_by(1 + index.entries.len() / 200);
-    let mut names = names.filter_map(|path| path.file_name()?.to_str());
-    let exact = names.find(|name| is_rare(name)).unwrap_or("zqxjkvbw.txt");
+    let rows = index.entries.rows().step_by(1 + index.entries.len() / 200);
+    let mut names = rows.filter_map(|row| Some(row.path.file_name()?.to_str()?.to_string()));
+    let exact = names.find(|name| is_rare(name));
+    let exact = exact.as_deref().unwrap_or("zqxjkvbw.txt");
 
     println!("ms, one thread, with the first 100 rows: median, slowest");
     println!(
@@ -151,13 +147,15 @@ fn the_standard_questions() -> Result<()> {
         ("e by size, tidy", "e", Sort::Size, View::Tidy),
     ] {
         let query = question(text, sort, view);
-        let total = search(&index, &query, 0).total;
+        let total = search(&index, &query, 0)?.total;
         let of = |blocks: &Blocks| -> Result<(f64, f64)> {
             assert_eq!(ask(blocks, &query)?, total, "{what}");
             Ok(times(51, || assert_eq!(ask(blocks, &query), Ok(total))))
         };
         let (packed, listed) = (of(&packed)?, of(&listed)?);
-        let map = times(5, || assert_eq!(search(&index, &query, 0).total, total));
+        let map = times(5, || {
+            assert!(search(&index, &query, 0).is_ok_and(|all| all.total == total));
+        });
         println!(
             "{what:<18} {:>8.3} {:>7.3} {:>8.3} {:>7.3} {:>9.1}   {total} matches",
             packed.0, packed.1, listed.0, listed.1, map.0

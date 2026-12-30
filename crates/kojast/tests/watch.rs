@@ -531,6 +531,19 @@ mod on_a_real_tree {
         Ok(())
     }
 
+    /// K70 in `docs/decisions.md`. Words within another are not counted, as `w0` here.
+    #[test]
+    fn more_than_64_words_are_an_error_line_and_not_an_answer() -> TestResult {
+        let mut watch = Watch::start()?;
+        let words = |count| String::from_iter((0..count).map(|n| format!("w0 w{n:02} ")));
+        let answer = watch.ask(&format!("search {}", words(64)))?;
+        assert!(answer.contains(r#""total":0"#), "{answer}");
+        let expected =
+            r#"{"error":"the search has more than 64 words, not counting those within another"}"#;
+        assert_eq!(watch.ask(&format!("search {}", words(65)))?, expected);
+        Ok(())
+    }
+
     /// The bytes of version 1 of the protocol. The fields are named in the order in which
     /// the type of the request has them.
     #[test]

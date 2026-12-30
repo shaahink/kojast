@@ -16,15 +16,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use super::fault::{self, Fault};
-use super::model::{Model, Reply};
 use super::path::odd_names;
 use super::random::Random;
-use super::search::{Caller, Stop, Threads, Wanted};
 use super::{Blocks, Limits};
-use crate::{Entry, Kind, Query, Row, Sort, View};
+use crate::live::Look;
+use crate::live::tests::reconciled;
+use crate::model::{Model, Reply, go_on};
+use crate::{Caller, Entry, Index, Kind, Misfit, Query, Row, Sort, Threads, View, Wanted};
 
 /// Names that differ only in case; with letters below and above the separator; whose lower
 /// case is longer, or ASCII; that the view `tidy` knows, and that are not valid Unicode.
@@ -128,8 +128,9 @@ enum Change {
     Put(PathBuf, Entry),
     Remove(PathBuf),
     ClearBelow(PathBuf),
-    /// A listing of a folder, with the names that events touched meanwhile.
-    List(PathBuf, BTreeMap<OsString, Entry>, BTreeSet<OsString>),
+    /// A listing of a folder, with the names that events touched meanwhile. The rule for it is
+    /// that of `live.rs`, run over the map and over the blocks.
+    List(PathBuf, Vec<(OsString, Look)>, BTreeSet<OsString>),
 }
 
 fn some_entry(random: &mut Random) -> Entry {
@@ -178,8 +179,8 @@ fn some_change(random: &mut Random, model: &Model, shape: &Shape) -> Change {
         10..14 => Change::Remove(new),
         14..20 => Change::ClearBelow(folder.to_path_buf()),
         20..40 => {
-            let (listed, keep) = some_listing(random, entries, folder, &shape.names);
-            Change::List(folder.to_path_buf(), listed, keep)
+            let (listed, touched) = some_listing(random, entries, folder, &shape.names);
+            Change::List(folder.to_path_buf(), listed, touched)
         }
         40..55 => Change::Put(old, some_entry(random)),
         _ => Change::Put(new, some_entry(random)),
@@ -187,14 +188,15 @@ fn some_change(random: &mut Random, model: &Model, shape: &Shape) -> Change {
 }
 
 /// Most of what is known, some of it changed, and something new. Some names are touched,
-/// and of these a few are known, a few are listed too, and a few are neither.
+/// and of these a few are known, a few are listed too, and a few are neither. A few come
+/// twice, and of a few no details could be read.
 fn some_listing(
     random: &mut Random,
     entries: &BTreeMap<PathBuf, Entry>,
     folder: &Path,
     names: &[OsString],
-) -> (BTreeMap<OsString, Entry>, BTreeSet<OsString>) {
-    let (mut listed, mut keep) = (BTreeMap::new(), BTreeSet::new());
+) -> (Vec<(OsString, Look)>, BTreeSet<OsString>) {
+    let (mut listed, mut touched) = (Vec::new(), BTreeSet::new());
     let children = entries
         .iter()
         .filter(|(path, _)| path.parent() == Some(folder));
@@ -203,7 +205,7 @@ fn some_listing(
             continue;
         };
         if random.once_in(6) {
-            keep.insert(name.clone());
+            touched.insert(name.clone());
         }
         let is_changed = random.once_in(6);
         if !random.once_in(6) {
@@ -212,25 +214,37 @@ fn some_listing(
             } else {
                 *entry
             };
-            listed.insert(name, now);
+            listed.push((name.clone(), Look::Entry(now)));
+        }
+        if random.once_in(8) {
+            let no = || "no".to_string();
+            let entry = Look::Entry(some_entry(random));
+            let looks = [
+                Look::Nothing,
+                Look::Unreadable(no()),
+                Look::Failed(no()),
+                entry,
+            ];
+            listed.push((name, random.pick(&looks).clone()));
         }
     }
     for _ in 0..random.below(6) {
-        listed.insert(random.pick(names).clone(), some_entry(random));
+        let new = Look::Entry(some_entry(random));
+        listed.push((random.pick(names).clone(), new));
     }
     for _ in 0..random.below(3) {
-        keep.insert(random.pick(names).clone());
+        touched.insert(random.pick(names).clone());
     }
-    (listed, keep)
+    (listed, touched)
 }
 
 /// Makes the change to both. An error says what they gave back.
 fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), String> {
+    let fail = |why: Misfit| why.to_string();
     let (expected, given) = match change {
         Change::Put(path, entry) => {
-            let expected = model.put(path, *entry);
-            let given = blocks.put(path, *entry);
-            (format!("{:?}", Ok::<_, ()>(expected)), format!("{given:?}"))
+            let (expected, given) = (model.put(path, *entry), blocks.put(path, *entry));
+            (format!("{expected:?}"), format!("{given:?}"))
         }
         Change::Remove(path) => {
             model.remove(path);
@@ -238,14 +252,19 @@ fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), 
             return Ok(());
         }
         Change::ClearBelow(folder) => {
-            model.clear_below(folder);
-            blocks.clear_below(folder);
-            return Ok(());
+            let (expected, given) = (model.clear_below(folder), blocks.clear_below(folder));
+            (format!("{expected:?}"), format!("{given:?}"))
         }
-        Change::List(folder, listed, keep) => {
-            let expected = model.set_children(folder, listed, keep);
-            let given = blocks.set_children(folder, listed, keep);
-            (format!("{:?}", Ok::<_, ()>(expected)), format!("{given:?}"))
+        Change::List(folder, listed, touched) => {
+            let both = [
+                Index::from(std::mem::take(model)),
+                Index::from(std::mem::take(blocks)),
+            ];
+            let [expected, given] = both.map(|index| reconciled(index, folder, touched, listed));
+            let (expected, given) = (expected.map_err(fail)?, given.map_err(fail)?);
+            *model = expected.0.try_into()?;
+            *blocks = given.0.try_into()?;
+            (expected.1, given.1)
         }
     };
     if expected == given {
@@ -256,9 +275,8 @@ fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), 
 }
 
 fn answer(blocks: &Blocks, query: &Query, threads: &impl Threads) -> Result<Reply, String> {
-    let stop: Stop = Arc::new(|| false);
     let what = Wanted::new(query).map_err(|why| format!("{query:?}: {why:?}"))?;
-    let hits = blocks.search(&what, threads, &stop);
+    let hits = blocks.search(&what, threads, &go_on());
     let hits = hits.map_err(|why| format!("{query:?}: {why:?}"))?;
     Ok(Reply {
         total: hits.total(),
@@ -343,12 +361,13 @@ fn run(seed: u64, steps: usize, counts: &mut Counts) -> Result<(), String> {
         full: if is_large { 500 } else { 100 },
         deepest: if seed.is_multiple_of(3) { 40 } else { 8 },
     };
-    let mut model = Model::new();
+    let mut model = Model::default();
     // Half of the seeds begin with a tree.
     if seed.is_multiple_of(2) {
         for _ in 0..shape.full {
             if let Change::Put(path, entry) = some_change(&mut random, &model, &shape) {
-                model.put(&path, entry);
+                let was = model.put(&path, entry);
+                was.map_err(|why| format!("seed {seed}: {why}"))?;
             }
         }
     }
@@ -371,12 +390,13 @@ fn run(seed: u64, steps: usize, counts: &mut Counts) -> Result<(), String> {
             is_done.map_err(|why| context(format!("packing: {why:?}")))?;
         }
         let rows: Vec<Row> = model.rows().collect();
-        let answers: Vec<_> = questions.iter().map(|q| (*q, model.answer(q))).collect();
+        let answers = questions.iter().map(|q| Ok((*q, model.answer(q)?)));
+        let answers: Vec<_> = answers.collect::<Result<_, String>>()?;
         compare(&blocks, &rows, &answers, counts).map_err(context)?;
         blocks.is_sound().map_err(|why| context(why.into()))?;
         for _ in 0..3 {
             let path = change_path(&change).join(random.pick(&shape.names));
-            if blocks.get(&path) != model.entries().get(&path).copied() {
+            if blocks.get(&path) != model.get(&path) {
                 return Err(context(format!("another entry at {path:?}")));
             }
         }

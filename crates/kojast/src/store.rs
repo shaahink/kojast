@@ -6,9 +6,38 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use kojast_core::exact_path;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{Error, Index};
+use crate::{Error, Index, Problem, Row};
+
+/// Everything known about one root at one moment: what a walk gives and the file holds.
+#[derive(Serialize, Deserialize)]
+pub struct SavedIndex {
+    /// The folder that was indexed, as an absolute path.
+    #[serde(with = "exact_path")]
+    pub root: PathBuf,
+    /// When the walk started, in seconds since 1970 UTC. Later changes may be missing.
+    pub taken_at: i64,
+    /// Folders that could not be listed, sorted. Each is also an entry (except
+    /// the root), and nothing below it is.
+    pub refused: Vec<Problem>,
+    /// Names that were listed but whose details could not be read, sorted.
+    /// They are not in `entries`.
+    pub failed: Vec<Problem>,
+    /// Every entry. A list of rows in JSON, because its keys must be Unicode.
+    #[serde(serialize_with = "write_rows", deserialize_with = "read_rows")]
+    pub entries: Index,
+}
+
+fn write_rows<S: Serializer>(entries: &Index, out: S) -> Result<S::Ok, S::Error> {
+    out.collect_seq(entries.rows())
+}
+
+fn read_rows<'de, D: Deserializer<'de>>(input: D) -> Result<Index, D::Error> {
+    Index::from_rows(Vec::<Row>::deserialize(input)?).map_err(D::Error::custom)
+}
 
 /// Raised whenever an older Kojast could misread the file.
 const FORMAT: u32 = 1;
@@ -21,12 +50,12 @@ struct Header {
 #[derive(Serialize)]
 struct ToSave<'a> {
     format: u32,
-    index: &'a Index,
+    index: &'a SavedIndex,
 }
 
 #[derive(Deserialize)]
 struct Saved {
-    index: Index,
+    index: SavedIndex,
 }
 
 /// Writes the index to a file of its own and renames that to `file`: a full disk, or a
@@ -38,7 +67,7 @@ struct Saved {
 /// (`a_file_that_could_not_be_replaced_is_still_there_and_so_is_the_new_one`). Only this
 /// user can read it on Unix, because it holds names from private folders
 /// (`a_file_can_be_made_that_only_its_owner_can_read`).
-pub fn save(index: &Index, file: &Path) -> Result<(), Error> {
+pub fn save(index: &SavedIndex, file: &Path) -> Result<(), Error> {
     let mut unfinished = OsString::from(file);
     unfinished.push(format!(".tmp-{}", std::process::id()));
     let unfinished = PathBuf::from(unfinished);
@@ -56,7 +85,7 @@ pub fn save(index: &Index, file: &Path) -> Result<(), Error> {
     })
 }
 
-fn write(index: &Index, out: File) -> io::Result<()> {
+fn write(index: &SavedIndex, out: File) -> io::Result<()> {
     let mut out = BufWriter::new(out);
     let saved = ToSave {
         format: FORMAT,
@@ -69,7 +98,7 @@ fn write(index: &Index, out: File) -> io::Result<()> {
 
 /// Reads an index written by [`save`]. A damaged, cut-off or
 /// different-format file is an error, never a smaller index.
-pub fn load(file: &Path) -> Result<Index, Error> {
+pub fn load(file: &Path) -> Result<SavedIndex, Error> {
     let malformed = |why: String| Error::Format {
         path: file.to_path_buf(),
         why,

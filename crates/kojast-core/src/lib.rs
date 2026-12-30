@@ -5,14 +5,22 @@
 //! It is made for `kojast` alone. What other programs use is exported there.
 #![forbid(unsafe_code)]
 
-pub mod blocks;
+mod blocks;
+mod entry;
 pub mod exact_path;
 pub mod fault;
 mod index;
+mod keys;
 pub mod live;
+#[cfg(test)]
+mod model;
 mod search;
 mod view;
+mod words;
 
-pub use index::{Entry, Index, Kind, Problem, Row};
-pub use search::{Found, Matches, Query, Sort, search};
+pub use blocks::Blocks;
+pub use entry::{Entry, Kind, Problem, Row};
+pub use index::{Hits, Index, Misfit};
+pub use search::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 pub use view::View;
+pub use words::TooManyWords;

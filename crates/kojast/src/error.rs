@@ -6,6 +6,8 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use kojast_core::{Misfit, Stopped, TooManyWords};
+
 /// Why an operation as a whole failed.
 #[derive(Debug)]
 pub enum Error {
@@ -31,6 +33,12 @@ pub enum Error {
     Unsupported(&'static str),
     /// This root cannot be served to other programs, and this is why.
     Service(String),
+    /// The query cannot be searched for.
+    Query(TooManyWords),
+    /// The search of an index in a file was not finished.
+    Search(Stopped),
+    /// Something was listed that the index has no place for, so it can no longer be right.
+    Misfit(Misfit),
     /// A walker thread could not be started or did not finish.
     Worker(String),
 }
@@ -42,6 +50,12 @@ impl Error {
             path: path.to_path_buf(),
             source,
         }
+    }
+}
+
+impl From<Misfit> for Error {
+    fn from(misfit: Misfit) -> Self {
+        Error::Misfit(misfit)
     }
 }
 
@@ -57,6 +71,9 @@ impl fmt::Display for Error {
             Error::Time => write!(f, "a time is out of range"),
             Error::Unsupported(what) => write!(f, "{what}"),
             Error::Service(why) => write!(f, "{why}"),
+            Error::Query(why) => write!(f, "{why}"),
+            Error::Search(why) => write!(f, "{why}"),
+            Error::Misfit(why) => write!(f, "the index cannot hold what was listed: {why}"),
             Error::Worker(why) => write!(f, "a walker thread failed: {why}"),
         }
     }
@@ -70,6 +87,9 @@ impl std::error::Error for Error {
             | Error::Time
             | Error::Unsupported(_)
             | Error::Service(_)
+            | Error::Query(_)
+            | Error::Search(_)
+            | Error::Misfit(_)
             | Error::Worker(_) => None,
         }
     }

@@ -15,10 +15,16 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 - A change of a folder's own times or rights no longer makes `kojast watch` read everything below it again: the folder is listed by itself, and only what differs is read.
 - `kojast watch` ends with an error if one of its listing threads fails; it went on with a folder that was never listed.
 - For programs that use the library: `Index::save`, `load`, `status` and `status_text` and `Query::request` are the functions `save`, `load`, `status`, `status_text` and `request` of `kojast`. The types keep their names there, though some come from the new crate `kojast-core`, which is not for use by itself.
+- A search with more than 64 words, not counting those within another, is an error. So is one that the engine has worked on for 5 seconds; it then goes on with the next.
+- A saved index in which a path is without its folder is refused, as one with a path twice was. Only a file made or changed by hand can be so. `kojast watch` and `kojast index` end with an error if they ever list such a path.
+- For programs that use the library: what `walk` and `load` give is `SavedIndex`. Its `entries` is an `Index`, no longer a map: `rows()` gives the entries, `Index::from_rows` makes one. `search` can fail, and the results of an `Answer` are read with `results.rows()`.
+- If one listing gives `kojast watch` the same name twice, only the last counts. Before, both were taken in turn.
+- `kojast watch` lists the folders of a listing in the order of their names, not in the order the system gave them. So an answer during the first scan can hold other entries than before, and when the system's watches run out, other folders can be the ones in `unwatched_folders`.
 - `kojast search --json` is an error if the engine's reply is not a line of JSON.
 
 ### Known
 
+- On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (`tracker/phase-3/findings.md`, X25).
 - On Windows, a change made through a short name that was set by hand (`fsutil file setshortname`) is missed, and the answer still says `complete` (`tracker/phase-3/findings.md`, X29).
 - A folder below the root that was given up after such an error, and that gets no event afterwards, stays named until the engine is started again.
 
