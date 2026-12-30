@@ -42,16 +42,41 @@ The modules of `crates/kojast/src`:
 | `index.rs` | The index: a sorted map from path to kind, size and modified time, with the folders that refused and the entries that failed |
 | `walk.rs` | The walk of `kojast index`: 8 threads, no links followed, no changes followed |
 | `store.rs`, `exact_path.rs` | The saved file; how a path is written in JSON without loss |
-| `watch.rs` | The engine: owns the index, does the input and output that `live.rs` asks for, reads requests, writes answers |
+| `watch.rs` | Puts an engine together: opens the feed, starts the threads, and joins the modules below |
+| `engine.rs` | The loop that owns the index: takes messages and questions, does the input and output that `live.rs` asks for, finds the answers |
+| `protocol.rs` | What an engine and a client say to each other, as types for both: the first line, the requests, the answers, how far they can be trusted, the errors; and how each becomes a line |
+| `console.rs` | The conversation on the engine's own standard input and output |
 | `live.rs` | The rules about what is newer than what. Data in, decisions out: no files, no threads |
 | `lister.rs` | The threads that list folders for the engine |
 | `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
 | `inbox.rs` | Whose turn it is: questions, or events and listings |
 | `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |
-| `answer.rs`, `view.rs` | Searching, how far the answer can be trusted, what a view hides |
-| `serve.rs`, `serve/` | What an engine does for other programs: a pipe on Windows, a socket on Linux, "not built" elsewhere |
+| `answer.rs`, `view.rs` | Searching, the answer as text for people, what a view hides |
+| `serve.rs` | What an engine does for other programs |
 | `ask.rs` | The client's side of `serve.rs` |
+| `channel.rs`, `serve/` | What both sides need from the system: a pipe on Windows, a socket on Linux, "not built" elsewhere |
+| `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
+
+Who uses whom. Each line uses only what stands in lines below it, so there is no circle:
+
+```
+main      uses watch, ask, answer, walk, store
+watch     uses serve, console, engine, lister, feed, inbox, protocol, channel, walk, threads
+serve     uses ask, engine (to pose a question), protocol, channel, threads
+ask       uses protocol, channel, walk, threads
+console   uses engine (to pose a question), protocol, threads
+engine    uses answer, protocol, lister, feed, inbox, live, walk
+lister    uses walk, live, threads
+answer    uses protocol, view, index
+protocol  uses view, index
+walk      uses live, index
+feed      uses live
+channel   uses serve/
+live, view, store use index
+```
+
+Left out: `error.rs`, `fault.rs`, `misleading.rs` and `exact_path.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
 
 `unsafe` is in two files, `feed/windows_calls.rs` and `serve/windows_calls.rs`, behind safe functions.
 
@@ -84,12 +109,12 @@ What "the index matches the disk" means exactly is in `docs/matches.md`.
 
 ## 6. What an answer says
 
-Every answer, live or saved, for people or as JSON, says how far it can be trusted. The types are in `answer.rs`.
+Every answer, live or saved, for people or as JSON, says how far it can be trusted. The types are in `protocol.rs`.
 
 | Field | Values |
 |---|---|
-| `status` | `complete`: no reason applies. `partial`: something may be missing |
-| `state` | `scanning`: the first scan is not over. `behind`: events or listings wait. `degraded`: some folders are not watched. `live`: all that the feed has delivered is in the index. `saved`: from a file, followed by nobody |
+| `status` | `complete`: no reason applies; what that promises is the comment on `Trust::status` in `protocol.rs`. `partial`: something may be missing |
+| `state` | `scanning`: the first scan is not over. `behind`: events or listings wait. `degraded`: some folders are not watched. `live`: nothing waits. `saved`: from a file, followed by nobody |
 | `reasons` | `scanning`, `behind`, `degraded`, `denied` (folders that could not be listed), `failed` (entries whose details could not be read). Empty exactly when the status is `complete` |
 | `pending` | Folders and batches of events that wait |
 | `refused_folders`, `failed_entries`, `unwatched_folders` | A count, and the first 10 paths with the system's reason; `--problems N` changes the 10 |
@@ -97,7 +122,7 @@ Every answer, live or saved, for people or as JSON, says how far it can be trust
 | `total`, `truncated`, `limit` | All matches; whether rows were left out; the limit, 100 unless the request names one, 0 for all |
 | `view`, `hidden` | The view applied and how many matches it hid. `all` hides nothing. `tidy` hides what tools make: `.git`, `node_modules`, build output, caches (the table is in `view.rs`) |
 
-A cut answer can be `complete`: the index has the other rows. `complete` does not cover a change that the system has not delivered yet (`docs/decisions.md`, K54). The order is by path or by size. What a query matches is in `docs/matches.md`.
+A cut answer can be `complete`: the index has the other rows. The order is by path or by size. What a query matches is in `docs/matches.md`.
 
 ## 7. How another program asks
 
@@ -106,7 +131,7 @@ A cut answer can be `complete`: the index has the other rows. `complete` does no
 
 The channel is a named pipe on Windows and a Unix socket on Linux, which only the user who started the engine can open. There is no network port. One engine serves one root; a second for the same root is refused. Engines are found through a file per root in a folder of the user's own. One connection carries one question. The engine's first line has the root and the version of the protocol, 1.
 
-Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of `limit`, `view`, `sort` and `problems`; `{"status":true}` with `problems`. An unknown field is an error. The comment on `watch` in `watch.rs` is the reference; the reasons, the deadlines and the bounds are in `reports/Design note, asking the running engine.md`.
+Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of `limit`, `view`, `sort` and `problems`; `{"status":true}` with `problems`. An unknown field is an error. The comment on `watch` in `watch.rs` is the reference for the lines, and `protocol.rs` for the fields; the reasons, the deadlines and the bounds are in `reports/Design note, asking the running engine.md`.
 
 ## 8. The saved file
 

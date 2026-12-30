@@ -6,6 +6,9 @@
 
 mod answer;
 mod ask;
+mod channel;
+mod console;
+mod engine;
 mod error;
 mod exact_path;
 mod fault;
@@ -15,19 +18,22 @@ mod index;
 mod lister;
 mod live;
 mod misleading;
+mod protocol;
 mod serve;
 mod store;
+mod threads;
 mod view;
 mod walk;
 mod watch;
 
-pub use answer::{
-    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, OUTPUT_BUFFER, Problems, Query,
-    Reason, Reply, Sort, State, Status, search,
-};
+pub use answer::{Hints, OUTPUT_BUFFER, Query, search};
 pub use ask::{Asked, NotAnswered, ask};
 pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
+pub use protocol::{
+    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, Problems, Reason, Reply, Sort,
+    State, Status, Taken, Trust, error_in,
+};
 pub use serve::{Bounds, Service, service_folder};
 pub use view::View;
 pub use walk::walk;
