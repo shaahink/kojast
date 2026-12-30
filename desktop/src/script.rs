@@ -1,0 +1,182 @@
+//! A script of key presses, to measure the window in the same way twice. This file reads
+//! one; `window.rs` plays it. No input or output here.
+//!
+//! One step to a line; an empty line and one that begins with `#` are passed over:
+//!
+//! ```text
+//! type TEXT       presses each character of TEXT, each when the answer to the one before
+//!                 is on the screen, as a person types who reads what comes
+//! burst TEXT      presses them all in one frame, as nobody can
+//! key NAME        Enter, Escape, Backspace, Up, Down, PageUp, PageDown, Home, End or F5;
+//!                 Home and End are pressed with Ctrl, which moves to the first and last row
+//! clear           empties the search box
+//! answer          waits until the answer to what is in the box is on the screen
+//! wait MS         waits so many milliseconds
+//! view all|tidy   chooses the view
+//! order COLUMN    chooses a column, as a click on its title: path, name, size or modified
+//! more            asks for more rows, as scrolling to the end does
+//! index           opens or closes the panel about the index
+//! repeat SECONDS  starts again from the first line, until so many seconds have passed
+//!                 since the script began; then goes on with the next line
+//! quit            closes the window
+//! ```
+
+/// A key that a script can press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    /// Opens the picked row.
+    Enter,
+    /// Empties the search box, or closes the panel.
+    Escape,
+    /// Takes the last character from the search box.
+    Backspace,
+    /// One row up.
+    Up,
+    /// One row down.
+    Down,
+    /// One screen up.
+    PageUp,
+    /// One screen down.
+    PageDown,
+    /// With Ctrl: the first row.
+    Home,
+    /// With Ctrl: the last row.
+    End,
+    /// Asks again.
+    F5,
+}
+
+/// A column, as a script names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    /// The folder, which orders by the whole path.
+    Path,
+    /// The name.
+    Name,
+    /// The size.
+    Size,
+    /// The time of the last change.
+    Modified,
+}
+
+/// One step of a script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Press each character and wait for its answer.
+    Type(String),
+    /// Press all characters at once.
+    Burst(String),
+    /// Press one key.
+    Key(Pressed),
+    /// Empty the search box.
+    Clear,
+    /// Wait for the answer to what is in the box.
+    Answer,
+    /// Wait so many milliseconds.
+    Wait(u64),
+    /// Choose the view; `true` is tidy.
+    View(bool),
+    /// Choose a column.
+    Order(Column),
+    /// Ask for more rows.
+    More,
+    /// Open or close the panel about the index.
+    Index,
+    /// Start again until so many seconds have passed.
+    Repeat(u64),
+    /// Close the window.
+    Quit,
+}
+
+/// Reads a script. The error names the line and what is wrong with it.
+pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+    let _ = text;
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_step_is_read() {
+        let text = "# a made-up session\n\
+                    type tax 2026\n\
+                    burst report\r\n\
+                    \n\
+                    key PageDown\n\
+                    key f5\n\
+                    clear\n\
+                    answer\n\
+                    wait 250\n\
+                    view tidy\n\
+                    view all\n\
+                    order modified\n\
+                    more\n\
+                    index\n\
+                    repeat 600\n\
+                    quit\n";
+        let expected = vec![
+            Step::Type("tax 2026".into()),
+            Step::Burst("report".into()),
+            Step::Key(Pressed::PageDown),
+            Step::Key(Pressed::F5),
+            Step::Clear,
+            Step::Answer,
+            Step::Wait(250),
+            Step::View(true),
+            Step::View(false),
+            Step::Order(Column::Modified),
+            Step::More,
+            Step::Index,
+            Step::Repeat(600),
+            Step::Quit,
+        ];
+        assert_eq!(parse(text), Ok(expected));
+    }
+
+    /// What is typed is kept as written: spaces inside it and at its end are part of it.
+    #[test]
+    fn the_text_to_type_is_all_that_follows_the_one_space() {
+        assert_eq!(parse("type  a  b "), Ok(vec![Step::Type(" a  b ".into())]));
+        assert_eq!(parse("type \"two words\""), Ok(vec![Step::Type("\"two words\"".into())]));
+    }
+
+    #[test]
+    fn every_key_has_its_name_in_any_case() {
+        for (name, key) in [
+            ("Enter", Pressed::Enter),
+            ("escape", Pressed::Escape),
+            ("BACKSPACE", Pressed::Backspace),
+            ("Up", Pressed::Up),
+            ("Down", Pressed::Down),
+            ("PageUp", Pressed::PageUp),
+            ("pagedown", Pressed::PageDown),
+            ("Home", Pressed::Home),
+            ("End", Pressed::End),
+            ("F5", Pressed::F5),
+        ] {
+            assert_eq!(parse(&format!("key {name}")), Ok(vec![Step::Key(key)]));
+        }
+    }
+
+    #[test]
+    fn a_line_that_is_no_step_is_named_with_its_number() {
+        for (text, part) in [
+            ("clear\ndance", "line 2: unknown step dance"),
+            ("key Tab", "line 1: unknown key Tab"),
+            ("wait soon", "line 1: wait takes a whole number of milliseconds"),
+            ("repeat", "line 1: repeat takes a whole number of seconds"),
+            ("view neat", "line 1: view takes all or tidy"),
+            ("order date", "line 1: order takes path, name, size or modified"),
+            ("type", "line 1: type needs a text"),
+            ("quit now", "line 1: quit takes nothing"),
+        ] {
+            let said = parse(text);
+            assert!(
+                said.as_ref().is_err_and(|why| why.contains(part)),
+                "{text:?}: {said:?}"
+            );
+        }
+    }
+}

@@ -1,0 +1,126 @@
+//! The command line of the window. No input or output: the words come in, and what was
+//! asked for, or what is wrong with them, goes out.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+/// What a window started without a console cannot print, so it shows it.
+pub const USAGE: &str = "\
+usage: kojast-desktop [DIR | --root DIR] [--engine FILE] [--connect auto|own|running]
+                      [--script FILE] [--timing-log FILE]
+
+DIR          the folder to search; without it the window asks for one
+--engine     the kojast program to start; without it the one beside this program,
+             else the one on the PATH
+--connect    auto: use the engine that already serves DIR (kojast watch --serve),
+                   and start one if none does; this is the default
+             own: always start an engine of this window's own, which ends with it
+             running: only use an engine that already serves DIR
+--script     plays key presses from FILE, to measure the window (see its README)
+--timing-log writes one line for each question asked to a new FILE: times, counts
+             and the text that was searched for";
+
+/// Which engine the window uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Connect {
+    /// The one that serves the root, else one of its own.
+    #[default]
+    Auto,
+    /// Always one of its own.
+    Own,
+    /// Only one that serves the root.
+    Running,
+}
+
+/// What the command line asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Args {
+    /// The folder to search.
+    pub root: Option<PathBuf>,
+    /// The engine's program.
+    pub engine: Option<PathBuf>,
+    /// Which engine to use.
+    pub connect: Connect,
+    /// Key presses to play.
+    pub script: Option<PathBuf>,
+    /// Where to write what each question took.
+    pub timing_log: Option<PathBuf>,
+}
+
+/// Reads the words after the program's name. The error says what is wrong, without the
+/// usage; `--help` is such an error, with nothing wrong.
+pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
+    let _ = words.into_iter().count();
+    Ok(Args::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(words: &[&str]) -> Result<Args, String> {
+        parse(words.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn no_words_ask_for_nothing_in_particular() {
+        assert_eq!(parsed(&[]), Ok(Args::default()));
+        assert_eq!(Args::default().connect, Connect::Auto);
+    }
+
+    #[test]
+    fn every_option_is_read() {
+        let args = parsed(&[
+            "--root",
+            "made up",
+            "--engine",
+            "bin/kojast",
+            "--connect",
+            "own",
+            "--script",
+            "keys.txt",
+            "--timing-log",
+            "times.log",
+        ]);
+        let expected = Args {
+            root: Some("made up".into()),
+            engine: Some("bin/kojast".into()),
+            connect: Connect::Own,
+            script: Some("keys.txt".into()),
+            timing_log: Some("times.log".into()),
+        };
+        assert_eq!(args, Ok(expected));
+        let connect = |word| parsed(&["--connect", word]).map(|args| args.connect);
+        assert_eq!(connect("auto"), Ok(Connect::Auto));
+        assert_eq!(connect("running"), Ok(Connect::Running));
+    }
+
+    #[test]
+    fn the_root_can_stand_alone() {
+        let root = |words: &[&str]| parsed(words).map(|args| args.root);
+        assert_eq!(root(&["made up"]), Ok(Some("made up".into())));
+        assert_eq!(root(&["--connect", "own", "made up"]), Ok(Some("made up".into())));
+        // After `--` a root may begin with a dash.
+        assert_eq!(root(&["--", "-odd"]), Ok(Some("-odd".into())));
+    }
+
+    #[test]
+    fn what_is_wrong_is_said() {
+        for (words, part) in [
+            (&["--root"][..], "--root needs a value"),
+            (&["--connect", "sometimes"], "--connect takes auto, own or running"),
+            (&["--rot", "x"], "unknown option --rot"),
+            (&["a", "b"], "one folder"),
+            (&["--root", "a", "b"], "one folder"),
+            (&["--root", "a", "--root", "b"], "--root is given twice"),
+            (&["--help"], "help"),
+            (&["-h"], "help"),
+        ] {
+            let said = parsed(words);
+            assert!(
+                said.as_ref().is_err_and(|why| why.contains(part)),
+                "{words:?}: {said:?}"
+            );
+        }
+    }
+}

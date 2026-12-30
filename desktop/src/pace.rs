@@ -1,0 +1,92 @@
+//! How often the window asks the engine by itself: for its status, and for the list again
+//! when the index has changed. No input or output.
+//!
+//! The window is there to judge the engine, so what it asks unbidden must stay small beside
+//! what it measures. A status costs the engine some microseconds and has at most one path
+//! in each list; the list is asked for again only as often as it is cheap.
+
+use std::time::Duration;
+
+use crate::answers::State;
+
+/// How much the person at the machine sees of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attention {
+    /// It has the keyboard.
+    Focused,
+    /// It is open, and another window has the keyboard.
+    Background,
+    /// It is minimized: nothing of it is seen.
+    Minimized,
+}
+
+/// How long to wait between two questions for the status. `state` is what the last one
+/// said, `None` before the first.
+///
+/// During the first scan it is asked four times a second, because the length of the scan
+/// is read from when the answers stop saying `scanning`; while the index is behind, twice;
+/// after that every two seconds, and seldom while nobody looks.
+pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
+    let _ = (state, attention);
+    Duration::ZERO
+}
+
+/// Whether to ask for the list again by itself. `changed`: the status says that events
+/// were applied, entries came or went, or the state is another, since the list was made.
+/// `since` it was made, and it took `cost` from the question to the rows.
+///
+/// A list that took long is renewed seldom: at most a twentieth of the time goes to it.
+/// A minimized window renews nothing, and does when it is seen again.
+pub fn renews(changed: bool, since: Duration, cost: Duration, attention: Attention) -> bool {
+    let _ = (changed, since, cost, attention);
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Attention::{Background, Focused, Minimized};
+
+    fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn the_status_is_asked_often_only_while_it_changes() {
+        let every = |state: Option<State>, attention| status_every(state.as_ref(), attention);
+        // Before the first answer the state is not known, and may be a scan.
+        for state in [None, Some(State::Scanning)] {
+            assert_eq!(every(state.clone(), Focused), ms(250));
+            assert_eq!(every(state.clone(), Background), ms(250));
+            assert_eq!(every(state, Minimized), ms(1000));
+        }
+        assert_eq!(every(Some(State::Behind), Focused), ms(500));
+        assert_eq!(every(Some(State::Behind), Background), ms(1000));
+        assert_eq!(every(Some(State::Behind), Minimized), ms(5000));
+        for state in [
+            State::Live,
+            State::Degraded,
+            State::Saved,
+            State::Other("asleep".into()),
+        ] {
+            assert_eq!(every(Some(state.clone()), Focused), ms(2000));
+            assert_eq!(every(Some(state.clone()), Background), ms(10_000));
+            assert_eq!(every(Some(state), Minimized), ms(30_000));
+        }
+    }
+
+    #[test]
+    fn the_list_is_renewed_when_the_index_changed_and_only_as_often_as_it_is_cheap() {
+        // Nothing changed.
+        assert!(!renews(false, ms(60_000), ms(1), Focused));
+        // A cheap list: a second after it was made.
+        assert!(!renews(true, ms(999), ms(2), Focused));
+        assert!(renews(true, ms(1000), ms(2), Focused));
+        assert!(renews(true, ms(1000), ms(2), Background));
+        // A dear one: after twenty times what it took.
+        assert!(!renews(true, ms(7999), ms(400), Focused));
+        assert!(renews(true, ms(8000), ms(400), Focused));
+        // Nobody sees it.
+        assert!(!renews(true, ms(60_000), ms(2), Minimized));
+    }
+}
