@@ -1,6 +1,6 @@
 # Design note: the blocks in the product (W24)
 
-2026-12-30, third pass, after two readers. Figures are medians from `bench/results/raw/2026-12-30-*-b5e1dcd-prototype-<part>-<tree>-<system>.json`; the part is named in brackets. `code` is `C:\Code` (700,455 entries), `drive` is `C:\` (2,770,735), both on Windows; `corpus` is on Linux (1,146,498). Memory is bytes per entry of the index alone: private bytes on Windows; on Linux resident anonymous memory (`RssAnon`), another measure. Lines of code are of `d9d4fbe`. The owner is the thread that owns the index.
+2026-12-30, third pass, after two readers. Figures are medians from `bench/results/raw/2026-12-30-*-b5e1dcd-prototype-<part>-<tree>-<system>.json`; the part is named in brackets. The experiment's report is `Compact index experiment 2.md`, beside this file. `code` is `C:\Code` (700,455 entries), `drive` is `C:\` (2,770,735), both on Windows; `corpus` is on Linux (1,146,498). Memory is bytes per entry of the index alone: private bytes on Windows; on Linux resident anonymous memory (`RssAnon`), another measure. Lines of code are of `d9d4fbe`. The owner is the thread that owns the index.
 
 ## 1. The boundary (W23)
 
@@ -106,9 +106,11 @@ So no order is left to get wrong. The test runs a hook between the halves of `pu
 
 ## 4. Shadow mode (W26a)
 
-It compares everything after every change in churn, whose trees are small. On `C:\Code` it compares what a change named, all below it, the blocks touched and their neighbours, and the count; everything when the scan and the burst end. Damage elsewhere that heals before then is missed there. A fault in `live.rs` always passes, since both sides run it; churn looks for that.
+It compares everything after every change in churn, whose trees are small. On `C:\Code` it compares what a change named, all below it, the blocks touched and their neighbours, and the count; everything when the scan and the burst end; and every answer. Damage elsewhere that heals before then is missed there. A fault in `live.rs` always passes, since both sides run it; churn looks for that.
 
 ## 5. Text for `docs/architecture.md`, section 10
+
+W23 adds it when it builds the boundary; until then it is only here.
 
 > The index is a list of blocks in path order, each with some hundred entries in columns. An entry has a depth and no parent: its parent is the nearest entry before it that is one less deep, so all below a folder is one run. A change rewrites one block. A search goes over the names, side by side in lower case; a path is built only for a row that is sent. A copy of the list is a snapshot, which questions read while changes go on. Nothing outside the module `index` of `kojast-core` knows how entries are kept. Built so far: the boundary, in front of the map.
 
@@ -160,7 +162,7 @@ On `code` the index alone passes the 80 allowed for the whole engine. Part is th
 
 ## 7. Changes to the plan that follow
 
-To apply word for word. "Replace A by B" quotes the text as it stands.
+Applied to both files on 2026-12-30. "Replace A by B" quotes the text as it stood.
 
 ### `TRACKER.md`
 
@@ -218,7 +220,7 @@ To apply word for word. "Replace A by B" quotes the text as it stands.
 
 ## Decisions by the run
 
-Ready for `docs/decisions.md`; each is of 2026-12-30, by the run, W24.
+In `docs/decisions.md` as K60 to K83, in this order; each is of 2026-12-30, by the run, W24.
 
 | Decision | Rule | Reason |
 |---|---|---|
