@@ -22,23 +22,16 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-
+use crate::Error;
 use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
 use crate::channel::system;
-use crate::engine::{Post, error_line, question};
-use crate::misleading::write_json;
+use crate::engine::{Post, question};
+use crate::protocol::{NOT_TEXT, PROTOCOL, error_line};
 use crate::threads::start;
-use crate::{Error, exact_path};
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
 #[path = "serve/tests.rs"]
 mod tests;
-
-/// Goes up with every change to a line that a client or an engine sends.
-pub(crate) const PROTOCOL: u32 = 1;
-
-pub(crate) const NOT_TEXT: &str = "the line is not valid UTF-8";
 
 /// How long an engine tries to get the place of one that does not answer.
 const TO_TAKE_OVER: Duration = Duration::from_secs(5);
@@ -98,31 +91,6 @@ impl Service {
 /// folder.
 pub fn service_folder() -> Result<PathBuf, Error> {
     system::folder().map_err(Error::Service)
-}
-
-/// The first line of an engine, on every way in.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Hello {
-    /// The root as its user wrote it, made absolute. For showing.
-    #[serde(with = "exact_path")]
-    pub watching: PathBuf,
-    /// The root as the system resolves it: the same for every way to write it.
-    #[serde(with = "exact_path")]
-    pub resolved: PathBuf,
-    pub protocol: u32,
-}
-
-/// The first line, with its end.
-pub(crate) fn hello(watching: &Path, resolved: &Path, protocol: u32) -> Result<Vec<u8>, Error> {
-    let hello = Hello {
-        watching: watching.into(),
-        resolved: resolved.into(),
-        protocol,
-    };
-    let mut line = Vec::new();
-    write_json(&mut line, &hello).map_err(|e| Error::Service(e.to_string()))?;
-    line.push(b'\n');
-    Ok(line)
 }
 
 /// The right to serve one root, for as long as this lives.

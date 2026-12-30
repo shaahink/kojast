@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::channel::system;
 use crate::exact_path;
-use crate::serve::{Hello, PROTOCOL};
+use crate::protocol::{Hello, PROTOCOL};
 use crate::threads::start;
 use crate::walk::folder_on_disk;
 

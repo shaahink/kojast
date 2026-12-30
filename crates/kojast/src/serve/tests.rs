@@ -18,11 +18,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{
-    Bounds, Complaints, PROTOCOL, Place, Service, attend, claim, drop_the_rest, hello, system,
-};
+use super::{Bounds, Complaints, Place, Service, attend, claim, drop_the_rest, system};
 use crate::ask::{Asked, NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
 use crate::inbox::Inbox;
+use crate::protocol::{PROTOCOL, hello};
 use crate::watch_and_serve;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;

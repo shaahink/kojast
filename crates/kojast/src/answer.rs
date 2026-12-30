@@ -6,37 +6,14 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use crate::misleading::{is_misleading, write_json};
+use crate::protocol::{Answer, Found, Problems, Reply, Sort, Status, Trust};
 use crate::view::Tidy;
-use crate::{Entry, Index, Problem, Row, View, exact_path};
-
-/// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
-/// Why there is a limit by default: `docs/decisions.md`, K25.
-pub const DEFAULT_LIMIT: usize = 100;
-
-/// The view of a request that names none (`docs/decisions.md`, K30).
-pub const DEFAULT_VIEW: View = View::All;
+use crate::{Entry, Index, Row, View};
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
 pub const OUTPUT_BUFFER: usize = 256 * 1024;
-
-/// The most paths in each list of problems of an answer to a request that names no
-/// number; 0 sends all. The count is always there. With too few watches on Linux whole
-/// lists made every answer 21.5 MB.
-pub const DEFAULT_PROBLEMS: usize = 10;
-
-/// The order of results.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Sort {
-    /// By path, folder by folder.
-    Path,
-    /// Largest file first; entries without a size last; ties by path.
-    Size,
-}
 
 /// What a search asks for.
 #[derive(Clone, Copy, Debug)]
@@ -53,194 +30,11 @@ pub struct Query<'a> {
     pub problems: usize,
 }
 
-/// Paths that something is wrong with: how many, and the first of them.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Problems {
-    /// All of them.
-    pub count: usize,
-    /// The first in the order of their paths, as many as were asked for.
-    pub first: Vec<Problem>,
-}
-
-impl Problems {
-    /// Counts `all` and keeps `most` of them, or all if that is 0. Only those are copied.
-    pub(crate) fn of(all: impl ExactSizeIterator<Item = Problem>, most: usize) -> Self {
-        let most = if most == 0 { usize::MAX } else { most };
-        Problems {
-            count: all.len(),
-            first: all.take(most).collect(),
-        }
-    }
-}
-
-/// Whether the index has everything under its root.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
-    /// No [`Reason`] applies: every folder was listed and every entry read, and an
-    /// index that follows the disk is [`State::Live`].
-    Complete,
-    /// Something may be missing; the reasons say why.
-    Partial,
-}
-
-/// How the index relates to the disk at this moment. If several of the first three are
-/// so, it is the first of them; the reasons name the others too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum State {
-    /// The first scan is not finished.
-    Scanning,
-    /// Some folders wait to be listed again, or events wait to be applied.
-    Behind,
-    /// Some folders cannot be watched, so changes in them are not seen.
-    Degraded,
-    /// Every change the feed has delivered is in the index.
-    Live,
-    /// Loaded from a file and followed by nobody: true for the time it was taken.
-    Saved,
-}
-
-/// Why something may be missing from an answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Reason {
-    /// As [`State::Scanning`]. Work that waits is then part of the scan, and `Behind`
-    /// is not given beside it.
-    Scanning,
-    /// As [`State::Behind`].
-    Behind,
-    /// As [`State::Degraded`]; `unwatched_folders` says which.
-    Degraded,
-    /// Folders could not be listed; `refused_folders` says which.
-    Denied,
-    /// The details of some entries could not be read; `failed_entries` says which.
-    Failed,
-}
-
-/// What an index that follows the disk knows about how far it has come.
-pub(crate) struct Following {
-    /// The first scan is over.
-    pub scanned: bool,
-    /// Folders waiting to be listed, and batches of events waiting to be applied.
-    pub pending: usize,
-    /// Folders whose changes are not seen.
-    pub unwatched: Problems,
-}
-
-/// How far an index can be trusted. Made in one place, [`Trust::judge`], for every
-/// answer that says it.
-#[derive(Serialize)]
-pub(crate) struct Trust {
-    pub status: Status,
-    pub state: State,
-    pub reasons: Vec<Reason>,
-    pub pending: Option<usize>,
-    pub unwatched_folders: Option<Problems>,
-    pub refused_folders: Problems,
-    pub failed_entries: Problems,
-}
-
-impl Trust {
-    /// `following` is `None` for a saved index.
-    pub fn judge(following: Option<Following>, refused: Problems, failed: Problems) -> Self {
-        let mut reasons = Vec::new();
-        let mut state = State::Saved;
-        if let Some(following) = &following {
-            if !following.scanned {
-                reasons.push((Reason::Scanning, State::Scanning));
-            } else if following.pending > 0 {
-                reasons.push((Reason::Behind, State::Behind));
-            }
-            if following.unwatched.count > 0 {
-                reasons.push((Reason::Degraded, State::Degraded));
-            }
-            state = reasons.first().map_or(State::Live, |(_, state)| *state);
-        }
-        let mut reasons: Vec<Reason> = reasons.into_iter().map(|(reason, _)| reason).collect();
-        if refused.count > 0 {
-            reasons.push(Reason::Denied);
-        }
-        if failed.count > 0 {
-            reasons.push(Reason::Failed);
-        }
-        let status = if reasons.is_empty() {
-            Status::Complete
-        } else {
-            Status::Partial
-        };
-        let (pending, unwatched_folders) = following.map(|f| (f.pending, f.unwatched)).unzip();
-        Trust {
-            status,
-            state,
-            reasons,
-            pending,
-            unwatched_folders,
-            refused_folders: refused,
-            failed_entries: failed,
-        }
-    }
-}
-
 /// What a search looks through. The entries stay where they are, however many there are.
 pub(crate) struct Searched<'a> {
     pub root: &'a Path,
     pub taken_at: i64,
     pub entries: &'a BTreeMap<PathBuf, Entry>,
-}
-
-/// One matching entry, still in the index. In JSON the same as a [`Row`](crate::Row).
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Found<'a> {
-    /// Path relative to the root.
-    #[serde(with = "exact_path")]
-    pub path: &'a Path,
-    /// What the index knows about it.
-    #[serde(flatten)]
-    pub entry: &'a Entry,
-}
-
-/// The reply to one search. It borrows from the index that was searched.
-#[derive(Clone, Debug, Serialize)]
-pub struct Answer<'a> {
-    /// Whether anything may be missing.
-    pub status: Status,
-    /// How the index relates to the disk.
-    pub state: State,
-    /// Every reason why something may be missing. Empty exactly if `status` is
-    /// `Complete`.
-    pub reasons: Vec<Reason>,
-    /// Folders waiting to be listed, and batches of events waiting to be applied.
-    /// `None` for a saved index, which nobody keeps up with the disk.
-    pub pending: Option<usize>,
-    /// Folders whose changes are not seen. `None` for a saved index: that is all.
-    pub unwatched_folders: Option<Problems>,
-    /// The indexed folder; every other path is relative to it.
-    #[serde(with = "exact_path")]
-    pub root: &'a Path,
-    /// The last moment, in seconds since 1970 UTC, at which the index is known to have
-    /// had everything it can see: now if it is live, else the last moment it was, and the
-    /// start of the program if it never was. For a saved index the start of its walk.
-    pub taken_at: i64,
-    /// Seconds since then. Negative if the clock has been set back.
-    pub age_seconds: i64,
-    /// Folders that could not be listed.
-    pub refused_folders: Problems,
-    /// Entries whose details could not be read.
-    pub failed_entries: Problems,
-    /// How many entries match and are not hidden by the view, sent or not.
-    pub total: usize,
-    /// Whether `results` holds fewer than `total`. This is not a reason for `Partial`:
-    /// the index has the others, and a higher limit gives them.
-    pub truncated: bool,
-    /// The most rows that were to be sent; 0 for all.
-    pub limit: usize,
-    /// The view that was applied.
-    pub view: View,
-    /// How many more entries match and are hidden by the view. [`View::All`] shows them.
-    pub hidden: usize,
-    /// The matching entries, the first `limit` in the order asked for.
-    pub results: Vec<Found<'a>>,
 }
 
 /// Searches an index that does not follow the disk, such as a saved one.
@@ -492,28 +286,6 @@ impl Answer<'_> {
         let status = status_text(self.root, &trust, self.age_seconds);
         text + &format!("{total} {matches}{cut}\n{hidden}{status}")
     }
-}
-
-/// An [`Answer`] that came from another process.
-#[derive(Debug, Deserialize)]
-pub struct Reply {
-    status: Status,
-    state: State,
-    reasons: Vec<Reason>,
-    pending: Option<usize>,
-    unwatched_folders: Option<Problems>,
-    #[serde(with = "exact_path")]
-    root: PathBuf,
-    taken_at: i64,
-    age_seconds: i64,
-    refused_folders: Problems,
-    failed_entries: Problems,
-    total: usize,
-    truncated: bool,
-    limit: usize,
-    view: View,
-    hidden: usize,
-    results: Vec<Row>,
 }
 
 fn found(row: &Row) -> Found<'_> {

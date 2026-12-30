@@ -1,0 +1,401 @@
+//! What an engine and its clients say to each other: the requests, the answers and the
+//! errors, as types for both sides, and how each becomes a line.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::misleading::{escaped, write_json};
+use crate::{Entry, Error, Problem, Row, View, exact_path};
+
+/// Goes up with every change to a line that a client or an engine sends.
+pub(crate) const PROTOCOL: u32 = 1;
+
+pub(crate) const NOT_TEXT: &str = "the line is not valid UTF-8";
+
+/// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
+/// Why there is a limit by default: `docs/decisions.md`, K25.
+pub const DEFAULT_LIMIT: usize = 100;
+
+/// The view of a request that names none (`docs/decisions.md`, K30).
+pub const DEFAULT_VIEW: View = View::All;
+
+/// The most paths in each list of problems of an answer to a request that names no
+/// number; 0 sends all. The count is always there. With too few watches on Linux whole
+/// lists made every answer 21.5 MB.
+pub const DEFAULT_PROBLEMS: usize = 10;
+
+/// The first line of an engine, on every way in.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Hello {
+    /// The root as its user wrote it, made absolute. For showing.
+    #[serde(with = "exact_path")]
+    pub watching: PathBuf,
+    /// The root as the system resolves it: the same for every way to write it.
+    #[serde(with = "exact_path")]
+    pub resolved: PathBuf,
+    pub protocol: u32,
+}
+
+/// The first line, with its end.
+pub(crate) fn hello(watching: &Path, resolved: &Path, protocol: u32) -> Result<Vec<u8>, Error> {
+    let hello = Hello {
+        watching: watching.into(),
+        resolved: resolved.into(),
+        protocol,
+    };
+    let mut line = Vec::new();
+    write_json(&mut line, &hello).map_err(|e| Error::Service(e.to_string()))?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+/// A line of input that begins with `{`. A field that is unknown, missing or of the
+/// wrong kind is an error, so that a misspelt limit is not passed over.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Request {
+    pub search: String,
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+    #[serde(default = "default_view")]
+    pub view: View,
+    #[serde(default = "default_sort")]
+    pub sort: Sort,
+    #[serde(default = "default_problems")]
+    pub problems: usize,
+}
+
+/// The other form of such a line: one with a field `status`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StatusRequest {
+    /// Must be true. It is there to say what is asked for.
+    pub status: bool,
+    #[serde(default = "default_problems")]
+    pub problems: usize,
+}
+
+fn default_sort() -> Sort {
+    Sort::Path
+}
+
+fn default_problems() -> usize {
+    DEFAULT_PROBLEMS
+}
+
+fn default_limit() -> usize {
+    DEFAULT_LIMIT
+}
+
+fn default_view() -> View {
+    DEFAULT_VIEW
+}
+
+/// The order of results.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    /// By path, folder by folder.
+    Path,
+    /// Largest file first; entries without a size last; ties by path.
+    Size,
+}
+
+/// Paths that something is wrong with: how many, and the first of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problems {
+    /// All of them.
+    pub count: usize,
+    /// The first in the order of their paths, as many as were asked for.
+    pub first: Vec<Problem>,
+}
+
+impl Problems {
+    /// Counts `all` and keeps `most` of them, or all if that is 0. Only those are copied.
+    pub(crate) fn of(all: impl ExactSizeIterator<Item = Problem>, most: usize) -> Self {
+        let most = if most == 0 { usize::MAX } else { most };
+        Problems {
+            count: all.len(),
+            first: all.take(most).collect(),
+        }
+    }
+}
+
+/// Whether the index has everything under its root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// No [`Reason`] applies: every folder was listed and every entry read, and an
+    /// index that follows the disk is [`State::Live`].
+    Complete,
+    /// Something may be missing; the reasons say why.
+    Partial,
+}
+
+/// How the index relates to the disk at this moment. If several of the first three are
+/// so, it is the first of them; the reasons name the others too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    /// The first scan is not finished.
+    Scanning,
+    /// Some folders wait to be listed again, or events wait to be applied.
+    Behind,
+    /// Some folders cannot be watched, so changes in them are not seen.
+    Degraded,
+    /// Every change the feed has delivered is in the index.
+    Live,
+    /// Loaded from a file and followed by nobody: true for the time it was taken.
+    Saved,
+}
+
+/// Why something may be missing from an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reason {
+    /// As [`State::Scanning`]. Work that waits is then part of the scan, and `Behind`
+    /// is not given beside it.
+    Scanning,
+    /// As [`State::Behind`].
+    Behind,
+    /// As [`State::Degraded`]; `unwatched_folders` says which.
+    Degraded,
+    /// Folders could not be listed; `refused_folders` says which.
+    Denied,
+    /// The details of some entries could not be read; `failed_entries` says which.
+    Failed,
+}
+
+/// What an index that follows the disk knows about how far it has come.
+pub(crate) struct Following {
+    /// The first scan is over.
+    pub scanned: bool,
+    /// Folders waiting to be listed, and batches of events waiting to be applied.
+    pub pending: usize,
+    /// Folders whose changes are not seen.
+    pub unwatched: Problems,
+}
+
+/// How far an index can be trusted. Made in one place, [`Trust::judge`], for every
+/// answer that says it.
+#[derive(Serialize)]
+pub(crate) struct Trust {
+    pub status: Status,
+    pub state: State,
+    pub reasons: Vec<Reason>,
+    pub pending: Option<usize>,
+    pub unwatched_folders: Option<Problems>,
+    pub refused_folders: Problems,
+    pub failed_entries: Problems,
+}
+
+impl Trust {
+    /// `following` is `None` for a saved index.
+    pub fn judge(following: Option<Following>, refused: Problems, failed: Problems) -> Self {
+        let mut reasons = Vec::new();
+        let mut state = State::Saved;
+        if let Some(following) = &following {
+            if !following.scanned {
+                reasons.push((Reason::Scanning, State::Scanning));
+            } else if following.pending > 0 {
+                reasons.push((Reason::Behind, State::Behind));
+            }
+            if following.unwatched.count > 0 {
+                reasons.push((Reason::Degraded, State::Degraded));
+            }
+            state = reasons.first().map_or(State::Live, |(_, state)| *state);
+        }
+        let mut reasons: Vec<Reason> = reasons.into_iter().map(|(reason, _)| reason).collect();
+        if refused.count > 0 {
+            reasons.push(Reason::Denied);
+        }
+        if failed.count > 0 {
+            reasons.push(Reason::Failed);
+        }
+        let status = if reasons.is_empty() {
+            Status::Complete
+        } else {
+            Status::Partial
+        };
+        let (pending, unwatched_folders) = following.map(|f| (f.pending, f.unwatched)).unzip();
+        Trust {
+            status,
+            state,
+            reasons,
+            pending,
+            unwatched_folders,
+            refused_folders: refused,
+            failed_entries: failed,
+        }
+    }
+}
+
+/// One matching entry, still in the index. In JSON the same as a [`Row`](crate::Row).
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Found<'a> {
+    /// Path relative to the root.
+    #[serde(with = "exact_path")]
+    pub path: &'a Path,
+    /// What the index knows about it.
+    #[serde(flatten)]
+    pub entry: &'a Entry,
+}
+
+/// The reply to one search. It borrows from the index that was searched.
+#[derive(Clone, Debug, Serialize)]
+pub struct Answer<'a> {
+    /// Whether anything may be missing.
+    pub status: Status,
+    /// How the index relates to the disk.
+    pub state: State,
+    /// Every reason why something may be missing. Empty exactly if `status` is
+    /// `Complete`.
+    pub reasons: Vec<Reason>,
+    /// Folders waiting to be listed, and batches of events waiting to be applied.
+    /// `None` for a saved index, which nobody keeps up with the disk.
+    pub pending: Option<usize>,
+    /// Folders whose changes are not seen. `None` for a saved index: that is all.
+    pub unwatched_folders: Option<Problems>,
+    /// The indexed folder; every other path is relative to it.
+    #[serde(with = "exact_path")]
+    pub root: &'a Path,
+    /// The last moment, in seconds since 1970 UTC, at which the index is known to have
+    /// had everything it can see: now if it is live, else the last moment it was, and the
+    /// start of the program if it never was. For a saved index the start of its walk.
+    pub taken_at: i64,
+    /// Seconds since then. Negative if the clock has been set back.
+    pub age_seconds: i64,
+    /// Folders that could not be listed.
+    pub refused_folders: Problems,
+    /// Entries whose details could not be read.
+    pub failed_entries: Problems,
+    /// How many entries match and are not hidden by the view, sent or not.
+    pub total: usize,
+    /// Whether `results` holds fewer than `total`. This is not a reason for `Partial`:
+    /// the index has the others, and a higher limit gives them.
+    pub truncated: bool,
+    /// The most rows that were to be sent; 0 for all.
+    pub limit: usize,
+    /// The view that was applied.
+    pub view: View,
+    /// How many more entries match and are hidden by the view. [`View::All`] shows them.
+    pub hidden: usize,
+    /// The matching entries, the first `limit` in the order asked for.
+    pub results: Vec<Found<'a>>,
+}
+
+/// An [`Answer`] that came from another process.
+#[derive(Debug, Deserialize)]
+pub struct Reply {
+    pub(crate) status: Status,
+    pub(crate) state: State,
+    pub(crate) reasons: Vec<Reason>,
+    pub(crate) pending: Option<usize>,
+    pub(crate) unwatched_folders: Option<Problems>,
+    #[serde(with = "exact_path")]
+    pub(crate) root: PathBuf,
+    pub(crate) taken_at: i64,
+    pub(crate) age_seconds: i64,
+    pub(crate) refused_folders: Problems,
+    pub(crate) failed_entries: Problems,
+    pub(crate) total: usize,
+    pub(crate) truncated: bool,
+    pub(crate) limit: usize,
+    pub(crate) view: View,
+    pub(crate) hidden: usize,
+    pub(crate) results: Vec<Row>,
+}
+
+/// The answer to `status`.
+#[derive(Serialize)]
+pub(crate) struct Report {
+    /// The same fields as in the answer to a search.
+    #[serde(flatten)]
+    pub trust: Trust,
+    pub entries: usize,
+    /// The last sync marker whose creation came through the feed.
+    pub marker: Option<String>,
+    /// Events applied so far.
+    pub events: u64,
+    /// How many times the feed lost events, each answered by a new scan.
+    pub lost: u64,
+}
+
+/// Bytes in memory, up to a bound, with room for the end of the line. No more is reserved
+/// than that.
+struct Bounded {
+    bytes: Vec<u8>,
+    bound: usize,
+    is_full: bool,
+}
+
+impl Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.bound - self.bytes.len() {
+            self.is_full = true;
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        // Doubled as a `Vec` does it, but not beyond the bound and the end of the line.
+        let needed = self.bytes.len() + bytes.len() + 1;
+        if needed > self.bytes.capacity() {
+            let most = self.bound.saturating_add(1);
+            let room = needed.max(self.bytes.capacity() * 2).min(most);
+            self.bytes.reserve_exact(room - self.bytes.len());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One line of JSON with its end. If it does not fit, the line is an error that says so,
+/// and the rest of the value is not written: a cut answer could be taken for a whole one.
+pub(crate) fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
+    let mut line = Bounded {
+        bytes: Vec::new(),
+        bound,
+        is_full: false,
+    };
+    match write_json(&mut line, value) {
+        Ok(()) => {
+            line.bytes.push(b'\n');
+            Ok(line.bytes)
+        }
+        Err(_) if line.is_full => Ok(error_line(&format!(
+            "the answer would be larger than {bound} bytes; ask for less, with limit and \
+             problems, or for all of it from a saved index, which has no such bound: \
+             kojast index --root DIR, then kojast search QUERY --saved"
+        ))),
+        Err(e) => Err(Error::io("write", Path::new("an answer"), e.into())),
+    }
+}
+
+pub(crate) fn error_line(why: &str) -> Vec<u8> {
+    let line = json!({ "error": why }).to_string();
+    format!("{}\n", escaped(&line)).into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Room is what is taken from the system, and eight answers can wait at once.
+    #[test]
+    fn an_answer_takes_no_more_room_than_its_bound() -> TestResult {
+        let value = "x".repeat(30_000);
+        let parts: Vec<_> = (0..100).map(|n| &value[..300 * n]).collect();
+        let whole = to_line(&parts, usize::MAX)?;
+        let line = to_line(&parts, whole.len() - 1)?;
+        assert_eq!(line.len(), whole.len());
+        assert!(line.capacity() <= whole.len(), "{}", line.capacity());
+        Ok(())
+    }
+}

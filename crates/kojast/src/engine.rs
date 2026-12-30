@@ -1,12 +1,10 @@
-//! `kojast watch`: keeps an index of one root in memory, true to the disk while it
-//! changes, and answers questions about it. This file does the input and output that
-//! `live.rs` asks for; the rules about what is newer than what are there.
+//! The thread that owns the index: takes what comes in, applies it, and answers questions.
+//! It does the input and output that `live.rs` asks for; the rules about what is newer than
+//! what are there. `watch.rs` starts it and everything that sends to it.
 //!
-//! One thread waits for the feed, some list folders (`lister.rs`), one reads commands and
-//! one writes the answers, some attend to other programs (`serve.rs`), and the one that
-//! called [`watch`] owns the index. All others only send messages, which arrive in one
-//! queue, so batches of the feed are applied in order. Listings of different folders
-//! arrive in any order; each has its own point in the feed.
+//! All other threads only send messages, which arrive in one queue, so batches of the feed
+//! are applied in order. Listings of different folders arrive in any order; each has its
+//! own point in the feed.
 //!
 //! Questions do not stand in that queue: after each question the owner takes messages for
 //! about as long as the question took (`inbox.rs`). So an answer can come before the events
@@ -15,88 +13,24 @@
 //! waits for whoever asked.
 
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{self, BufRead, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::time::{Instant, SystemTime};
 
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-
-use crate::answer::{
-    DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Following, Problems, Query, Searched, Trust,
-    search_trusting,
-};
-use crate::channel::system;
+use crate::answer::{Query, Searched, search_trusting};
 use crate::feed::{Feed, is_spelled_so};
 use crate::inbox::{self, Inbox, Next};
-use crate::lister::{Listers, usual_count};
+use crate::lister::Listers;
 use crate::live::{Event, Listing, Live, Look, Work};
-use crate::misleading::{escaped, write_json};
-use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service};
-use crate::threads::start;
-use crate::walk::{folder_on_disk, is_gone, look};
-use crate::{Answer, Error, Problem, Sort, State, View, fault, unix_seconds};
-
-/// The answer to `status`.
-#[derive(Serialize)]
-struct Report {
-    /// The same fields as in the answer to a search.
-    #[serde(flatten)]
-    trust: Trust,
-    entries: usize,
-    /// The last sync marker whose creation came through the feed.
-    marker: Option<String>,
-    /// Events applied so far.
-    events: u64,
-    /// How many times the feed lost events, each answered by a new scan.
-    lost: u64,
-}
-
-/// A line of input that begins with `{`. A field that is unknown, missing or of the
-/// wrong kind is an error, so that a misspelt limit is not passed over.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    search: String,
-    #[serde(default = "default_limit")]
-    limit: usize,
-    #[serde(default = "default_view")]
-    view: View,
-    #[serde(default = "default_sort")]
-    sort: Sort,
-    #[serde(default = "default_problems")]
-    problems: usize,
-}
-
-/// The other form of such a line: one with a field `status`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StatusRequest {
-    /// Must be true. It is there to say what is asked for.
-    status: bool,
-    #[serde(default = "default_problems")]
-    problems: usize,
-}
-
-fn default_sort() -> Sort {
-    Sort::Path
-}
-
-fn default_problems() -> usize {
-    DEFAULT_PROBLEMS
-}
-
-fn default_limit() -> usize {
-    DEFAULT_LIMIT
-}
-
-fn default_view() -> View {
-    DEFAULT_VIEW
-}
+use crate::protocol::{
+    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Following, Problems, Report, Request,
+    Sort, State, StatusRequest, Trust, error_line, to_line,
+};
+use crate::walk::{is_gone, look};
+use crate::{Error, Problem, fault, unix_seconds};
 
 pub(crate) enum Message {
     /// A batch from the feed, or why there will be no more.
@@ -109,12 +43,12 @@ pub(crate) enum Message {
 
 /// A line that wants an answer.
 pub(crate) struct Question {
-    line: String,
+    pub line: String,
     /// The largest answer, in bytes.
-    bound: usize,
+    pub bound: usize,
     /// For the answer, with the end of its line. If nobody waits for it any more, it is
     /// dropped.
-    reply: Sender<Vec<u8>>,
+    pub reply: Sender<Vec<u8>>,
 }
 
 pub(crate) type Post = inbox::Post<Message, Question>;
@@ -128,142 +62,14 @@ pub(crate) fn question(post: &Post, line: String, bound: usize) -> Option<Vec<u8
 }
 
 /// Where the root is.
-struct Root {
+pub(crate) struct Root {
     /// As answers show it.
-    shown: PathBuf,
-    /// As the disk is read; see [`folder_on_disk`].
-    disk: PathBuf,
+    pub shown: PathBuf,
+    /// As the disk is read; see `folder_on_disk` in `walk.rs`.
+    pub disk: PathBuf,
 }
 
-/// Indexes `root` and keeps the index true until `commands` ends.
-///
-/// First writes a line that begins with `{"watching": ROOT` to `out`, when no change can
-/// be missed any more and before the first folder is listed. It also has the root as the
-/// system resolves it, and the version of the protocol. Then answers each line of `commands` with
-/// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
-/// that of `kojast search --json` (`search` alone finds all). Both say how far the index
-/// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
-/// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`.
-///
-/// `search` sends at most [`DEFAULT_LIMIT`] rows. `{"search":"QUERY","limit":N}` is the
-/// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`
-/// in it names a [`View`], else it is [`DEFAULT_VIEW`]; `"sort":"size"` names a [`Sort`].
-/// `"problems":N` is how many paths each of the last three lists may name, 0 for all, else
-/// [`DEFAULT_PROBLEMS`]; `{"status":true,"problems":N}` is `status` with such a number.
-/// A line that is not understood is answered with `{"error": WHY}`.
-///
-/// With `record`, the bytes of the feed are also written to that file, unchanged.
-///
-/// It is an error if the root goes away or the feed breaks: an index that can no
-/// longer be kept true is not served.
-pub fn watch(
-    root: &Path,
-    record: Option<File>,
-    commands: impl BufRead + Send + 'static,
-    out: impl Write + Send + 'static,
-) -> Result<(), Error> {
-    run(root, record, Some(commands), out, None)
-}
-
-/// As [`watch`], and lets other programs of this user ask as well, one line on each
-/// connection. Its own input is a second way in, if there is any, and its end is not the
-/// end: that is only an error, or the end of the program. If its input or output breaks,
-/// or no client can be taken, it says so once on `errors` and goes on.
-pub fn watch_and_serve(
-    root: &Path,
-    record: Option<File>,
-    commands: Option<Box<dyn BufRead + Send>>,
-    out: impl Write + Send + 'static,
-    service: &Service,
-    errors: impl Write + Send + 'static,
-) -> Result<(), Error> {
-    let complaints = Complaints::to(errors)?;
-    run(root, record, commands, out, Some((service, complaints)))
-}
-
-fn run(
-    root: &Path,
-    record: Option<File>,
-    commands: Option<impl BufRead + Send + 'static>,
-    mut out: impl Write + Send + 'static,
-    service: Option<(&Service, Complaints)>,
-) -> Result<(), Error> {
-    fault::say();
-    let root = Root {
-        shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
-        disk: folder_on_disk(root)?,
-    };
-    // First, so that a second engine does not begin to scan.
-    let mut place = service
-        .as_ref()
-        .map(|(service, _)| {
-            let user = system::this_user().map_err(|e| Error::Service(e.to_string()))?;
-            let places = service.bounds.places;
-            serve::claim(&service.folder, &root.shown, &root.disk, places, &user)
-        })
-        .transpose()?;
-    let (feed, mut reader) = Feed::open(&root.disk)?;
-    let (post, inbox) = Inbox::new();
-    let unapplied = Arc::new(AtomicUsize::new(0));
-
-    let (feed_post, counter) = (post.clone(), Arc::clone(&unapplied));
-    start(move || read_feed(|| reader.next(), record, &counter, &feed_post))?;
-    let list_post = post.clone();
-    let listers = Listers::start(usual_count(), &root.disk, move |folder, point, listing| {
-        list_post.send(Message::Listed(folder, point, listing))
-    })?;
-    let (send_out, later_out) = channel();
-    if let Some(commands) = commands {
-        let ending = post.clone();
-        let complaints = service.as_ref().map(|(_, complaints)| complaints.clone());
-        converse(commands, later_out, &post, &root.shown, move |how| {
-            match (&complaints, how) {
-                // Dropped: if nobody takes it, the owner has ended already.
-                (None, how) => drop(ending.send(Message::InputEnded(how))),
-                (Some(complaints), Err(e)) => complaints.say(goes_on(&e)),
-                (Some(_), Ok(())) => {}
-            }
-        })?;
-    }
-
-    let mut watcher = Watcher {
-        root,
-        feed,
-        live: Live::new(),
-        listers,
-        unapplied,
-        age: Age(unix_seconds(SystemTime::now())?),
-        #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-        fault: every_fiftieth::Fault::new(),
-    };
-    // The root is watched here, and an error ends it: without that there is no feed.
-    let watched = watcher.feed.watch(Path::new(""));
-    watched.map_err(|e| Error::io("watch", &watcher.root.shown, e))?;
-    let hello = serve::hello(&watcher.root.shown, &watcher.root.disk, PROTOCOL)?;
-    if let (Some(place), Some((service, complaints))) = (&mut place, &service) {
-        let listeners = std::mem::take(&mut place.listeners);
-        serve::attend(listeners, &hello, &post, service.bounds, complaints)?;
-    }
-    drop(post); // Those who still can send have their own.
-    match (write_line(&mut out, &hello), &service) {
-        // Dropped: nobody takes it if there is no input, or if that thread has ended.
-        (Ok(()), _) => drop(send_out.send(out)),
-        // Then our own input is not read either, since nothing could be answered.
-        (Err(e), Some((_, complaints))) => {
-            drop(send_out);
-            complaints.say(goes_on(&e));
-        }
-        (Err(e), None) => return Err(e),
-    }
-    watcher.serve(inbox)
-}
-
-/// What is said when our own input or output is lost and clients can still ask.
-fn goes_on(error: &Error) -> String {
-    format!("{error}; nothing more is answered there, but kojast search is")
-}
-
-struct Watcher {
+pub(crate) struct Watcher {
     root: Root,
     feed: Feed,
     live: Live,
@@ -276,7 +82,29 @@ struct Watcher {
 }
 
 impl Watcher {
-    fn serve(&mut self, mut inbox: Inbox<Message, Question>) -> Result<(), Error> {
+    /// Of a root that `feed` watches already, with nothing listed yet. `started` is when
+    /// the scan began, in seconds, and `unapplied` counts what the feed has sent.
+    pub fn new(
+        root: Root,
+        feed: Feed,
+        listers: Listers,
+        unapplied: Arc<AtomicUsize>,
+        started: i64,
+    ) -> Self {
+        Watcher {
+            root,
+            feed,
+            live: Live::new(),
+            listers,
+            unapplied,
+            age: Age(started),
+            #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
+            fault: every_fiftieth::Fault::new(),
+        }
+    }
+
+    /// Until an error, or until our own input has ended.
+    pub fn serve(&mut self, mut inbox: Inbox<Message, Question>) -> Result<(), Error> {
         self.do_work()?;
         loop {
             let begin = Instant::now();
@@ -512,161 +340,12 @@ fn find<'a>(
     search_trusting(searched, trust, query, now)
 }
 
-/// Bytes in memory, up to a bound, with room for the end of the line. No more is reserved
-/// than that.
-struct Bounded {
-    bytes: Vec<u8>,
-    bound: usize,
-    is_full: bool,
-}
-
-impl Write for Bounded {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > self.bound - self.bytes.len() {
-            self.is_full = true;
-            return Err(io::ErrorKind::OutOfMemory.into());
-        }
-        // Doubled as a `Vec` does it, but not beyond the bound and the end of the line.
-        let needed = self.bytes.len() + bytes.len() + 1;
-        if needed > self.bytes.capacity() {
-            let most = self.bound.saturating_add(1);
-            let room = needed.max(self.bytes.capacity() * 2).min(most);
-            self.bytes.reserve_exact(room - self.bytes.len());
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// One line of JSON with its end. If it does not fit, the line is an error that says so,
-/// and the rest of the value is not written: a cut answer could be taken for a whole one.
-fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
-    let mut line = Bounded {
-        bytes: Vec::new(),
-        bound,
-        is_full: false,
-    };
-    match write_json(&mut line, value) {
-        Ok(()) => {
-            line.bytes.push(b'\n');
-            Ok(line.bytes)
-        }
-        Err(_) if line.is_full => Ok(error_line(&format!(
-            "the answer would be larger than {bound} bytes; ask for less, with limit and \
-             problems, or for all of it from a saved index, which has no such bound: \
-             kojast index --root DIR, then kojast search QUERY --saved"
-        ))),
-        Err(e) => Err(Error::io("write", Path::new("an answer"), e.into())),
-    }
-}
-
-pub(crate) fn error_line(why: &str) -> Vec<u8> {
-    let line = json!({ "error": why }).to_string();
-    format!("{}\n", escaped(&line)).into_bytes()
-}
-
-/// One write and one flush.
-fn write_line(out: &mut impl Write, line: &[u8]) -> Result<(), Error> {
-    let written = out.write_all(line).and_then(|()| out.flush());
-    written.map_err(|e| Error::io("write to", Path::new("the output"), e))
-}
-
 fn problems(all: &BTreeMap<PathBuf, String>, most: usize) -> Problems {
     let problem = |(path, error): (&PathBuf, &String)| Problem {
         path: path.clone(),
         error: error.clone(),
     };
     Problems::of(all.iter().map(problem), most)
-}
-
-/// Passes the feed on until it fails or nobody listens. Nothing is dropped if the
-/// index falls behind; the queue grows instead.
-fn read_feed(
-    mut next: impl FnMut() -> io::Result<Vec<u8>>,
-    mut record: Option<impl Write>,
-    unapplied: &AtomicUsize,
-    post: &Post,
-) {
-    loop {
-        let mut batch = next();
-        // Before anything else, so that no answer overlooks it.
-        unapplied.fetch_add(1, Ordering::SeqCst);
-        if let (Ok(bytes), Some(file)) = (&batch, &mut record)
-            && let Err(e) = file.write_all(bytes)
-        {
-            batch = Err(e);
-        }
-        let ended = batch.is_err();
-        if !post.send(Message::Feed(batch)) || ended {
-            return;
-        }
-    }
-}
-
-/// Attends to our own input and output: one thread reads and asks, one writes. A line is
-/// asked when the answer before it has been written, so a parent process that does not
-/// read holds up only itself. It is read before that, so the first line can be asked
-/// while the first line of output, after which `out` comes, is still held up. `ended` is
-/// told once how it came to an end.
-fn converse<W: Write + Send + 'static>(
-    mut commands: impl BufRead + Send + 'static,
-    out: Receiver<W>,
-    post: &Post,
-    root: &Path,
-    ended: impl Fn(Result<(), Error>) + Clone + Send + 'static,
-) -> Result<(), Error> {
-    let (reply, answers) = channel::<Vec<u8>>();
-    let (written, turns) = channel();
-    let (reading, broken, root) = (post.clone(), ended.clone(), root.to_path_buf());
-    start(move || {
-        // An error means that nobody is left to be told anything.
-        let Ok(mut out) = out.recv() else { return };
-        for answer in answers {
-            if let Err(e) = write_line(&mut out, &answer) {
-                broken(Err(e));
-                return;
-            }
-            if written.send(()).is_err() {
-                return;
-            }
-        }
-    })?;
-    start(move || {
-        let mut is_first = true;
-        let how = loop {
-            let mut line = Vec::new();
-            let read = commands.read_until(b'\n', &mut line);
-            // After the last line too: its answer is written before we say it is over. If
-            // that failed, the other thread has said so.
-            if !std::mem::take(&mut is_first) && turns.recv().is_err() {
-                return;
-            }
-            match read {
-                Err(e) => break Err(Error::io("read the commands for", &root, e)),
-                Ok(0) => break Ok(()),
-                Ok(_) => {}
-            }
-            if line.ends_with(b"\n") {
-                line.pop();
-            }
-            let asked = match String::from_utf8(line) {
-                Ok(line) => reading.ask(Question {
-                    line,
-                    bound: usize::MAX,
-                    reply: reply.clone(),
-                }),
-                Err(_) => reply.send(error_line(NOT_TEXT)).is_ok(),
-            };
-            if !asked {
-                return;
-            }
-        };
-        ended(how);
-    })
 }
 
 /// What has the name `path` now. An event can give a name that is no longer the right
@@ -718,18 +397,18 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
     use serde_json::{Value, json};
 
     use super::{
-        Age, Feed, Inbox, Listers, Query, Root, Sort, State, Watcher, error_line, find, io,
-        read_feed, report, start, to_line, trust,
+        Age, Feed, Listers, Query, Root, Sort, State, Watcher, error_line, find, report, to_line,
+        trust,
     };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
+    use crate::threads::start;
     use crate::{Entry, Kind};
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -905,27 +584,19 @@ mod tests {
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(folder.join("d"))?;
         let disk = fs::canonicalize(&folder)?;
-        let (feed, mut reader) = Feed::open(&disk)?;
+        let (mut feed, mut reader) = Feed::open(&disk)?;
         let (send, batches) = channel();
         start(move || while send.send(reader.next()).is_ok() {})?;
         let (send, listed) = channel();
         let listers = Listers::start(1, &disk, move |folder, point, listing| {
             send.send((folder, point, listing)).is_ok()
         })?;
-        let mut watcher = Watcher {
-            root: Root {
-                shown: folder.clone(),
-                disk: disk.clone(),
-            },
-            feed,
-            live: Live::new(),
-            listers,
-            unapplied: Arc::new(AtomicUsize::new(0)),
-            age: Age(0),
-            #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-            fault: super::every_fiftieth::Fault::new(),
+        feed.watch(Path::new(""))?;
+        let root = Root {
+            shown: folder.clone(),
+            disk: disk.clone(),
         };
-        watcher.feed.watch(Path::new(""))?;
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0);
         watcher.do_work()?;
         let (root, point, listing) = listed.recv_timeout(limit)?;
         watcher.listed(&root, point, listing)?;
@@ -942,45 +613,6 @@ mod tests {
         let is_found = watcher.live.entries.contains_key(&d.join("new"));
         fs::remove_dir_all(&folder)?;
         assert!(is_found, "{:?}", watcher.live.entries);
-        Ok(())
-    }
-
-    /// The record notes how many batches were known to wait while it was written.
-    #[test]
-    fn a_batch_is_counted_before_it_is_recorded() {
-        struct Notes(Arc<AtomicUsize>, Arc<AtomicUsize>);
-        impl io::Write for Notes {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.1.store(self.0.load(SeqCst), SeqCst);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        let (unapplied, noted) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let record = Notes(Arc::clone(&unapplied), Arc::clone(&noted));
-        let mut batches = [b"a batch".to_vec()].into_iter();
-        let next = || batches.next().ok_or(io::ErrorKind::UnexpectedEof.into());
-        let (post, _inbox) = Inbox::new();
-        read_feed(next, Some(record), &unapplied, &post);
-        assert_eq!(noted.load(SeqCst), 1);
-        assert_eq!(
-            unapplied.load(SeqCst),
-            2,
-            "the batch, and the error at the end"
-        );
-    }
-
-    /// Room is what is taken from the system, and eight answers can wait at once.
-    #[test]
-    fn an_answer_takes_no_more_room_than_its_bound() -> TestResult {
-        let value = "x".repeat(30_000);
-        let parts: Vec<_> = (0..100).map(|n| &value[..300 * n]).collect();
-        let whole = to_line(&parts, usize::MAX)?;
-        let line = to_line(&parts, whole.len() - 1)?;
-        assert_eq!(line.len(), whole.len());
-        assert!(line.capacity() <= whole.len(), "{}", line.capacity());
         Ok(())
     }
 
