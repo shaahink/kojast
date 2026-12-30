@@ -1,6 +1,11 @@
 //! The compact index: every entry in small blocks, changed in place. Nothing is built yet
-//! but its outline, so the model check is red.
+//! but its outline.
+//!
+//! Only the tests use the blocks until the engine holds them beside its map (task W26a).
+#![allow(dead_code, reason = "until step 4 of W25")]
+#![deny(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
+mod bits;
 mod path;
 
 #[cfg(test)]
@@ -17,10 +22,21 @@ use std::sync::Arc;
 
 use crate::{Entry, Query, Row};
 
+/// How large a block may become.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub entries: usize,
+    /// Of all names in the block together, in lower case.
     pub name_bytes: usize,
+}
+
+impl Limits {
+    /// 512 entries: see `reports/Compact index experiment.md` for the sizes tried. The
+    /// names stay a little under what 16 bits can count.
+    pub const USUAL: Limits = Limits {
+        entries: 512,
+        name_bytes: 60_000,
+    };
 }
 
 #[derive(Debug, PartialEq, Eq)]

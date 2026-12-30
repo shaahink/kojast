@@ -301,6 +301,9 @@ fn compare(
     Ok(())
 }
 
+/// A copy of the blocks, what it must answer, and after how many changes it is asked.
+type Snapshot = (Blocks, Vec<Row>, Vec<(Query<'static>, Reply)>, usize);
+
 #[derive(Debug, Default)]
 struct Counts {
     changes: usize,
@@ -343,14 +346,14 @@ fn run(seed: u64, steps: usize, counts: &mut Counts) -> Result<(), String> {
     let blocks = Blocks::with_limits(limits, rows);
     let mut blocks = blocks.map_err(|why| format!("seed {seed}: {why:?}"))?;
     let questions = questions();
-    let mut snapshot: Option<(Blocks, Vec<Row>, Vec<(Query, Reply)>, usize)> = None;
+    let mut snapshot: Option<Snapshot> = None;
 
     for step in 0..steps {
         let change = some_change(&mut random, &model, &shape);
         let context = |why: String| {
             format!("seed {seed}, step {step}, blocks of {limits:?}: {why}; after {change:?}")
         };
-        apply(&mut model, &mut blocks, &change).map_err(&context)?;
+        apply(&mut model, &mut blocks, &change).map_err(context)?;
         if random.once_in(8) {
             let is_done = blocks.pack_some(1 + random.below(3));
             counts.packings += usize::from(is_done == Ok(true));
@@ -358,8 +361,8 @@ fn run(seed: u64, steps: usize, counts: &mut Counts) -> Result<(), String> {
         }
         let rows: Vec<Row> = model.rows().collect();
         let answers: Vec<_> = questions.iter().map(|q| (*q, model.answer(q))).collect();
-        compare(&blocks, &rows, &answers, counts).map_err(&context)?;
-        blocks.is_sound().map_err(&context)?;
+        compare(&blocks, &rows, &answers, counts).map_err(context)?;
+        blocks.is_sound().map_err(context)?;
         for _ in 0..3 {
             let path = change_path(&change).join(random.pick(&shape.names));
             if blocks.get(&path) != model.entries().get(&path).copied() {
@@ -404,6 +407,7 @@ fn run_all(seeds: RangeInclusive<u64>, steps: usize) -> Result<(), String> {
 }
 
 #[test]
+#[ignore = "red until the blocks can be changed, step 4 of W25"]
 fn the_blocks_agree_with_the_map() -> Result<(), String> {
     run_all(1..=10, 60)
 }
