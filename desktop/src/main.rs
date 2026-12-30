@@ -51,9 +51,12 @@ fn main() -> Result<(), egui_cpu::AppError> {
     // Made once: the closure is asked for the window when the system is ready for one.
     let mut args = Some(args);
     egui_cpu::run_app(config, move |ctx| {
-        let args = args
-            .take()
-            .unwrap_or_else(|| Err("the window was made twice".into()));
-        window::Window::new(&ctx, args)
+        let (args, wrong) = args.take().unwrap_or_else(|| {
+            (
+                args::Args::default(),
+                Some("the window was made twice".into()),
+            )
+        });
+        window::Window::new(&ctx, args, wrong)
     })
 }

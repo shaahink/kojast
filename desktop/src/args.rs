@@ -47,10 +47,19 @@ pub struct Args {
     pub timing_log: Option<PathBuf>,
 }
 
-/// Reads the words after the program's name. The error says what is wrong, without the
-/// usage; `--help` is such an error, with nothing wrong.
-pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
+/// Reads the words after the program's name: what is asked for, and what is wrong with the
+/// words if anything is, without the usage; `--help` is such a fault, with nothing wrong.
+/// With a fault nothing is asked for but the script that was named before it, so that a
+/// script can take a picture of the page that says what is wrong.
+pub fn parse(words: impl IntoIterator<Item = OsString>) -> (Args, Option<String>) {
     let mut args = Args::default();
+    match read(words, &mut args) {
+        Ok(()) => (args, None),
+        Err(why) => (Args::default(), Some(why)),
+    }
+}
+
+fn read(words: impl IntoIterator<Item = OsString>, args: &mut Args) -> Result<(), String> {
     let mut words = words.into_iter();
     let (mut given, mut options_ended) = (Vec::new(), false);
     while let Some(word) = words.next() {
@@ -90,7 +99,7 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, String> 
             _ => return Err(format!("unknown option {option}")),
         }
     }
-    Ok(args)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -98,7 +107,22 @@ mod tests {
     use super::*;
 
     fn parsed(words: &[&str]) -> Result<Args, String> {
-        parse(words.iter().map(OsString::from))
+        match parse(words.iter().map(OsString::from)) {
+            (args, None) => Ok(args),
+            (_, Some(why)) => Err(why),
+        }
+    }
+
+    #[test]
+    fn a_script_named_before_a_fault_is_all_that_is_kept() {
+        let words = ["--root", "made up", "--script", "keys.txt", "--rot"];
+        let (args, why) = parse(words.iter().map(OsString::from));
+        let expected = Args {
+            script: Some("keys.txt".into()),
+            ..Args::default()
+        };
+        assert_eq!(args, expected);
+        assert_eq!(why.as_deref(), Some("unknown option --rot"));
     }
 
     #[test]

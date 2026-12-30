@@ -172,12 +172,10 @@ struct Keys {
 impl Window {
     /// Opens the window and starts the thread that talks to the engine. If the command
     /// line names a folder, an engine is found or started for it at once.
-    pub fn new(ctx: &egui::Context, args: Result<Args, String>) -> Self {
+    /// `wrong` says what was wrong with the command line, if anything was.
+    pub fn new(ctx: &egui::Context, args: Args, wrong: Option<String>) -> Self {
         look::set(ctx);
-        let (mut message, args) = match args {
-            Ok(args) => (None, args),
-            Err(why) => (Some(why), Args::default()),
-        };
+        let mut message = wrong;
         let log = match args.timing_log.as_deref().map(TimingLog::create) {
             Some(Ok(log)) => log,
             Some(Err(e)) => {
