@@ -121,7 +121,7 @@ pub fn look(path: &Path) -> Look {
 
 /// That nothing is there is an answer and not a problem: by the time an event or a name
 /// is followed up, the file may have gone again.
-fn seen(meta: io::Result<fs::Metadata>) -> Look {
+pub fn seen(meta: io::Result<fs::Metadata>) -> Look {
     match meta.and_then(|meta| entry_of(&meta)) {
         Ok(entry) => Look::Entry(entry),
         Err(e) if is_gone(&e) => Look::Nothing,

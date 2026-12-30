@@ -2,7 +2,7 @@
 //! could not read. It does not follow links and does not watch for changes; what
 //! `watch.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::SystemTime;
 
+use crate::lister::{is_gone, seen};
+use crate::live::Look;
 use crate::{Entry, Error, Index, Kind, Problem, unix_seconds};
 
 const THREADS: usize = 8;
@@ -20,6 +22,8 @@ struct Found {
     entries: Vec<(PathBuf, Entry)>,
     refused: Vec<Problem>,
     failed: Vec<Problem>,
+    /// Folders that were there when the folder above them was listed, and then were not.
+    gone: BTreeSet<PathBuf>,
 }
 
 impl Found {
@@ -27,13 +31,15 @@ impl Found {
         self.entries.append(&mut other.entries);
         self.refused.append(&mut other.refused);
         self.failed.append(&mut other.failed);
+        self.gone.append(&mut other.gone);
     }
 
     /// Adds the name `path`, given what the system says about it.
     fn add(&mut self, path: PathBuf, meta: io::Result<fs::Metadata>) {
-        match meta.and_then(|meta| entry_of(&meta)) {
-            Ok(entry) => self.entries.push((path, entry)),
-            Err(e) => self.failed.push(problem(&path, &e)),
+        match seen(meta) {
+            Look::Entry(entry) => self.entries.push((path, entry)),
+            Look::Nothing => {}
+            Look::Unreadable(error) => self.failed.push(Problem { path, error }),
         }
     }
 }
@@ -41,8 +47,9 @@ impl Found {
 /// Indexes everything under `root`, as the user running this.
 ///
 /// A folder that cannot be listed, or an entry that cannot be read, is recorded
-/// in the index. It is an error only if `root` is not a folder that can be reached,
-/// or the walk itself could not run.
+/// in the index. What went away during the walk is not there, and no problem: `kojast
+/// watch` sees it the same way. It is an error only if `root` is not a folder that can be
+/// reached, or goes away itself, or the walk itself could not run.
 pub fn walk(root: &Path) -> Result<Index, Error> {
     let taken_at = unix_seconds(SystemTime::now())?;
     let shown_root = std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?;
@@ -87,7 +94,12 @@ fn list_below(root: &Path, mut level: Vec<PathBuf>, all: &mut Found) -> Result<(
         let folders = found.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
         level = folders.map(|(path, _)| path.clone()).collect();
         all.append(found);
+        if all.gone.contains(Path::new("")) {
+            let gone = io::Error::from(io::ErrorKind::NotFound);
+            return Err(Error::io("list", root, gone));
+        }
     }
+    all.entries.retain(|(path, _)| !all.gone.contains(path));
     Ok(())
 }
 
@@ -116,7 +128,11 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
         while let Some(folder) = folders.get(next.fetch_add(1, Ordering::Relaxed)) {
             match list_folder(root, folder) {
                 Ok(listing) => found.append(listing),
-                Err(e) => found.refused.push(problem(folder, &e)),
+                Err(e) if is_gone(&e) => found.gone.extend([folder.clone()]),
+                Err(e) => found.refused.push(Problem {
+                    path: folder.clone(),
+                    error: e.to_string(),
+                }),
             }
         }
         found
@@ -176,13 +192,6 @@ pub fn entry_of(meta: &fs::Metadata) -> io::Result<Entry> {
         size: (kind == Kind::File).then_some(meta.len()),
         modified: unix_seconds(meta.modified()?).map_err(io::Error::other)?,
     })
-}
-
-fn problem(path: &Path, error: &io::Error) -> Problem {
-    Problem {
-        path: path.to_path_buf(),
-        error: error.to_string(),
-    }
 }
 
 /// What goes away between two steps of the walk. Each step is given a disk on which that
