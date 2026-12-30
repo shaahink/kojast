@@ -71,7 +71,9 @@ Every answer says whether it is complete, and if not, why. `kojast` with no argu
 | [docs/matches.md](docs/matches.md) | What "the index matches the disk" means |
 | [docs/verification.md](docs/verification.md) | The checks, and how to run them |
 | [docs/engineering.md](docs/engineering.md) | Principles, code rules, glossary |
-| [docs/knowledge.md](docs/knowledge.md) | Everything measured and learned so far |
+| [bench/RESULTS.md](bench/RESULTS.md) | Everything measured so far |
+| [docs/platform-facts.md](docs/platform-facts.md) | What Linux, Windows and their tools really do, each fact with its test |
+| [docs/lessons.md](docs/lessons.md) | What was learned, each lesson with its source |
 | [reports/](reports/README.md) | The research, the reviews and the earlier design |
 | [CHANGELOG.md](CHANGELOG.md) | What changed for a user |
 | [SECURITY.md](SECURITY.md) | Who can connect to an engine, and how to report a problem |

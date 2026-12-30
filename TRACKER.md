@@ -119,7 +119,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Ground | W33 the flaky socket test; every red run recorded | | done |
 | Ground | W21 measuring as one command, with records and one file of targets | | done; the row `burst_made_asked_after` is not steady and decides nothing yet (X20) |
 | Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | done; the nightly job runs from `main` only (X9) |
-| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
+| Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | done; `docs/knowledge.md` is a page of pointers (`tracker/phase-3/w36b.md`) |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |
 | Ground | W22 what the cold review left | W34 | done; decisions K57 to K59 by the run |
@@ -144,7 +144,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 
 ## Figures by task
 
-Generated into `bench/RESULTS.md` from the records, from W21 on. Until then: `docs/knowledge.md` section 2 and `tracker/week-2.md`, "Figures by task", read with the corrections in `tracker/phase-3/findings.md` (D1 to D3).
+Generated into `bench/RESULTS.md` from the records, from W21 on. Before that: the same page, "Before the records", where the corrections D1 to D3 are made, and `tracker/week-2.md`, "Figures by task", read with those corrections in `tracker/phase-3/findings.md`.
 
 ## For the owner
 

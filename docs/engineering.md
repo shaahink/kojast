@@ -63,7 +63,7 @@ Not checked yet:
 - **A file opens with a comment saying what it is for** and what it deliberately leaves out.
 - **Names come from the glossary** below. One concept, one word.
 - **Functions fit on a screen.** A longer one needs a reason in its comment.
-- **Comments say why, not what.** A measured reason cites `knowledge.md`.
+- **Comments say why, not what.** A measured reason cites its fact test, or `bench/RESULTS.md`.
 - **Errors are typed in libraries** (`error.rs`) and carry what the caller needs to act. Binaries add context at the top.
 - **No macros to save typing.** Macros only where a function cannot do the job.
 - **No clever generics.** A concrete type until a second caller needs another.
@@ -123,7 +123,9 @@ Few documents, each with one job, each kept true by a check where that is possib
 | `docs/matches.md` | What "the index matches the disk" means | `xtask/src/decisions.rs` has its decisions; the fact tests it names |
 | `docs/engineering.md` | This file | |
 | `docs/verification.md` | The checks that exist, and what is planned | Changed with `xtask` |
-| `docs/knowledge.md` | Measurements and lessons from research and from building | Appended after every step; wrong entries corrected in place |
+| `bench/RESULTS.md` | Every figure of Kojast, and what was measured before the records | `cargo xtask bench-report --check` for the part made from records |
+| `docs/platform-facts.md` | What the systems and their tools do | The fact test named in each line |
+| `docs/lessons.md` | What was learned, each with its source | Added to after every step; wrong entries corrected in place |
 | `reports/README.md` | Which report still holds | A line for each new report |
 | `CHANGELOG.md`, `SECURITY.md` | What changed for a user; who can connect, and how to report a problem | By review |
 | Rustdoc | How to call each public item | `missing_docs` |
@@ -136,7 +138,7 @@ Most of the code will be written by agents working through a plan. What that req
 
 - **Every task states a command that passes or fails.** "Looks right" is not a result.
 - **`cargo xtask check` passes before a task is reported done**, and the report shows the last lines.
-- **Agents start from `TRACKER.md`**, which says what to read for a task, and add what they learned to `docs/knowledge.md` afterwards.
+- **Agents start from `TRACKER.md`**, which says what to read for a task, and afterwards add what they learned to `docs/lessons.md` or `docs/platform-facts.md`.
 - **GPL sources are for reading, never copying.** `anything`, `Anything`, `FSearch` and `Kerything` are GPL. In phase three they are not opened at all (`TRACKER.md`). MIT code taken from Cardinal, Lokii or goz keeps its copyright notice in `THIRD_PARTY.md`.
 - **A task changes one crate where it can.** A change to the live rules, the threads, the protocol or the index gets a second reader (`TRACKER.md`).
 - **Elevated steps are batched into one script** and announced before the prompt appears; `sudo` is disabled on the development machine.
