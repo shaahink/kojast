@@ -452,14 +452,12 @@ impl Block {
             let is_across = next + needle.len() > name.end;
             #[cfg(test)]
             let is_across = is_across && !fault::is_on(fault::Fault::MatchAcrossNames);
-            if is_across {
-                from = next + 1; // It runs over into the next name.
-                continue;
-            }
             let name_bytes = &self.names[name.clone()];
-            if others.iter().all(|word| word.find(name_bytes).is_some()) {
+            if !is_across && others.iter().all(|word| word.find(name_bytes).is_some()) {
                 bits::set(found, at);
             }
+            // Also after a match that runs over into the next name: this was the first one
+            // in the name, and any later one runs over too.
             from = name.end;
         }
     }
