@@ -42,7 +42,7 @@ These faults were first made by hand in phases one and two. The others made then
 - *In the feed of Windows* (`tracker/week-1.md`, W4, with the test that saw each): `watch` does not wait for the first read; an empty batch is dropped; any spelling of a name is accepted; short names are taken as they are; lost access is not asked for; a moved root is not asked for; access to the root is not asked for.
 - *In the engine and its clients* (`tracker/week-2.md`, W16, "Faults put in on purpose", and the three checks taken out after its review): 23, in `serve.rs`, `ask.rs`, `inbox.rs` and `watch.rs`, which W38 has split since.
 
-**Known to be wrong:** a change made through a short name that was set by hand is missed, and the state stays `live` (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`; `tracker/phase-3/w35.md`). `tracker/week-1.md` has it under "relied on", with a reason that is not so: an ordinary user can set one.
+**Known to be wrong:** a change made through a short name that was set by hand is missed, and the state stays `live` (X29; pinned by `a_change_through_a_short_name_set_by_hand_is_missed`, which is ignored in the gate; what Windows reports is in `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`). `tracker/week-1.md` has it under "relied on", with a reason that is not so: an ordinary user can set one.
 
 **Relied on and not tested** is listed where it was found: `tracker/week-1.md` under W5, and `reports/Design note, asking the running engine.md`, section 10.
 
