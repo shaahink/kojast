@@ -222,6 +222,30 @@ fn exit_code(decides: bool, is_within: bool) -> u8 {
     }
 }
 
+/// A line of `bench/results/index.jsonl`.
+#[derive(Clone, Debug)]
+struct Line {
+    run: String,
+    commit: String,
+    record: String,
+    is_prototype: bool,
+}
+
+fn parse_line(text: &str) -> Result<Line> {
+    let line: Value = serde_json::from_str(text)?;
+    let word = |key: &str| line[key].as_str().unwrap_or_default().to_string();
+    Ok(Line {
+        run: word("run"),
+        commit: word("commit"),
+        record: word("record"),
+        is_prototype: false,
+    })
+}
+
+fn record_of(_line: &Line, text: &str) -> Result<Option<Record>> {
+    parse_record(text).map(Some)
+}
+
 /// The records without a line in the index, and the lines without a record or given twice.
 fn unmatched(indexed: &[String], on_disk: &[String]) -> Vec<String> {
     let no_line = on_disk.iter().filter(|name| !indexed.contains(name));
@@ -931,5 +955,55 @@ ratio = 1.1
         }
         let twice = names(&["raw/a.json", "raw/a.json", "raw/b.json"]);
         assert_eq!(unmatched(&twice, &both).len(), 1, "a line given twice");
+    }
+
+    const PROTOTYPE_LINE: &str = "{\"kind\": \"prototype\", \"run\": \"p\", \"commit\": \"c\", \
+        \"record\": \"raw/p.json\"}";
+    const PROTOTYPE: &str = "{\"schema\": 1, \"run\": \"p\", \"commit\": \"c\", \"system\": \"linux\", \
+        \"started\": \"2026-12-30T01:28:14+0000\", \"part\": \"fill\", \"metrics\": []}";
+
+    #[test]
+    fn a_record_of_the_prototype_needs_its_line_and_is_not_a_session() -> Result<()> {
+        let there = ["raw/p.json".to_string()];
+        assert_eq!(unmatched(&[], &there).len(), 1, "without its line");
+        let line = parse_line(PROTOTYPE_LINE)?;
+        assert_eq!(
+            unmatched(std::slice::from_ref(&line.record), &there),
+            [""; 0]
+        );
+        assert!(record_of(&line, PROTOTYPE)?.is_none());
+        for field in ["run", "commit", "started", "system", "part"] {
+            let without = PROTOTYPE.replace(&format!("\"{field}\""), "\"other\"");
+            assert!(record_of(&line, &without).is_err(), "without {field}");
+        }
+        assert!(record_of(&line, "not JSON").is_err());
+        let unknown = PROTOTYPE_LINE.replace("prototype", "draft");
+        assert!(parse_line(&unknown).is_err(), "a kind nobody knows");
+        Ok(())
+    }
+
+    /// `part` tells them apart: only the prototype's script measures in parts.
+    #[test]
+    fn a_session_is_not_excused_by_calling_it_a_prototype() -> Result<()> {
+        let session = record("c", &[("search_e", "new", "ms", 1.0)]).replace("run-c", "p");
+        let line = parse_line(PROTOTYPE_LINE)?;
+        assert!(record_of(&line, &session).is_err());
+        let plain = parse_line(&PROTOTYPE_LINE.replace("\"kind\": \"prototype\", ", ""))?;
+        assert!(record_of(&plain, &session)?.is_some());
+        assert!(record_of(&plain, PROTOTYPE).is_err(), "nor the other way");
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_that_names_another_run_or_commit_is_an_error() -> Result<()> {
+        let session = record("c", &[("search_e", "new", "ms", 1.0)]).replace("run-c", "p");
+        for (key, value) in [("run", "p"), ("commit", "c")] {
+            let from = format!("\"{key}\": \"{value}\"");
+            let wrong = PROTOTYPE_LINE.replace(&from, &format!("\"{key}\": \"other\""));
+            assert!(record_of(&parse_line(&wrong)?, PROTOTYPE).is_err(), "{key}");
+            let wrong = wrong.replace("\"kind\": \"prototype\", ", "");
+            assert!(record_of(&parse_line(&wrong)?, &session).is_err(), "{key}");
+        }
+        Ok(())
     }
 }
