@@ -227,7 +227,9 @@ fn packing_32_blocks() -> Result<()> {
 fn what_a_snapshot_costs() -> Result<()> {
     let mut blocks = by_listing(&index()?)?;
     say_size("before", &blocks);
-    let made = times(1001, || drop(black_box(blocks.clone())));
+    let made = times(1001, || {
+        black_box(blocks.clone());
+    });
     println!("made and dropped: {:.4} ms, slowest {:.4}", made.0, made.1);
     let rows: Vec<Row> = blocks.rows().step_by(1 + blocks.len() / 2000).collect();
     for is_held in [false, true] {
