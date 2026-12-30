@@ -28,10 +28,10 @@ struct Found {
 }
 
 impl Found {
-    /// What the listing of `folder` says of its names.
+    /// What the listing of `folder` says of its names. If it has one twice, the last counts.
     fn of(folder: &Path, names: Vec<(OsString, Look)>) -> Self {
         let mut found = Found::default();
-        for (name, look) in names {
+        for (name, look) in BTreeMap::from_iter(names) {
             found.add(folder.join(name), look);
         }
         found
