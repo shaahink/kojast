@@ -176,7 +176,7 @@ mod tests {
     use crate::{Caller, Entry, Kind, Query, Sort, View, Wanted};
 
     /// Every rule, with whether it hides the entry.
-    fn every_rule() -> [(&'static str, Entry, bool); 23] {
+    fn every_rule() -> [(&'static str, Entry, bool); 43] {
         let link = Entry {
             kind: Kind::Link,
             ..folder()
@@ -202,6 +202,26 @@ mod tests {
             ("c/B/x", file(1), true),
             ("c/CACHEDIR.TAG", file(1), true),
             ("CACHEDIR.TAG", file(1), false),
+            ("d", folder(), false),
+            ("d/.DS_Store", file(1), true),
+            ("d/.venv", folder(), true),
+            ("d/Cargo.toml", file(1), false),
+            ("d/__pycache__", folder(), true),
+            ("d/node_modules", folder(), true),
+            ("d/obj", folder(), false),
+            ("d/target", folder(), true),
+            ("e", folder(), false),
+            ("e/pom.xml", file(1), false),
+            ("e/target", folder(), true),
+            ("f", folder(), false),
+            ("f/bin", folder(), true),
+            ("f/x.fsproj", file(1), false),
+            ("g", folder(), false),
+            ("g/obj", folder(), true),
+            ("g/x.vbproj", file(1), false),
+            ("h", folder(), false),
+            ("h/obj", folder(), true),
+            ("h/x.csproj", file(1), false),
             ("target", folder(), false),
             ("target/x", file(1), false),
             ("z", file(1), false),

@@ -304,7 +304,7 @@ impl Watcher {
         match search_trusting(self.live.index(), trust, query, &wanted, &stop) {
             Ok(found) => to_line(&found, bound, &self.or_else),
             Err(Stopped::Asked) => Ok(Refusal::SearchStopped(patience.as_secs()).line()),
-            // A thread that panicked has its message on standard error, and will again.
+            // A thread of the search has failed, which ends the engine as with a lister.
             Err(why) => Err(Error::Search(why)),
         }
     }
@@ -415,6 +415,8 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    #[cfg(any(target_os = "linux", windows))]
+    use std::sync::mpsc::Receiver;
     use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -715,28 +717,9 @@ mod tests {
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn an_entry_that_has_no_place_in_the_index_ends_the_engine() -> TestResult {
-        let name = format!("kojast-misfit-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        fs::create_dir_all(&folder)?;
-        let disk = fs::canonicalize(&folder)?;
-        let (mut feed, mut reader) = Feed::open(&disk)?;
-        start(move || while reader.next().is_ok() {})?;
-        feed.watch(Path::new(""))?;
-        let (post, inbox) = Inbox::new();
-        let list_post = post.clone();
         let list = |_: &Path| Listing::Names(vec![("nowhere/x".into(), seen(Kind::File))]);
-        let hand_over =
-            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
-        let listers = Listers::start_with(1, &disk, list, hand_over)?;
-        let root = Root {
-            shown: folder.clone(),
-            disk,
-        };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
-        let (send, ended) = channel();
-        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
+        let (folder, _post, ended) = engine_until_it_ends("kojast-misfit", list, |_| {})?;
         let ended = ended.recv_timeout(Duration::from_secs(10));
-        drop(post);
         fs::remove_dir_all(&folder)?;
         let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
         let error = error.ok_or("no error")?;
@@ -744,14 +727,24 @@ mod tests {
         Ok(())
     }
 
-    /// An engine over a new folder that holds the folder `d`. No event reaches it. `prepare`
-    /// is called before it starts.
     #[cfg(any(target_os = "linux", windows))]
     fn engine_without_events(
         name: &str,
         list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
         prepare: impl FnOnce(&mut Watcher),
     ) -> Result<(PathBuf, Post), Box<dyn Error>> {
+        let (folder, post, _) = engine_until_it_ends(name, list, prepare)?;
+        Ok((folder, post))
+    }
+
+    /// An engine over a new folder that holds the folder `d`, and how it ends. No event
+    /// reaches it. `prepare` is called before it starts.
+    #[cfg(any(target_os = "linux", windows))]
+    fn engine_until_it_ends(
+        name: &str,
+        list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
+        prepare: impl FnOnce(&mut Watcher),
+    ) -> Result<(PathBuf, Post, Receiver<Result<(), String>>), Box<dyn Error>> {
         let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("d"))?;
         let disk = fs::canonicalize(&folder)?;
@@ -769,8 +762,9 @@ mod tests {
         };
         let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
         prepare(&mut watcher);
-        start(move || drop(watcher.serve(inbox)))?;
-        Ok((folder, post))
+        let (send, ended) = channel();
+        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
+        Ok((folder, post, ended))
     }
 
     /// K69. The answer says so and has no rows, and the next question is answered.
