@@ -256,8 +256,7 @@ impl Live {
     pub fn apply(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) -> Result<(), Misfit> {
         self.apply_one(event, look)?;
         // An event can take away the last folder that waited; no listing follows then.
-        self.scanned |= self.waiting == 0;
-        Ok(())
+        self.see_if_scanned()
     }
 
     fn apply_one(&mut self, event: Event, look: impl FnOnce(&Path) -> Look) -> Result<(), Misfit> {
@@ -458,8 +457,23 @@ impl Live {
                 }
             }
         }
-        self.scanned |= self.waiting == 0;
+        self.see_if_scanned()
+    }
+
+    /// The end of the first scan, if this is it. The depths in the index are checked first, so
+    /// that no index with a wrong one is ever called live (`docs/decisions.md`, K74).
+    fn see_if_scanned(&mut self) -> Result<(), Misfit> {
+        if !self.scanned && self.waiting == 0 {
+            self.index.scan_is_over()?;
+            self.scanned = true;
+        }
         Ok(())
+    }
+
+    /// Packs so many blocks if the index is loose, or is being packed. Whether more is to be
+    /// done. An error is one as for [`apply`](Live::apply).
+    pub fn pack_some(&mut self, blocks: usize) -> Result<bool, Misfit> {
+        Ok(self.index.is_loose() && !self.index.pack_some(blocks)?)
     }
 
     /// Whether a folder above `folder` was touched after `point`.
@@ -1069,38 +1083,41 @@ pub(crate) mod tests {
     }
 
     /// A touch comes with every name made in the root, so its cost must not grow with the
-    /// index. Only the one listing that follows many touches looks at all of it.
+    /// index. Only the one listing that follows many touches looks at all of it: at each path in
+    /// the map, and in the blocks at no path, which is why they count nothing here.
     #[test]
-    fn a_touch_looks_at_nothing_below_that_was_not_refused() {
+    fn a_touch_looks_at_nothing_below_that_was_not_refused() -> Result<(), Misfit> {
         const FOLDERS: usize = 1000;
         let all: Vec<String> = (0..FOLDERS).map(|i| format!("d{i}")).collect();
         let root: Vec<_> = all.iter().map(|name| (name.as_str(), folder())).collect();
-        let mut live = live_with(&root);
-        for (path, point) in asked(&mut live) {
-            live.take_listing(&path, point, names(&[]));
-        }
-        assert_eq!(live.waiting(), 0);
-        visits();
-        for _ in 0..FOLDERS {
-            event(&mut live, "", Change::Touched, folder());
-        }
-        assert_eq!(visits(), 0);
-        fill(&mut live, "", names(&root));
-        assert_eq!(visits(), FOLDERS, "once by the listing");
-        fill(&mut live, "", names(&root));
-        assert_eq!((visits(), live.waiting()), (FOLDERS, 0));
+        for (mut live, by_listing) in both_with(&root)?.into_iter().zip([FOLDERS, 0]) {
+            for (path, point) in asked(&mut live) {
+                live.take_listing(&path, point, names(&[]));
+            }
+            assert_eq!(live.waiting(), 0);
+            visits();
+            for _ in 0..FOLDERS {
+                event(&mut live, "", Change::Touched, folder());
+            }
+            assert_eq!(visits(), 0);
+            fill(&mut live, "", names(&root));
+            assert_eq!(visits(), by_listing, "once by the listing");
+            fill(&mut live, "", names(&root));
+            assert_eq!((visits(), live.waiting()), (by_listing, 0));
 
-        // One that waits is found all the same.
-        event(&mut live, "d7", Change::Unsure, folder());
-        let d7 = point(&mut live, "d7");
-        visits();
-        for _ in 0..FOLDERS {
-            event(&mut live, "", Change::Touched, folder());
+            // One that waits is found all the same.
+            event(&mut live, "d7", Change::Unsure, folder());
+            let d7 = point(&mut live, "d7");
+            visits();
+            for _ in 0..FOLDERS {
+                event(&mut live, "", Change::Touched, folder());
+            }
+            assert_eq!(visits(), 0);
+            live.take_listing(Path::new("d7"), d7, Listing::Refused("no".into()));
+            assert!(lists(&mut live).contains(&"d7".into()));
+            assert!(live.refused.is_empty(), "{:?}", live.refused);
         }
-        assert_eq!(visits(), 0);
-        live.take_listing(Path::new("d7"), d7, Listing::Refused("no".into()));
-        assert!(lists(&mut live).contains(&"d7".into()));
-        assert!(live.refused.is_empty(), "{:?}", live.refused);
+        Ok(())
     }
 
     /// The folder that was touched may itself have been listed again meanwhile, or failed.
@@ -1861,6 +1878,29 @@ pub(crate) mod tests {
         assert!(live.scanned, "nothing waits to be listed");
         live.take_listing(Path::new("d"), d, Listing::Gone);
         assert!(live.scanned);
+    }
+
+    /// K74. Nothing is called scanned, and so no answer `complete`, before the depths are right:
+    /// here `a/b` is in a file. The scan can end with a listing and with an event.
+    #[test]
+    fn an_index_with_a_wrong_depth_does_not_end_the_first_scan() {
+        for by_event in [false, true] {
+            let mut live = Live::over(crate::blocks::tests::with_wrong_depth().into());
+            let root = point(&mut live, "");
+            let mut given = Ok(());
+            if by_event {
+                live.take_listing(
+                    Path::new(""),
+                    root,
+                    names(&[("a", file(1)), ("d", folder())]),
+                );
+                given = live.apply(Event::Name("d".into(), Change::Vanished), |_| Look::Nothing);
+            } else {
+                given = given.and(live.listed(Path::new(""), root, names(&[("a", file(1))])));
+            }
+            assert_eq!(given, Err(Misfit::NoFolder(system("a/b"))), "{by_event}");
+            assert!(!live.scanned);
+        }
     }
 
     /// Events that the feed lost during the first scan do not end it.

@@ -261,6 +261,24 @@ fn a_small_tree_that_is_packed_is_not_loose() -> Result<(), Misfit> {
     Ok(())
 }
 
+/// The list of blocks gives back its room too, or what is left after much was removed would be
+/// loose again after every change.
+#[test]
+fn what_is_left_of_a_large_tree_is_not_loose_when_it_is_packed() -> Result<(), Misfit> {
+    let mut rows = tree(1, 3);
+    rows.push(row("z", folder()));
+    let mut blocks = Blocks::from_rows(rows)?;
+    for i in 0..2000 {
+        let name = Path::new("z").join(format!("{i:0250}"));
+        blocks.put(&name, file(1))?;
+    }
+    blocks.remove("z".as_ref());
+    while !blocks.pack_some(8)? {}
+    blocks.put("a new one".as_ref(), file(1))?;
+    assert_eq!((blocks.list.len(), blocks.is_loose()), (1, false));
+    Ok(())
+}
+
 #[test]
 fn a_depth_that_cannot_be_is_found() -> Result<(), Misfit> {
     let limits = Limits::USUAL;
@@ -285,6 +303,11 @@ fn a_depth_that_cannot_be_is_found() -> Result<(), Misfit> {
     blocks.blocks_mut().remove(0);
     assert!(blocks.scan_is_over().is_err());
     Ok(())
+}
+
+/// The file `a`, and an entry below it.
+pub fn with_wrong_depth() -> Blocks {
+    as_given(&[("", &[(0, "a", file(1)), (1, "b", file(1))])])
 }
 
 /// A folder, and the entries of a block: depth, name and what it is.

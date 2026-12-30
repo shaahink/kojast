@@ -1,7 +1,7 @@
 [package]
 name = "kojast"
 version = "0.0.0"
-description = "Instant filename search: walker, naive index, one-shot search and live updates"
+description = "Instant filename search: walker, one-shot search and live updates"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true

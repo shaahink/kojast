@@ -9,8 +9,7 @@
 //! with the map (`model.rs`). Ported from `spikes/live-index`; what was decided is in
 //! `reports/Design note, the blocks in the product.md`.
 //!
-//! The engine holds them beside its map in shadow mode only (`index/shadow.rs`), until it
-//! answers from them (task W26b).
+//! The engine and every saved index hold their entries in them, behind `Index`.
 #![deny(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
 mod bits;
@@ -296,6 +295,9 @@ impl Blocks {
         }
         self.packing = self.list.get(end).map(|block| block.first.clone());
         self.blocks_mut().splice(start..end, builder.finish());
+        if self.packing.is_none() {
+            self.blocks_mut().shrink_to_fit();
+        }
         Ok(self.packing.is_none())
     }
 

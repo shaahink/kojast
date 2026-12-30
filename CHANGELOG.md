@@ -13,6 +13,11 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 ### Changed
 
+- **A search of the engine takes 1 to 7 milliseconds where it took 70 to 1,000, its first scan half the time, and it holds a third of the memory on Windows and half on Linux.** `kojast watch` holds the index in a new, compact form. Answers, their order and the saved file are the same as before. The figures, with the program Everything beside them, are in `tracker/phase-3/gate-b.md`.
+- `kojast index` and `kojast search --saved` use the same form and do not gain by it: `kojast index` takes about a sixth longer, and a search of a saved file a little longer, since the file is read into that form first.
+- An answer with every row of a large search (`--limit 0`) takes a fifth to a half longer than before: 0.4 s for 200,000 rows. With a limit it takes milliseconds.
+- While a program asks `kojast watch` without pause, the index is right later after many changes than it was: 10.7 s after 20,000 new files on Windows, where it was 6.6 s. The engine now answers some thousand questions in that time, and each is made by the thread that applies the changes. Asked now and then, it is right as soon as before.
+- A name of more than 60,000 bytes, or an entry in more than 65,535 folders, is an error that ends `kojast watch` and `kojast index`, and a saved index with one is refused. No system has such names; a file changed by hand can.
 - **An error that is not a refusal no longer counts as one.** If a folder cannot be read for another reason than missing access (a passing input or output error, a path that is too long), what the index held below it stays, the folder is named in `unwatched_folders` and the answer is `partial`. If the details of one name cannot be read, the name stays and is named in `failed_entries`. Both were `denied` before, and the entries were removed. The engine asks again by itself.
 - A change of a folder's own times or rights no longer makes `kojast watch` read everything below it again: the folder is listed by itself, and only what differs is read.
 - `kojast watch` ends with an error if one of its listing threads fails; it went on with a folder that was never listed.
@@ -26,6 +31,8 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 ### Known
 
+- On Linux, a file that is changed only through a shared memory map keeps its old time of change in the index, and the answer still says `complete`: the system reports no such change (`tracker/phase-3/findings.md`, X61). So it was before this phase.
+- On Linux, a file system mounted over a folder that is watched brings no event: what it holds is not in the index until the folder is listed again, and the answer still says `complete` (task W30).
 - On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (`tracker/phase-3/findings.md`, X25).
 - On Windows, a change made through a short name that was set by hand (`fsutil file setshortname`) is missed, and the answer still says `complete` (`tracker/phase-3/findings.md`, X29).
 - A folder below the root that was given up after such an error, and that gets no event afterwards, stays named until the engine is started again.

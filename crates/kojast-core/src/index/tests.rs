@@ -42,8 +42,8 @@ impl TryFrom<Index> for Blocks {
 impl Index {
     /// The same entries, held by the map and by the blocks.
     pub fn both(rows: Vec<Row>) -> Result<[Index; 2], Misfit> {
-        let blocks = Blocks::from_rows(rows.clone())?;
-        Ok([Index::from_rows(rows)?, blocks.into()])
+        let map = Index::from_rows_in_a_map(rows.clone())?;
+        Ok([map, Index::from_rows(rows)?])
     }
 }
 

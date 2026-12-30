@@ -81,6 +81,8 @@ All must hold. Then the swap starts at once.
 4. **The stop rule:** if a search without a match, or `e` with its first 100 rows, from a connected client, takes more than 1.5 times what Everything takes over all it holds in the same session, the switch is not merged. The map stays, the cause is written down, and the run goes on with the tasks that do not need the blocks.
 5. A reader who has seen none of the run reads the whole difference to `main` and tries to make each claim false. What falls under the first kind of finding above is fixed before the third stretch.
 
+**State of Gate B, 2026-12-30, 21:00: passed, two musts missed** (`tracker/phase-3/gate-b.md`). Points 1 and 2: met. Point 3: taken on all three trees; two of the three records say "disturbed" and stand by K128. Point 4: the stop rule is not met by far, 0.06 to 0.41 times Everything where 1.5 is allowed. Point 5: one finding of the first kind, older than the phase (X61), which is the next task with W26c.
+
 ## Rules for every task
 
 Checked by the gate (from W34 on, where marked *W34*):
@@ -142,7 +144,8 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Swap | W43 a pool of our own for searching | W25 | done as a module the engine does not use: 83 lines, `crates/kojast/src/pool.rs`; decisions K92 and K93 by the run; the timings on the real trees are open |
 | Swap | W26a shadow mode: map and blocks side by side in the engine | W23b, W25, W43, W44 | done: **no difference** between the map and the blocks in 100 churn seeds on each system (655,000 changes, everything compared after each, 40,000 answers) nor through a scan and a burst of `C:\Code` and of the Linux corpus (413,000 changes, 990 answers, every entry at each end); the gate runs 10 seeds of it and 3 with a fault in the blocks, which must be red (`tracker/phase-3/w26a.md`); three times its expected size; not covered: packing in the running engine, which W26b adds and runs again; decisions K119 to K123; left: X57, and X58 to X60: the tree of churn has no capitals, no names that are not ASCII and nothing `tidy` hides, so three kinds of damage in the blocks pass it |
 | Swap | X58 to X60: churn in shadow mode sees capitals, names that are not ASCII and what `tidy` hides | W26a | done: each of the three faults is red and named; 20 seeds on each system with the new tree, no difference between the map and the blocks (`tracker/phase-3/x58.md`); decision K130; the 100 seeds are W26b's |
-| Swap | W26b the engine answers from the blocks. **Gate B** | W26a | todo, second run |
+| Swap | W26b the engine answers from the blocks. **Gate B** | W26a | **merged, must missed** (`tracker/phase-3/gate-b.md`): a search takes 0.8 to 7 ms where it took 70 to 1,000, against 13 to 22 ms for Everything in the same sessions; the first scan half the time; a third of the memory on Windows, half on Linux. Missed: the index is right later after a burst while a client asks without pause (X62, W26c); 88 to 159 bytes an entry where 80 are wanted (W27). Decisions K124 to K129; left: X61 to X64 |
+| Swap | X61 on Linux a change through a memory map is not reported: a fact test, and what the matching rules say of it | W26b | todo, second run, before the third stretch |
 | Harden | X29 a short name set by hand while the engine runs is followed (K104) | W26b | todo, second run |
 | Harden | W26c answers from a snapshot, off the owner thread | W26b |todo, next run |
 | Harden | W26d answers written as they are made; the map leaves the product | W26c |todo, next run |

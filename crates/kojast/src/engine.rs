@@ -79,14 +79,9 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
-/// How many threads search, with the one that owns the index. The map has no shares to give
-/// away, so that one does it all; shadow mode also asks the blocks.
-fn searchers() -> usize {
-    match cfg!(feature = "shadow-mode") {
-        true => usual_count(),
-        false => 1,
-    }
-}
+/// How many blocks are packed in one step, for which a question may have to wait: about 10 ms
+/// (`docs/decisions.md`, K62).
+const PACKED_AT_ONCE: usize = 32;
 
 /// How long a search may take (`docs/decisions.md`, K69). Nothing is applied meanwhile, and
 /// nobody else is answered.
@@ -97,6 +92,7 @@ pub(crate) struct Watcher {
     feed: Feed,
     pub live: Live,
     listers: Listers,
+    /// As many as there are listers, with the thread that owns the index.
     searchers: Pool,
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
@@ -131,7 +127,7 @@ impl Watcher {
             feed,
             live,
             listers,
-            searchers: Pool::new(searchers())?,
+            searchers: Pool::new(usual_count())?,
             unapplied,
             root_alone_since: None,
             age: Age(started),
@@ -169,15 +165,23 @@ impl Watcher {
                 }
                 Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
+                    // Only now, so whatever comes waits for one step at the most, and an engine
+                    // that has much to do does not look at every block each time (K124).
+                    let is_packing = self.live.pack_some(PACKED_AT_ONCE)?;
                     // If it is live now, it is until something comes.
                     let state = trust(&self.live, self.unapplied(), 1, ()).state;
-                    let waited = inbox.wait(self.root_alone_since.map(|_| ROOT_PAUSE));
+                    let root = self.root_alone_since.map(|_| ROOT_PAUSE);
+                    let waited = inbox.wait(is_packing.then_some(Duration::ZERO).or(root));
                     waited.map_err(|_| Error::Worker("all of them ended".into()))?;
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
             }
+            // In a check the owner is hardly ever idle, so it packs after each turn too.
             #[cfg(feature = "shadow-mode")]
-            shadow::agreed(&self.live)?;
+            self.live
+                .pack_some(PACKED_AT_ONCE)
+                .map_err(Error::from)
+                .and_then(|_| shadow::agreed(&self.live))?;
             // Nothing was in hand after a wait, and then this says nothing.
             inbox.took(begin.elapsed());
             if self.live.root_is_gone {
@@ -450,7 +454,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use kojast_core::Caller;
-    use kojast_core::live::{Event, Listing, Live, Look, Work};
+    use kojast_core::live::{Change, Event, Listing, Live, Look, Work};
     use serde_json::{Value, json};
 
     use super::{
@@ -742,17 +746,21 @@ mod tests {
     }
 
     /// K74. The index cannot say where such an entry is, so no answer could be right. No
-    /// system lists a name with a separator in it; a mistake in this program could.
+    /// system lists a name with a separator in it; a mistake in this program could. K88: nor one
+    /// that is longer than a block.
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn an_entry_that_has_no_place_in_the_index_ends_the_engine() -> TestResult {
-        let list = |_: &Path| Listing::Names(vec![("nowhere/x".into(), seen(Kind::File))]);
-        let (folder, _post, ended) = engine_until_it_ends("kojast-misfit", list, |_| {})?;
-        let ended = ended.recv_timeout(Duration::from_secs(10));
-        fs::remove_dir_all(&folder)?;
-        let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
-        let error = error.ok_or("no error")?;
-        assert!(error.contains("nowhere"), "{error}");
+        for (name, why) in [("nowhere/x", "nowhere"), (&"x".repeat(60_001), "too long")] {
+            let name = OsString::from(name);
+            let list = move |_: &Path| Listing::Names(vec![(name.clone(), seen(Kind::File))]);
+            let (folder, _post, ended) = engine_until_it_ends("kojast-misfit", list, |_| {})?;
+            let ended = ended.recv_timeout(Duration::from_secs(10));
+            fs::remove_dir_all(&folder)?;
+            let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
+            let error = error.ok_or("no error")?;
+            assert!(error.contains(why), "{:.200}", error);
+        }
         Ok(())
     }
 
@@ -818,6 +826,121 @@ mod tests {
             assert_eq!(answer, format!("{expected}\n"));
         }
         assert_eq!(after?["entries"], 1);
+        Ok(())
+    }
+
+    /// An engine that is not started, over an empty folder, whose index has the folder `d` with
+    /// 40,000 files and was changed as often as it has entries, so it is loose: some 80 blocks.
+    #[cfg(any(target_os = "linux", windows))]
+    fn loose_engine(name: &str) -> Result<(PathBuf, Watcher), Box<dyn Error>> {
+        let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let disk = fs::canonicalize(&folder)?;
+        let (feed, _) = Feed::open(&disk)?;
+        let listers = Listers::start_with(1, &disk, |_| Listing::Gone, |_, _, _| true)?;
+        let root = Root {
+            shown: folder.clone(),
+            disk,
+        };
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
+        let file = |size| {
+            Look::Entry(Entry {
+                kind: Kind::File,
+                size: Some(size),
+                modified: 0,
+            })
+        };
+        let files = |size| (0..40_000).map(move |n| (format!("file {n:05}").into(), file(size)));
+        list(
+            &mut watcher.live,
+            "",
+            Listing::Names(vec![("d".into(), seen(Kind::Folder))]),
+        )?;
+        list(&mut watcher.live, "d", Listing::Names(files(1).collect()))?;
+        assert!(watcher.live.scanned && !watcher.live.index().is_loose());
+        watcher
+            .live
+            .apply(Event::Name("d".into(), Change::Touched), |_| {
+                seen(Kind::Folder)
+            })?;
+        list(&mut watcher.live, "d", Listing::Names(files(2).collect()))?;
+        for size in [3, 4] {
+            let new = Event::Name(Path::new("d").join("new"), Change::Appeared);
+            watcher.live.apply(new, |_| file(size))?;
+        }
+        Ok((folder, watcher))
+    }
+
+    /// A change of the index and a question fall between every two steps.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn answers_are_right_between_the_steps_of_packing() -> TestResult {
+        let (folder, mut watcher) = loose_engine("kojast-steps")?;
+        let mut left = Vec::new();
+        let mut is_packing = true;
+        while is_packing {
+            is_packing = watcher.live.pack_some(super::PACKED_AT_ONCE)?;
+            // From both ends, so before and after the place where packing goes on.
+            for n in [left.len(), 39_999 - left.len()] {
+                let gone = Path::new("d").join(format!("file {n:05}"));
+                let gone = Event::Name(gone, Change::Vanished);
+                watcher.live.apply(gone, |_| Look::Nothing)?;
+            }
+            for (text, sort) in [("file", "path"), ("\"e 39\"", "path"), ("", "size")] {
+                let line = json!({"search": text, "sort": sort, "limit": 0, "view": "all"});
+                let answer = watcher.answer(&line.to_string(), usize::MAX)?;
+                let answer: Value = serde_json::from_slice(&answer)?;
+                let rows = answer["results"].as_array().ok_or("no rows")?;
+                let first = rows.first().ok_or("nothing found")?;
+                let gone = left.len() + 1;
+                let expected = match text {
+                    "file" => (40_000 - 2 * gone, format!("file {gone:05}")),
+                    "" => (40_002 - 2 * gone, "new".into()),
+                    _ => (1000 - gone, "file 39000".into()),
+                };
+                assert_eq!(answer["status"], "complete");
+                assert_eq!(first["path"], json!(Path::new("d").join(expected.1)));
+                assert_eq!(
+                    (rows.len(), &answer["total"]),
+                    (expected.0, &json!(expected.0))
+                );
+            }
+            left.push(watcher.live.index().is_loose());
+            assert!(left.len() < 100, "packing does not end");
+        }
+        fs::remove_dir_all(&folder)?;
+        assert!(left.len() > 2 && left.pop() == Some(false), "{left:?}");
+        assert!(left.iter().all(|is| *is), "{left:?}");
+        Ok(())
+    }
+
+    /// K61, K62. The engine is asked and stopped again and again, as only its owner can say
+    /// whether it is still loose.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_loose_index_is_packed_when_nothing_else_is_to_be_done() -> TestResult {
+        let (folder, mut watcher) = loose_engine("kojast-loose")?;
+        let was_loose = watcher.live.index().is_loose();
+        let limit = Instant::now() + Duration::from_secs(30);
+        let mut found = Vec::new();
+        while found.is_empty() || watcher.live.index().is_loose() && Instant::now() < limit {
+            let (post, inbox) = Inbox::new();
+            let (send, answers) = channel();
+            start(move || {
+                let line = r#"{"search":"file 3999","limit":3}"#.into();
+                drop(send.send(question(&post, line, usize::MAX)));
+                post.send(Message::InputEnded(Ok(())));
+            })?;
+            watcher.serve(inbox)?;
+            let answer = answers.recv()?.ok_or("no answer")?;
+            let mut answer: Value = serde_json::from_slice(&answer)?;
+            found.push((answer["total"].take(), answer["results"].take()));
+        }
+        let is_loose = watcher.live.index().is_loose();
+        fs::remove_dir_all(&folder)?;
+        assert!(was_loose && !is_loose, "{was_loose}, {is_loose}");
+        assert_eq!(found[0].0, 14);
+        assert!(found.iter().all(|one| *one == found[0]));
         Ok(())
     }
 

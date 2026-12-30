@@ -46,8 +46,8 @@ pub fn compare(live: &Live) -> Vec<u8> {
     let entries = shadow.and_then(Shadow::compare_everything).unwrap_or(0);
     let counts = shadow.map(Shadow::counts).unwrap_or_default(); // Dropped: it is always there.
     let line = format!(
-        "{{\"entries\":{entries},\"changes\":{},\"compared\":{},\"looks\":{},\"answers\":{}}}\n",
-        counts.changes, counts.entries, counts.looks, counts.answers
+        "{{\"entries\":{entries},\"changes\":{},\"compared\":{},\"looks\":{},\"answers\":{},\"packed\":{},\"amid\":{}}}\n",
+        counts.changes, counts.entries, counts.looks, counts.answers, counts.packed, counts.amid
     );
     line.into_bytes()
 }

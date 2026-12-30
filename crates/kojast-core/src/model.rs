@@ -1,6 +1,6 @@
 //! Test support: what the blocks are checked against. It is the naive index, a sorted map
 //! with a search that looks at every entry (`index/map.rs`), and the answers of both in one
-//! form. When the product answers from the blocks, the files of the map move below this one.
+//! form. When the map leaves the product, its files move below this one.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

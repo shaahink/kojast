@@ -53,34 +53,34 @@ changed scripts, a section that failed) are left out.
 
 ### whole-drive, windows
 
-- Everything: `2026-12-30-1129-882b921-whole-drive-windows`, 1208882 entries, 1208881 entries in the root
-- Now: `2026-12-30-1129-882b921-whole-drive-windows`, 2770561 entries
+- Everything: `2026-12-30-1935-b02d64e-whole-drive-windows`, 1210815 entries, 1210814 entries in the root
+- Now: `2026-12-30-1935-b02d64e-whole-drive-windows`, 2787293 entries
 
 | Median | Everything | Phase's start | Now |
 |---|---|---|---|
-| first_scan, s | – | – | 34.55 |
-| memory_after_scan, MiB | – | – | 746.9 |
-| memory_per_entry, bytes per entry | – | – | 283 |
-| resident_after_scan, MiB | – | – | 738.3 |
-| search_cargo_toml, ms | 15.2 (20.6) | – | 359.9 |
-| search_readme, ms | 18.3 (25.1) | – | 373.1 |
-| search_readme_upper, ms | 18.3 (24.4) | – | 367.2 |
-| search_test, ms | 19.0 (25.6) | – | 377.7 |
-| search_index, ms | 19.0 (25.6) | – | 373.4 |
-| search_rs, ms | 19.8 (27.6) | – | 376.1 |
-| search_json, ms | 18.7 (24.6) | – | 372.3 |
-| search_co, ms | 17.0 (23.5) | – | 376.1 |
-| search_e, ms | 12.5 (18.6) | – | 338.7 |
-| search_package_json, ms | 18.1 (23.9) | – | 362.0 |
-| search_no_match, ms | 14.5 (19.8) | – | 341.0 |
-| search_everything, ms | 4.90 (9.65) | – | 283.1 |
-| search_e_by_size, ms | 21.0 | – | 1033.9 |
-| status, ms | – | – | 0.13 |
-| one_command, ms | 133.7 | – | 387.6 |
-| memory_after_questions, MiB | – | – | 749.6 |
-| first_answer_during_scan, ms | – | – | 1.00 |
-| memory_now, MiB | 166.7 | – | – |
-| memory_now_per_entry, bytes per entry | 145 | – | – |
+| first_scan, s | – | – | 18.17 |
+| memory_after_scan, MiB | – | – | 240.9 |
+| memory_per_entry, bytes per entry | – | – | 91 |
+| resident_after_scan, MiB | – | – | 242.6 |
+| search_cargo_toml, ms | 15.5 (21.1) | – | 2.76 |
+| search_readme, ms | 17.9 (24.2) | – | 2.90 |
+| search_readme_upper, ms | 19.1 (25.6) | – | 3.00 |
+| search_test, ms | 22.8 (31.8) | – | 3.26 |
+| search_index, ms | 22.7 (31.2) | – | 3.31 |
+| search_rs, ms | 20.0 (27.1) | – | 2.98 |
+| search_json, ms | 18.8 (25.3) | – | 3.14 |
+| search_co, ms | 17.7 (24.5) | – | 3.62 |
+| search_e, ms | 13.0 (19.1) | – | 5.27 |
+| search_package_json, ms | 19.1 (24.6) | – | 3.04 |
+| search_no_match, ms | 14.3 (19.3) | – | 2.50 |
+| search_everything, ms | 4.94 (9.64) | – | 0.85 |
+| search_e_by_size, ms | 21.9 | – | 7.34 |
+| status, ms | – | – | 0.23 |
+| one_command, ms | 143.8 | – | 12.5 |
+| memory_after_questions, MiB | – | – | 242.0 |
+| first_answer_during_scan, ms | – | – | 0.49 |
+| memory_now, MiB | 148.4 | – | – |
+| memory_now_per_entry, bytes per entry | 129 | – | – |
 | peak_resident_lifetime, MiB | 419.3 | – | – |
 
 23 records of a prototype are in `results/raw/` too and have no row here: see `reports/Compact index experiment 2.md`.

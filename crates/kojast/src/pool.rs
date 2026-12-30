@@ -6,8 +6,8 @@
 //! Who asks owns the question and does its shares too. The threads of the pool are only
 //! told of it, so a thread that comes late finds nothing and holds no snapshot of the index.
 //!
-//! The engine searches through a pool for one thread, its own, as the map has no shares; in
-//! shadow mode through one for several, which do the shares of the blocks.
+//! The engine searches through a pool for as many threads as it has listers. A saved index is
+//! searched on the thread that asks.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;

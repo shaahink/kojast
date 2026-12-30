@@ -908,6 +908,65 @@ fn a_saved_file_with_an_entry_out_of_place_is_refused() -> TestResult {
     Ok(())
 }
 
+/// K88. Names are not cut off, and an index without the name would not say that it lacks it.
+#[test]
+fn a_saved_file_with_a_name_longer_than_the_index_holds_is_refused() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    save(&index_of(&[("a", 1)]), &file)?;
+    let whole = fs::read_to_string(&file)?;
+    for (length, is_held) in [(60_000, true), (60_001, false)] {
+        let name = format!("{:?}", "x".repeat(length));
+        fs::write(&file, whole.replace(r#""a""#, &name))?;
+        let error = load(&file).err().map(|error| error.to_string());
+        let is_too_long = error.as_ref().is_some_and(|why| why.contains("too long"));
+        assert_eq!((error.is_none(), is_too_long), (is_held, !is_held));
+    }
+    Ok(())
+}
+
+/// The file as it is read into the blocks, and the same entries in the map: the JSON of each
+/// answer is the same. Enough files for several blocks, and names of many kinds.
+#[test]
+fn a_saved_file_answers_as_the_map_does() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    let mut files = TREE.iter().map(ToString::to_string).collect::<Vec<_>>();
+    files.extend((0..3000).map(|n| format!("many/{}/File {n}.TXT", n % 7)));
+    files.extend(["Été/Ärger E.txt", "سلام/کتاب.pdf", "İ/ı.e", "a b/c d"].map(String::from));
+    let sized = files.iter().enumerate();
+    let sized = Vec::from_iter(sized.map(|(n, path)| (path.as_str(), n as u64 % 90)));
+    save(&index_of(&sized), &file)?;
+    let blocks = load(&file)?;
+    let mut map = load(&file)?;
+    map.entries = Index::from_rows_in_a_map(blocks.entries.rows().collect())?;
+    for text in [
+        "",
+        "e",
+        "E",
+        "file 29",
+        "TXT",
+        "é",
+        "کتاب",
+        "bin",
+        "\"a b\"",
+        "none such",
+    ] {
+        for (sort, limit) in [
+            (Sort::Path, 0),
+            (Sort::Path, 9),
+            (Sort::Size, 0),
+            (Sort::Size, 9),
+        ] {
+            for view in [View::All, View::Tidy] {
+                let of = |index| viewed(index, view, text, sort, limit);
+                assert_eq!(of(&blocks), of(&map), "{text}, {sort:?}, {limit}, {view:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Files of a tree, `/` between folders. What `tidy` hides of it is in [`CLUTTER`].
 const TREE: &[&str] = &[
     "git/.git/config",
