@@ -828,6 +828,92 @@ pub(crate) mod tests {
         live
     }
 
+    /// [`live_with`], over the map and over the blocks.
+    fn both_with(listing: &[(&str, Look)]) -> Result<[Live; 2], Misfit> {
+        let over = |index| {
+            let mut live = live_with(&[]);
+            live.index = index;
+            live.take_event(Event::Lost, |_| Look::Nothing);
+            fill(&mut live, "", names(listing));
+            live
+        };
+        Ok(Index::both(Vec::new())?.map(over))
+    }
+
+    /// No folder may stay named as refused that is not there. The loss makes every listing before
+    /// it void, so only that of the folder above can say it.
+    #[test]
+    fn a_refused_folder_that_vanished_during_a_loss_is_not_named() -> Result<(), Misfit> {
+        for mut live in both_with(&[("d", folder())])? {
+            fill(&mut live, "d", Listing::Refused("no".into()));
+            assert_eq!(live.refused.len(), 1);
+            live.take_event(Event::Lost, |_| Look::Nothing);
+            fill(&mut live, "", names(&[]));
+            assert!(live.refused.is_empty() && live.waiting() == 0);
+            assert_eq!(paths(&live), [""; 0]);
+        }
+        Ok(())
+    }
+
+    /// A name that is made again while the folder is read can be in its listing twice.
+    #[test]
+    fn the_last_that_a_listing_says_of_a_name_counts() -> Result<(), Misfit> {
+        let unreadable = || Look::Unreadable("no".into());
+        for (last, failed) in [(Look::Nothing, 0), (unreadable(), 1)] {
+            for mut live in both_with(&[("d", folder())])? {
+                let twice = [("x", file(1)), ("e", folder())];
+                let then = [("x", last.clone()), ("e", last.clone()), ("y", file(2))];
+                fill(&mut live, "d", names(&[&twice[..], &then].concat()));
+                assert_eq!(paths(&live), ["d", "d/y"]);
+                assert_eq!((live.failed.len(), live.waiting()), (2 * failed, 0));
+                // And the other way round.
+                live.take_event(Event::Lost, |_| Look::Nothing);
+                fill(&mut live, "", names(&[("d", folder())]));
+                fill(
+                    &mut live,
+                    "d",
+                    names(&[("x", last.clone()), ("x", file(1))]),
+                );
+                assert_eq!(paths(&live), ["d", "d/x"]);
+                assert!(live.failed.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    /// X35, third point: such a name is in no index, so only `failed` knows of it.
+    #[test]
+    fn a_failed_name_without_an_entry_goes_when_a_listing_lacks_it() -> Result<(), Misfit> {
+        for failed in [Look::Failed("no".into()), Look::Unreadable("no".into())] {
+            for mut live in both_with(&[("gone", failed.clone()), ("now", failed)])? {
+                assert_eq!((live.failed.len(), live.index.len()), (2, 0));
+                live.take_event(Event::Lost, |_| Look::Nothing);
+                fill(&mut live, "", names(&[("now", file(1))]));
+                assert!(live.failed.is_empty(), "{:?}", live.failed);
+                assert_eq!(paths(&live), ["now"]);
+            }
+        }
+        Ok(())
+    }
+
+    /// X35, fifth point. No disk has such a name, but the blocks can say of it that it is too
+    /// long, so it shows that an event passes a misfit on as a listing does.
+    #[test]
+    fn a_misfit_is_passed_on() -> Result<(), Misfit> {
+        let [_, mut live] = both_with(&[])?;
+        let long = "n".repeat(70_000);
+        let event = Event::Name(long.clone().into(), Change::Appeared);
+        let too_long = Err(Misfit::TooLong(long.into()));
+        assert_eq!(live.apply(event, |_| file(1)), too_long);
+        for mut live in both_with(&[("d", folder())])? {
+            let d = point(&mut live, "d");
+            let given = live.listed("d".as_ref(), d, names(&[("a/b", file(1))]));
+            let path = Path::new("d").join("a/b");
+            assert_eq!(given, Err(Misfit::NoFolder(path)));
+        }
+        Ok(())
+    }
+
     /// Everything asked for, as it is.
     fn work(live: &mut Live) -> Vec<Work> {
         std::iter::from_fn(|| live.next_work()).collect()
