@@ -2,6 +2,8 @@
 //! it cannot go on. Whether its index is right is proven by `cargo xtask churn` and
 //! the tests in `xtask/src/churn.rs`.
 
+mod denied;
+
 use std::error::Error;
 use std::process::Command;
 
@@ -9,6 +11,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 #[cfg(any(target_os = "linux", windows))]
 mod on_a_real_tree {
+    use super::denied::set_listable;
     use super::*;
     use kojast::{DEFAULT_LIMIT, DEFAULT_VIEW};
     use std::fs;
@@ -114,30 +117,6 @@ mod on_a_real_tree {
             if let Err(e) = fs::remove_dir_all(&self.0) {
                 eprintln!("could not remove {:?}: {e}", self.0);
             }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn set_listable(folder: &Path, listable: bool) -> TestResult {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if listable { 0o700 } else { 0o000 };
-        Ok(fs::set_permissions(
-            folder,
-            fs::Permissions::from_mode(mode),
-        )?)
-    }
-
-    /// S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
-    #[cfg(windows)]
-    fn set_listable(folder: &Path, listable: bool) -> TestResult {
-        let change = match listable {
-            true => ["/remove:d", "*S-1-1-0"],
-            false => ["/deny", "*S-1-1-0:(RD)"],
-        };
-        let output = Command::new("icacls").arg(folder).args(change).output()?;
-        match output.status.success() {
-            true => Ok(()),
-            false => Err(format!("icacls: {output:?}").into()),
         }
     }
 

@@ -6,6 +6,10 @@
 //! That is harmless, because a listing is only ever compared with the events for names
 //! in its own folder since its own point (rule 4 of `live.rs`).
 
+#[cfg(test)]
+#[path = "../tests/denied/mod.rs"]
+mod denied;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -140,6 +144,7 @@ pub fn is_gone(error: &io::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::denied::Denied;
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -173,53 +178,6 @@ mod tests {
             if let Err(e) = fs::remove_dir_all(&self.0) {
                 eprintln!("could not remove {:?}: {e}", self.0);
             }
-        }
-    }
-
-    /// A folder that may not be listed until this is dropped.
-    struct Refused(PathBuf);
-
-    impl Refused {
-        fn new(folder: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
-            let refused = Refused(folder);
-            set_listable(&refused.0, false)?;
-            assert!(fs::read_dir(&refused.0).is_err(), "it can still be listed");
-            Ok(refused)
-        }
-    }
-
-    impl Drop for Refused {
-        fn drop(&mut self) {
-            if let Err(e) = set_listable(&self.0, true) {
-                eprintln!("could not give access back: {e}");
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    fn set_listable(folder: &Path, listable: bool) -> TestResult {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if listable { 0o700 } else { 0o000 };
-        Ok(fs::set_permissions(
-            folder,
-            fs::Permissions::from_mode(mode),
-        )?)
-    }
-
-    /// S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
-    #[cfg(windows)]
-    fn set_listable(folder: &Path, listable: bool) -> TestResult {
-        let change = match listable {
-            true => ["/remove:d", "*S-1-1-0"],
-            false => ["/deny", "*S-1-1-0:(RD)"],
-        };
-        let folder = folder.to_str().ok_or("an odd path")?;
-        let folder = folder.strip_prefix(r"\\?\").unwrap_or(folder);
-        let mut icacls = std::process::Command::new("icacls");
-        let output = icacls.arg(folder).args(change).output()?;
-        match output.status.success() {
-            true => Ok(()),
-            false => Err(format!("icacls: {output:?}").into()),
         }
     }
 
@@ -324,7 +282,7 @@ mod tests {
         }
         assert_eq!(folders.len(), 1 + 20 + 200 + 3000);
         let refused: PathBuf = ["a3", "b4", "c5"].iter().collect();
-        let _refused = Refused::new(temp.0.join(&refused))?;
+        let _refused = Denied::listing(temp.0.join(&refused))?;
         let walked = crate::walk(&temp.0)?;
         assert_eq!(walked.entries.len(), 20 + 200 + 3000 + 2999);
 
