@@ -332,9 +332,9 @@ impl Both {
             let fresh = Blocks::from_rows(self.model.rows().collect());
             let fresh = fresh.map_err(|why| format!("{why:?}"))?.bytes();
             // The blocks reckon what a fresh packing would take and do not make it. They
-            // may be wrong by a twentieth.
+            // may be wrong by a twentieth, and by the rounding of the smallest columns.
             let limit = fresh * 13 / 10;
-            let margin = fresh / 20;
+            let margin = 64 + fresh / 20;
             if self.blocks.bytes().abs_diff(limit) <= margin {
                 counts.add("near 1.3, not judged", 1);
                 return Ok(());

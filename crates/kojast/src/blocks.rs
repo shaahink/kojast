@@ -251,6 +251,9 @@ impl Blocks {
         }
         let blocks = self.list.iter();
         let packed: usize = blocks.map(|b| b.bytes_if_packed(self.limits)).sum();
+        // Each block counted as if it were full, but the last one packed is not. Without that
+        // a tree of some ten entries would be loose after every change.
+        let packed = packed + self.list.last().map_or(0, |last| last.fixed_bytes());
         changes >= self.len() || self.bytes() * 10 > packed * 13
     }
 

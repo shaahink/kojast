@@ -218,10 +218,16 @@ impl Block {
             + self.odd_names.iter().map(|(_, name)| name.len()).sum::<usize>()
     }
 
+    /// What a block takes however few entries it has.
+    pub fn fixed_bytes(&self) -> usize {
+        let counts = 2 * size_of::<usize>(); // In front of it in its `Arc`.
+        size_of::<Block>() + counts + self.first.len()
+    }
+
     /// What [`Block::bytes`] would be of these entries, without room left over, in a
     /// block that is full.
     pub fn bytes_if_packed(&self, limits: Limits) -> usize {
-        let of_block = size_of::<Block>() + 2 * size_of::<usize>() + self.first.len();
+        let of_block = self.fixed_bytes();
         // By the limit that is nearer: that is the one a full block meets.
         let by_count = of_block * self.len() / limits.entries;
         let by_names = of_block * self.name_bytes() / limits.name_bytes;
