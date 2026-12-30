@@ -105,7 +105,7 @@ An event is a reason to look at the disk, never a fact. What goes into the index
 - **Windows** has one recursive watch on the root. It also reports names in folders this user cannot list; `live.rs` drops them.
 - **A renamed or moved folder** is read again with all below it.
 - **A folder whose times or access changed** and that is still the same one is listed again by itself, and what could not be read below it is asked for again.
-- **An error that is not a refusal**, as when too many files are open, removes nothing. The folder is asked for again up to three times, after 50, 250 and 1000 ms, then named: in `unwatched_folders` if something is known below it, which can be old from then on, else in `failed_entries`. An event about it, a touch above it or a loss asks anew, and once the next listing that succeeds.
+- **An error that is not a refusal**, as when too many files are open, removes nothing. The folder is asked for again up to three times, after 50, 250 and 1000 ms, then named: in `unwatched_folders` if something is known below it, which can be old from then on, else in `failed_entries`. An event about it or a touch above it asks for it once more, a loss in full, and one time the next listing that succeeds. The root is asked for again every second while it is given up, because nothing else can have it asked for. If the error is about the details of one name, what is known of it stays, it is named in `failed_entries`, and its folder is listed again once, a second later.
 - **If the root goes away,** the engine ends with an error.
 
 What "the index matches the disk" means exactly is in `docs/matches.md`.
