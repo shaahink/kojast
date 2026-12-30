@@ -91,16 +91,25 @@ impl Probe {
 /// was resident. A line that is missing counts as 0: a kernel thread has none of them.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "read on Linux, tested everywhere"))]
 fn memory_in(status: &str) -> (u64, u64, u64) {
-    let _ = status;
-    (0, 0, 0)
+    let bytes = |name: &str| {
+        let line = status.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'));
+        let kilobytes = line.and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok());
+        kilobytes.unwrap_or(0) * 1024
+    };
+    let private = bytes("RssAnon") + bytes("VmSwap");
+    (bytes("VmRSS"), private, bytes("VmHWM"))
 }
 
 /// The processor time in `/proc/ID/stat`, in ticks: fields 14 and 15, counted after the
 /// name of the program, which stands in brackets and may itself hold spaces and brackets.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "read on Linux, tested everywhere"))]
 fn ticks_in(stat: &str) -> Option<u64> {
-    let _ = stat;
-    None
+    // The name ends at the last bracket; the state after it is field 3.
+    let (_, rest) = stat.rsplit_once(')')?;
+    let mut fields = rest.split_whitespace().skip(11);
+    let in_program: u64 = fields.next()?.parse().ok()?;
+    let in_system: u64 = fields.next()?.parse().ok()?;
+    Some(in_program + in_system)
 }
 
 #[cfg(test)]

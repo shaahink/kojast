@@ -20,7 +20,8 @@ pub struct Scanned {
 impl Scanned {
     /// The middle of the two, and how far either is from it.
     pub fn middle(&self) -> (Duration, Duration) {
-        (Duration::ZERO, Duration::ZERO)
+        let apart = self.at_most.saturating_sub(self.at_least) / 2;
+        (self.at_least + apart, apart)
     }
 }
 
@@ -47,7 +48,18 @@ impl ScanClock {
     /// Takes note of an answer that was asked for at `asked`, was there at `answered` and
     /// said `state`.
     pub fn saw(&mut self, state: &State, asked: Instant, answered: Instant) {
-        let _ = (state, asked, answered, self.began, self.last_scanning);
+        if self.scanned.is_some() {
+            return;
+        }
+        if *state == State::Scanning {
+            self.last_scanning = Some(asked);
+            return;
+        }
+        let since = |moment: Instant| moment.saturating_duration_since(self.began);
+        self.scanned = Some(Scanned {
+            at_least: self.last_scanning.map_or(Duration::ZERO, since),
+            at_most: since(answered),
+        });
     }
 
     /// How long the scan took, once an answer has said that it is over.
@@ -58,8 +70,9 @@ impl ScanClock {
 
 /// How many entries a second the index grows by, from two answers to `status`.
 pub fn rate(before: (u64, Instant), now: (u64, Instant)) -> Option<u64> {
-    let _ = (before, now);
-    None
+    let entries = now.0.checked_sub(before.0)?;
+    let seconds = now.1.checked_duration_since(before.1)?.as_secs_f64();
+    (seconds > 0.0).then(|| (entries as f64 / seconds).round() as u64)
 }
 
 /// The last time the index was right again after the feed had lost events.
@@ -82,7 +95,20 @@ pub struct Losses {
 impl Losses {
     /// Takes note of an answer to `status` that came at `at`.
     pub fn saw(&mut self, lost: u64, state: &State, at: Instant) {
-        let _ = (lost, state, at, self.seen, self.recovering_since);
+        match self.seen {
+            None => self.before = lost,
+            Some(seen) if lost > seen && self.recovering_since.is_none() => {
+                self.recovering_since = Some(at);
+            }
+            Some(_) => {}
+        }
+        self.seen = Some(lost);
+        let waits = matches!(state, State::Scanning | State::Behind);
+        if !waits && let Some(since) = self.recovering_since.take() {
+            self.last = Some(Recovery {
+                took: at.saturating_duration_since(since),
+            });
+        }
     }
 
     /// Since when the index is catching up after a loss, if it is.

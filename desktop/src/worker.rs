@@ -23,9 +23,6 @@ use crate::pace::{self, Attention};
 use crate::process::{Probe, Usage};
 use crate::query::{FIRST_ROWS, MOST_ROWS, Want, more_rows, one_line};
 
-/// For the commit that shows the tests of this file red: the thread does nothing.
-const RED: bool = true;
-
 /// How many paths of each list of problems the panel about the index names at first.
 pub const PROBLEMS_NAMED: usize = 200;
 
@@ -252,9 +249,6 @@ struct Turn {
 impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
     /// Runs until the window lets go of the wishes.
     pub fn run(mut self) {
-        if RED {
-            return;
-        }
         let mut session: Option<Session> = None;
         let mut wanted: Option<Wanted> = None;
         let mut made: Option<Made> = None;
