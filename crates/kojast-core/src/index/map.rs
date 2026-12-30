@@ -42,9 +42,15 @@ impl Map {
             if last.replace(path) == Some(path) {
                 return Err(Misfit::Twice(path.clone()));
             }
-            while above.pop_if(|folder| !path.starts_with(folder)).is_some() {}
-            let folder = above.last().copied().unwrap_or(Path::new(""));
-            if path.file_name().is_none() || path.parent() != Some(folder) {
+            // The bytes first: nearly always they are the same, and to compare two paths part
+            // by part costs several times as much.
+            let is_of = |folder: &Path, above: &Path| {
+                above.as_os_str() == folder.as_os_str() || above == folder
+            };
+            let folder = path.parent().filter(|_| path.file_name().is_some());
+            let folder = folder.ok_or_else(|| Misfit::NoFolder(path.clone()))?;
+            while above.pop_if(|above| !is_of(folder, above)).is_some() {}
+            if above.is_empty() && !folder.as_os_str().is_empty() {
                 return Err(Misfit::NoFolder(path.clone()));
             }
             if entry.kind == Kind::Folder {

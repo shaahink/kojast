@@ -2,7 +2,7 @@
 //! could not read. It does not follow links and does not watch for changes; what
 //! `engine.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -80,8 +80,7 @@ pub fn walk(root: &Path) -> Result<SavedIndex, Error> {
 
     all.refused.sort_by(|a, b| a.path.cmp(&b.path));
     all.failed.sort_by(|a, b| a.path.cmp(&b.path));
-    let row = |(path, entry)| Row { path, entry };
-    let entries = Index::from_rows(all.entries.into_iter().map(row).collect())?;
+    let entries = Index::from_rows(in_path_order(all.entries))?;
     Ok(SavedIndex {
         root: shown_root,
         taken_at,
@@ -89,6 +88,41 @@ pub fn walk(root: &Path) -> Result<SavedIndex, Error> {
         failed: all.failed,
         entries,
     })
+}
+
+/// The same entries in path order, if those of a folder are side by side and in order, as
+/// [`Found::of`] leaves them: then the listings are only put into each other. To sort all
+/// paths took a third of `kojast index` for 684,000 entries. What has no place among them
+/// comes last, for [`Index::from_rows`] to judge.
+fn in_path_order(mut entries: Vec<(PathBuf, Entry)>) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(entries.len());
+    let mut listings = HashMap::new();
+    for listing in entries.chunk_by_mut(|a, b| a.0.parent() == b.0.parent()) {
+        let folder = listing.first().and_then(|(path, _)| path.parent());
+        let folder = folder.unwrap_or(Path::new("")).to_path_buf();
+        listings.insert(folder, listing.iter_mut());
+    }
+    let mut open = Vec::from_iter(listings.remove(Path::new("")));
+    while let Some(listing) = open.last_mut() {
+        let Some((path, entry)) = listing.next() else {
+            open.pop();
+            continue;
+        };
+        if entry.kind == Kind::Folder {
+            open.extend(listings.remove(path));
+        }
+        rows.push(Row {
+            path: std::mem::take(path),
+            entry: *entry,
+        });
+    }
+    // A path that was taken above is empty now. No entry has an empty path of its own: each
+    // is a folder's path and a name.
+    let left = entries
+        .into_iter()
+        .filter(|(path, _)| !path.as_os_str().is_empty());
+    rows.extend(left.map(|(path, entry)| Row { path, entry }));
+    rows
 }
 
 /// The full path of `root`, which must be a folder, in the form to read it by.
@@ -331,6 +365,40 @@ mod tests {
         assert_eq!((found.entries.len(), found.failed.len()), (0, 1));
         let found = of(&[&denied, &file]);
         assert_eq!((found.entries.len(), found.failed.len()), (1, 0));
+    }
+
+    /// The levels as the threads hand them over: folders in any order, each with its own
+    /// entries side by side.
+    #[test]
+    fn listings_are_put_into_path_order_and_nothing_is_lost() {
+        let kinds = [
+            ("b", Kind::Folder),
+            ("b.x", Kind::File),
+            ("d", Kind::Folder),
+            ("d/a", Kind::Folder),
+            ("d/z", Kind::File),
+            ("b/c", Kind::Folder),
+            ("d/a/y", Kind::File),
+            ("b/c/x", Kind::File),
+        ];
+        let entry = |kind| Entry {
+            kind,
+            size: None,
+            modified: 0,
+        };
+        let entries = |more: &[(&str, Kind)]| {
+            let all = kinds.iter().chain(more);
+            Vec::from_iter(all.map(|(path, kind)| (PathBuf::from(path), entry(*kind))))
+        };
+        let sorted = |given| BTreeMap::from_iter(given).into_keys().collect::<Vec<_>>();
+        let paths = |rows: Vec<Row>| Vec::from_iter(rows.into_iter().map(|row| row.path));
+        assert_eq!(paths(in_path_order(entries(&[]))), sorted(entries(&[])));
+        // Two runs of one folder, and one that nobody listed: a misfit must not vanish here.
+        for more in [("b/c/y", Kind::File), ("no/x", Kind::File)] {
+            let mut given = paths(in_path_order(entries(&[more])));
+            given.sort();
+            assert_eq!(given, sorted(entries(&[more])));
+        }
     }
 
     #[test]
