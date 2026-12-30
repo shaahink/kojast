@@ -4,14 +4,16 @@ windows/kojast_vs_everything.py and linux/kojast_engine.py give it what differs:
 how to hold one, and on Windows what to ask of Everything.
 
 Two builds, `old` and `new`, take turns, and every second time in the other order (`in_turn`), so that whatever
-changes on the machine meets both. Where they answer questions both engines are alive; where the disk changes, or a scan is timed,
-only one is. Each figure goes to common.record under the name that bench/targets.toml uses.
+changes on the machine meets both. Every figure of a round is taken in an even number of rounds, for the same reason.
+Where they answer questions both engines are alive; where the disk changes, or a scan is timed, only one is. Each figure
+goes to common.record under the name that bench/targets.toml uses.
 """
 import contextlib
 import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import time
 
@@ -20,7 +22,8 @@ from common import MANY, MANY_RUNS, QUERIES, RUNS, Failed, Kojast, record, requi
 
 NOTHING = "zzqqxxyyzz"
 ONE_SHOT = "cargo.toml"
-COMMAND_RUNS = 10  # in each round
+PEAK_ROUNDS = 2  # after those with bursts
+SCANS_ASKED = 2
 CHANGES = 10
 NAMES = {"README": "readme_upper", "": "everything", NOTHING: "no_match"}
 
@@ -34,29 +37,36 @@ class Session:
     """`builds` is label -> program; `memory(pid)` gives bytes: `held` (private on Windows, anonymous on Linux),
     `resident` and `peak`; `suspended(pid)` is a context in which the process does not run. `scratch` is a folder
     under the root in which files are made. `others` is label -> function(search, by_size) that asks another program
-    and gives milliseconds; `looks` is label -> look for `common.burst`. `truth`, if known, is search -> count."""
+    and gives milliseconds, `commands` label -> the arguments of its one command; `looks` is label -> look for
+    `common.burst`. `truth`, if known, is search -> count."""
 
-    def __init__(self, builds, root, scratch, memory, suspended, options, others=None, looks=None, truth=None):
+    def __init__(self, builds, root, scratch, memory, suspended, options, others=None, looks=None, truth=None,
+                 commands=None):
         self.builds, self.root, self.scratch = builds, root, scratch
         self.memory, self.suspended, self.options = memory, suspended, options
         self.others, self.looks, self.truth = others or {}, looks or {}, truth or {}
+        self.commands = commands or {}
+        self.rounds = options.bursts + PEAK_ROUNDS if self.full else 4
         self.index_file = os.path.join(options.temporary, f"bench-{os.getpid()}.kojast-index")
 
     def run(self, compare=None):
         """`compare(engine)` is asked once, with the new build's engine, after all that is timed on it."""
         if self.options.rest >= 0:
             section("WARM-UP", self.warm_up)
-        for number in range(self.options.rounds):
+        for number in range(self.rounds):
             for label in in_turn(self.builds, number):
                 section(f"ROUND {number + 1}, {label}: a scan, and an engine alone",
                         lambda label=label, number=number: self.one_round(label, number))
         if self.full:
             for label, look in self.looks.items():
-                section(f"A BURST OF CHANGES, {label}", lambda label=label, look=look: self.bursts(label, look))
+                for number in range(self.options.bursts):
+                    section(f"A BURST OF CHANGES {number + 1}, {label}",
+                            lambda label=label, look=look: self.bursts(label, look))
         section("QUESTIONS", lambda: self.questions(compare))
-        for label, program in self.builds.items():
-            section(f"A SEARCH DURING THE FIRST SCAN, {label}", lambda label=label, program=program: record(
-                "first_answer_during_scan", label, "ms", common.ask_during_scan(program, self.root)))
+        for number in range(SCANS_ASKED):
+            for label in in_turn(self.builds, number):
+                section(f"A SEARCH DURING THE FIRST SCAN {number + 1}, {label}", lambda label=label: record(
+                    "first_answer_during_scan", label, "ms", common.ask_during_scan(self.builds[label], self.root)))
 
     @property
     def full(self):
@@ -72,19 +82,18 @@ class Session:
         say(f"  kojast index: {' '.join(f'{t:.1f}' for t in times)} s; then {self.options.rest} s of rest")
         time.sleep(self.options.rest)
 
-    def command(self, *command):
+    def command(self, *command, environment=None):
         """Milliseconds of a whole program run."""
         began = time.perf_counter()
-        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
         elapsed = (time.perf_counter() - began) * 1000
-        require(done.returncode == 0, f"kojast {command[1]} gave exit code {done.returncode}")
+        require(done.returncode == 0, f"{os.path.basename(command[0])} {command[1]} gave exit code {done.returncode}")
         self.said = done.stdout
         return elapsed
 
     def one_round(self, label, number):
-        """The engine is alone on the machine, and serves, so that `kojast search` can ask it."""
-        program = self.builds[label]
-        with Kojast(program, self.root, serve=True) as kojast:
+        """The engine is alone on the machine."""
+        with Kojast(self.builds[label], self.root) as kojast:
             status, seconds = kojast.wait_until_scanned(every=0.1)
             entries = status["entries"]
             say(f"  first scan {seconds:.2f} s, state {status['state']}, {entries} entries, "
@@ -98,14 +107,6 @@ class Session:
             record("resident_after_scan", label, "bytes", memory["resident"])
             before = say_feed("after the scan", status)
 
-            wanted = kojast.search(ONE_SHOT)[0]["total"]
-            times = [self.command(program, "search", ONE_SHOT, "--root", self.root) for _ in range(COMMAND_RUNS)]
-            times_line("one command, asks the engine", times)
-            record("one_command", label, "ms", times)
-            self.command(program, "search", ONE_SHOT, "--root", self.root, "--json")
-            total = json.loads(self.said)["total"]
-            require(total in (wanted, kojast.search(ONE_SHOT)[0]["total"]), "the command and the engine differ in the count")
-
             if self.full and number < self.options.bursts:
                 self.bursts(label, common.look_in(kojast))
                 after = say_feed("after the bursts", kojast.status(), before)
@@ -116,6 +117,11 @@ class Session:
                 record("recovery", label, "s", common.recovery(
                     kojast, os.path.join(self.scratch, "recovery-bench"), self.options.recovery, self.suspended,
                     lambda moment, held: self.say_memory(moment, kojast, held)))
+            elif self.full:
+                kojast.ask(json.dumps({"search": "", "limit": 0, "view": "all"}))
+                memory = self.say_memory("after all rows", kojast, kojast.status()["entries"])
+                record("peak_resident_all_rows", label, "bytes", memory["peak"])
+            kojast.close()
 
     def say_memory(self, moment, kojast, entries):
         memory = self.memory(kojast.pid)
@@ -139,10 +145,17 @@ class Session:
         say("All engines are alive and asked in turn. From writing the request until the reply's last byte: the default")
         say("request, which counts every match and sends the first 100 rows. Another program: its first 100 rows.")
         with contextlib.ExitStack() as engines:
-            kojasts = {}
+            kojasts, commands = {}, {}
             for label, program in self.builds.items():
-                kojasts[label] = engines.enter_context(Kojast(program, self.root))
+                # One root has one engine that serves, for each of these folders. So each build gets its own.
+                folder = os.path.join(self.options.temporary, f"service-{label}-{os.getpid()}")
+                os.mkdir(folder, 0o700)
+                engines.callback(shutil.rmtree, folder)
+                apart = {**os.environ, "LOCALAPPDATA": folder, "XDG_RUNTIME_DIR": folder}
+                kojasts[label] = engines.enter_context(Kojast(program, self.root, serve=True, environment=apart))
                 kojasts[label].wait_until_scanned()
+                commands[label] = lambda *more, program=program, apart=apart: self.command(
+                    program, "search", ONE_SHOT, "--root", self.root, *more, environment=apart)
 
             def asker(kojast):
                 return lambda search, by_size: kojast.ask(
@@ -160,14 +173,17 @@ class Session:
             self.ask("search_e_by_size", by_size, lambda ask: ask("e", True), MANY_RUNS)
             self.ask("status", {label: lambda kojast=kojast: kojast.ask("status")[2] for label, kojast in kojasts.items()},
                      lambda ask: ask(), MANY_RUNS)
+            say("  A whole program run, 100 rows printed at most:")
+            others = {label: lambda command=command: self.command(*command) for label, command in self.commands.items()}
+            self.ask("one_command", {**others, **commands}, lambda ask: ask(), RUNS)
+            for label, command in commands.items():
+                command("--json")
+                total, now = json.loads(self.said)["total"], kojasts[label].search(ONE_SHOT)[0]["total"]
+                require(total == now, f"the command of the {label} build counts {total}, its engine {now}")
             for label, kojast in kojasts.items():
                 memory = self.say_memory(f"after the questions, {label}", kojast, kojast.status()["entries"])
                 record("memory_after_questions", label, "bytes", memory["held"])
             if self.full:
-                for label, kojast in kojasts.items():
-                    kojast.ask(json.dumps({"search": "", "limit": 0, "view": "all"}))
-                    memory = self.say_memory(f"after all rows, {label}", kojast, kojast.status()["entries"])
-                    record("peak_resident_all_rows", label, "bytes", memory["peak"])
                 section("A CHANGE ON THE DISK, until each has it", lambda: self.changes(kojasts))
             if compare:
                 compare(kojasts["new"])
@@ -206,21 +222,21 @@ class Session:
         os.makedirs(folder)
         try:
             time.sleep(3)  # the new folder is a change itself; let all have it
-            for label, look in looks.items():
-                times = {"made": [], "removed": []}
-                for number in range(CHANGES):
+            times = {}
+            for number in range(CHANGES):
+                for label in in_turn(looks, number):
                     name = f"kojast-live-bench-{label}-{os.getpid()}-{number}.tmp"
                     path = os.path.join(folder, name)
                     for what, wanted, change in (("made", 1, common.make_file), ("removed", 0, common.remove_file)):
                         time.sleep(random.uniform(0.3, 1.9))
                         began = time.perf_counter()
                         change(path)
-                        while look(name)[0] != wanted:
-                            require(time.perf_counter() - began < 20, "a change was not seen within 20 s")
-                        times[what].append((time.perf_counter() - began) * 1000)
-                for what, samples in times.items():
-                    times_line(f"file {what}, {label}", samples)
-                    record(f"file_{what}_seen", label, "ms", samples)
+                        while looks[label](name)[0] != wanted:
+                            require(time.perf_counter() - began < 20, f"a change was not seen within 20 s, {label}")
+                        times.setdefault((what, label), []).append((time.perf_counter() - began) * 1000)
+            for (what, label), samples in times.items():
+                times_line(f"file {what}, {label}", samples)
+                record(f"file_{what}_seen", label, "ms", samples)
         finally:
             for name in os.listdir(folder):
                 common.remove_file(os.path.join(folder, name))
@@ -244,8 +260,8 @@ def add_options(parser):
     parser.add_argument("--scratch", required=True, help="a folder under the root where files are made and removed")
     parser.add_argument("--temporary", required=True, help="an existing folder for a saved index")
     parser.add_argument("--rest", type=int, default=120, help="seconds of rest after the warm-up")
-    parser.add_argument("--rounds", type=int, default=3, help="scans of each build")
-    parser.add_argument("--bursts", type=int, default=1, help="rounds with bursts and a loss of events; 0: a whole drive")
+    parser.add_argument("--bursts", type=int, default=2, help="rounds with bursts and a loss of events, an even number; "
+                        "0: a whole drive")
     parser.add_argument("--burst", type=int, default=common.BURST, help="files in a burst; another number is for trying out")
     parser.add_argument("--recovery", type=int, default=common.BURST, help="files made while the engine is held")
 

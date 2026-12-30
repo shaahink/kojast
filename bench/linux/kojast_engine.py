@@ -129,12 +129,17 @@ def main():
     session.add_options(parser)
     parser.add_argument("--low-limit", type=int, help="only a scan with this many watches allowed")
     options = parser.parse_args()
-    require(options.root == ROOT, f"the root is {ROOT}")
-    builds = session.builds(options)
-    # The machine's free memory was read outside; here it is that of the machine the container runs on.
-    common.begin("linux", options.results, "Kojast on Linux", tree="the corpus volume",
-                 tools={"python": platform.python_version(), "kernel": platform.release()},
-                 free_memory=fields_of("/proc/meminfo")["MemAvailable"])
+    with common.refusing():
+        require(options.root == ROOT, f"the root is {ROOT}")
+        builds = session.builds(options)
+        # The machine's memory was read outside; here it is that of the machine the container runs on.
+        memory = fields_of("/proc/meminfo")
+        common.begin("linux", options.results, "Kojast on Linux",
+                     tools={"python": platform.python_version(), "kernel": platform.release()},
+                     free_memory=memory["MemAvailable"], burst=options.burst, recovery=options.recovery)
+    common.run["machine"]["memory"] = memory["MemTotal"]
+    for label in builds:
+        common.subjects[label]["memory_kind"] = "rss_anon"
     say(f"system          kernel {platform.release()}, {os.cpu_count()} processors, user {os.getuid()}"
         f"{' of a namespace of its own, an ordinary user outside it' if options.low_limit else ''}")
     say(f"inotify         watches {number(INOTIFY + 'max_user_watches')}, waiting events "

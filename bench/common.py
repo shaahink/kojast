@@ -4,6 +4,7 @@ files, the recovery after lost events, the questions during the first scan, and 
 answers. Standard library only, for Windows and Linux. No function here says a path or a name from
 the measured folder.
 """
+import contextlib
 import json
 import math
 import os
@@ -17,7 +18,7 @@ import tempfile
 import threading
 import time
 
-RUNS = 20
+RUNS = 20  # below 100 there is no slowest 1%, only a slowest of so many
 MANY_RUNS = 100  # where the slowest 1% is a target
 MANY = ("e", "zzqqxxyyzz")
 QUERIES = [
@@ -86,6 +87,17 @@ def public(text):
     return re.sub(r"(?i)([a-z]:)?[\\/]+(users|home)[\\/].*", "(a path under a home folder)", text)
 
 
+@contextlib.contextmanager
+def refusing():
+    """What fails in here has measured nothing: exit code 2, where a section that fails gives 1."""
+    try:
+        yield
+    except (Failed, OSError) as error:
+        why = str(error).removeprefix("FAILED: ") if isinstance(error, Failed) else type(error).__name__
+        print(f"REFUSED: {why}", file=sys.stderr, flush=True)
+        sys.exit(2)
+
+
 def begin(system, results, title, **facts):
     """Starts the run that tools/measure.ps1 has described, and refuses if it has a log or a record already."""
     require(RUN_VARIABLE in os.environ, "start this through tools/measure.ps1, which checks the machine first")
@@ -102,7 +114,7 @@ def begin(system, results, title, **facts):
     say(f"command         {run['script']} {' '.join(run['arguments'])}")
     for label, facts in subjects.items():
         say(f"{label:<15} {', '.join(f'{key} {value}' for key, value in facts.items())}")
-    for key in ("started", "scripts_commit", "dirty", "power", "elevated", "in_use"):
+    for key in ("started", "scripts_commit", "dirty", "power", "elevated", "in_use", "trial", "machine"):
         say(f"{key.replace('_', ' '):<15} {run[key]}")
 
 
@@ -120,13 +132,15 @@ def record(name, subject, unit, samples):
 
 
 def summary(name, subject):
-    """A figure as the record has it. The percentiles are samples (nearest rank), given from 20 samples on."""
+    """A figure as the record has it. The percentiles are samples (nearest rank): the 95th from 20 samples on, the
+    99th from 100. `tail` says what the slowest one known stands for: the slowest 1%, or the slowest of so many."""
     unit, samples = figures[name, subject]
     ordered = sorted(samples)
     facts = {"name": name, "subject": subject, "unit": unit, "n": len(ordered), "median": statistics.median(ordered),
              "min": ordered[0], "max": ordered[-1]}
-    if len(ordered) >= 20:
-        facts.update((f"p{share}", ordered[math.ceil(len(ordered) * share / 100) - 1]) for share in (95, 99))
+    facts.update((f"p{share}", ordered[math.ceil(len(ordered) * share / 100) - 1])
+                 for share, least in ((95, 20), (99, 100)) if len(ordered) >= least)
+    facts["tail"] = "p99" if "p99" in facts else f"slowest of {len(ordered)}"
     facts = {key: round(value, 4) if isinstance(value, float) else value for key, value in facts.items()}
     return facts | {"samples": [round(sample, 4) for sample in samples]}
 
@@ -147,7 +161,8 @@ def say_figures():
 
 
 def finish():
-    """Says what failed; writes the log, the record beside it, and a line in the index. Returns the exit code."""
+    """Says what failed; writes the log and the record beside it, and returns the exit code. tools/measure.ps1 then looks
+    at the machine once more, fills in `disturbed`, moves both to where they stay and adds the line to the index."""
     say_figures()
     run["ended"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     say()
@@ -155,17 +170,13 @@ def finish():
     say(f"SECTIONS THAT FAILED: {len(failures)}{''.join(chr(10) + '  ' + title for title in failures)}")
     results = run.pop("results")
     log, path = (os.path.join(results, "raw", f"{run['run']}.{kind}") for kind in ("log", "json"))
-    whole = {"schema": SCHEMA, **run, "log": os.path.basename(log), "failed": failures, "subjects": subjects,
+    whole = {"schema": SCHEMA, **run, "disturbed": None, "log": os.path.basename(log), "failed": failures, "subjects": subjects,
              "metrics": [summary(name, subject) for name, subject in figures]}
     # `x`: a file that is there is an error, also one made since `begin`.
     with open(log, "x", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(map(public, lines)) + "\n")
     with open(path, "x", encoding="utf-8", newline="\n") as file:
         file.write(as_json(whole) + "\n")
-    line = {key: run[key] for key in ("run", "started", "commit", "scenario", "system", "in_use")}
-    with open(os.path.join(results, "index.jsonl"), "a", encoding="utf-8", newline="\n") as file:
-        file.write(json.dumps({**line, "failed": len(failures), "record": f"raw/{os.path.basename(path)}"}) + "\n")
-    print(f"record          {os.path.basename(path)}", flush=True)
     return 1 if failures else 0
 
 
@@ -189,15 +200,15 @@ def measure(work):
 
 def times_line(label, times, unit="ms"):
     ordered = sorted(times)
-    slowest = f"  slowest 1% {ordered[math.ceil(len(times) * 0.99) - 1]:8.2f}" if len(times) >= 20 else ""
-    say(f"  {label:<38} median {statistics.median(times):8.2f}  min {ordered[0]:8.2f}  max {ordered[-1]:8.2f}"
-        f"{slowest}  {unit}, {len(times)} runs")
+    slowest = f"slowest 1% {ordered[math.ceil(len(times) * 0.99) - 1]:8.2f}, " if len(times) >= 100 else ""
+    say(f"  {label:<38} median {statistics.median(times):8.2f}  min {ordered[0]:8.2f}  {slowest}"
+        f"slowest of {len(times)} {ordered[-1]:8.2f}  {unit}")
 
 
 class Kojast:
     """`kojast watch`: a line in, a line out. As a context it is stopped at the end, whatever happens."""
 
-    def __init__(self, program, root, limit_seconds=1800, serve=False):
+    def __init__(self, program, root, limit_seconds=1800, serve=False, environment=None):
         self.serve = serve
         self.root = root
         self.errors = tempfile.TemporaryFile()
@@ -205,7 +216,8 @@ class Kojast:
         # A reader with a large buffer: read in small pieces, a large answer takes several times as long to
         # arrive as the engine takes to write it.
         self.process = subprocess.Popen([program, "watch", "--root", root, *(["--serve"] if serve else [])], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=self.errors, bufsize=1 << 20)
+                                        stdout=subprocess.PIPE, stderr=self.errors, bufsize=1 << 20,
+                                        env=environment)
         self.pid = self.process.pid
         # An answer that never comes would hold this program for ever.
         self.watchdog = threading.Timer(limit_seconds, self.process.kill)

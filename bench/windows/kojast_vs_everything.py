@@ -15,6 +15,7 @@ exclusion list only its length is.
 import argparse
 import contextlib
 import ctypes
+import glob
 import os
 import platform
 import subprocess
@@ -173,6 +174,12 @@ def say_apart(apart):
         say(f"  {search or '(empty)':<14} {shown} | {joined:>6}")
 
 
+def es_program():
+    """Chocolatey puts a program in the path that only starts the real one, which takes longer than the search."""
+    real = glob.glob(os.path.join(os.environ.get("ChocolateyInstall", "?"), "lib", "*", "tools", "es.exe"))
+    return real[0] if real else "es.exe"
+
+
 class Reference:
     """The running Everything."""
 
@@ -191,21 +198,18 @@ class Reference:
     def describe(self):
         library = self.library
         held, under_root = library.total(""), library.total(scoped(self.root, ""))
-        common.subjects["everything"] = {"version": self.version, "entries": held, "entries_root": under_root}
+        pids = everything_pids()
+        read = [pid for pid in pids if process_facts(pid)]
+        common.subjects["everything"] = {"version": self.version, "entries": held, "entries_root": under_root,
+                                         "memory_kind": "private_bytes", "processes": len(pids),
+                                         "processes_read": len(read)}
         say(f"  {self.version}, {held} entries, {under_root} of them under the root, {len(self.patterns)} exclusion "
             "patterns (withheld)")
-        memory = memory_line("Everything", everything_pids())
-        record("memory_after_scan", "everything", "bytes", memory["private"])
-        record("memory_per_entry", "everything", "bytes_per_entry", memory["private"] / held)
-        record("peak_resident_all_rows", "everything", "bytes", memory["peak"])
-        times = []
-        for _ in range(session.COMMAND_RUNS):
-            began = time.perf_counter()
-            done = subprocess.run(["es.exe", session.ONE_SHOT], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            times.append((time.perf_counter() - began) * 1000)
-            require(done.returncode == 0, "es.exe failed")
-        common.times_line("one command, es.exe", times)
-        record("one_command", "everything", "ms", times)
+        # It has run for days: neither a figure after a scan nor a peak of this session.
+        memory = memory_line("Everything", pids)
+        record("memory_now", "everything", "bytes", memory["private"])
+        record("memory_now_per_entry", "everything", "bytes_per_entry", memory["private"] / held)
+        record("peak_resident_lifetime", "everything", "bytes", memory["peak"])
 
     def ask(self, search, by_size):
         """The first 100 rows, over all it holds."""
@@ -232,6 +236,14 @@ class Reference:
             self.library.query(scoped(self.root, search), ev.ALL, None)
             theirs = {self.library.path(row).lower() for row in range(self.library.GetNumResults())}
             apart.append((search, len(rows) - odd - len(ours), classify(ours - theirs), classify(theirs - ours)))
+            difference = len(rows) - len(theirs)
+            record("matches_difference_" + session.name_of(search), "new", "count", difference)
+            if ours != theirs:
+                # Everything matches é with e unless told not to; Kojast does not.
+                words = search.lower().split()
+                accents = sum(not all(word in os.path.basename(path) for word in words) for path in theirs - ours)
+                say(f"  {search or '(empty)'}: {difference:+d} in Kojast; only in Kojast {len(ours - theirs)}, only in "
+                    f"Everything {len(theirs - ours)}, of which {accents} do not have the letters asked for as typed")
             counts.append((search, answer["total"], len(rows), len(theirs), *kojast.tidy_counts(search)))
             record("matches_" + session.name_of(search), "everything_root", "count", len(theirs))
             del answer, rows, ours, theirs
@@ -253,12 +265,21 @@ def main():
     parser.add_argument("--dll", default=ev.DLL)
     options = parser.parse_args()
     root, scratch = os.path.abspath(options.root), os.path.abspath(options.scratch)
+    with common.refusing():
+        work = prepare(options, root, scratch)
+    common.measure(work)
+
+
+def prepare(options, root, scratch):
+    """Checks what can be checked before anything is measured, and returns the work."""
     require(scratch.lower().startswith(root.lower().rstrip("\\") + "\\"), "the scratch folder is not under the root")
     builds = session.builds(options)
     reference = Reference(options.dll, root, scratch) if options.everything else None
     tools = {"python": sys.version.split()[0], "windows": platform.version(), **({"everything": reference.version} if reference else {})}
     common.begin("windows", options.results, "Kojast" + " and Everything" * bool(reference), tree=common.public(root),
-                 tools=tools)
+                 tools=tools, burst=options.burst, recovery=options.recovery)
+    for label in builds:
+        common.subjects[label]["memory_kind"] = "private_bytes"
     # Keeps the machine awake while this runs, as a video player does; it ends with the process.
     kernel32.SetThreadExecutionState(0x80000000 | 0x00000001 | 0x00000002)
 
@@ -267,7 +288,9 @@ def main():
         os.makedirs(scratch, exist_ok=True)
         others = {"everything": reference.ask, "everything_root": reference.ask_root} if reference else None
         looks = {"everything": reference.look} if reference else None
-        whole = session.Session(builds, root, scratch, memory_of, suspended, options, others, looks)
+        commands = {"everything": [es_program(), "-n", "100", session.ONE_SHOT]} if reference else None
+        whole = session.Session(builds, root, scratch, memory_of, suspended, options, others, looks,
+                                commands=commands)
         if reference:
             section("EVERYTHING", reference.describe)
         # On a whole drive every row of every search would be some gigabytes.
@@ -277,7 +300,7 @@ def main():
         say("MACHINE AFTERWARDS")
         ev.say_state()
 
-    common.measure(work)
+    return work
 
 
 if __name__ == "__main__":
