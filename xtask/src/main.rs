@@ -29,11 +29,13 @@ usage: cargo xtask check [--quick]
        cargo xtask bench-compare OLD NEW
        cargo xtask bench-compare RUN
 
-check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, the last two
-again with the deliberate fault, and bench-report --check. The fault must be found by
-compare, and by churn with at least 5 of the 10 seeds. It goes on after a red step,
-prints one line per step at the end, and exits with 0 if all passed and 1 if not. --quick
-leaves out the faulted steps and runs churn with seed 1 only.
+check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
+last two again with the deliberate fault, which must be found: by compare, and by
+churn with at least 5 of the 10 seeds. Then each rule of the live index is broken by
+itself, and the test that guards it must be red. Last comes bench-report --check. It
+goes on after a red step, prints one line per step at the end, and exits with 0 if all
+passed and 1 if not. --quick leaves out the faulted steps and runs churn with seed 1
+only.
 
 compare builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what

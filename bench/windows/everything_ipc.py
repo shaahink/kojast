@@ -32,8 +32,8 @@ NAME_ASCENDING, SIZE_DESCENDING = 1, 6  # proved by check_rows, which compares w
 NAME_AND_PATH, SIZE = 3, 16  # request flags; 3 is also what the library starts with
 ERRORS = {2: "Everything is not running, or its IPC window was not found"}
 
-# The standard set of docs/verification.md 3.2. The strings are those of elevated_bench.ps1
-# where it has one; it has no prefix, path term or "test".
+# The standard set of reports/Verification proposal 2026-12-28.md, section 3.2.
+# The strings are those of elevated_bench.ps1 where it has one; it has no prefix, path term or "test".
 QUERIES = [
     ("selective word", "kernel32"),
     ("single letter", "e"),

@@ -358,8 +358,8 @@ mod windows {
         if bytes.len() % 2 != 0 {
             return Err("half a 16-bit unit at the end of the output".into());
         }
-        let pairs = bytes.chunks_exact(2);
-        Ok(pairs.map(|b| u16::from_le_bytes([b[0], b[1]])).collect())
+        let pairs = bytes.as_chunks().0.iter();
+        Ok(pairs.map(|pair| u16::from_le_bytes(*pair)).collect())
     }
 
     #[cfg(test)]

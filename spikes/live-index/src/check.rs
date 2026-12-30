@@ -4,15 +4,20 @@
 //! tree and blocks of 65 to 200, so that a block has more than one word of bits.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kojast::{Entry, Kind};
 
 use crate::ask::{Answer, Ask};
-use crate::blocks::Blocks;
+use crate::block::Store;
+use crate::blocks::{Blocks, BlocksOf};
 use crate::change::Change;
 use crate::delta::Delta;
+use crate::fixed::Fixed;
 use crate::model::{Model, bytes};
 use crate::path;
+use crate::pool::Way;
+use crate::pool::own::Pool;
 use crate::random::Random;
 
 /// Names that differ only in case; with letters below and above the separator; with
@@ -242,6 +247,17 @@ pub fn run(seed: u64, steps: usize, fault: Fault, counts: &mut Counts) -> Result
     };
     let mut blocks = Blocks::build(max, entries());
     blocks.parallel = seed % 4 < 2;
+    // The second experiment's: a listing as one change, and one buffer to a block, so
+    // small that some entries need more than one. Asked with each way to share out.
+    let mut runs = Blocks::build(max, entries());
+    let mut small = BlocksOf::<Fixed<300>>::build(max, entries());
+    let mut fixed = BlocksOf::<Fixed<4096>>::build(max, entries());
+    let ways = [
+        Way::Own(Pool::new(4).expect("start threads")),
+        Way::Started(4),
+        Way::One,
+        Way::Rayon,
+    ];
     let mut delta = Delta::new(Blocks::build(max, entries()));
     let mut merge_left: Option<usize> = None;
     type Then = (Blocks, Vec<(Ask, Answer)>, usize);
@@ -255,6 +271,14 @@ pub fn run(seed: u64, steps: usize, fault: Fault, counts: &mut Counts) -> Result
         model.apply(&change);
         if fault == Fault::None || step % 50 != 49 {
             apply(&mut blocks, &change);
+            apply_with_runs(&mut runs, &change);
+            apply_with_runs(&mut small, &change);
+            apply_with_runs(&mut fixed, &change);
+            if step % 40 == 39 {
+                runs.pack();
+                small.pack();
+                fixed.pack();
+            }
             delta.apply(&change);
         }
         counts.changes += 1;
@@ -277,6 +301,14 @@ pub fn run(seed: u64, steps: usize, fault: Fault, counts: &mut Counts) -> Result
         }
 
         blocks.assert_sound();
+        runs.assert_sound();
+        small.assert_sound();
+        fixed.assert_sound();
+        let shared = (
+            Arc::new(runs.clone()),
+            Arc::new(small.clone()),
+            Arc::new(fixed.clone()),
+        );
         if blocks.len() != model.0.entries.len() {
             return Err(context("another number of entries"));
         }
@@ -286,6 +318,9 @@ pub fn run(seed: u64, steps: usize, fault: Fault, counts: &mut Counts) -> Result
             for (variant, answer) in [
                 ("blocks", blocks.answer(&ask)),
                 ("delta", delta.answer(&ask)),
+                ("runs", shared.0.answer_by(&ask, &ways[step % 4])),
+                ("small", shared.1.answer_by(&ask, &ways[(step + 1) % 4])),
+                ("fixed", shared.2.answer_by(&ask, &ways[(step + 2) % 4])),
             ] {
                 counts.answers += 1;
                 if answer != expected {
@@ -312,6 +347,18 @@ pub fn run(seed: u64, steps: usize, fault: Fault, counts: &mut Counts) -> Result
         };
     }
     Ok(())
+}
+
+/// As [`apply`], but a listing is one change.
+pub fn apply_with_runs<B: Store>(blocks: &mut BlocksOf<B>, change: &Change) {
+    match change {
+        Change::Put(path, entry) => blocks.put(path, *entry),
+        Change::Remove(path) => blocks.remove(path),
+        Change::Rename(from, to) => blocks.rename(from, to),
+        Change::ListAgain(folder, names) => {
+            blocks.set_children(folder, names.clone());
+        }
+    }
 }
 
 pub fn apply(blocks: &mut Blocks, change: &Change) {

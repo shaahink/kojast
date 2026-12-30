@@ -105,12 +105,13 @@ impl Changes {
         };
         if accepted == 0 {
             let error = io::Error::last_os_error();
+            // Dropped: nothing. This constant fits.
             if error.raw_os_error() != i32::try_from(ERROR_IO_PENDING).ok() {
                 return Err(error); // It never began.
             }
         }
         if let Some(issued) = issued {
-            let _ = issued.send(Ok(())); // Whoever does not listen need not know.
+            let _ = issued.send(Ok(())); // Dropped: whoever does not listen need not know.
         }
         let mut length = 0;
         // SAFETY: `folder` is still open, as above, and `state` belongs to the one read

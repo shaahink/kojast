@@ -6,6 +6,7 @@ use std::time::Duration;
 use memchr::memmem::Finder;
 
 use crate::ask::Ask;
+use crate::block::Columns;
 use crate::blocks::Blocks;
 use crate::measure::{millis, times};
 use crate::path;

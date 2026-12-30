@@ -76,9 +76,9 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 - **Expected:** under 80 lines.
 
 ### W22. What the cold review left
-- **Findings:** C19, R12, X1.
+- **Findings:** C19, R12, X1, X7.
 - **Read:** `tracker/week-2.md`, W20, "Confirmed and not fixed"; its "Notes and handoff", the surprise under W16.
-- **Do:** (1) the one-shot walk treats a folder or entry that vanished during the walk as gone, as the engine does. (2) Churn holds the first scan open until its first question is answered. (3) `xtask/tests/citations.rs` asks for a cited test on the system the citing file is built for, and checks short names too. (4) Every read of an answer in `tests/watch.rs` has a limit that names the test. (5) Of the faults made by hand in W4, W14 and W16, those that guard a rule of `live.rs` become variants the gate builds; the others are listed. (6) One helper for "a folder that cannot be listed", in place of six. (7) The stale comments of finding X1 say what holds now.
+- **Do:** (1) the one-shot walk treats a folder or entry that vanished during the walk as gone, as the engine does. (2) Churn holds the first scan open until its first question is answered. (3) `xtask/tests/citations.rs` asks for a cited test on the system the citing file is built for, and checks short names too. (4) Every read of an answer in `tests/watch.rs` has a limit that names the test. (5) Of the faults made by hand in W4, W14 and W16, those that guard a rule of `live.rs` become variants the gate builds; the others are listed. (6) One helper for "a folder that cannot be listed", in place of six. (7) The stale comments of finding X1 say what holds now. (8) Finding X7: the rule for what is dropped also sees `drop(` of a result.
 - **Done when:** each has its test, red first; for (3) a citation of a test of the other system, made by hand, is red.
 - **Expected:** under 150 lines of product code, and tests.
 
@@ -117,14 +117,14 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 | The block: columns, the bit for capitals, depth in place of a parent, wide sizes and times, names that are not ASCII, the limit of name bytes | As the prototype, unless W24a's point 2 lowers memory after 500,000 changes by a tenth without slowing `e` by a fifth: then one fixed buffer |
 | The boundary (W23): what the engine asks of its index | Changes by path; one folder's listing as one change that leaves the touched names alone; remove below and keep the folder; search, view and order inside; rows with paths built only for rows sent; no place leaves a snapshot |
 | Who answers a question | Until W26c the owner thread. From W26c the client's thread, from a snapshot |
-| A snapshot and the truth of `complete` | The owner publishes the snapshot before it lowers the count of what is unapplied; a reader reads the count before it takes the snapshot; the trust data travels in the snapshot. A test that makes the other order certain is red. Who looks at the root per question is said |
+| A snapshot and the truth of `complete` | One lock holds the count of what is unapplied and the latest state, so that neither is seen without the other. A test that makes the other order certain is red. Who looks at the root per question is said |
 | What `complete` promises | "All the feed has delivered is applied." Said in the protocol's text. Waiting until caught up is next phase |
 | Search on several threads | A pool of our own if it is under 150 lines and meets the slowest-1% must; otherwise `rayon`. A machine with one processor searches on the caller's thread |
-| Packing | Always once after the first scan. Afterwards when the structures hold more than 1.3 times what a fresh packing would, by ranges of blocks, never holding a question more than 20 ms |
+| Packing | Not after the first scan; the depths are checked then. Afterwards when the structures hold more than 1.3 times what a fresh packing would, or after as many changes as there are entries, by ranges of 32 blocks, never holding a question more than 20 ms |
 | Refused, failed, unwatched | Stay side tables by path: they are small, the root has no entry, a failed name is not an entry. Only `open`, which grows with every folder, becomes compact state (W27) |
 | Linux: watch number to folder | A table of folders (parent, name), not three copies of each path. W27 builds it; the note sizes it |
 | An answer written as it is made | What bounds it, and what the 32 MB limit of a client becomes |
-| `tidy` and the order by size and time on blocks | Inside the index |
+| `tidy` and the order by size on blocks | Inside the index |
 | The model check | In `kojast-core`'s own tests, run by the gate; the faulted variants as faults switched on in test code. A cheap check of depths (a depth rises by one at most, and only after a folder) at every packing |
 | What saving will need from the layout | Named, not built |
 | The text for `docs/architecture.md`, "next: the compact index" | In the note; W23 puts it in |
@@ -140,8 +140,8 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 
 ### W23. A boundary in front of the index, and `kojast-core`
 - **Findings:** C1, C10, C17, P5.
-- **Do:** (1) a crate `crates/kojast-core` with `#![forbid(unsafe_code)]` and no dependency on a system: the index, search and the view (`index.rs`, `answer.rs`'s matching, `view.rs`), the live rules (`live.rs`), the event types. Saving and loading stay in `kojast`, as functions. (2) One concrete type `Index` in front of the map, as the note has it; nothing outside its module names the map; `Index.entries` is no longer public; search and `tidy` are inside. (3) The model (the map and the naive search) is a module of `kojast-core`'s test support, so that it outlives the map in the product. (4) `docs/architecture.md` gets the note's text.
-- **Done when:** the gate is green; old against new by W21's command gives ratios within a fifth of 1; the tests that used the map directly use the boundary or the model.
+- **Do:** (1) a crate `crates/kojast-core` with `#![forbid(unsafe_code)]` and no dependency on a system: the index, search and the view (`index.rs`, `answer.rs`'s matching, `view.rs`), the live rules (`live.rs`), the event types. Saving and loading stay in `kojast`, as functions. `exact_path.rs` moves too, as `Row` needs it; `Entry`, `Kind` and `Row` keep `serde`. `kojast-core` may use `serde` and `memchr` (`packages.rs`; `docs/engineering.md` section 3). The files of the core with `cfg` for a system are `exact_path.rs`, `view.rs` and the tests of the search (`rules.rs`). `fault.rs` and the four features of the live rules move with `live.rs`; `kojast` has features of the same names that switch them on, and prints the warning, since the core prints nothing. `xtask/src/check.rs` runs the three tests as `-p kojast-core --lib live::tests::...`; the fourth, `watch::tests::...`, stays with `-p kojast`. (2) One concrete type `Index` in front of the map, as the note has it; nothing outside its module names the map; `Index.entries` is no longer public; search and `tidy` are inside. What `walk` returns and the file holds is `SavedIndex`, in `kojast`. The map inside `Index` is called `Map`; the blocks of W25 will be `Blocks`, with the same methods. The calls of `live.rs` are walked through again on the file as W35 and W30 left it. (3) The model (the map and the naive search) is a module of `kojast-core`'s test support, so that it outlives the map in the product. The model is `Map` itself. (4) `docs/architecture.md` gets the note's text. (5) `walk` keeps the last of a doubled name, folder by folder, before the folders are walked; `from_rows` refuses doubles and rows without their folder, and only loading a file can meet them. (6) The deliberate fault of the walk drops every hundredth entry that is no folder; `docs/verification.md` says so. (7) The trees made by hand in `acceptance.rs` get the folders they lack. (8) An entry without its folder is an error, `Misfit`, which `live.rs` passes on and which ends the engine.
+- **Done when:** the gate is green; old against new by W21's command gives ratios within a fifth of 1; the tests that used the map directly use the boundary or the model. Tests, red first where today's code can show it: a refused folder that vanished during a loss leaves no `denied`; a later `Nothing` or `Unreadable` in a listing takes back an earlier entry of that name; a doubled folder is walked once.
 - **Expected:** about 450 lines moved or changed, no behaviour new. Second reader: yes.
 
 ### W38. `watch.rs` in three; one protocol module
@@ -152,26 +152,33 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 
 ### W25. The blocks, ported test-first, checked against the map
 - **Findings:** C2, P1, P9, P11, P12.
-- **Do:** in `kojast-core`, behind the boundary, not yet used by the engine. Order: (1) the model check from `spikes/live-index/src/check.rs` and `model.rs`, as the first red test; (2) `bits`, `path`; (3) `block`; (4) `blocks`: find, insert, remove, split, join, pack; (5) a listing as one change; (6) search with total and limit, by path, by size, by time, below a folder, `tidy`. Each function comes with its test, without `expect`, casts that can cut, or a search that is quadratic in a block. Not ported: `rename`, `Dead`, `delta.rs`, `ask.rs`. Tested beyond the prototype: a block at its limit of name bytes; a folder of 10,000 children; a listing in which nothing changed rewrites nothing; many wide sizes in one block. The check drives map and blocks with the same random changes and compares every entry and every answer after each step; the gate runs it; faults switched on in test code (a wrong depth, a match that runs into the next name, a split at the wrong place, a capital lost, a listing that removes a touched name) are each caught.
-- **Done when:** the check is green for 100 seeds of 200 steps on both systems and red for each fault; a timing in the test's own process on `C:\Code` and the whole drive is within 1.5 times the prototype's.
+- **Do:** in `kojast-core`, behind the boundary, not yet used by the engine. Order: (1) the model check from `spikes/live-index/src/check.rs` and `model.rs`, as the first red test; (2) `bits`, `path`; (3) `block`; (4) `blocks`: find, insert, remove, split, join, pack, and a check of all depths without packing; (5) a listing as one change; a name in `keep` breaks a run of new names, as a known name does, since it may stand between them; doubled names cannot reach it; (6) search with total and limit, by path, by size, `tidy`; on the caller's thread, through the trait `Threads`. (7) A word within another word is dropped; more than 64 words left are an error line, which a client can see: the comment on `watch`, the protocol's text and `CHANGELOG.md` say so. (8) A change of an entry keeps the flag bits it does not know. (9) The file that turns bytes back into paths, `path.rs`, has `cfg` for a system and goes on the list in `rules.rs`. Each function comes with its test, without `expect`, casts that can cut, or a search that is quadratic in a block. Not ported: `rename`, `Dead`, `delta.rs`, `ask.rs`. Tested beyond the prototype: a block at its limit of name bytes; a folder of 10,000 children; a listing in which nothing changed rewrites nothing; many wide sizes in one block; a listing whose touched name stands between two new ones. The check drives map and blocks with the same random changes and compares every entry and every answer after each step; the gate runs it; faults switched on in test code (a wrong depth, a match that runs into the next name, a split at the wrong place, a capital lost, a listing that removes a touched name) are each caught.
+- **Done when:** the check is green for 100 seeds of 200 steps on both systems and red for each fault; a timing in the test's own process on `C:\Code` and the whole drive on one thread is within 1.5 times the prototype's 'blocks, packed, one thread' (records `questions`); `tidy`, which has no figure there, is no slower than on the map; packing 32 blocks is timed on both trees and on the non-Latin tree, at most 20 ms.
 - **Expected:** 1,300 to 1,500 lines. Second reader: yes.
+
+### W43. A pool of our own for searching
+- **Findings:** P6; decision 7.
+- **Read:** `spikes/live-index/src/pool.rs`, module `own`; the note, sections 1 and 2.
+- **Do:** in `kojast`, a small pool of threads that is there when a question comes, as the second implementation of the core's `Threads`; the first is the caller's thread. The caller takes shares too. With one processor no thread is started and the caller's is used. A share that is lost gives `None`, never a wait without end, and the engine then ends with an error. The pool's threads end with it. No `expect`, no `unsafe`, no new dependency. Shadow mode asks through it.
+- **Done when:** each has its test, red first: the shares come back in order; a share that panics gives `None`; eight callers at once each get their own shares; one processor; the pool ends its threads. They pass 20 times in a row on each system. With one client the slowest 1% of no match, `e` and `e` by size on `C:\Code` and the whole drive is inside the must; eight clients are recorded, and judged in W26c.
+- **Expected:** under 150 lines of product code, or `rayon` by decision 7; and tests. Second reader: yes (threads).
 
 ### W26a. Shadow mode
 - **Findings:** P7.
-- **Do:** under a feature that only tests and `xtask` build, the engine holds the map and the blocks, applies every change to both and compares them after each; a difference ends it with an error that names the path. Answers still come from the map.
+- **Do:** under a feature that only tests and `xtask` build, the engine holds the map and the blocks, applies every change to both and compares them. In churn, everything after every change. On `C:\Code`, after a change what it named, all below it, the blocks it touched and their neighbours, and the number of entries; everything at the end of the scan and of the burst. Every answer is asked of both. A difference ends it with an error that names the path. Not seen: a fault in `live.rs` itself, which both sides run, and on `C:\Code` damage elsewhere that heals before the end. Answers still come from the map.
 - **Done when:** point 2 of Gate B.
 - **Expected:** about 200 lines.
 
 ### W26b. The engine answers from the blocks. Gate B
-- **Do:** `watch`, `search --saved` and `index` use the blocks, still on the owner thread; the index is packed once after the first scan; the saved file keeps its format, read into blocks.
+- **Do:** `watch`, `search --saved` and `index` use the blocks, still on the owner thread; the depths are checked after the first scan, and the index is packed when it is loose, 32 blocks at a time between messages; the saved file keeps its format, read into blocks.
 - **Done when:** Gate B in `TRACKER.md`.
 - **Expected:** about 350 lines changed. Second reader: yes, asked to make the ordering rules false on the new index.
 
 ## Harden
 
 ### W26c. Answers from a snapshot, off the owner thread
-- **Findings:** C9, C20, P4, P6. As the note has it. The test of the publication order comes first, red with the order turned round. What is left of `inbox.rs`'s sharing of time is removed if nothing needs it.
-- **Done when:** the gate; a burst asked all the time, old against new (must: 3.3 s); eight clients at once.
+- **Findings:** C9, C20, P4, P6. As the note has it: one lock for count, state and age, and a second for the look at the root. Two tests come first, each with a hook between the two halves that must find the lock held: publishing the state and lowering the count; looking at the root and raising the count. Each is red when the halves take the lock one by one. A third: after an idle hour, by a clock that is passed in, the first answer that says `behind` is not an hour old. A search stops after 5 s with an error line. `inbox.rs` goes.
+- **Done when:** the gate; a burst asked all the time, old against new (must: 3.3 s); eight clients at once, judged against the musts for the slowest 1%, which the prototype's pool misses on the whole drive (49.4 ms for `e`, 70.0 by size); measured: publishing, the look at the root under its lock, the memory held by snapshots.
 - **Expected:** about 350 lines. Second reader: yes.
 
 ### W26d. Answers written as they are made; the map leaves the product
@@ -181,7 +188,7 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 
 ### W27. What the engine holds beside the entries
 - **Findings:** P2, P3, D1. First measure what a folder costs today on both systems. Then `open` as compact state, and on Linux the table of folders in place of three copies of each path.
-- **Done when:** bytes per entry for the whole engine after the scan and after 500,000 scattered changes with packing, on `C:\Code`, the whole drive and the corpus, against the musts.
+- **Done when:** bytes per entry for the whole engine after the scan and after 500,000 scattered changes with packing, on `C:\Code`, the whole drive and the corpus, against the musts. Beside the index at most 11.6 bytes per entry may be left on the whole drive after 500,000 changes. On `C:\Code` the index alone holds 82.6 after two million: what is missed there is reported with its cause.
 - **Expected:** about 300 lines. Second reader: yes.
 
 ### W28. Catching up after a burst, and after a loss
@@ -190,7 +197,7 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 - **Expected:** about 300 lines. Second reader: yes.
 
 ### W42. What the security review found in the service
-- **Findings:** S6 to S11, X6. Second reader: yes; it touches the two `windows_calls.rs` files.
+- **Findings:** S6 to S11, X6, X11, X12. Second reader: yes; it touches the two `windows_calls.rs` files.
 - **Do:** (1) each overlapped operation waits on an event of its own, and the pipe is a type of its own that cannot be cloned or used for two operations at once. (2) Linux: the runtime folder is opened once, the open folder is checked, and what is in it is opened relative to it, following no link; or a link above is refused. (3) Windows: only a pipe named `\\.\pipe\kojast-` and 32 hexadecimal digits is opened, and the folder of the engine files must belong to this user. (4) The refusal when elevated is asked for where a service is claimed, not only where it is made. (5) The four comments of S10. (6) S11 as a fact test if it can be made without admin. (7) The three places of X6.
 - **Done when:** each has its test red first where a test can make the case; the fact tests of `serve_facts` pass 20 times on each system.
 - **Expected:** about 250 lines.
@@ -200,7 +207,7 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 - **Expected:** about 150 lines.
 
 ### W40. A soak, and ten million entries
-- **Do:** two million scattered changes against the engine with the memory read every 100,000; ten million made-up entries loaded as an index; the tree of non-Latin names. A check in the gate of the structures' bytes per entry on a made-up tree of 100,000 entries, which does not vary between runs.
+- **Do:** two million scattered changes against the engine with the memory read every 100,000; ten million made-up entries loaded as an index; the tree of non-Latin names. A check in the gate of the structures' bytes per entry on a made-up tree of 100,000 entries, which does not vary between runs. The soak runs with and without the packing by number of changes, on both systems; if that trigger gains nothing it goes. If packing does not hold the must, the record says so and names the next step, each distinct name stored once (K31). The non-Latin tree is reported, without a must.
 - **Done when:** the records, against the musts.
 
 ### W32. Close
@@ -208,4 +215,4 @@ They are in `bench/targets.toml`, one row per scenario and metric, with the figu
 
 ## Next phase, on purpose
 
-W29 a search below a folder, with completeness judged for that folder. W31 the saved index in blocks, its loader fuzzed. Waiting until caught up. Listing unwatched folders again on a timer. A move as one event. Each distinct name stored once. Case rules by volume and not by system. `.gitignore`; "this project" as a scope. Folder totals. The agent trial. `CONTRIBUTING.md`, before anyone is invited. The owner's ideas: `IDEAS.md`.
+W29 a search below a folder, with completeness judged for that folder, and the order by time as something a client can ask for. W31 the saved index in blocks, its loader fuzzed. Waiting until caught up. Listing unwatched folders again on a timer. A move as one event. Each distinct name stored once. Case rules by volume and not by system. `.gitignore`; "this project" as a scope. Folder totals. The agent trial. `CONTRIBUTING.md`, before anyone is invited. The owner's ideas: `IDEAS.md`.

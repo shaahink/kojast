@@ -15,7 +15,7 @@ use crate::compare::{Kind, Listing, Row};
 /// as well for them to build. All are explained in `crates/kojast/Cargo.toml`.
 pub const DROPS_ENTRIES: &str = "deliberate-fault-drops-every-hundredth-entry";
 pub const IGNORES_EVENTS: &str = "deliberate-fault-ignores-every-fiftieth-event";
-const FAULT_ALLOWED: &str = "KOJAST_ALLOW_DELIBERATE_FAULT";
+pub const FAULT_ALLOWED: &str = "KOJAST_ALLOW_DELIBERATE_FAULT";
 
 /// What the index said about a root.
 #[derive(Debug)]

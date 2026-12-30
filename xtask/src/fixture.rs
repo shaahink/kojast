@@ -5,6 +5,9 @@
 //! that changes a tree. [`awkward`] and [`link_loop`] are the two fixed trees that
 //! `cargo xtask compare` checks.
 
+#[path = "../../crates/kojast/tests/denied/mod.rs"]
+mod denied;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -17,6 +20,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use crate::Result;
 use crate::compare::{Expected, Kind, Tree};
 use crate::decisions::{Exemption, whole_second};
+use denied::set_listable;
 
 const NANOSECONDS: i128 = 1_000_000_000;
 
@@ -584,29 +588,6 @@ fn make_folder_link(target: &Path, link: &Path) -> Result<()> {
         .raw_arg(r#"/d /s /c "mklink /J "%KOJAST_LINK%" "%KOJAST_TARGET%"""#)
         .env("KOJAST_LINK", crate::plain(link)?)
         .env("KOJAST_TARGET", crate::plain(target)?))
-}
-
-#[cfg(unix)]
-fn set_listable(folder: &Path, listable: bool) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = if listable { 0o700 } else { 0o000 };
-    Ok(fs::set_permissions(
-        folder,
-        fs::Permissions::from_mode(mode),
-    )?)
-}
-
-#[cfg(windows)]
-fn set_listable(folder: &Path, listable: bool) -> Result<()> {
-    // S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
-    let change: &[&str] = if listable {
-        &["/remove:d", "*S-1-1-0"]
-    } else {
-        &["/deny", "*S-1-1-0:(RD)"]
-    };
-    run(Command::new("icacls")
-        .arg(crate::plain(folder)?)
-        .args(change))
 }
 
 /// These run the system's own tools on real trees, so they are also the tests of

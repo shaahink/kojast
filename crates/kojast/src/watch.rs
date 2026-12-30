@@ -8,10 +8,11 @@
 //! queue, so batches of the feed are applied in order. Listings of different folders
 //! arrive in any order; each has its own point in the feed.
 //!
-//! Questions do not stand in that queue: the owner takes one question and one message in
-//! turn (`inbox.rs`). So an answer can come before the events that were there first. It
-//! then says `behind`, because those are counted before they are sent. The owner makes an
-//! answer into bytes, since it borrows from the index, and never waits for whoever asked.
+//! Questions do not stand in that queue: after each question the owner takes messages for
+//! about as long as the question took (`inbox.rs`). So an answer can come before the events
+//! that were there first. It then says `behind`, because those are counted before they are
+//! sent. The owner makes an answer into bytes, since it borrows from the index, and never
+//! waits for whoever asked.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -37,7 +38,7 @@ use crate::live::{Event, Listing, Live, Look, Work};
 use crate::misleading::{escaped, write_json};
 use crate::serve::{self, Complaints, NOT_TEXT, PROTOCOL, Service, system};
 use crate::walk::folder_on_disk;
-use crate::{Answer, Error, Problem, Sort, State, View, unix_seconds};
+use crate::{Answer, Error, Problem, Sort, State, View, fault, unix_seconds};
 
 /// The answer to `status`.
 #[derive(Serialize)]
@@ -121,6 +122,7 @@ pub(crate) type Post = inbox::Post<Message, Question>;
 pub(crate) fn question(post: &Post, line: String, bound: usize) -> Option<Vec<u8>> {
     let (reply, answer) = channel();
     let asked = post.ask(Question { line, bound, reply });
+    // Dropped: it can only mean that the owner is gone, which is what `None` says.
     asked.then(|| answer.recv().ok()).flatten()
 }
 
@@ -185,6 +187,7 @@ fn run(
     mut out: impl Write + Send + 'static,
     service: Option<(&Service, Complaints)>,
 ) -> Result<(), Error> {
+    fault::say();
     let root = Root {
         shown: std::path::absolute(root).map_err(|e| Error::io("resolve", root, e))?,
         disk: folder_on_disk(root)?,
@@ -214,6 +217,7 @@ fn run(
         let complaints = service.as_ref().map(|(_, complaints)| complaints.clone());
         converse(commands, later_out, &post, &root.shown, move |how| {
             match (&complaints, how) {
+                // Dropped: if nobody takes it, the owner has ended already.
                 (None, how) => drop(ending.send(Message::InputEnded(how))),
                 (Some(complaints), Err(e)) => complaints.say(goes_on(&e)),
                 (Some(_), Ok(())) => {}
@@ -229,7 +233,7 @@ fn run(
         unapplied,
         age: Age(unix_seconds(SystemTime::now())?),
         #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-        fault: fault::Fault::new(),
+        fault: every_fiftieth::Fault::new(),
     };
     // The root is watched here, and an error ends it: without that there is no feed.
     let watched = watcher.feed.watch(Path::new(""));
@@ -241,7 +245,7 @@ fn run(
     }
     drop(post); // Those who still can send have their own.
     match (write_line(&mut out, &hello), &service) {
-        // Nobody takes it if there is no input. It is dropped then.
+        // Dropped: nobody takes it if there is no input, or if that thread has ended.
         (Ok(()), _) => drop(send_out.send(out)),
         // Then our own input is not read either, since nothing could be answered.
         (Err(e), Some((_, complaints))) => {
@@ -267,7 +271,7 @@ struct Watcher {
     unapplied: Arc<AtomicUsize>,
     age: Age,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-    fault: fault::Fault,
+    fault: every_fiftieth::Fault,
 }
 
 impl Watcher {
@@ -279,7 +283,7 @@ impl Watcher {
                 Some(Next::Question(question)) => {
                     self.check_root()?;
                     let answer = self.answer(&question.line, question.bound)?;
-                    // Who does not wait for it any more has left.
+                    // Dropped: who does not wait for it any more has left.
                     drop(question.reply.send(answer));
                 }
                 Some(Next::Message(Message::Feed(batch))) => {
@@ -290,9 +294,7 @@ impl Watcher {
                     self.unapplied.fetch_sub(1, Ordering::SeqCst);
                 }
                 Some(Next::Message(Message::Listed(folder, point, listing))) => {
-                    self.listers.taken()?;
-                    self.live.listed(&folder, point, listing);
-                    self.do_work()?;
+                    self.listed(&folder, point, listing)?;
                 }
                 Some(Next::Message(Message::InputEnded(how))) => return how,
                 None => {
@@ -342,6 +344,23 @@ impl Watcher {
         }
     }
 
+    fn listed(&mut self, folder: &Path, point: u64, listing: Listing) -> Result<(), Error> {
+        self.listers.taken()?;
+        if fault::WATCHED_LAST {
+            self.watch(folder);
+        }
+        self.live.listed(folder, point, listing);
+        self.do_work()
+    }
+
+    fn watch(&mut self, folder: &Path) {
+        if let Err(e) = self.feed.watch(folder)
+            && !is_gone(&e)
+        {
+            self.live.not_watched(folder, e.to_string());
+        }
+    }
+
     /// Asks for news of the root that the feed does not deliver. An error if it is gone.
     fn check_root(&mut self) -> Result<(), Error> {
         let news = self.feed.check_root();
@@ -362,10 +381,8 @@ impl Watcher {
                 }
                 Work::List(folder, point) => {
                     // Rule 3 of `live.rs`: first watch, then list.
-                    if let Err(e) = self.feed.watch(&folder)
-                        && !is_gone(&e)
-                    {
-                        self.live.not_watched(&folder, e.to_string());
+                    if !fault::WATCHED_LAST {
+                        self.watch(&folder);
                     }
                     self.listers.ask(folder, point)?;
                 }
@@ -671,7 +688,7 @@ fn look_for(path: &Path) -> Look {
 /// The deliberate fault described in `Cargo.toml`. Placed after the feed, so that it
 /// is the same on every system.
 #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-mod fault {
+mod every_fiftieth {
     use crate::live::Event;
 
     const _: () = assert!(
@@ -703,14 +720,18 @@ mod fault {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
+    use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
 
     use serde_json::{Value, json};
 
     use super::{
-        Age, Inbox, Query, Sort, State, error_line, find, io, read_feed, report, to_line, trust,
+        Age, Feed, Inbox, Listers, Query, Root, Sort, State, Watcher, error_line, find, io,
+        read_feed, report, start, to_line, trust,
     };
     use crate::View;
     use crate::live::{Event, Listing, Live, Look, Work};
@@ -874,6 +895,58 @@ mod tests {
         assert_says((&live, 3, "a"), "behind", &reasons, 1)?;
         let reasons = ["degraded", "denied", "failed"];
         assert_says((&live, 0, "a"), "degraded", &reasons, 1)?;
+        Ok(())
+    }
+
+    /// Rule 3 of `live.rs`, on the real disk: a file made after its folder was listed and
+    /// before that listing is applied. The listing is held in hand meanwhile, so the event
+    /// is the only one that knows the file, and it comes only if the folder was watched
+    /// before it was listed. On Windows the whole root is watched at once.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_file_made_between_a_listing_and_its_use_is_found() -> TestResult {
+        let limit = Duration::from_secs(30);
+        let name = format!("kojast-rule-3-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(folder.join("d"))?;
+        let disk = fs::canonicalize(&folder)?;
+        let (feed, mut reader) = Feed::open(&disk)?;
+        let (send, batches) = channel();
+        start(move || while send.send(reader.next()).is_ok() {})?;
+        let (send, listed) = channel();
+        let listers = Listers::start(1, &disk, move |folder, point, listing| {
+            send.send((folder, point, listing)).is_ok()
+        })?;
+        let mut watcher = Watcher {
+            root: Root {
+                shown: folder.clone(),
+                disk: disk.clone(),
+            },
+            feed,
+            live: Live::new(),
+            listers,
+            unapplied: Arc::new(AtomicUsize::new(0)),
+            age: Age(0),
+            #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
+            fault: super::every_fiftieth::Fault::new(),
+        };
+        watcher.feed.watch(Path::new(""))?;
+        watcher.do_work()?;
+        let (root, point, listing) = listed.recv_timeout(limit)?;
+        watcher.listed(&root, point, listing)?;
+
+        let (d, point, listing) = listed.recv_timeout(limit)?;
+        assert_eq!(d, Path::new("d"));
+        fs::write(disk.join("d").join("new"), "x")?;
+        watcher.listed(&d, point, listing)?;
+        // It comes after every earlier change.
+        fs::write(disk.join(".kojast-sync-1"), "")?;
+        while watcher.live.marker.is_none() {
+            watcher.apply(&batches.recv_timeout(limit)??)?;
+        }
+        let is_found = watcher.live.entries.contains_key(&d.join("new"));
+        fs::remove_dir_all(&folder)?;
+        assert!(is_found, "{:?}", watcher.live.entries);
         Ok(())
     }
 

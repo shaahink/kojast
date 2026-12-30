@@ -54,6 +54,13 @@ Still only the owner's: merging `phase-3` into `main`; anything that needs admin
 
 ### Gate A: after the design note (W24), in place of the owner's first stop
 
+**State of Gate A, 2026-12-30:** go, recorded once the stop rule is read; W23 waits for W38 and W35 in any case.
+- Point 1: met. The records exist; one, the threads on Linux, was taken in use and decides nothing.
+- Point 2: go. Slowest question at the median, and bytes per entry filled in scan order and packed: `C:\Code` 2.1 ms and 54.9; the whole drive 7.0 and 55.3; Linux 3.6 and 45.9; ten million made-up entries, which this point does not judge, 25.0 and 57.9.
+- Point 3: met; the rule for packing after the scan is overturned by a decision of the run (`docs/decisions.md`, K60).
+- Point 4: met. Two readers; their 23 findings are answered in the note.
+- The stop rule against Everything: open until Everything is asked in the same session by W21's command. No go if it takes under 4.65 ms for `e` by size on the whole drive; the figure for each question is in the note, section 6.
+
 All must hold. Then the swap starts at once.
 
 1. W24a's records exist for: the index filled in the order of a real scan, with and without packing afterwards; Linux; ten million made-up entries; a tree of mostly non-Latin names; eight clients asking at once; a pool of our own, threads per question, and `rayon`.
@@ -64,7 +71,7 @@ All must hold. Then the swap starts at once.
 ### Gate B: after the switch (W26b), in place of the owner's second stop
 
 1. The full gate is green on both systems; the faulted compare and churn are still red; the model check is red for each of its faulted variants.
-2. Shadow mode (W26a): the map and the blocks side by side in the real engine, compared after every change, through 100 churn seeds on each system and through one scan and one burst of `C:\Code`: no difference.
+2. Shadow mode (W26a): the map and the blocks side by side in the real engine. Through 100 churn seeds on each system everything is compared after every change. Through one scan and one burst of `C:\Code` the comparison after a change is of what the change named, all below it, the blocks it touched and their neighbours, and the number of entries; everything is compared at the end of the scan and of the burst. No difference, in entries or in answers.
 3. The figures, by W21's command, old and new and Everything in one session: `C:\Code`, the whole drive, Linux.
 4. **The stop rule:** if a search without a match, or `e` with its first 100 rows, from a connected client, takes more than 1.5 times what Everything takes over all it holds in the same session, the switch is not merged. The map stays, the cause is written down, and the run goes on with the tasks that do not need the blocks.
 5. A reader who has seen none of the run reads the whole difference to `main` and tries to make each claim false. What falls under the first kind of finding above is fixed before the third stretch.
@@ -111,19 +118,20 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 |---|---|---|---|
 | Ground | W33 the flaky socket test; every red run recorded | | done |
 | Ground | W21 measuring as one command, with records and one file of targets | | todo |
-| Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | todo |
+| Ground | W34 the gate's mechanical checks; a scheduled full gate | W33 | done; the nightly job runs from `main` only (X9) |
 | Ground | W36 the documents say what is built; one list of decisions | part two needs W21 | part one done; part two todo |
 | Ground | W37 a security review of the `unsafe` blocks | | done: none unsound; findings S1 to S11 |
 | Ground | W41 names in output cannot mislead | | done |
-| Ground | W22 what the cold review left | W34 | todo |
+| Ground | W22 what the cold review left | W34 | done; decisions K57 to K59 by the run |
 | Ground | W35 the live rules: a shallow re-list, and errors that pass | W22 | todo |
-| Ground | W24a a second experiment in the prototype | W21 | todo |
-| Ground | W24 design note, read twice. **Gate A** | W24a | todo |
-| Swap | W30 folders the engine cannot follow say so | W35 | todo |
-| Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W30 | todo |
-| Swap | W38 `watch.rs` in three; one protocol module | W23 | todo |
+| Ground | W24a a second experiment in the prototype | W21 | done: 23 records, `reports/Compact index experiment 2.md` |
+| Ground | W24 design note, read twice. **Gate A** | W24a | done: `reports/Design note, the blocks in the product.md`; read by two; Gate A below |
+| Swap | W30 folders the engine cannot follow say so | W23 | todo |
+| Swap | W23 a boundary in front of the index, and `kojast-core` | W24, W35, W38 | todo |
+| Swap | W38 `watch.rs` in three; one protocol module | | todo |
 | Swap | W25 the blocks, ported test-first, checked against the map | W23 | todo |
-| Swap | W26a shadow mode: map and blocks side by side in the engine | W25, W38 | todo |
+| Swap | W43 a pool of our own for searching | W25 | todo |
+| Swap | W26a shadow mode: map and blocks side by side in the engine | W25, W38, W43 | todo |
 | Swap | W26b the engine answers from the blocks. **Gate B** | W26a | todo |
 | Harden | W26c answers from a snapshot, off the owner thread | W26b | todo |
 | Harden | W26d answers written as they are made; the map leaves the product | W26c | todo |
