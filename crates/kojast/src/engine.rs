@@ -194,11 +194,17 @@ impl Watcher {
     }
 
     fn watch(&mut self, folder: &Path) {
-        if let Err(e) = self.feed.watch(folder)
+        if let Err(e) = self.try_watch(folder)
             && !is_gone(&e)
         {
             self.live.not_watched(folder, e.to_string());
         }
+    }
+
+    fn try_watch(&mut self, folder: &Path) -> io::Result<()> {
+        #[cfg(test)]
+        tests::fail_on_purpose(&self.root.disk, folder)?;
+        self.feed.watch(folder)
     }
 
     /// Asks for news of the root that the feed does not deliver. An error if it is gone.
@@ -227,7 +233,7 @@ impl Watcher {
         *since = now;
         // Names in it may have changed unseen, so once it is watched, all of it is read in
         // depth. That is too much for each second, so the watch is tried by itself first.
-        if self.live.root_is_open() && self.feed.watch(Path::new("")).is_err() {
+        if self.live.root_is_open() && self.try_watch(Path::new("")).is_err() {
             return Ok(()); // Named already.
         }
         self.live.ask_for_root();
@@ -387,9 +393,9 @@ mod tests {
     use std::ffi::OsString;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
@@ -405,6 +411,24 @@ mod tests {
     use crate::{Entry, Hints, Index, Kind, Reply, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
+
+    /// The root of the one engine whose root cannot be watched, and how many more times.
+    static NOT_WATCHED: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
+
+    /// An error if `folder` is the root of that engine. No system can be made to give one
+    /// for a root that can be listed and that the test can put right again.
+    pub fn fail_on_purpose(root: &Path, folder: &Path) -> std::io::Result<()> {
+        if folder == Path::new("")
+            && let Ok(mut not_watched) = NOT_WATCHED.lock()
+            && let Some((of, times)) = not_watched.as_mut()
+            && of.as_path() == root
+            && *times > 0
+        {
+            *times -= 1;
+            return Err(std::io::Error::other("on purpose"));
+        }
+        Ok(())
+    }
 
     fn seen(kind: Kind) -> Look {
         Look::Entry(Entry {
@@ -759,6 +783,31 @@ mod tests {
         let healthy = wait_for(&post, "live");
         fs::remove_dir_all(&folder)?;
         assert_eq!(healthy?["entries"], 1);
+        Ok(())
+    }
+
+    /// Watching the root fails for the scan and for the next two tries, a second apart. Those
+    /// must not have the tree listed. The first that succeeds has it listed once more, and
+    /// only that makes the index live, so all listings are counted by then.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_still_cannot_be_watched_does_not_have_the_tree_listed() -> TestResult {
+        let (send, listed) = channel();
+        let list = move |path: &Path| {
+            drop(send.send(path.to_path_buf())); // The test may have ended.
+            crate::lister::list(path)
+        };
+        let prepare = |watcher: &mut Watcher| {
+            if let Ok(mut not_watched) = NOT_WATCHED.lock() {
+                *not_watched = Some((watcher.root.disk.clone(), 3));
+            }
+        };
+        let (folder, post) = engine_without_events("kojast-no-root-watch", list, prepare)?;
+        let healthy = wait_for(&post, "live");
+        fs::remove_dir_all(&folder)?;
+        assert_eq!(healthy?["entries"], 1);
+        let is_d: Vec<bool> = listed.try_iter().map(|path| path.ends_with("d")).collect();
+        assert_eq!(is_d, [false, true, false, true], "the root and `d`, twice");
         Ok(())
     }
 
