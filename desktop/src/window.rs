@@ -132,6 +132,9 @@ pub struct Window {
     arrived: Vec<News>,
     /// When the frame before this one began.
     last_frame: Instant,
+    /// The script has done something that no frame has read yet. Without a frame the
+    /// system's keys wait too, but a script would press the next one on top.
+    played_unseen: bool,
 }
 
 /// A picture of the window, and the file it is for.
@@ -248,6 +251,7 @@ impl Window {
             pictures: channel(),
             arrived: Vec::new(),
             last_frame: Instant::now(),
+            played_unseen: false,
         };
         if args.root.is_some() && window.message.is_none() {
             window.start();
@@ -596,7 +600,8 @@ impl eframe::App for Window {
         }
         self.last_frame = Instant::now();
         self.write_pictures();
-        if self.player.is_none() {
+        if self.player.is_none() || self.played_unseen {
+            // What the script did last has not been through a frame yet.
             return;
         }
         // With an engine it begins when the first list is there: before that the search
@@ -612,7 +617,10 @@ impl eframe::App for Window {
         let Some(player) = &mut self.player else {
             return;
         };
+        let keys_before = raw_input.events.len();
         let (command, next) = player.play(is_settled, &mut raw_input.events);
+        self.played_unseen =
+            command.is_some() || next == Next::Frame || raw_input.events.len() > keys_before;
         self.command = command;
         match next {
             Next::Frame => ctx.request_repaint(),
@@ -628,15 +636,20 @@ impl eframe::App for Window {
         self.arrived.extend(self.news.try_iter());
         self.take_news(ctx);
         self.look_at_attention(ctx);
-        if self.player.is_some() {
-            // A script plays whether or not the window is seen: its keys are read by a
-            // frame, so the next one is drawn in any case.
+        // A script plays whether or not the window is seen. Its keys are read by a frame,
+        // and the time to the screen is taken by one, so while nothing of the window is
+        // seen those frames are asked for by name; nothing else is drawn then.
+        let needs_a_frame =
+            self.played_unseen || self.first_drawn.is_some() || self.drawn.is_some();
+        if self.player.is_some() && self.attention == Attention::Hidden && needs_a_frame {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = Instant::now();
+        self.played_unseen = false;
         let ctx = ui.ctx().clone();
         // The frame before this one drew a list for the first time, and has been given
         // to the display since: that is when its rows were on the screen.
