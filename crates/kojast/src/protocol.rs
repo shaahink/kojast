@@ -223,7 +223,8 @@ pub enum Reason {
     Degraded,
     /// Folders could not be listed; `refused_folders` says which.
     Denied,
-    /// The details of some entries could not be read; `failed_entries` says which.
+    /// The details of some entries could not be read, or folders could not be listed for
+    /// another reason than access; `failed_entries` says which.
     Failed,
 }
 
@@ -260,14 +261,16 @@ pub struct Trust<T> {
     /// Folders waiting to be listed, and batches of events waiting to be applied.
     /// `None` for a saved index, which nobody keeps up with the disk.
     pub pending: Option<usize>,
-    /// Folders whose changes are not seen. `None` for a saved index: that is all.
+    /// Folders whose changes are not seen, and folders that could not be listed again: what
+    /// is below them can be old. `None` for a saved index: that is all.
     pub unwatched_folders: Option<Problems>,
     /// Of which folder it is, and as of when.
     #[serde(flatten)]
     pub taken: T,
     /// Folders that could not be listed.
     pub refused_folders: Problems,
-    /// Entries whose details could not be read.
+    /// Entries whose details could not be read, and folders that could not be listed for
+    /// another reason than access, if nothing is known below them.
     pub failed_entries: Problems,
 }
 

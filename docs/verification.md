@@ -35,18 +35,20 @@ It goes on after a red step, prints one line per step at the end, and exits with
 
 **The faulted variants** are builds of Kojast that are wrong on purpose. For compare, the walk drops every hundredth entry; it must be found. For churn, the engine ignores every fiftieth event; at least 5 of the 10 seeds must find it, because a seed can miss it by chance. Such a build is not possible by accident (`crates/kojast/Cargo.toml`).
 
-**The faulted rules** are four more such builds, each with one rule of `live.rs` broken (`crates/kojast/src/fault.rs`), and for each the one test that must then be red: a listing that wins over later events (rule 4), a new folder that is not read again and a void listing that counts (both rule 5), and a folder that is watched only after it was listed (rule 3). The last is built on Linux only: the feed of Windows watches the whole root at once, so there it changes nothing.
+**The faulted rules** are eight more such builds, each with one rule of `live.rs` broken (`crates/kojast/src/fault.rs`), and for each the one test that must then be red: a listing that wins over later events (rule 4), a new folder that is not read again and a void listing that counts (both rule 5), a passing error that counts as a refusal (rule 4), a touched folder that is not listed again and a refusal below it that stands (both rule 6), a folder that is watched only after it was listed (rule 3), and a folder in the place of another that is taken for the same (rule 6). The last two are built on Linux only: the feed of Windows watches the whole root at once, so there they change nothing.
 
 These faults were first made by hand in phases one and two. The others made then guard no rule of `live.rs` and are not kept as builds:
 
 - *In the feed of Windows* (`tracker/week-1.md`, W4, with the test that saw each): `watch` does not wait for the first read; an empty batch is dropped; any spelling of a name is accepted; short names are taken as they are; lost access is not asked for; a moved root is not asked for; access to the root is not asked for.
 - *In the engine and its clients* (`tracker/week-2.md`, W16, "Faults put in on purpose", and the three checks taken out after its review): 23, in `serve.rs`, `ask.rs`, `inbox.rs` and `watch.rs`, which W38 has split since.
 
+**Known to be wrong:** a change made through a short name that was set by hand is missed, and the state stays `live` (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`; `tracker/phase-3/w35.md`). `tracker/week-1.md` has it under "relied on", with a reason that is not so: an ordinary user can set one.
+
 **Relied on and not tested** is listed where it was found: `tracker/week-1.md` under W5, and `reports/Design note, asking the running engine.md`, section 10.
 
 ## 3. Measuring
 
-The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `bench/RESULTS.md`. Nothing fails on a timing.
+What a touch on the root of a large tree costs is taken by `bench/touch_root.py`, on both systems, once with each program. The scripts are in `bench/`, their raw output in `bench/results/raw/`, the results so far in `bench/RESULTS.md`. Nothing fails on a timing.
 
 The blocks, which the engine does not use yet, are timed in the test's own process on one thread: `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture --test-threads 1`. With `KOJAST_INDEX_FILE` naming a file that `kojast index --root DIR --index-file FILE` wrote, the tree is that one; the file holds names of the disk and stays outside the repository. Without it a tree is made up. It prints questions, counts and times, and judges nothing.
 
