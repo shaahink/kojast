@@ -381,6 +381,16 @@ pub(crate) fn error_line(why: &str) -> Vec<u8> {
     format!("{}\n", escaped(&line)).into_bytes()
 }
 
+/// Why the engine could not answer, if that is what its `line` says.
+pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
+    if !line.starts_with(br#"{"error":"#) {
+        return Ok(None);
+    }
+    let answer: serde_json::Value = serde_json::from_slice(line)?;
+    let why = answer["error"].as_str().unwrap_or("it does not say why");
+    Ok(Some(why.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +406,24 @@ mod tests {
         let line = to_line(&parts, whole.len() - 1)?;
         assert_eq!(line.len(), whole.len());
         assert!(line.capacity() <= whole.len(), "{}", line.capacity());
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_is_told_by_its_field_wherever_it_stands() -> TestResult {
+        for line in [
+            &error_line("no")[..],
+            br#"{"since":[1,{"a":2}],"error":"no"}"#,
+            br#" { "error" : "no", "since" : 1 } "#,
+        ] {
+            let said = String::from_utf8_lossy(line);
+            assert_eq!(error_in(line)?.as_deref(), Some("no"), "{said}");
+        }
+        // An answer with a row that has this name is none.
+        assert_eq!(
+            error_in(br#"{"total":1,"results":[{"path":"error"}]}"#)?,
+            None
+        );
         Ok(())
     }
 }

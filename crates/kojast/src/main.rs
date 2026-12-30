@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime};
 
 use kojast::{
     Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Index, NotAnswered, OUTPUT_BUFFER,
-    Query, Reply, Service, Sort, View, ask, search, service_folder, unix_seconds, walk, watch,
-    watch_and_serve,
+    Query, Reply, Service, Sort, View, ask, error_in, search, service_folder, unix_seconds, walk,
+    watch, watch_and_serve,
 };
 
 /// How long a search waits for the engine.
@@ -336,9 +336,7 @@ fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>,
         eprintln!("kojast: {engine}");
     }
     let line = asked.answer?;
-    if line.starts_with(br#"{"error":"#) {
-        let answer: serde_json::Value = serde_json::from_slice(&line)?;
-        let why = answer["error"].as_str().unwrap_or("it does not say why");
+    if let Some(why) = error_in(&line)? {
         return Err(format!("the engine could not answer: {why}").into());
     }
     if json {
