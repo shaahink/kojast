@@ -4,9 +4,9 @@
 //! and often their limit of name bytes is what fills them. Every fifth seed has a larger
 //! tree and blocks of more than 64 entries, and every third has deep paths.
 //!
-//! The ordinary tests run a few seeds. The full check is run on request:
-//! `cargo test --release -p kojast --lib blocks::check -- --ignored --nocapture`, with
-//! `KOJAST_CHECK_SEEDS` and `KOJAST_CHECK_STEPS` for other numbers than 100 and 200.
+//! The ordinary tests run a few seeds. The full check, 100 seeds of 200 steps, is run on
+//! request; its command is in `docs/verification.md`, section 2. `KOJAST_CHECK_SEEDS` and
+//! `KOJAST_CHECK_STEPS` give other numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;

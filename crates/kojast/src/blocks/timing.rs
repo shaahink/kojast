@@ -1,9 +1,7 @@
-//! Timings, on request and on one thread, in this process alone; they judge nothing:
+//! Timings, on request and on one thread, in this process alone; they judge nothing. The
+//! command is in `docs/verification.md`, section 3.
 //!
-//! `cargo test --release -p kojast --lib blocks::timing -- --ignored --nocapture
-//! --test-threads 1`
-//!
-//! `KOJAST_INDEX_FILE` names a file that `kojast index --root DIR --index-file FILE` wrote.
+//! `KOJAST_INDEX_FILE` names a file that `kojast index` wrote for a tree of the disk.
 //! It holds names of the disk, so it stays outside the repository. Without it a tree is
 //! made up. Only questions, counts and times are printed, and never a name of the tree.
 
