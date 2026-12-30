@@ -58,6 +58,7 @@ The modules of `crates/kojast/src`:
 | `threads.rs` | Starting a thread that nobody waits for |
 | `error.rs` | The library's one error type |
 | `blocks.rs`, `blocks/` | The compact index that will replace the map: blocks of entries in path order, changed in place. Ported and checked against the map, and not used by the engine yet (section 10) |
+| `pool.rs` | A few threads of our own that do the shares of one search at a time (K75, K92, K93). Checked by its own tests, and not used by the engine yet |
 
 Who uses whom. Each line uses only what stands in lines below it, so there is no circle:
 

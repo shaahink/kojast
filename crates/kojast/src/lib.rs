@@ -1,8 +1,9 @@
-//! Kojast's walking skeleton: walk a folder tree into a naive index, save it,
+//! Kojast: walk a folder tree into an index, keep it equal to the disk, save it,
 //! load it, and search it by name.
 //!
-//! Built to be correct, not fast. What the index must hold is defined in
-//! `docs/matches.md`. The compact index is left out on purpose.
+//! What the index must hold is defined in `docs/matches.md`. The engine answers from
+//! a map of paths. The compact index (`blocks`) and the pool are in the crate and
+//! checked against that map, and the engine does not use them yet.
 
 mod answer;
 mod ask;
