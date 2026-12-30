@@ -36,8 +36,6 @@ mod model;
 mod random;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod timing;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -51,6 +49,7 @@ use crate::{Entry, Kind, Row};
 /// How large a block may become.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    /// How many entries.
     pub entries: usize,
     /// Of all names in the block together, in lower case.
     pub name_bytes: usize,
@@ -189,10 +188,13 @@ impl Blocks {
         blocks.flat_map(|block| rows_of(block, 0..block.len()))
     }
 
+    /// How many entries there are.
+    #[expect(clippy::len_without_is_empty, reason = "nobody asks")]
     pub fn len(&self) -> usize {
         self.list.iter().map(|block| block.len()).sum()
     }
 
+    /// What is known of `path`.
     pub fn get(&self, path: &Path) -> Option<Entry> {
         match self.find(&path::to_bytes(path)?) {
             Ok((block, at)) => Some(self.list[block].entry(at)),
@@ -299,8 +301,13 @@ impl Blocks {
         Ok(self.packing.is_none())
     }
 
+    /// How many blocks there are.
+    pub fn block_count(&self) -> usize {
+        self.list.len()
+    }
+
     /// Bytes held, without what the allocator adds.
-    fn bytes(&self) -> usize {
+    pub fn bytes(&self) -> usize {
         let blocks: usize = self.list.iter().map(|block| block.bytes()).sum();
         self.list.capacity() * size_of::<Arc<Block>>() + blocks
     }

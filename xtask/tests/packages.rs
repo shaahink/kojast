@@ -12,8 +12,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 /// decision, and gets a line in `docs/engineering.md` section 3.
 #[rustfmt::skip]
 const MAY_USE: &[(&str, &[&str])] = &[
-    ("kojast", &["kojast-core", "memchr", "rustix", "serde", "serde_json", "windows-sys"]),
-    ("kojast-core", &["serde"]),
+    ("kojast", &["kojast-core", "rustix", "serde", "serde_json", "windows-sys"]),
+    ("kojast-core", &["memchr", "serde"]),
     ("xtask", &["serde_json"]),
 ];
 

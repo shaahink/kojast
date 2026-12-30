@@ -5,6 +5,7 @@
 //! It is made for `kojast` alone. What other programs use is exported there.
 #![forbid(unsafe_code)]
 
+pub mod blocks;
 pub mod exact_path;
 pub mod fault;
 mod index;

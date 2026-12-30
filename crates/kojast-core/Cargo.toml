@@ -27,4 +27,6 @@ deliberate-fault-passing-error-is-a-refusal = []
 
 # Nothing that depends on a system (`docs/engineering.md`, section 3).
 [dependencies]
+# Substring search over the names of the compact index (`src/blocks`).
+memchr = "2"
 serde = { version = "1", features = ["derive"] }

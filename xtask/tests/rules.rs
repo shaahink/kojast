@@ -24,7 +24,7 @@ const WITH_UNSAFE: &[&str] = &[
 /// The files that are not the same on every system. A new one is a decision.
 #[rustfmt::skip]
 const WITH_CFG: &[&str] = &[
-    "crates/kojast/src/answer.rs", "crates/kojast/src/blocks/path.rs",
+    "crates/kojast/src/answer.rs", "crates/kojast-core/src/blocks/path.rs",
     "crates/kojast/src/channel.rs",
     "crates/kojast-core/src/exact_path.rs", "crates/kojast-core/src/search.rs",
     "crates/kojast-core/src/view.rs",

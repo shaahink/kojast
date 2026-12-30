@@ -15,8 +15,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
+use kojast_core::blocks::search::Threads;
+
 use crate::Error;
-use crate::blocks::search::Threads;
 use crate::threads::start;
 
 /// A call to help with one question.
@@ -125,9 +126,10 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use kojast_core::blocks::Blocks;
+    use kojast_core::blocks::search::{Caller, Stop, Stopped, Wanted};
+
     use super::*;
-    use crate::blocks::Blocks;
-    use crate::blocks::search::{Caller, Stop, Stopped, Wanted};
     use crate::{Entry, Kind, Query, Row, Sort, View};
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

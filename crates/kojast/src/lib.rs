@@ -7,7 +7,6 @@
 
 mod answer;
 mod ask;
-mod blocks;
 mod channel;
 mod console;
 mod engine;
@@ -21,6 +20,8 @@ mod protocol;
 mod serve;
 mod store;
 mod threads;
+#[cfg(test)]
+mod timing;
 mod walk;
 mod watch;
 

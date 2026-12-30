@@ -67,6 +67,7 @@ pub struct Wanted {
 }
 
 impl Wanted {
+    /// Takes the text of `query` apart.
     pub fn new(query: &Query) -> Result<Self, TooManyWords> {
         let words = words(query.text)?;
         let ready = |word: &String| Finder::new(word).into_owned();
@@ -169,7 +170,7 @@ impl Hits<'_> {
 
 impl Blocks {
     /// Finds every entry whose name has all the words, counts them, and keeps the first in
-    /// the order asked for. What it means is at `search` in `answer.rs`.
+    /// the order asked for. What it means is at [`crate::search`].
     pub fn search(
         &self,
         what: &Wanted,

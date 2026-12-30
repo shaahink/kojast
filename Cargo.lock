@@ -29,7 +29,6 @@ name = "kojast"
 version = "0.0.0"
 dependencies = [
  "kojast-core",
- "memchr",
  "rustix",
  "serde",
  "serde_json",
@@ -40,6 +39,7 @@ dependencies = [
 name = "kojast-core"
 version = "0.0.0"
 dependencies = [
+ "memchr",
  "serde",
 ]
 

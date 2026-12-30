@@ -1,5 +1,5 @@
 //! What is looked for: the text of a search taken apart into words. The rules are those
-//! at `search` in `answer.rs`, whose `fragments` this repeats until both are in one crate
+//! at `search` in `search.rs`, whose `fragments` this repeats until both are in one crate
 //! (task W23); that the answers are the same is what `check.rs` finds out.
 
 /// The most words of a search. Many that all sit at the end of long names would cost
