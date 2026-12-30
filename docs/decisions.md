@@ -150,3 +150,12 @@ Made while the design note for Gate A was written (W24). The detail is in `repor
 | K83 | 2026-12-30, by the run; rule: simpler | A side table is copied for a state only if it changed | With few watches on Linux 134,743 folders are unwatched | Copying all side tables each time | the design note, section 2 |
 
 **K84. W38 goes before W23, and W30 after it** (2026-12-30, by the run; rule: faster, since no result changes). The plan had W30, W23, W38. W38 only moves code inside `kojast` and is wanted whether Gate A says go or not, so it runs beside W35 while the gate is read; W23 then walks through the files as both left them. W30 adds a case to the lister and the live rules and can run beside W25, which touches neither. *Rejected:* the plan's order, which leaves one lane idle while the gate is read.
+
+Made while the blocks were ported (W25), where the design note leaves something open. The code is `crates/kojast/src/blocks`.
+
+| Id | Date, who | Decision | Reason | Rejected | Detail |
+|---|---|---|---|---|---|
+| K85 | 2026-12-30, by the run; rule: honest | `Misfit` has a third case, `TooLong`: a name with more bytes than a block may hold (60,000), or an entry in more than 65,535 folders | The columns count in 16 bits. No system has such names, but a file made by hand can, and cutting the number would show wrong names | Cutting it off; leaving the entry out | `blocks.rs`, `Misfit` |
+| K86 | 2026-12-30, by the run; rule: simpler | The trait `Threads` of K75 also says how many shares can be done at once, `count` | The search shares out as the prototype does, four shares for each thread and one share for one thread; with `share_out` alone it cannot know | A fixed number of blocks to a share | `blocks/search.rs` |
+| K87 | 2026-12-30, by the run; rule: simpler | For the second trigger of K61 a change is an entry put in, removed or changed, and counting begins when `scan_is_over` is called; an index made from rows counts at once | Otherwise filling an index would be a reason to pack it, against K60. A put that changes nothing writes nothing and does not count | Counting calls; counting from the start | `blocks.rs`, `is_loose` |
+| K88 | 2026-12-30, by the run; rule: simpler | The rules of the view `tidy` and the way a text is taken apart are in the blocks a second time until W23 has both in one crate | They are private in `view.rs` and `answer.rs`, which W25 does not touch. A test compares the two texts of the rules, and the model check the answers | Making them visible in the crate now | `blocks/tidy.rs`, `blocks/words.rs` |

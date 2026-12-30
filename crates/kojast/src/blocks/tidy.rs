@@ -5,8 +5,6 @@
 //! The folders it hides are found first, in one look at all names, and then each match is
 //! asked whether it is in one of them.
 
-use std::ops::Range;
-
 use super::block::Block;
 use super::search::{Stop, Stopped, Threads};
 use super::{Blocks, Place, bits, path};
@@ -69,12 +67,15 @@ impl Hidden {
                 *word &= !bits::within(i, from, to);
             }
         }
+        let lengths = lengths(|rule| matches!(rule, File(_)));
         for (i, word) in found.iter_mut().enumerate() {
-            let matches = *word;
-            for bit in bits::each(&[matches]) {
-                let hides =
-                    |rule: &Rule| matches!(rule, File(_)) && is_named(block, i * 64 + bit, *rule);
-                if block.is_file(i * 64 + bit) && TIDY.iter().any(hides) {
+            for bit in bits::each(&[*word]) {
+                let place = i * 64 + bit;
+                let hides = |rule: &Rule| matches!(rule, File(_)) && is_named(block, place, *rule);
+                if has_length(block, place, lengths)
+                    && block.is_file(place)
+                    && TIDY.iter().any(hides)
+                {
                     *word &= !(1 << bit);
                 }
             }
@@ -93,11 +94,9 @@ struct Found {
 
 impl Found {
     fn look(&mut self, at: usize, block: &Block) {
-        for i in 0..block.len() {
+        let lengths = lengths(|rule| !matches!(rule, File(_)));
+        for i in (0..block.len()).filter(|i| has_length(block, *i, lengths)) {
             let (is_folder, is_file) = (block.is_folder(i), block.is_file(i));
-            if !is_folder && !is_file {
-                continue;
-            }
             for rule in TIDY {
                 match rule {
                     Folder(_) if is_folder && is_named(block, i, *rule) => {
@@ -185,11 +184,23 @@ fn is_named(block: &Block, at: usize, rule: Rule) -> bool {
     is_name(block, at, rule.name())
 }
 
-/// Whether a name is this one, which is ASCII. Its length goes first, since this is asked
-/// for every entry, and taking a name out of its block costs more.
+/// A bit for each length that the name in one of these rules has; all are shorter than 64.
+fn lengths(of: impl Fn(&Rule) -> bool) -> u64 {
+    let rules = TIDY.iter().filter(|rule| of(rule));
+    rules.fold(0, |all, rule| all | 1 << rule.name().len())
+}
+
+/// Whether a name has one of these lengths. Asked first, and for every entry: nearly all
+/// names are done with it.
+fn has_length(block: &Block, at: usize, lengths: u64) -> bool {
+    let length = block.bytes_of(at..at + 1).len();
+    length < 64 && lengths >> length & 1 == 1
+}
+
+/// Whether a name is this one, which is ASCII.
 fn is_name(block: &Block, at: usize, wanted: &str) -> bool {
-    let name: Range<usize> = block.bytes_of(at..at + 1);
-    name.len() == wanted.len() && path::is_same_name(&block.name(at).collect::<Vec<_>>(), wanted)
+    block.bytes_of(at..at + 1).len() == wanted.len()
+        && path::is_same_name(&block.name(at).collect::<Vec<_>>(), wanted)
 }
 
 #[cfg(test)]
