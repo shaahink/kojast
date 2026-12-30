@@ -1,0 +1,465 @@
+Kojast and Everything, build b02d64e
+
+Counts and timings only. No name or path from below the root is in this file. MiB is 1024 times 1024 bytes.
+run             2026-12-30-1935-b02d64e-whole-drive-windows
+command         bench/windows/kojast_vs_everything.py --rest 120 --burst 20000 --recovery 20000 --bursts 0 --root C:\ --results C:\Code\kojast\target\measure\results-100492 --scratch C:\Code\kojast\target\measure --temporary C:\Code\kojast\target\measure --new C:\Code\kojast\target\baseline\b02d64e\kojast.exe --old C:\Code\kojast\target\baseline\7c4512b\kojast.exe --everything
+old             commit 7c4512b, rustc 1.101.0 (4fe83d837 2026-12-22), bytes 1459712, sha256 01a748af18109b928602309148c081f1290430644312b07374444e17592966ba
+new             commit b02d64e, rustc 1.101.0 (4fe83d837 2026-12-22), bytes 2010624, sha256 c106dce19a9713bea27f5f90945ecfe59eaaa89f5a9b5b0dd2d16ce1758a01aa
+started         2026-12-30T19:35:46+0000
+scripts commit  4d28bb7
+dirty           False
+power           mains
+elevated        False
+in use          False
+trial           False
+machine         {'processor': '11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz', 'logical_processors': 8, 'memory': 16867217408}
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 7.1 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      147.6 MiB private memory
+busiest         in a 10 s sample, processor time: Docker Desktop 0.3 s, powershell 0.1 s, LightBulb 0.1 s, claude 0.1 s, Everything 0.0 s
+
+EVERYTHING
+  1.4.1.1032, 1210815 entries, 1210814 of them under the root, 47 exclusion patterns (withheld)
+  Everything                         private   148.4 MiB  working set   139.4 MiB  peak working set   419.3 MiB  processor 10559.9 s  (1 of 2 processes readable)
+
+WARM-UP
+Two runs of `kojast index` on the same root bring the tree into the file cache, then a rest. The first
+shows a colder cache, how cold is not known.
+  kojast index: 80.9 17.4 s; then 120 s of rest
+
+ROUND 1, old: a scan, and an engine alone
+  first scan 32.34 s, state live, 2787291 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 749.2 MiB, resident 740.9 MiB, peak 740.9 MiB; 282 bytes held per entry, 2787291 entries
+  after the scan         events applied 54, times the feed lost events 0
+
+ROUND 1, new: a scan, and an engine alone
+  first scan 17.51 s, state live, 2787291 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 241.4 MiB, resident 243.1 MiB, peak 243.1 MiB; 91 bytes held per entry, 2787291 entries
+  after the scan         events applied 18, times the feed lost events 0
+
+ROUND 2, new: a scan, and an engine alone
+  first scan 17.75 s, state live, 2787291 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 240.6 MiB, resident 242.3 MiB, peak 242.3 MiB; 91 bytes held per entry, 2787291 entries
+  after the scan         events applied 30, times the feed lost events 0
+
+ROUND 2, old: a scan, and an engine alone
+  first scan 35.49 s, state live, 2787294 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 749.1 MiB, resident 740.6 MiB, peak 740.6 MiB; 282 bytes held per entry, 2787294 entries
+  after the scan         events applied 306, times the feed lost events 0
+
+ROUND 3, old: a scan, and an engine alone
+  first scan 34.79 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 748.5 MiB, resident 740.0 MiB, peak 740.0 MiB; 282 bytes held per entry, 2787293 entries
+  after the scan         events applied 60, times the feed lost events 0
+
+ROUND 3, new: a scan, and an engine alone
+  first scan 17.99 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 240.4 MiB, resident 242.1 MiB, peak 242.1 MiB; 90 bytes held per entry, 2787293 entries
+  after the scan         events applied 35, times the feed lost events 0
+
+ROUND 4, new: a scan, and an engine alone
+  first scan 18.38 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 240.8 MiB, resident 242.4 MiB, peak 242.4 MiB; 91 bytes held per entry, 2787293 entries
+  after the scan         events applied 30, times the feed lost events 0
+
+ROUND 4, old: a scan, and an engine alone
+  first scan 35.06 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 749.2 MiB, resident 740.3 MiB, peak 740.3 MiB; 282 bytes held per entry, 2787293 entries
+  after the scan         events applied 45, times the feed lost events 0
+
+ROUND 5, old: a scan, and an engine alone
+  first scan 34.87 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 748.0 MiB, resident 739.8 MiB, peak 739.8 MiB; 281 bytes held per entry, 2787293 entries
+  after the scan         events applied 44, times the feed lost events 0
+
+ROUND 5, new: a scan, and an engine alone
+  first scan 18.35 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 241.1 MiB, resident 243.1 MiB, peak 243.1 MiB; 91 bytes held per entry, 2787293 entries
+  after the scan         events applied 63, times the feed lost events 0
+
+ROUND 6, new: a scan, and an engine alone
+  first scan 18.69 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 241.0 MiB, resident 242.7 MiB, peak 242.7 MiB; 91 bytes held per entry, 2787293 entries
+  after the scan         events applied 31, times the feed lost events 0
+
+ROUND 6, old: a scan, and an engine alone
+  first scan 34.84 s, state live, 2787293 entries, 104 folders refused, 0 entries failed, 0 unwatched
+  memory after the scan: held 749.5 MiB, resident 740.9 MiB, peak 740.9 MiB; 282 bytes held per entry, 2787293 entries
+  after the scan         events applied 48, times the feed lost events 0
+
+QUESTIONS
+All engines are alive and asked in turn. From writing the request until the reply's last byte: the default
+request, which counts every match and sends the first 100 rows. Another program: its first 100 rows.
+  search_cargo_toml, everything          median    15.52  min    14.22  slowest of 20    18.59  ms
+  search_cargo_toml, everything_root     median    21.14  min    19.98  slowest of 20    26.61  ms
+  search_cargo_toml, old                 median   380.22  min   350.44  slowest of 20   415.80  ms
+  search_cargo_toml, new                 median     2.76  min     2.63  slowest of 20     2.90  ms
+  search_readme, everything              median    17.87  min    16.97  slowest of 20    21.86  ms
+  search_readme, everything_root         median    24.22  min    22.39  slowest of 20    29.29  ms
+  search_readme, old                     median   364.27  min   349.39  slowest of 20   406.20  ms
+  search_readme, new                     median     2.90  min     2.81  slowest of 20     3.25  ms
+  search_readme_upper, everything        median    19.13  min    17.08  slowest of 20    25.81  ms
+  search_readme_upper, everything_root   median    25.61  min    22.49  slowest of 20    34.58  ms
+  search_readme_upper, old               median   384.82  min   358.47  slowest of 20   531.25  ms
+  search_readme_upper, new               median     3.00  min     2.82  slowest of 20     3.35  ms
+  search_test, everything                median    22.80  min    19.87  slowest of 20    27.95  ms
+  search_test, everything_root           median    31.84  min    27.10  slowest of 20    36.22  ms
+  search_test, old                       median   531.61  min   425.75  slowest of 20   646.99  ms
+  search_test, new                       median     3.26  min     2.93  slowest of 20     3.60  ms
+  search_index, everything               median    22.66  min    19.64  slowest of 20    27.96  ms
+  search_index, everything_root          median    31.20  min    26.34  slowest of 20    37.11  ms
+  search_index, old                      median   489.35  min   372.06  slowest of 20   617.92  ms
+  search_index, new                      median     3.31  min     3.12  slowest of 20     3.53  ms
+  search_rs, everything                  median    20.02  min    18.72  slowest of 20    25.41  ms
+  search_rs, everything_root             median    27.13  min    24.47  slowest of 20    37.39  ms
+  search_rs, old                         median   365.55  min   356.66  slowest of 20   431.20  ms
+  search_rs, new                         median     2.98  min     2.83  slowest of 20     3.33  ms
+  search_json, everything                median    18.82  min    17.80  slowest of 20    26.82  ms
+  search_json, everything_root           median    25.32  min    23.07  slowest of 20    33.13  ms
+  search_json, old                       median   356.98  min   340.15  slowest of 20   425.50  ms
+  search_json, new                       median     3.14  min     2.98  slowest of 20     3.53  ms
+  search_co, everything                  median    17.74  min    16.48  slowest of 20    19.42  ms
+  search_co, everything_root             median    24.52  min    22.40  slowest of 20    25.76  ms
+  search_co, old                         median   381.26  min   365.10  slowest of 20   418.05  ms
+  search_co, new                         median     3.62  min     3.40  slowest of 20     3.92  ms
+  search_e, everything                   median    12.97  min    11.22  slowest 1%    15.24, slowest of 100    16.46  ms
+  search_e, everything_root              median    19.12  min    17.03  slowest 1%    23.62, slowest of 100    26.77  ms
+  search_e, old                          median   343.85  min   319.73  slowest 1%   458.69, slowest of 100   475.74  ms
+  search_e, new                          median     5.27  min     4.78  slowest 1%     5.90, slowest of 100     6.11  ms
+  search_package_json, everything        median    19.14  min    17.15  slowest of 20    29.07  ms
+  search_package_json, everything_root   median    24.58  min    22.08  slowest of 20    35.53  ms
+  search_package_json, old               median   364.32  min   339.95  slowest of 20   468.14  ms
+  search_package_json, new               median     3.04  min     2.77  slowest of 20     3.59  ms
+  search_no_match, everything            median    14.29  min    13.13  slowest 1%    16.90, slowest of 100    17.05  ms
+  search_no_match, everything_root       median    19.34  min    18.36  slowest 1%    24.89, slowest of 100    25.74  ms
+  search_no_match, old                   median   323.53  min   309.83  slowest 1%   403.45, slowest of 100   410.90  ms
+  search_no_match, new                   median     2.50  min     2.40  slowest 1%     2.79, slowest of 100     2.80  ms
+  search_everything, everything          median     4.94  min     4.60  slowest of 20     7.42  ms
+  search_everything, everything_root     median     9.64  min     9.24  slowest of 20    12.80  ms
+  search_everything, old                 median   270.28  min   265.22  slowest of 20   279.92  ms
+  search_everything, new                 median     0.85  min     0.81  slowest of 20     1.05  ms
+  search_e_by_size, everything           median    21.90  min    19.73  slowest 1%    28.46, slowest of 100    31.09  ms
+  search_e_by_size, old                  median  1004.76  min   852.73  slowest 1%  1410.31, slowest of 100  1417.76  ms
+  search_e_by_size, new                  median     7.34  min     6.60  slowest 1%     9.10, slowest of 100    11.14  ms
+  status, old                            median     0.19  min     0.13  slowest 1%     0.23, slowest of 100     0.26  ms
+  status, new                            median     0.23  min     0.16  slowest 1%     0.34, slowest of 100     0.36  ms
+  A whole program run, 100 rows printed at most:
+  one_command, everything                median   143.75  min   133.23  slowest of 20   162.06  ms
+  one_command, old                       median   380.24  min   352.73  slowest of 20   417.37  ms
+  one_command, new                       median    12.51  min    11.29  slowest of 20    14.06  ms
+  memory after the questions, old: held 749.8 MiB, resident 742.2 MiB, peak 809.2 MiB; 282 bytes held per entry, 2787304 entries
+  memory after the questions, new: held 242.0 MiB, resident 244.1 MiB, peak 244.5 MiB; 91 bytes held per entry, 2787304 entries
+
+MATCHES, each over all it holds
+  search            kojast  everything  difference
+  cargo.toml          1524        1404  +120
+  readme             16507        3009  +13498
+  README             16507        3009  +13498
+  test               86518       32525  +53993
+  index              61473        7737  +53736
+  .rs                41319       38275  +3044
+  .json             122234       49951  +72283
+  co                276851      151397  +125454
+  e                1950575      803081  +1147494
+  package json       22175        2941  +19234
+  zzqqxxyyzz             0           0  +0
+  (empty)          2787304     1210826  +1576478
+
+A SEARCH DURING THE FIRST SCAN 1, old
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 51, status partial, state scanning, reasons scanning, pending 40, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 141, unwatched 0
+    1.06 s  everything: total 82221, status partial, state scanning, reasons scanning+denied, pending 29456, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 29183, unwatched 0
+    2.13 s  everything: total 136961, status partial, state scanning, reasons scanning+denied, pending 21979, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 21971, unwatched 0
+    3.23 s  everything: total 211525, status partial, state scanning, reasons scanning+denied, pending 25074, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 26873, unwatched 0
+    4.37 s  everything: total 293868, status partial, state scanning, reasons scanning+denied, pending 28545, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 27759, unwatched 0
+    5.53 s  everything: total 401354, status partial, state scanning, reasons scanning+denied, pending 24680, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25228, unwatched 0
+    6.69 s  everything: total 483402, status partial, state scanning, reasons scanning+denied, pending 31673, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 31702, unwatched 0
+    7.89 s  everything: total 588036, status partial, state scanning, reasons scanning+denied, pending 36867, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 38189, unwatched 0
+    9.12 s  everything: total 675841, status partial, state scanning, reasons scanning+denied, pending 38690, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 38767, unwatched 0
+   10.37 s  everything: total 770782, status partial, state scanning, reasons scanning+denied, pending 38926, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 38644, unwatched 0
+   11.67 s  everything: total 879782, status partial, state scanning, reasons scanning+denied, pending 36930, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 36904, unwatched 0
+   13.02 s  everything: total 973037, status partial, state scanning, reasons scanning+denied, pending 46610, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 47400, unwatched 0
+   14.40 s  everything: total 1083025, status partial, state scanning, reasons scanning+denied, pending 43521, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 43400, unwatched 0
+   15.82 s  everything: total 1192023, status partial, state scanning, reasons scanning+denied, pending 39663, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 40003, unwatched 0
+   17.28 s  everything: total 1278421, status partial, state scanning, reasons scanning+denied, pending 42032, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 44668, unwatched 0
+   18.69 s  everything: total 1368836, status partial, state scanning, reasons scanning+denied, pending 46137, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 46388, unwatched 0
+   20.16 s  everything: total 1479595, status partial, state scanning, reasons scanning+denied, pending 44495, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 43754, unwatched 0
+   21.70 s  everything: total 1559038, status partial, state scanning, reasons scanning+denied, pending 43401, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 42222, unwatched 0
+   23.27 s  everything: total 1668143, status partial, state scanning, reasons scanning+denied, pending 41806, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 42010, unwatched 0
+   24.89 s  everything: total 1768315, status partial, state scanning, reasons scanning+denied, pending 39507, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 38141, unwatched 0
+   26.58 s  everything: total 1861641, status partial, state scanning, reasons scanning+denied, pending 31021, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 30859, unwatched 0
+   28.26 s  everything: total 1947153, status partial, state scanning, reasons scanning+denied, pending 29622, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 28180, unwatched 0
+   29.96 s  everything: total 2038138, status partial, state scanning, reasons scanning+denied, pending 24030, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 23949, unwatched 0
+   31.66 s  everything: total 2138876, status partial, state scanning, reasons scanning+denied, pending 26013, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 27156, unwatched 0
+   33.48 s  everything: total 2235929, status partial, state scanning, reasons scanning+denied, pending 26747, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25137, unwatched 0
+   35.27 s  everything: total 2361289, status partial, state scanning, reasons scanning+denied, pending 23624, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 22640, unwatched 0
+   37.08 s  everything: total 2451514, status partial, state scanning, reasons scanning+denied, pending 20381, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 20050, unwatched 0
+   38.93 s  everything: total 2562777, status partial, state scanning, reasons scanning+denied, pending 16425, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 15324, unwatched 0
+   40.89 s  everything: total 2667566, status partial, state scanning, reasons scanning+denied, pending 10774, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 9395, unwatched 0
+   42.93 s  everything: total 2758226, status partial, state scanning, reasons scanning+denied, pending 3292, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 921, unwatched 0
+   44.59 s  everything: total 2787297, status partial, state live, reasons denied, pending 0, unwatched 0
+            no match:   total 0, status partial, state live, reasons denied, pending 0, unwatched 0
+  60 answers during the scan; in the end 2787297 entries, status partial, state live, reasons denied, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+A SEARCH DURING THE FIRST SCAN 1, new
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 40, unwatched 0
+    1.01 s  everything: total 159197, status partial, state scanning, reasons scanning+denied, pending 23430, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 23425, unwatched 0
+    2.01 s  everything: total 275800, status partial, state scanning, reasons scanning+denied, pending 34283, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 34274, unwatched 0
+    3.03 s  everything: total 425171, status partial, state scanning, reasons scanning+denied, pending 31965, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 31972, unwatched 0
+    4.03 s  everything: total 574929, status partial, state scanning, reasons scanning+denied, pending 36094, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 36098, unwatched 0
+    5.03 s  everything: total 721393, status partial, state scanning, reasons scanning+denied, pending 39219, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 39216, unwatched 0
+    6.04 s  everything: total 916655, status partial, state scanning, reasons scanning+denied, pending 38857, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 38894, unwatched 0
+    7.04 s  everything: total 1046634, status partial, state scanning, reasons scanning+denied, pending 42261, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 42284, unwatched 0
+    8.04 s  everything: total 1228609, status partial, state scanning, reasons scanning+denied, pending 40411, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 40397, unwatched 0
+    9.05 s  everything: total 1341896, status partial, state scanning, reasons scanning+denied, pending 47986, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 47973, unwatched 0
+   10.05 s  everything: total 1508249, status partial, state scanning, reasons scanning+denied, pending 42216, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 42204, unwatched 0
+   11.05 s  everything: total 1702474, status partial, state scanning, reasons scanning+denied, pending 40427, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 40454, unwatched 0
+   12.06 s  everything: total 1838371, status partial, state scanning, reasons scanning+denied, pending 32237, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 32237, unwatched 0
+   13.06 s  everything: total 1951203, status partial, state scanning, reasons scanning+denied, pending 28251, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 28246, unwatched 0
+   14.06 s  everything: total 2106250, status partial, state scanning, reasons scanning+denied, pending 25140, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25143, unwatched 0
+   15.07 s  everything: total 2324064, status partial, state scanning, reasons scanning+denied, pending 24610, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 24596, unwatched 0
+   16.07 s  everything: total 2480353, status partial, state scanning, reasons scanning+denied, pending 19360, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 19379, unwatched 0
+   17.08 s  everything: total 2674729, status partial, state scanning, reasons scanning+denied, pending 9283, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 9270, unwatched 0
+   18.08 s  everything: total 2787297, status partial, state live, reasons denied, pending 0, unwatched 0
+            no match:   total 0, status partial, state live, reasons denied, pending 0, unwatched 0
+  36 answers during the scan; in the end 2787297 entries, status partial, state live, reasons denied, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+A SEARCH DURING THE FIRST SCAN 2, new
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 0, status partial, state scanning, reasons scanning, pending 1, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 40, unwatched 0
+    1.01 s  everything: total 162710, status partial, state scanning, reasons scanning+denied, pending 25093, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25089, unwatched 0
+    2.01 s  everything: total 258223, status partial, state scanning, reasons scanning+denied, pending 34260, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 34300, unwatched 0
+    3.02 s  everything: total 405391, status partial, state scanning, reasons scanning+denied, pending 25352, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25617, unwatched 0
+    4.02 s  everything: total 557683, status partial, state scanning, reasons scanning+denied, pending 33967, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 34016, unwatched 0
+    5.02 s  everything: total 714196, status partial, state scanning, reasons scanning+denied, pending 38517, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 38506, unwatched 0
+    6.02 s  everything: total 882574, status partial, state scanning, reasons scanning+denied, pending 36300, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 36288, unwatched 0
+    7.03 s  everything: total 1018120, status partial, state scanning, reasons scanning+denied, pending 44705, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 44721, unwatched 0
+    8.03 s  everything: total 1195463, status partial, state scanning, reasons scanning+denied, pending 39851, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 39841, unwatched 0
+    9.03 s  everything: total 1296364, status partial, state scanning, reasons scanning+denied, pending 47384, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 47380, unwatched 0
+   10.04 s  everything: total 1485711, status partial, state scanning, reasons scanning+denied, pending 43382, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 43375, unwatched 0
+   11.04 s  everything: total 1641894, status partial, state scanning, reasons scanning+denied, pending 38721, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 38706, unwatched 0
+   12.04 s  everything: total 1823780, status partial, state scanning, reasons scanning+denied, pending 33102, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 33129, unwatched 0
+   13.05 s  everything: total 1935429, status partial, state scanning, reasons scanning+denied, pending 29491, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 29475, unwatched 0
+   14.05 s  everything: total 2079184, status partial, state scanning, reasons scanning+denied, pending 25066, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25057, unwatched 0
+   15.06 s  everything: total 2293106, status partial, state scanning, reasons scanning+denied, pending 25454, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25461, unwatched 0
+   16.06 s  everything: total 2467906, status partial, state scanning, reasons scanning+denied, pending 21364, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 21353, unwatched 0
+   17.07 s  everything: total 2640378, status partial, state scanning, reasons scanning+denied, pending 11774, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 11744, unwatched 0
+   18.07 s  everything: total 2783982, status partial, state scanning, reasons scanning+denied, pending 375, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 369, unwatched 0
+   19.08 s  everything: total 2787297, status partial, state live, reasons denied, pending 0, unwatched 0
+            no match:   total 0, status partial, state live, reasons denied, pending 0, unwatched 0
+  38 answers during the scan; in the end 2787297 entries, status partial, state live, reasons denied, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+A SEARCH DURING THE FIRST SCAN 2, old
+A `watch` of its own is started and asked at once and then every second, for everything and for a name that
+does not exist, until the scan is over. No answer may say `complete` before that. Seconds since the start, when
+the answers were there; `total` is of the empty search, so it is what the index held.
+    0.01 s  everything: total 51, status partial, state scanning, reasons scanning, pending 40, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning, pending 47, unwatched 0
+    1.06 s  everything: total 82068, status partial, state scanning, reasons scanning+denied, pending 29441, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 29424, unwatched 0
+    2.18 s  everything: total 133564, status partial, state scanning, reasons scanning+denied, pending 19875, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 19873, unwatched 0
+    3.27 s  everything: total 214555, status partial, state scanning, reasons scanning+denied, pending 26826, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 27171, unwatched 0
+    4.38 s  everything: total 288776, status partial, state scanning, reasons scanning+denied, pending 27545, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 27448, unwatched 0
+    5.52 s  everything: total 391305, status partial, state scanning, reasons scanning+denied, pending 25666, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 25964, unwatched 0
+    6.68 s  everything: total 475701, status partial, state scanning, reasons scanning+denied, pending 31173, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 31371, unwatched 0
+    7.89 s  everything: total 575675, status partial, state scanning, reasons scanning+denied, pending 37132, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 37413, unwatched 0
+    9.13 s  everything: total 651426, status partial, state scanning, reasons scanning+denied, pending 40230, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 40308, unwatched 0
+   10.38 s  everything: total 738848, status partial, state scanning, reasons scanning+denied, pending 39511, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 39474, unwatched 0
+   11.67 s  everything: total 845553, status partial, state scanning, reasons scanning+denied, pending 36553, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 36161, unwatched 0
+   13.01 s  everything: total 936964, status partial, state scanning, reasons scanning+denied, pending 47444, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 47708, unwatched 0
+   14.36 s  everything: total 1029912, status partial, state scanning, reasons scanning+denied, pending 45803, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 45090, unwatched 0
+   15.72 s  everything: total 1139029, status partial, state scanning, reasons scanning+denied, pending 43101, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 42830, unwatched 0
+   17.12 s  everything: total 1227002, status partial, state scanning, reasons scanning+denied, pending 39897, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 39438, unwatched 0
+   18.56 s  everything: total 1310619, status partial, state scanning, reasons scanning+denied, pending 47592, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 47267, unwatched 0
+   20.05 s  everything: total 1419386, status partial, state scanning, reasons scanning+denied, pending 45199, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 43513, unwatched 0
+   21.66 s  everything: total 1518918, status partial, state scanning, reasons scanning+denied, pending 41529, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 40057, unwatched 0
+   23.17 s  everything: total 1608805, status partial, state scanning, reasons scanning+denied, pending 44518, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 44468, unwatched 0
+   24.77 s  everything: total 1716582, status partial, state scanning, reasons scanning+denied, pending 41148, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 41235, unwatched 0
+   26.41 s  everything: total 1818283, status partial, state scanning, reasons scanning+denied, pending 33308, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 32877, unwatched 0
+   27.90 s  everything: total 1918316, status partial, state scanning, reasons scanning+denied, pending 28395, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 28066, unwatched 0
+   29.63 s  everything: total 1985491, status partial, state scanning, reasons scanning+denied, pending 26579, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 24947, unwatched 0
+   31.34 s  everything: total 2081283, status partial, state scanning, reasons scanning+denied, pending 23898, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 24197, unwatched 0
+   33.05 s  everything: total 2175669, status partial, state scanning, reasons scanning+denied, pending 28543, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 28229, unwatched 0
+   34.89 s  everything: total 2294171, status partial, state scanning, reasons scanning+denied, pending 25016, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 23848, unwatched 0
+   36.64 s  everything: total 2395939, status partial, state scanning, reasons scanning+denied, pending 22023, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 21402, unwatched 0
+   38.54 s  everything: total 2499774, status partial, state scanning, reasons scanning+denied, pending 18901, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 17689, unwatched 0
+   40.44 s  everything: total 2610699, status partial, state scanning, reasons scanning+denied, pending 14425, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 13291, unwatched 0
+   42.39 s  everything: total 2708425, status partial, state scanning, reasons scanning+denied, pending 7266, unwatched 0
+            no match:   total 0, status partial, state scanning, reasons scanning+denied, pending 5910, unwatched 0
+   44.01 s  everything: total 2787297, status partial, state live, reasons denied, pending 0, unwatched 0
+            no match:   total 0, status partial, state live, reasons denied, pending 0, unwatched 0
+  60 answers during the scan; in the end 2787297 entries, status partial, state live, reasons denied, pending 0, unwatched 0
+  Every answer during the scan said `partial` with the reason `scanning`.
+
+MACHINE AFTERWARDS
+windows         build 26300.10253 (26H2)
+cpu             11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz, 4 cores, 8 threads
+ram             15.7 GiB, 7.1 GiB free
+power           mains Online, plan "My Custom Plan 1"
+elevated        False
+up since        2026-12-25 14:52
+everything      146.0 MiB private memory
+busiest         in a 10 s sample, processor time: claude 0.6 s, Docker Desktop 0.3 s, powershell 0.2 s, LightBulb 0.1 s, WindowsTerminal 0.0 s
+
+FIGURES, medians; the samples are in the record. `ratio` is new over old.
+                                     unit                 everything everything_root             old             new  ratio
+  memory_now                         MiB                      148.40                                                
+  memory_now_per_entry               bytes_per_entry          128.52                                                
+  peak_resident_lifetime             MiB                      419.30                                                
+  first_scan                         s                                                         34.86           18.17   0.52
+  memory_after_scan                  MiB                                                      749.17          240.92   0.32
+  memory_per_entry                   bytes_per_entry                                          281.84           90.63   0.32
+  resident_after_scan                MiB                                                      740.48          242.57   0.33
+  matches_cargo_toml                 count                   1404.00                         1524.00         1524.00   1.00
+  search_cargo_toml                  ms                        15.52           21.14          380.22            2.76   0.01
+  matches_readme                     count                   3009.00                        16507.00        16507.00   1.00
+  search_readme                      ms                        17.87           24.22          364.27            2.90   0.01
+  matches_readme_upper               count                   3009.00                        16507.00        16507.00   1.00
+  search_readme_upper                ms                        19.13           25.61          384.82            3.00   0.01
+  matches_test                       count                  32525.00                        86518.00        86518.00   1.00
+  search_test                        ms                        22.80           31.84          531.61            3.26   0.01
+  matches_index                      count                   7737.00                        61473.00        61473.00   1.00
+  search_index                       ms                        22.66           31.20          489.35            3.31   0.01
+  matches_rs                         count                  38275.00                        41319.00        41319.00   1.00
+  search_rs                          ms                        20.02           27.13          365.55            2.98   0.01
+  matches_json                       count                  49951.00                       122234.00       122234.00   1.00
+  search_json                        ms                        18.82           25.32          356.98            3.14   0.01
+  matches_co                         count                 151397.00                       276851.00       276851.00   1.00
+  search_co                          ms                        17.74           24.52          381.26            3.62   0.01
+  matches_e                          count                 803081.00                      1950575.00      1950575.00   1.00
+  search_e                           ms                        12.97           19.12          343.85            5.27   0.02
+  matches_package_json               count                   2941.00                        22175.00        22175.00   1.00
+  search_package_json                ms                        19.14           24.58          364.32            3.04   0.01
+  matches_no_match                   count                      0.00                            0.00            0.00
+  search_no_match                    ms                        14.29           19.34          323.53            2.50   0.01
+  matches_everything                 count                1210826.00                      2787304.00      2787304.00   1.00
+  search_everything                  ms                         4.94            9.64          270.28            0.85   0.00
+  search_e_by_size                   ms                        21.90                         1004.76            7.34   0.01
+  status                             ms                                                         0.19            0.23   1.22
+  one_command                        ms                       143.75                          380.24           12.51   0.03
+  memory_after_questions             MiB                                                      749.75          242.02   0.32
+  matches_difference_all_cargo_toml  count                                                                    120.00
+  matches_difference_all_readme      count                                                                  13498.00
+  matches_difference_all_readme_upper count                                                                  13498.00
+  matches_difference_all_test        count                                                                  53993.00
+  matches_difference_all_index       count                                                                  53736.00
+  matches_difference_all_rs          count                                                                   3044.00
+  matches_difference_all_json        count                                                                  72283.00
+  matches_difference_all_co          count                                                                 125454.00
+  matches_difference_all_e           count                                                                1147494.00
+  matches_difference_all_package_json count                                                                  19234.00
+  matches_difference_all_no_match    count                                                                      0.00
+  matches_difference_all_everything  count                                                                1576478.00
+  first_answer_during_scan           ms                                                         1.17            0.49   0.42
+
+ended           2026-12-30T19:53:11+0000
+SECTIONS THAT FAILED: 0
+after the session: the machine is quiet

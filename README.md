@@ -58,6 +58,7 @@ Every answer says whether it is complete, and if not, why. `kojast` with no argu
 - Search below one folder of a root, or several roots at once.
 - Start quickly: an engine scans the whole folder at each start, and an index saved by `kojast index` is not kept up to date.
 - Keep the entries of a drive that is unplugged: the engine ends when its root goes away.
+- See every change: the few that the systems do not report, such as a drive mounted over a watched folder on Linux, are listed in `CHANGELOG.md` under "Known".
 - Run on macOS beyond `index` and `search --saved`.
 - Show a window. It is a command line and a library.
 
