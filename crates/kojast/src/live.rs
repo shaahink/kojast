@@ -26,21 +26,22 @@
 //!    says nothing about names an event has touched since that point. Names no event
 //!    touched are taken from the listing, and names it does not have are removed: a
 //!    name that nothing happened to is in every listing
-//!    (`a_listing_during_changes_has_every_name_that_did_not_change`). In the same
-//!    way, a listing that says the folder may not be listed loses to any later event
-//!    about the folder itself: on Windows that event can be the only sign that it may
-//!    be listed again, and the folder is then asked for once more. A refusal also loses
-//!    to a later `Touched` or `Unsure` of a folder above it, because access to that one
-//!    decides too; not to an `Edited` one, or every edit would walk all that is open
-//!    below. **An error that is neither "gone" nor a refusal is no listing:** it says
-//!    nothing about any name. What is known stays, and the folder is asked for again, at
-//!    a new point, three times at the most. Then it is given up: closed with all below, as
-//!    after a refusal, but with its entries kept, and named. It is asked for once more by
-//!    each event about it and each touch of a folder above it, and in full after a loss
-//!    and, one time until it is listed, by the next listing of any folder that succeeds.
-//!    For the root there may be none of these, as nothing below it is open, so it is asked
-//!    for again and again (`ask_for_root`). The same error for the details of one name:
-//!    what is known of it stays, it is named, and its folder is listed again once, later.
+//!    (`a_listing_during_changes_has_every_name_that_did_not_change`). In the same way,
+//!    a listing that says the folder may not be listed loses to any later event about
+//!    the folder itself: on Windows that event can be the only sign that it may be
+//!    listed again, and the folder is then asked for once more. A refusal also loses to
+//!    a later `Touched` or `Unsure` of a folder above it, because access to that one
+//!    decides too; not to an `Edited` one, or each file made in a folder on Windows,
+//!    which edits it, would have all that waits below asked for twice. **An error that
+//!    is neither "gone" nor a refusal is no listing:** it says nothing about any name.
+//!    What is known stays, and the folder is asked for again, at a new point, three
+//!    times at the most. Then it is given up: closed with all below, as after a refusal,
+//!    but with its entries kept, and named. It is asked for once more by each event
+//!    about it and each touch of a folder above it, and in full after a loss and, one
+//!    time until it is listed, by the next listing of any folder that succeeds. For the
+//!    root there may be none of these, as nothing below it is open, so it is asked for
+//!    again and again (`ask_for_root`). The same error for the details of one name: what
+//!    is known of it stays, it is named, and its folder is listed again once, later.
 //!    That listing, or an event, has its details and ends the naming, or it stays named.
 //! 5. **A name that may now be another folder is read again with all below it.**
 //!    Listings of it that are still on their way are void, and its watches are given
@@ -916,8 +917,8 @@ mod tests {
         }
     }
 
-    /// Nor does it make a refusal of what is below untrue, or each edit of a folder on
-    /// Windows would walk all that is open below it.
+    /// Nor does it make a refusal of what is below untrue: on Windows each file made in a
+    /// folder edits it.
     #[test]
     fn an_edit_asks_for_no_listing() {
         let mut live = tree();
