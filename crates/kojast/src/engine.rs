@@ -176,8 +176,12 @@ impl Watcher {
                     self.age.taken_at(state, unix_seconds(SystemTime::now())?);
                 }
             }
+            // In a check the owner is hardly ever idle, so it packs after each turn too.
             #[cfg(feature = "shadow-mode")]
-            shadow::agreed(&self.live)?;
+            self.live
+                .pack_some(PACKED_AT_ONCE)
+                .map_err(Error::from)
+                .and_then(|_| shadow::agreed(&self.live))?;
             // Nothing was in hand after a wait, and then this says nothing.
             inbox.took(begin.elapsed());
             if self.live.root_is_gone {

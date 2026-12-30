@@ -48,9 +48,16 @@ pub struct Counts {
     pub amid: u64,
 }
 
-/// The blocks are packed in shadow mode after this part of as many changes as there are entries.
-/// By the rule of the product no churn and no burst would come to it.
-const PACKED_AFTER: u64 = 32;
+impl Compared {
+    /// The blocks are packed in shadow mode after this part of as many changes as there are
+    /// entries. By the rule of the product no churn and no burst would come to it.
+    fn packed_after(self) -> u64 {
+        match self {
+            Compared::Everything => 256,
+            Compared::Near => 32,
+        }
+    }
+}
 
 /// An index that is held twice.
 #[derive(Clone)]
@@ -143,9 +150,10 @@ impl Shadow {
         Ok(())
     }
 
-    /// Sooner than the blocks say, see [`PACKED_AFTER`].
+    /// Sooner than the blocks say, see [`Compared::packed_after`].
     pub(super) fn is_loose(&self) -> bool {
-        let is_enough = |changes| changes > 0 && changes * PACKED_AFTER >= self.map.len() as u64;
+        let part = self.compared.packed_after();
+        let is_enough = |changes| changes > 0 && changes * part >= self.map.len() as u64;
         self.is_packing || self.blocks.is_loose() || self.changes.is_some_and(is_enough)
     }
 
@@ -477,16 +485,16 @@ mod tests {
     #[test]
     fn packing_is_compared_and_comes_often() -> Result {
         let new = |i: usize| Path::new("folder 0003").join(format!("NEW Ä{i:05}"));
-        for compared in BOTH {
+        for (compared, changes) in BOTH.into_iter().zip([28, 227]) {
             let mut both = shadow(compared)?;
             both.scan_is_over()?;
-            for i in 0..227 {
+            for i in 0..changes {
                 assert!(!both.is_loose(), "{i} changes");
                 both.put(&new(i), file(7))?;
             }
-            assert!(both.is_loose(), "after a 32nd of 7,237");
+            assert!(both.is_loose(), "after a 256th of 7,038 or a 32nd of 7,237");
             assert!(!both.pack_some(4)?, "it has 15 blocks or more");
-            both.put(&new(227), file(7))?;
+            both.put(&new(changes), file(7))?;
             assert!(both.is_loose(), "it is not done");
             let mut steps = 1;
             while both.is_loose() {
