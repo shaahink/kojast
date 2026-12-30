@@ -4,8 +4,9 @@
 //! copies a block first if a snapshot still holds it.
 //!
 //! The parts: `block.rs` keeps the entries of one block, `build.rs` makes blocks,
-//! `listing.rs` takes a folder's listing as one change. `path.rs`
-//! and `bits.rs` serve them. `check.rs` compares it all with the product's map. Ported from
+//! `listing.rs` takes a folder's listing as one change. `search.rs`
+//! answers questions, with `words.rs` for the text and `tidy.rs` for the view. `path.rs` and
+//! `bits.rs` serve them all. `check.rs` compares it all with the product's map. Ported from
 //! `spikes/live-index`; what was decided is in
 //! `reports/Design note, the blocks in the product.md`.
 //!
@@ -21,6 +22,9 @@ mod block;
 mod build;
 mod listing;
 mod path;
+pub mod search;
+mod tidy;
+mod words;
 
 #[cfg(test)]
 mod check;
@@ -503,10 +507,10 @@ fn depth_below(folder: &[u8]) -> Option<u16> {
 /// The entries of a block at these places, which must be in order.
 fn rows_of<'a>(
     block: &'a Block,
-    places: impl Iterator<Item = usize> + 'a,
+    places: impl IntoIterator<Item = usize> + 'a,
 ) -> impl Iterator<Item = Row> + 'a {
     let mut known = (0, block.first.clone());
-    places.map(move |at| {
+    places.into_iter().map(move |at| {
         known = (at, block.path(at, (known.0, &known.1)));
         Row {
             path: path::to_os(known.1.clone()).into(),

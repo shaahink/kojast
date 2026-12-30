@@ -124,6 +124,16 @@ pub fn lower(name: &[u8]) -> Vec<u8> {
     letters.collect::<String>().into_bytes()
 }
 
+/// Whether a name is `wanted`, which is ASCII, as the system compares names: on Windows
+/// the case of ASCII letters does not count (`ends_with` in `view.rs`).
+pub fn is_same_name(name: &[u8], wanted: &str) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(wanted.as_bytes())
+    } else {
+        name == wanted.as_bytes()
+    }
+}
+
 /// Names that are not valid Unicode, each in its own way: on Linux bytes that are no
 /// UTF-8, on Windows a lone surrogate (`a_name_need_not_be_unicode_and_is_listed_unchanged`).
 #[cfg(test)]
@@ -235,6 +245,13 @@ mod tests {
             to_bytes(Path::new("a//b/./c/")),
             Some(join(&join(b"a", b"b"), b"c"))
         );
+    }
+
+    #[test]
+    fn the_case_of_a_name_counts_as_on_the_system() {
+        assert!(is_same_name(b".DS_Store", ".DS_Store"));
+        assert!(!is_same_name(b".DS_Store2", ".DS_Store"));
+        assert_eq!(is_same_name(b".ds_store", ".DS_Store"), cfg!(windows));
     }
 
     /// The same as the plain way through `to_string_lossy`.

@@ -1,0 +1,285 @@
+//! The view `tidy` on the blocks: which entries it hides. What it means and why is in
+//! `view.rs`. The rules below are a copy of those there, which are private and end with
+//! the map; until then `the_rules_are_those_of_the_product` keeps the two alike.
+//!
+//! The folders it hides are found first, in one look at all names, and then each match is
+//! asked whether it is in one of them.
+
+use std::ops::Range;
+
+use super::block::Block;
+use super::search::{Stop, Stopped, Threads};
+use super::{Blocks, Place, bits, path};
+
+/// One thing that the view hides.
+#[derive(Clone, Copy)]
+enum Rule {
+    /// A file of this name.
+    File(&'static str),
+    /// A folder of this name, wherever it is.
+    Folder(&'static str),
+    /// A folder of this name, if one of these files is beside it. `*` at the beginning
+    /// stands for any text.
+    FolderBeside(&'static str, &'static [&'static str]),
+    /// A folder of any name with a file of this name directly in it.
+    FolderHolding(&'static str),
+}
+
+use Rule::{File, Folder, FolderBeside, FolderHolding};
+
+const DOTNET: &[&str] = &["*.csproj", "*.fsproj", "*.vbproj"];
+
+const TIDY: &[Rule] = &[
+    Folder(".git"),
+    Folder("node_modules"),
+    Folder("__pycache__"),
+    Folder(".venv"),
+    FolderBeside("target", &["Cargo.toml", "pom.xml"]),
+    FolderBeside("bin", DOTNET),
+    FolderBeside("obj", DOTNET),
+    FolderHolding("CACHEDIR.TAG"),
+    File("Thumbs.db"),
+    File(".DS_Store"),
+];
+
+impl Rule {
+    fn name(self) -> &'static str {
+        match self {
+            File(name) | Folder(name) | FolderBeside(name, _) | FolderHolding(name) => name,
+        }
+    }
+}
+
+/// The hidden folders with all that is below them, in order and none within another.
+#[derive(Default)]
+pub struct Hidden {
+    runs: Vec<(Place, Place)>,
+}
+
+impl Hidden {
+    /// Takes the hidden entries out of the matches in a block, and says how many it were.
+    pub fn take_from(&self, at: usize, block: &Block, found: &mut [u64]) -> usize {
+        let before = bits::count(found);
+        let first = self.runs.partition_point(|(_, end)| *end <= (at, 0));
+        let runs = self.runs[first..].iter();
+        for (start, end) in runs.take_while(|(start, _)| start.0 <= at) {
+            let from = if start.0 == at { start.1 } else { 0 };
+            let to = if end.0 == at { end.1 } else { block.len() };
+            for (i, word) in found.iter_mut().enumerate() {
+                *word &= !bits::within(i, from, to);
+            }
+        }
+        for (i, word) in found.iter_mut().enumerate() {
+            let matches = *word;
+            for bit in bits::each(&[matches]) {
+                let hides =
+                    |rule: &Rule| matches!(rule, File(_)) && is_named(block, i * 64 + bit, *rule);
+                if block.is_file(i * 64 + bit) && TIDY.iter().any(hides) {
+                    *word &= !(1 << bit);
+                }
+            }
+        }
+        before - bits::count(found)
+    }
+}
+
+/// What a look at the names finds: folders that a rule names, each with the files it needs
+/// beside it if any, and files that mark the folder they are in.
+#[derive(Default)]
+struct Found {
+    folders: Vec<(Place, &'static [&'static str])>,
+    marks: Vec<Place>,
+}
+
+impl Found {
+    fn look(&mut self, at: usize, block: &Block) {
+        for i in 0..block.len() {
+            let (is_folder, is_file) = (block.is_folder(i), block.is_file(i));
+            if !is_folder && !is_file {
+                continue;
+            }
+            for rule in TIDY {
+                match rule {
+                    Folder(_) if is_folder && is_named(block, i, *rule) => {
+                        self.folders.push(((at, i), &[]));
+                    }
+                    FolderBeside(_, files) if is_folder && is_named(block, i, *rule) => {
+                        self.folders.push(((at, i), files));
+                    }
+                    FolderHolding(_) if is_file && is_named(block, i, *rule) => {
+                        self.marks.push((at, i));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// Finds the hidden folders.
+pub fn hidden(blocks: &Blocks, threads: &impl Threads, stop: &Stop) -> Result<Hidden, Stopped> {
+    let found = blocks.look_at_all(threads, stop, |at, block, found: &mut Found| {
+        found.look(at, block);
+    })?;
+    let mut folders = Vec::new();
+    for found in found {
+        folders.extend(found.folders);
+        let marked = found.marks.into_iter();
+        // One that is directly in the root marks nothing: the root is never hidden.
+        folders.extend(marked.filter_map(|mark| Some((blocks.parent(mark)?, &[][..]))));
+    }
+    folders.sort_unstable();
+    let mut hidden = Hidden::default();
+    for (place, files) in folders {
+        let is_within = hidden.runs.last().is_some_and(|(_, end)| place < *end);
+        if !is_within && (files.is_empty() || blocks.has_beside(place, files)) {
+            hidden.runs.push((place, blocks.end_of(place)));
+        }
+    }
+    Ok(hidden)
+}
+
+impl Blocks {
+    /// The folder that an entry is in. `None` for the root.
+    fn parent(&self, (block, at): Place) -> Option<Place> {
+        let depth = self.list[block].depth(at);
+        if depth == 0 {
+            return None;
+        }
+        let mut before = at;
+        for i in (0..=block).rev() {
+            if let Some(parent) = self.list[i].parent_of(before, depth) {
+                return Some((i, parent));
+            }
+            before = i.checked_sub(1).map_or(0, |i| self.list[i].len());
+        }
+        None
+    }
+
+    /// Whether one of these files is in the folder that an entry is in.
+    fn has_beside(&self, place: Place, files: &[&str]) -> bool {
+        let (mut place, end) = match self.parent(place) {
+            Some(parent) => (self.after(parent), self.end_of(parent)),
+            None => ((0, 0), (self.list.len(), 0)),
+        };
+        while place < end {
+            let block = &self.list[place.0];
+            let wanted = |file: &&str| match file.strip_prefix('*') {
+                Some(end) => {
+                    let name: Vec<u8> = block.name(place.1).collect();
+                    let start = name.len().checked_sub(end.len());
+                    start.is_some_and(|start| path::is_same_name(&name[start..], end))
+                }
+                None => is_name(block, place.1, file),
+            };
+            if block.is_file(place.1) && files.iter().any(wanted) {
+                return true;
+            }
+            place = self.end_of(place);
+        }
+        false
+    }
+}
+
+fn is_named(block: &Block, at: usize, rule: Rule) -> bool {
+    is_name(block, at, rule.name())
+}
+
+/// Whether a name is this one, which is ASCII. Its length goes first, since this is asked
+/// for every entry, and taking a name out of its block costs more.
+fn is_name(block: &Block, at: usize, wanted: &str) -> bool {
+    let name: Range<usize> = block.bytes_of(at..at + 1);
+    name.len() == wanted.len() && path::is_same_name(&block.name(at).collect::<Vec<_>>(), wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::search::{Caller, Wanted};
+    use super::super::tests::{file, folder, row};
+    use super::super::{Limits, Misfit};
+    use super::*;
+    use crate::{Kind, Query, Sort, View};
+
+    /// The text of a constant in some code, without comments and white space.
+    fn constant(code: &str, name: &str) -> String {
+        let from = code.split_once(&format!("const {name}:"));
+        let (text, _) = from
+            .and_then(|(_, rest)| rest.split_once("];"))
+            .unwrap_or(("", ""));
+        let lines = text
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""));
+        lines.flat_map(str::split_whitespace).collect()
+    }
+
+    #[test]
+    fn the_rules_are_those_of_the_product() {
+        let (ours, theirs) = (include_str!("tidy.rs"), include_str!("../view.rs"));
+        for name in ["TIDY", "DOTNET"] {
+            assert!(constant(ours, name).len() > 30);
+            assert_eq!(constant(ours, name), constant(theirs, name));
+        }
+    }
+
+    /// Every rule, in blocks of every small size, so that a folder, what hides it and what
+    /// is in it are in different blocks.
+    #[test]
+    fn tidy_hides_across_the_borders_of_blocks() -> Result<(), Misfit> {
+        let link = crate::Entry {
+            kind: Kind::Link,
+            ..folder()
+        };
+        let rows = [
+            (".git", folder(), true),
+            (".git/a", folder(), true),
+            (".git/a/b", file(1), true),
+            ("Thumbs.db", file(1), true),
+            ("a", folder(), false),
+            ("a/bin", folder(), true),
+            ("a/bin/x", file(1), true),
+            ("a/bin/obj", folder(), true),
+            ("a/node_modules", link, false),
+            ("a/x.csproj", file(1), false),
+            ("b", folder(), false),
+            ("b/bin", folder(), false),
+            ("b/bin/x", file(1), false),
+            ("b/x.csproj", folder(), false),
+            ("b/x.csproj/y.csproj", file(1), false),
+            ("c", folder(), true),
+            ("c/B", folder(), true),
+            ("c/B/x", file(1), true),
+            ("c/CACHEDIR.TAG", file(1), true),
+            ("CACHEDIR.TAG", file(1), false),
+            ("target", folder(), false),
+            ("target/x", file(1), false),
+            ("z", file(1), false),
+        ];
+        let expected = rows.iter().filter(|(_, _, is_hidden)| !is_hidden);
+        let mut expected: Vec<_> = expected
+            .map(|(path, entry, _)| row(*path, *entry))
+            .collect();
+        expected.sort_by(|a, b| a.path.cmp(&b.path));
+        for entries in 1..=rows.len() {
+            let limits = Limits {
+                entries,
+                ..Limits::USUAL
+            };
+            let all = rows.map(|(path, entry, _)| row(path, entry)).to_vec();
+            let blocks = Blocks::with_limits(limits, all)?;
+            let query = Query {
+                text: "",
+                sort: Sort::Path,
+                limit: 0,
+                view: View::Tidy,
+                problems: 0,
+            };
+            let go_on: Stop = std::sync::Arc::new(|| false);
+            let what = Wanted::new(&query);
+            let hits = blocks.search(&what, &Caller, &go_on);
+            let hits = hits.map(|hits| (hits.rows().collect(), hits.hidden()));
+            let hidden = rows.len() - expected.len();
+            assert_eq!(hits, Ok((expected.clone(), hidden)), "blocks of {entries}");
+        }
+        Ok(())
+    }
+}
