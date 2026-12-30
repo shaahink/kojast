@@ -31,7 +31,7 @@ use crate::{Error, fault, unix_seconds};
 /// be missed any more and before the first folder is listed. It also has the root as the
 /// system resolves it, and the version of the protocol. Then answers each line of `commands` with
 /// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
-/// that of `kojast search --json` (`search` alone finds all). Both say how far the index
+/// the JSON of `kojast search` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
 /// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`.
 ///
@@ -121,7 +121,10 @@ fn run(
     let watched = feed.watch(Path::new(""));
     watched.map_err(|e| Error::io("watch", &root.shown, e))?;
     let hello = hello(&root.shown, &root.disk, PROTOCOL)?;
-    let mut watcher = Watcher::new(root, feed, listers, unapplied, started);
+    let or_else = service.as_ref().map(|(service, _)| service.or_else.clone());
+    // Dropped: nothing. Our own output has no bound.
+    let or_else = or_else.unwrap_or_default();
+    let mut watcher = Watcher::new(root, feed, listers, unapplied, started, or_else);
     if let (Some(place), Some((service, complaints))) = (&mut place, &service) {
         let listeners = std::mem::take(&mut place.listeners);
         serve::attend(listeners, &hello, &post, service.bounds, complaints)?;

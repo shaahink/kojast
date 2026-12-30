@@ -74,6 +74,8 @@ pub(crate) struct Watcher {
     /// Batches read from the feed and not applied yet.
     unapplied: Arc<AtomicUsize>,
     age: Age,
+    /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
+    or_else: String,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
     fault: every_fiftieth::Fault,
 }
@@ -87,6 +89,7 @@ impl Watcher {
         listers: Listers,
         unapplied: Arc<AtomicUsize>,
         started: i64,
+        or_else: String,
     ) -> Self {
         Watcher {
             root,
@@ -95,6 +98,7 @@ impl Watcher {
             listers,
             unapplied,
             age: Age(started),
+            or_else,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
             fault: every_fiftieth::Fault::new(),
         }
@@ -227,7 +231,8 @@ impl Watcher {
     }
 
     fn status(&self, problems: usize, bound: usize) -> Result<Vec<u8>, Error> {
-        to_line(&report(&self.live, self.unapplied(), problems), bound)
+        let status = report(&self.live, self.unapplied(), problems);
+        to_line(&status, bound, &self.or_else)
     }
 
     fn search(&mut self, query: &Query, bound: usize) -> Result<Vec<u8>, Error> {
@@ -237,7 +242,8 @@ impl Watcher {
         let now = unix_seconds(SystemTime::now())?;
         let taken = Taken::at(&self.root.shown, self.age.taken_at(state, now), now);
         let trust = trust(&self.live, unapplied, query.problems, taken);
-        to_line(&search_trusting(&self.live.entries, trust, query), bound)
+        let found = search_trusting(&self.live.entries, trust, query);
+        to_line(&found, bound, &self.or_else)
     }
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
@@ -358,7 +364,7 @@ mod tests {
     use crate::live::{Event, Listing, Live, Look, Work};
     use crate::protocol::{Refusal, Sort};
     use crate::threads::start;
-    use crate::{Entry, Index, Kind, Reply, search};
+    use crate::{Entry, Hints, Index, Kind, Reply, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -546,7 +552,7 @@ mod tests {
             shown: folder.clone(),
             disk: disk.clone(),
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0);
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
         watcher.do_work()?;
         let (root, point, listing) = listed.recv_timeout(limit)?;
         watcher.listed(&root, point, listing)?;
@@ -590,11 +596,11 @@ mod tests {
         let refusal = Refusal::NotUnderstood(why.into());
         for (line, value) in [
             (
-                to_line(&answer, usize::MAX)?,
+                to_line(&answer, usize::MAX, "")?,
                 serde_json::to_value(&answer)?,
             ),
             (
-                to_line(&status, usize::MAX)?,
+                to_line(&status, usize::MAX, "")?,
                 serde_json::to_value(&status)?,
             ),
             (refusal.line(), json!({ "error": refusal.to_string() })),
@@ -605,9 +611,9 @@ mod tests {
             assert!(!line.contains('\u{7f}'), "{line:?}");
             assert_eq!(serde_json::from_str::<Value>(&line)?, value);
         }
-        let fits = to_line(&answer, usize::MAX)?.len() - 1;
-        assert!(!to_line(&answer, fits)?.starts_with(b"{\"error\""));
-        assert!(to_line(&answer, fits - 1)?.starts_with(b"{\"error\""));
+        let fits = to_line(&answer, usize::MAX, "")?.len() - 1;
+        assert!(!to_line(&answer, fits, "")?.starts_with(b"{\"error\""));
+        assert!(to_line(&answer, fits - 1, "")?.starts_with(b"{\"error\""));
         Ok(())
     }
 
@@ -639,16 +645,20 @@ mod tests {
         let taken = Taken::at(Path::new("r"), 1, 9);
         let trust = trust(&live, 2, query.problems, taken);
         let answer = search_trusting(&live.entries, trust, &query);
-        let line = String::from_utf8(to_line(&answer, usize::MAX)?)?;
+        let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
         let head = r#""status":"partial","state":"scanning","reasons":["scanning","degraded","denied","failed"],"pending":3"#;
         let expected = format!(
             r#"{{{head},"unwatched_folders":{unwatched},"root":"r","taken_at":1,"age_seconds":8,"refused_folders":{refused},"failed_entries":{failed},{found}"#
         );
         assert_eq!(line, expected.clone() + "\n");
         let reply: Reply = serde_json::from_str(&line)?;
-        assert_eq!(reply.to_text(query.sort), answer.to_text(query.sort));
+        let hints = Hints::default();
+        assert_eq!(
+            reply.to_text(query.sort, hints),
+            answer.to_text(query.sort, hints)
+        );
 
-        let line = String::from_utf8(to_line(&report(&live, 2, 1), usize::MAX)?)?;
+        let line = String::from_utf8(to_line(&report(&live, 2, 1), usize::MAX, "")?)?;
         let expected = format!(
             r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0}}"#
         );

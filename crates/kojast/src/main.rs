@@ -13,13 +13,24 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use kojast::{
-    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Index, NotAnswered, OUTPUT_BUFFER,
-    Query, Reply, Service, Sort, View, ask, error_in, search, service_folder, unix_seconds, walk,
-    watch, watch_and_serve,
+    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, Index, NotAnswered,
+    OUTPUT_BUFFER, Query, Reply, Service, Sort, View, ask, error_in, search, service_folder,
+    unix_seconds, walk, watch, watch_and_serve,
 };
 
 /// How long a search waits for the engine.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How to get what a text answer leaves out.
+const HINTS: Hints = Hints {
+    all_rows: "; --limit 0 shows all",
+    hidden: "; --view all shows them",
+    all_problems: "; --problems 0 names all",
+};
+
+/// What an engine tells a client whose answer is larger than an engine sends.
+const OR_SAVED: &str = ", or for all of it from a saved index, which has no such bound: \
+                        kojast index --root DIR, then kojast search QUERY --saved";
 
 fn usage() -> String {
     let default_view = format!("{DEFAULT_VIEW:?}").to_lowercase();
@@ -96,12 +107,26 @@ fn main() -> ExitCode {
     match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("kojast: {e}");
-            match e.downcast_ref() {
-                Some(NotAnswered::NoEngine { .. }) => ExitCode::from(3),
-                Some(NotAnswered::WhichRoot(_)) => ExitCode::from(2),
-                Some(NotAnswered::Failed(_)) | None => ExitCode::FAILURE,
-            }
+            let list = |roots: &[PathBuf]| -> String {
+                roots.iter().map(|root| format!("\n  {root:?}")).collect()
+            };
+            let (more, code) = match e.downcast_ref() {
+                Some(NotAnswered::NoEngine { served, .. }) => {
+                    let start = "; start one with: kojast watch --root DIR --serve, or search \
+                                 the saved index with --saved";
+                    let running = match &served[..] {
+                        [] => String::new(),
+                        served => format!("\nengines are running for:{}", list(served)),
+                    };
+                    (format!("{start}{running}"), 3)
+                }
+                Some(NotAnswered::WhichRoot(roots)) => {
+                    (format!("; say which with --root:{}", list(roots)), 2)
+                }
+                Some(NotAnswered::Failed(_)) | None => (String::new(), 1),
+            };
+            eprintln!("kojast: {e}{more}");
+            ExitCode::from(code)
         }
     }
 }
@@ -263,7 +288,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 answer.write_json(&mut out)?;
                 writeln!(out)?;
             } else {
-                write!(out, "{}", answer.to_text(sort))?;
+                write!(out, "{}", answer.to_text(sort, HINTS))?;
             }
             out.flush()?;
         }
@@ -281,7 +306,8 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             if !serve {
                 return Ok(watch(&root, record, input, io::stdout())?);
             }
-            let service = Service::of_this_user()?;
+            let mut service = Service::of_this_user()?;
+            service.or_else = OR_SAVED.into();
             // A program in the background that reads from its terminal is stopped on
             // Linux, and would keep its place while it is.
             let is_terminal = io::stdin().is_terminal();
@@ -335,7 +361,7 @@ fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>,
         return Ok(line);
     }
     let reply: Reply = serde_json::from_slice(&line)?;
-    Ok(reply.to_text(query.sort).into_bytes())
+    Ok(reply.to_text(query.sort, HINTS).into_bytes())
 }
 
 /// One index per user, in the system's place for files that can be rebuilt.

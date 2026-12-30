@@ -32,6 +32,18 @@ pub struct Query<'a> {
     pub problems: usize,
 }
 
+/// What the text for people adds where it leaves something out: how the program that shows
+/// it can be asked for the rest. Each stands right after the count; empty, nothing does.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hints<'a> {
+    /// After the number of rows shown, if there are more.
+    pub all_rows: &'a str,
+    /// After the number of matches that the view hides.
+    pub hidden: &'a str,
+    /// After the number of problems that are not named.
+    pub all_problems: &'a str,
+}
+
 impl Query<'_> {
     /// The line that asks an engine this, without its end. Every choice is in it, so that
     /// the defaults are those of the client.
@@ -245,7 +257,7 @@ impl Index {
     /// not be read, and the age of the index at `now`.
     pub fn status_text(&self, now: i64) -> String {
         let taken = Taken::at(&self.root, self.taken_at, now);
-        status_text(&self.trust(0, taken))
+        status_text(&self.trust(0, taken), "")
     }
 }
 
@@ -258,7 +270,7 @@ impl Answer<'_> {
 
     /// The answer for people: one full path per line (after its size, if sorted by
     /// size), then the status. Programs should use the JSON form.
-    pub fn to_text(&self, sort: Sort) -> String {
+    pub fn to_text(&self, sort: Sort, hints: Hints) -> String {
         let mut text = String::new();
         for row in &self.results {
             if sort == Sort::Size {
@@ -270,18 +282,18 @@ impl Answer<'_> {
         let total = self.total;
         let matches = if total == 1 { "match" } else { "matches" };
         let cut = if self.truncated {
-            format!(", {} shown; --limit 0 shows all", self.results.len())
+            format!(", {} shown{}", self.results.len(), hints.all_rows)
         } else {
             String::new()
         };
         let hidden = if self.hidden > 0 {
             let view = format!("{:?}", self.view).to_lowercase();
-            let hidden = self.hidden;
-            format!("{hidden} more hidden by the view {view}; --view all shows them\n")
+            let (hidden, hint) = (self.hidden, hints.hidden);
+            format!("{hidden} more hidden by the view {view}{hint}\n")
         } else {
             String::new()
         };
-        let status = status_text(&self.trust);
+        let status = status_text(&self.trust, hints.all_problems);
         text + &format!("{total} {matches}{cut}\n{hidden}{status}")
     }
 }
@@ -293,7 +305,7 @@ fn found(row: &Row) -> Found<'_> {
 
 impl Reply {
     /// The same as [`Answer::to_text`].
-    pub fn to_text(&self, sort: Sort) -> String {
+    pub fn to_text(&self, sort: Sort, hints: Hints) -> String {
         let answer = Answer {
             trust: self.trust.clone(),
             total: self.total,
@@ -303,11 +315,11 @@ impl Reply {
             hidden: self.hidden,
             results: self.results.iter().map(found).collect(),
         };
-        answer.to_text(sort)
+        answer.to_text(sort, hints)
     }
 }
 
-fn status_text(trust: &Trust<Taken>) -> String {
+fn status_text(trust: &Trust<Taken>, hint: &str) -> String {
     let root = &trust.taken.root;
     let (refused, failed) = (&trust.refused_folders, &trust.failed_entries);
     let none = Problems::default();
@@ -338,7 +350,7 @@ fn status_text(trust: &Trust<Taken>) -> String {
         }
         let more = problems.count.saturating_sub(problems.first.len());
         if more > 0 {
-            text += &format!("  {what}: {more} more; --problems 0 names all\n");
+            text += &format!("  {what}: {more} more{hint}\n");
         }
     }
     text + &format!(

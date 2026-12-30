@@ -1,4 +1,4 @@
-//! `kojast watch --serve`: lets other programs of the same user ask the engine. This
+//! The served engine: lets other programs of the same user ask the engine. This
 //! file has what an engine does for its clients; `ask.rs` is the client's side, and the
 //! system's part of both is in `serve/`.
 //!
@@ -70,6 +70,9 @@ pub struct Service {
     pub folder: PathBuf,
     /// The same for every client.
     pub bounds: Bounds,
+    /// Said to a client whose answer is larger than [`Bounds::answer`], right after the
+    /// advice to ask for less: how else to get all of it. May be empty.
+    pub or_else: String,
 }
 
 impl Service {
@@ -83,6 +86,7 @@ impl Service {
         Ok(Service {
             folder: service_folder()?,
             bounds: Bounds::default(),
+            or_else: String::new(),
         })
     }
 }

@@ -26,7 +26,7 @@ mod view;
 mod walk;
 mod watch;
 
-pub use answer::{OUTPUT_BUFFER, Query, search};
+pub use answer::{Hints, OUTPUT_BUFFER, Query, search};
 pub use ask::{Asked, NotAnswered, ask};
 pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};

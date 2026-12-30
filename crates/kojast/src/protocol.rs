@@ -424,8 +424,13 @@ impl Write for Bounded {
 }
 
 /// One line of JSON with its end. If it does not fit, the line is an error that says so,
-/// and the rest of the value is not written: a cut answer could be taken for a whole one.
-pub(crate) fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, Error> {
+/// with `or_else`, and the rest of the value is not written: a cut answer could be taken for
+/// a whole one.
+pub(crate) fn to_line(
+    value: &impl Serialize,
+    bound: usize,
+    or_else: &str,
+) -> Result<Vec<u8>, Error> {
     let mut line = Bounded {
         bytes: Vec::new(),
         bound,
@@ -436,7 +441,10 @@ pub(crate) fn to_line(value: &impl Serialize, bound: usize) -> Result<Vec<u8>, E
             line.bytes.push(b'\n');
             Ok(line.bytes)
         }
-        Err(_) if line.is_full => Ok(Refusal::AnswerTooLarge(bound).line()),
+        Err(_) if line.is_full => {
+            let or_else = or_else.into();
+            Ok(Refusal::AnswerTooLarge { bound, or_else }.line())
+        }
         Err(e) => Err(Error::io("write", Path::new("an answer"), e.into())),
     }
 }
@@ -452,8 +460,12 @@ pub(crate) enum Refusal {
     UnknownCommand(String),
     /// JSON that is no request, and what is wrong with it.
     NotUnderstood(String),
-    /// Larger than this many bytes.
-    AnswerTooLarge(usize),
+    AnswerTooLarge {
+        /// The largest, in bytes.
+        bound: usize,
+        /// How else to get all of it; see `Service`.
+        or_else: String,
+    },
 }
 
 impl std::fmt::Display for Refusal {
@@ -463,11 +475,10 @@ impl std::fmt::Display for Refusal {
             Refusal::LineTooLong(most) => write!(f, "the line is longer than {most} bytes"),
             Refusal::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
             Refusal::NotUnderstood(why) => write!(f, "request not understood: {why}"),
-            Refusal::AnswerTooLarge(bound) => write!(
+            Refusal::AnswerTooLarge { bound, or_else } => write!(
                 f,
                 "the answer would be larger than {bound} bytes; ask for less, with limit and \
-                 problems, or for all of it from a saved index, which has no such bound: \
-                 kojast index --root DIR, then kojast search QUERY --saved"
+                 problems{or_else}"
             ),
         }
     }
@@ -502,8 +513,8 @@ mod tests {
     fn an_answer_takes_no_more_room_than_its_bound() -> TestResult {
         let value = "x".repeat(30_000);
         let parts: Vec<_> = (0..100).map(|n| &value[..300 * n]).collect();
-        let whole = to_line(&parts, usize::MAX)?;
-        let line = to_line(&parts, whole.len() - 1)?;
+        let whole = to_line(&parts, usize::MAX, "")?;
+        let line = to_line(&parts, whole.len() - 1, "")?;
         assert_eq!(line.len(), whole.len());
         assert!(line.capacity() <= whole.len(), "{}", line.capacity());
         Ok(())
