@@ -90,7 +90,9 @@ All tests in `disk_facts.rs`, on both systems unless the line names one.
 - A folder gets a new time when a child comes or goes, but not when one is edited. `a_folder_has_a_new_time_when_a_child_comes_or_goes_but_not_when_one_is_edited`
 - A listing has the final size and time of a file that is closed. `a_listing_has_the_final_size_and_time_of_a_closed_file`
 - Windows: the size of an open file in its folder's listing is old until somebody asks for the file by its path. `the_listing_of_an_open_file_is_old_until_the_file_is_asked`
-- A rename over an existing file is seen as one step by a program that reads it all the time. `a_file_is_replaced_by_a_rename_in_one_step`
+- Linux: a rename over an existing file is seen as one step by a program that reads it all the time. `a_file_is_replaced_by_a_rename_in_one_step`
+- Windows: it is not one step. The reader never meets half a file, but now and then the name leads nowhere or is refused while the rename is under way, in calls that took up to 341 ms under load, and the rename itself can be refused (`tracker/phase-3/x10.md`) [measured]. `a_file_replaced_by_a_rename_is_found_whole_or_for_a_moment_not_at_all`
+- Windows: a file that is open without the right to delete being shared cannot be replaced; the old file and the new one both stay. `a_file_that_could_not_be_replaced_is_still_there_and_so_is_the_new_one`
 - That this also holds when the machine stops in between. Not tested: it would need a machine that is cut off.
 - The disk keeps times before 1970 and parts of a second. `the_disk_keeps_times_before_1970_and_parts_of_a_second`
 - A name need not be Unicode, and is listed unchanged; names that only look the same stay different. `a_name_need_not_be_unicode_and_is_listed_unchanged`

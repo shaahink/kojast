@@ -139,7 +139,7 @@ Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of 
 
 ## 8. The saved file
 
-`kojast index` writes one JSON file with a format number, all entries and all problems, and replaces the old one in one step. There is one per user, in the system's cache folder, unless `--index-file` names another; indexing a second root replaces the first. On Linux only the user can read it. A file of another format or one that cannot be read as JSON is an error. The engine neither reads nor writes it.
+`kojast index` writes one JSON file with a format number, all entries and all problems, and replaces the old one by a rename: one step on Linux, while on Windows whoever reads it at that moment can get an error, never half a file. There is one per user, in the system's cache folder, unless `--index-file` names another; indexing a second root replaces the first. On Linux only the user can read it. A file of another format or one that cannot be read as JSON is an error. The engine neither reads nor writes it.
 
 ## 9. What it costs today
 
