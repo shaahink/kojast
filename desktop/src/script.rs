@@ -44,6 +44,8 @@ pub enum Pressed {
     End,
     /// Asks again.
     F5,
+    /// Opens or closes the page of help.
+    F1,
 }
 
 /// A column, as a script names it.
@@ -84,6 +86,8 @@ pub enum Step {
     Index,
     /// Start again until so many seconds have passed.
     Repeat(u64),
+    /// Write what the window draws to this file, as a PNG picture.
+    Shot(String),
     /// Close the window.
     Quit,
 }
@@ -180,6 +184,8 @@ mod tests {
                     more\n\
                     index\n\
                     repeat 600\n\
+                    key F1\n\
+                    shot pictures/after the search.png\n\
                     quit\n";
         let expected = vec![
             Step::Type("tax 2026".into()),
@@ -195,6 +201,8 @@ mod tests {
             Step::More,
             Step::Index,
             Step::Repeat(600),
+            Step::Key(Pressed::F1),
+            Step::Shot("pictures/after the search.png".into()),
             Step::Quit,
         ];
         assert_eq!(parse(text), Ok(expected));

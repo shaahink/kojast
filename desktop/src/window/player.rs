@@ -3,6 +3,7 @@
 //! search box and the list treat them as typed.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Event, Key, Modifiers};
@@ -11,7 +12,7 @@ use crate::listing::By;
 use crate::script::{Column, Pressed, Step};
 
 /// What a script asks of the window that is no key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Empty the search box.
     Clear,
@@ -23,6 +24,8 @@ pub enum Command {
     More,
     /// Open or close the panel about the index.
     Index,
+    /// Write what the window draws to this file.
+    Shot(PathBuf),
     /// Close the window.
     Quit,
 }
@@ -137,6 +140,7 @@ impl Player {
                 }),
                 Step::More => Command::More,
                 Step::Index => Command::Index,
+                Step::Shot(file) => Command::Shot(file.into()),
                 Step::Quit => Command::Quit,
             };
             return (Some(command), Next::Frame);
@@ -157,6 +161,7 @@ fn key_of(pressed: Pressed) -> (Key, Modifiers) {
         Pressed::Home => (Key::Home, with_ctrl()),
         Pressed::End => (Key::End, with_ctrl()),
         Pressed::F5 => (Key::F5, Modifiers::NONE),
+        Pressed::F1 => (Key::F1, Modifiers::NONE),
     }
 }
 

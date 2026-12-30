@@ -596,6 +596,7 @@ impl eframe::App for Window {
             Some(Command::More) => self.wish(Wish::More),
             Some(Command::Index) => self.toggle_panel(),
             Some(Command::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Some(Command::Shot(_)) => {}
             None => {}
         }
         if keys.escape {
