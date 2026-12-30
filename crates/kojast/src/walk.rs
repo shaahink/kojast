@@ -3,6 +3,7 @@
 //! `engine.rs` needs, one folder at a time and each with its point, is in `lister.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,21 @@ struct Found {
 }
 
 impl Found {
+    /// What the listing of `folder` says of its names.
+    fn of(folder: &Path, names: Vec<(OsString, Look)>) -> Self {
+        let mut found = Found::default();
+        for (name, look) in names {
+            found.add(folder.join(name), look);
+        }
+        found
+    }
+
+    /// The folders among the entries, which are to be listed next.
+    fn folders(&self) -> Vec<PathBuf> {
+        let folders = self.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
+        folders.map(|(path, _)| path.clone()).collect()
+    }
+
     fn append(&mut self, mut other: Found) {
         self.entries.append(&mut other.entries);
         self.refused.append(&mut other.refused);
@@ -34,9 +50,8 @@ impl Found {
         self.gone.append(&mut other.gone);
     }
 
-    /// Adds the name `path`, given what the system says about it.
-    fn add(&mut self, path: PathBuf, meta: io::Result<fs::Metadata>) {
-        match seen(meta) {
+    fn add(&mut self, path: PathBuf, look: Look) {
+        match look {
             Look::Entry(entry) => self.entries.push((path, entry)),
             Look::Nothing => {}
             Look::Unreadable(error) | Look::Failed(error) => {
@@ -93,8 +108,7 @@ fn list_below(root: &Path, mut level: Vec<PathBuf>, all: &mut Found) -> Result<(
     // One level of folders at a time, so threads share nothing but a counter.
     while !level.is_empty() {
         let found = list_level(root, &level)?;
-        let folders = found.entries.iter().filter(|(_, e)| e.kind == Kind::Folder);
-        level = folders.map(|(path, _)| path.clone()).collect();
+        level = found.folders();
         all.append(found);
     }
     if all.gone.is_empty() {
@@ -166,19 +180,18 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
 /// halfway the folder counts as refused, and nothing below a refused folder is
 /// an entry (`docs/matches.md`, decision 7).
 fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
-    let mut found = Found::default();
+    let mut names = Vec::new();
     for item in fs::read_dir(root.join(folder))? {
         let item = item?;
-        let path = folder.join(item.file_name());
         // Describes a link itself, not its target
         // (`a_link_to_a_folder_is_described_itself_and_not_followed`). On Windows it comes
         // from the listing, which is right for closed files
         // (`a_listing_has_the_final_size_and_time_of_a_closed_file`) and can be old for
         // others (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`,
         // `a_write_through_one_hard_link_is_reported_under_that_name_only`).
-        found.add(path, item.metadata());
+        names.push((item.file_name(), seen(item.metadata())));
     }
-    Ok(found)
+    Ok(Found::of(folder, names))
 }
 
 /// The entry for something with this `meta`, which must not be that of a link's target.
@@ -286,12 +299,12 @@ mod tests {
     #[test]
     fn an_entry_that_vanished_before_it_was_read_is_gone() {
         let mut found = Found::default();
-        found.add("gone".into(), fs::symlink_metadata(nowhere("entry")));
+        found.add("gone".into(), look(&nowhere("entry")));
         assert!(found.failed.is_empty(), "{:?}", found.failed);
         assert!(found.entries.is_empty());
         // What is there and cannot be read is still admitted.
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
-        found.add("shut".into(), Err(denied));
+        found.add("shut".into(), seen(Err(denied)));
         assert_eq!(found.failed.len(), 1);
     }
 
