@@ -20,6 +20,8 @@
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
+//! click X Y       clicks at X across and Y down, in points from the top left of the
+//!                 window; rightclick X Y does it with the right button
 //! quit            closes the window
 //! ```
 
@@ -152,6 +154,16 @@ fn step(line: &str) -> Result<Step, String> {
         "index" => alone(Step::Index),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
         "shot" => Ok(Step::Shot(text()?)),
+        "click" | "rightclick" => {
+            let mut numbers = value.split_whitespace().map(str::parse::<f32>);
+            match (numbers.next(), numbers.next(), numbers.next()) {
+                (Some(Ok(x)), Some(Ok(y)), None) => Ok(Step::Click {
+                    at: (x, y),
+                    is_right: word == "rightclick",
+                }),
+                _ => Err(format!("{word} takes two numbers: across and down")),
+            }
+        }
         "quit" => alone(Step::Quit),
         _ => Err(format!("unknown step {word}")),
     }

@@ -129,7 +129,20 @@ impl Player {
                     return (None, Next::Frame);
                 }
                 Step::Click { at, is_right } => {
-                    let _ = (at, is_right);
+                    let pos = egui::pos2(at.0, at.1);
+                    let button = match is_right {
+                        true => egui::PointerButton::Secondary,
+                        false => egui::PointerButton::Primary,
+                    };
+                    events.push(Event::PointerMoved(pos));
+                    for pressed in [true, false] {
+                        events.push(Event::PointerButton {
+                            pos,
+                            button,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        });
+                    }
                     return (None, Next::Frame);
                 }
                 Step::Answer => {
