@@ -82,30 +82,6 @@ With three sort orders that is 40 to 51 bytes per entry, before the file-ID map,
 
 The prototype has since measured 35.4 bytes per entry for a static index (section 2). It beats the arithmetic by numbering entries in name order, which removes the per-entry name column and the name-order array.
 
-## 5. Targets that would beat everything measured
-
-[estimate] on this machine and disk.
-
-| Measure | Best measured today | Target |
-|---|---|---|
-| Bytes per entry, private | 85 to 94 (Everything) | 50 to 60 |
-| First index, Windows, 2.7M entries | 3.7 s (anything, incomplete) | under 5 s with entry-count parity |
-| Restart from saved index | 1.2 s (Everything 1.5) | under 1 s |
-| First index, Linux, 1.1M entries | 36.9 s cold, 2.9 s warm (plocate) | under 10 s cold, under 2 s warm |
-| Engine time, selective query | 3.9 ms (goz) | under 10 ms at 2.7M entries |
-| Query round trip from a client that stays open, 1.17M entries, first 100 rows by name | Everything 1.4: 17.6 ms `kernel32`, 13.9 ms `e`, 15.8 ms no match (section 2, all queries) | no slower on any standard query |
-| Live update visible | not timed on Windows (goz polls the journal every 50 ms [code]); 4.6 s on Linux (EverythingX) | under 1 s on all three |
-
-## 5a. Product direction
-
-Decided by the project owner on 2026-12-28.
-
-- **Name:** Kojast, Persian for "where is it?". Free on crates.io and without a notable GitHub project on that date; trademarks, domains and package managers were not checked.
-- **Pitch:** Everything, on every OS, with an index you can trust. After the user-needs research the weight is on the last clause: complete, current, and explicit about what it cannot see, for people and for AI agents alike.
-- **Speed and memory need only be near Everything's.** The reasons to exist are reliability, the same tool on three systems, live updates, large-file and disk-use views, and platform-specific integrations.
-- **Audience:** Linux and macOS users with no equivalent; people working across systems; programs that want an index to query; anyone wanting an open, auditable tool. On Windows alone Everything already serves well.
-- Design, engineering rules and the verification plan are in `architecture.md`, `engineering.md` and `verification.md`.
-
 ## 5b. User feedback on Everything
 
 All [claimed]: what users and the developer wrote (voidtools forum, Hacker News, GitHub), read on 2026-12-28. Reddit and AlternativeTo could not be retrieved. Sources and counts are in `research_notes/Kojast user needs and scale/everything_feedback.md`.
