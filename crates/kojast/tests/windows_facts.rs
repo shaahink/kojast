@@ -946,7 +946,7 @@ fn a_read_gives_whole_records_and_the_last_ends_with_its_name() -> TestResult {
 }
 
 /// Eight units and three, `~` and a number: of the names the system makes. One set by
-/// hand can be any, but that needs a right an ordinary user does not have.
+/// hand can be any (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`).
 #[test]
 fn a_short_name_made_by_the_system_has_a_tilde_and_a_number() -> TestResult {
     let probe = Probe::new(ROOM, |root| {
@@ -1016,5 +1016,61 @@ fn a_file_that_cannot_be_opened_even_to_ask_is_named_by_its_folder() -> TestResu
     assert_eq!(names, ["Shut"]);
     // The standard library then takes the details from the folder too.
     assert_eq!(fs::symlink_metadata(probe.at("Shut"))?.len(), 3);
+    Ok(())
+}
+
+/// Runs `fsutil file setshortname`. No right that an ordinary user lacks is needed.
+fn set_short_name(path: &Path, short: &str) -> TestResult {
+    let mut fsutil = Command::new("fsutil");
+    let fsutil = fsutil.args(["file", "setshortname", plain(path)?, short]);
+    let output = fsutil.output()?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(format!("{output:?}").into()),
+    }
+}
+
+/// R15 of phase three. It need not look like one the system makes, so `feed/windows.rs` does
+/// not know it for one. Setting or stripping it is a record of its own, under the short names.
+#[test]
+fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| {
+        fs::create_dir_all(root.join("a long folder name").join("b"))?;
+        fs::write(root.join("a long file name.text"), "x")
+    })?;
+    for (name, before, short) in [
+        ("a long file name.text", "ALONGF~1.TEX", "OTHER.TXT"),
+        ("a long folder name", "ALONGF~1", "FOLDER"),
+    ] {
+        set_short_name(&probe.at(name), short)?;
+        let seen = probe.all()?;
+        assert!(has(&seen, OldName, before), "{seen:?}");
+        assert!(has(&seen, NewName, short), "{seen:?}");
+    }
+    // Changes made through it come under it, as with the others.
+    fs::write(probe.at("OTHER.TXT"), "xyz")?;
+    fs::write(probe.at(r"FOLDER\b\new"), "xyz")?;
+    let seen = probe.all()?;
+    assert!(has(&seen, Modified, "OTHER.TXT"), "{seen:?}");
+    assert!(has(&seen, Added, r"FOLDER\b\new"), "{seen:?}");
+    let is_long = |(_, name): &Seen| name.to_string_lossy().contains("long");
+    assert!(!seen.iter().any(is_long), "{seen:?}");
+
+    set_short_name(&probe.at("a long folder name"), "")?;
+    let seen = probe.all()?;
+    assert!(has(&seen, Removed, "FOLDER"), "{seen:?}");
+    assert!(fs::exists(probe.at("a long folder name"))?);
+    Ok(())
+}
+
+/// Deleted by the standard library, as in
+/// `a_deleted_name_is_free_at_once_though_the_file_is_still_open`.
+#[test]
+fn a_deleted_name_that_is_still_open_is_not_found() -> TestResult {
+    let probe = Probe::new(ROOM, |root| fs::write(root.join("x~1"), "x"))?;
+    let _held = fs::File::open(probe.at("x~1"))?;
+    fs::remove_file(probe.at("x~1"))?;
+    let asked = open_to_ask(&probe.at("x~1")).map(drop);
+    assert_eq!(asked.map_err(|e| e.kind()), Err(io::ErrorKind::NotFound));
     Ok(())
 }

@@ -357,6 +357,19 @@ mod tests {
         Ok(())
     }
 
+    /// C13 of phase three: batches wait in a queue without a bound.
+    #[test]
+    fn a_batch_takes_no_more_room_than_its_bytes() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let (mut feed, mut reader) = Feed::open(&temp.0)?;
+        feed.watch(Path::new(""))?;
+        std::fs::write(temp.0.join("new"), "")?;
+        let batch = reader.next()?;
+        assert!(batch.len() < 1000, "{}", batch.len());
+        assert_eq!(batch.capacity(), batch.len());
+        Ok(())
+    }
+
     /// When the event is applied, the path leads to another folder.
     #[test]
     fn a_folder_replaced_before_its_event_is_another() -> Result<(), Box<dyn std::error::Error>> {
