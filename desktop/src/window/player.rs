@@ -145,6 +145,10 @@ impl Player {
                     }
                     return (None, Next::Frame);
                 }
+                Step::Wheel { at, lines } => {
+                    let _ = (at, lines);
+                    return (None, Next::Frame);
+                }
                 Step::Answer => {
                     self.waits_for_answer = true;
                     continue;

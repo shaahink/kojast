@@ -90,6 +90,13 @@ pub enum Step {
     Index,
     /// Start again until so many seconds have passed.
     Repeat(u64),
+    /// Turn the wheel with the pointer at this place; fewer than no lines moves down.
+    Wheel {
+        /// Across and down.
+        at: (f32, f32),
+        /// How many lines.
+        lines: f32,
+    },
     /// Write what the window draws to this file, as a PNG picture.
     Shot(String),
     /// Click at this place, counted in points from the top left of the window.
@@ -211,6 +218,7 @@ mod tests {
                     shot pictures/after the search.png\n\
                     click 120 48.5\n\
                     rightclick 300 200\n\
+                    wheel 900 400 -12\n\
                     quit\n";
         let expected = vec![
             Step::Type("tax 2026".into()),
@@ -235,6 +243,10 @@ mod tests {
             Step::Click {
                 at: (300.0, 200.0),
                 is_right: true,
+            },
+            Step::Wheel {
+                at: (900.0, 400.0),
+                lines: -12.0,
             },
             Step::Quit,
         ];
