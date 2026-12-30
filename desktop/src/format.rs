@@ -152,8 +152,16 @@ pub fn parts(path: &Path) -> (String, String) {
 /// for every row and would push what differs out of the column; what lies in the root
 /// itself is in `.`.
 pub fn folder(root: &Path, below: &str) -> String {
-    let _ = (root, below);
-    String::new()
+    let whole;
+    let shown = match (root.parent(), below) {
+        (None, _) => {
+            whole = root.join(below);
+            whole.to_string_lossy()
+        }
+        (Some(_), "") => ".".into(),
+        (Some(_), below) => below.into(),
+    };
+    plain(&shown).into_owned()
 }
 
 /// Whether a character of a name can make it look like another name in a window: a control

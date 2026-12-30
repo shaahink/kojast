@@ -1,7 +1,5 @@
 //! The list of rows: a table that lays out only the rows in view, whatever their number.
 
-use std::path::Path;
-
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Align, FontId, Label, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
@@ -55,7 +53,12 @@ const TITLES: [(&str, By, &str); 4] = [
         By::Name,
         "By name: arranged by this window, when it holds every match",
     ),
-    ("Folder", By::Path, "By path: the order of the engine"),
+    (
+        "Folder",
+        By::Path,
+        "The folder below the root, or the whole path below a whole drive. By path: the \
+         order of the engine",
+    ),
     (
         "Size",
         By::Size,
@@ -127,8 +130,13 @@ pub fn show(
                 ui.add(Label::new(marked(ui, &name, words)).truncate());
             });
             row.col(|ui| {
-                let folder = shown_folder(&list.root, &folder);
-                ui.add(Label::new(RichText::new(folder).weak()).truncate());
+                let shown = format::folder(&list.root, &folder);
+                let label = ui.add(Label::new(RichText::new(shown).weak()).truncate());
+                // Made only when the pointer is on it: the whole path.
+                label.on_hover_ui(|ui| {
+                    let whole = list.root.join(&folder);
+                    ui.label(format::plain(&whole.to_string_lossy()));
+                });
             });
             row.col(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -164,16 +172,6 @@ pub fn show(
         });
     });
     done
-}
-
-/// The folder of a row as it is shown: below the root, with nothing in it that misleads.
-fn shown_folder(root: &Path, folder: &str) -> String {
-    let whole = if folder.is_empty() {
-        root.to_string_lossy().into_owned()
-    } else {
-        root.join(folder).to_string_lossy().into_owned()
-    };
-    format::plain(&whole).into_owned()
 }
 
 /// The name with the words of the search marked in it. A name with a character that is
