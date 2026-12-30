@@ -17,15 +17,57 @@ mod on_a_real_tree {
     use std::fs;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
-    use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+    use std::process::{Child, ChildStdin, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
+
+    /// How long an answer may take, and anything else that is certain to come.
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    /// The lines of a `kojast watch`, read with a limit, so that a lost answer ends the test
+    /// that waits for it and not the whole run.
+    struct Answers(Box<dyn BufRead + Send>);
+
+    impl Answers {
+        fn of(out: impl Read + Send + 'static) -> Self {
+            Answers(Box::new(BufReader::new(out)))
+        }
+
+        /// `None` if it has ended.
+        fn next(&mut self) -> Result<Option<String>, Box<dyn Error>> {
+            self.within(LIMIT)
+        }
+
+        fn within(&mut self, _limit: Duration) -> Result<Option<String>, Box<dyn Error>> {
+            Ok(self.0.as_mut().lines().next().transpose()?)
+        }
+
+        fn json(&mut self) -> Result<serde_json::Value, Box<dyn Error>> {
+            Ok(serde_json::from_str(&self.next()?.ok_or("it ended")?)?)
+        }
+    }
+
+    /// Nothing is ever said here, so no limit is too short.
+    #[test]
+    fn an_answer_that_does_not_come_is_an_error() -> TestResult {
+        let (silent, out) = std::io::pipe()?;
+        let (send, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let answer = Answers::of(silent).within(Duration::from_millis(1));
+            send.send(answer.map_err(|e| e.to_string()))
+        });
+        let answer = ended.recv_timeout(LIMIT);
+        drop(out);
+        let answer = answer.map_err(|_| "it waits without a limit")?;
+        assert!(answer.is_err(), "{answer:?}");
+        Ok(())
+    }
 
     struct Watch {
         folder: PathBuf,
         child: Child,
         commands: ChildStdin,
-        answers: BufReader<ChildStdout>,
+        answers: Answers,
     }
 
     impl Watch {
@@ -49,7 +91,7 @@ mod on_a_real_tree {
                 folder,
                 child,
                 commands,
-                answers: BufReader::new(answers),
+                answers: Answers::of(answers),
             };
             assert!(watch.answer()?.starts_with(r#"{"watching":"#));
             Ok(watch)
@@ -59,10 +101,9 @@ mod on_a_real_tree {
             self.folder.join("root")
         }
 
+        /// Empty if it has ended.
         fn answer(&mut self) -> Result<String, Box<dyn Error>> {
-            let mut line = String::new();
-            self.answers.read_line(&mut line)?;
-            Ok(line)
+            Ok(self.answers.next()?.unwrap_or_default())
         }
 
         fn ask(&mut self, command: &str) -> Result<String, Box<dyn Error>> {
@@ -355,13 +396,12 @@ mod on_a_real_tree {
             let ended = kojast::watch(&root, None, BufReader::new(later), out);
             ended.map_err(|e| e.to_string())
         });
-        let mut answers = BufReader::new(answers).lines();
-        answers.next().ok_or("no first line")??;
+        let mut answers = Answers::of(answers);
+        answers.next()?.ok_or("no first line")?;
         let start = Instant::now();
         loop {
             writeln!(commands, "status")?;
-            let status: serde_json::Value =
-                serde_json::from_str(&answers.next().ok_or("it ended")??)?;
+            let status = answers.json()?;
             if status["marker"] == ".kojast-sync-1" && status["state"] == "live" {
                 break;
             }
@@ -658,17 +698,14 @@ mod on_a_real_tree {
             let ended = kojast::watch(&root, None, BufReader::new(commands), out);
             ended.map_err(|e| e.to_string())
         });
-        let mut answers = BufReader::new(answers).lines();
-        let mut answer = || -> Result<serde_json::Value, Box<dyn Error>> {
-            Ok(serde_json::from_str(&answers.next().ok_or("it ended")??)?)
-        };
-        assert!(answer()?["watching"].is_string());
-        assert_held(&answer()?);
+        let mut answers = Answers::of(answers);
+        assert!(answers.json()?["watching"].is_string());
+        assert_held(&answers.json()?);
 
         let start = Instant::now();
         loop {
             writeln!(commands, "search file")?;
-            let later = answer()?;
+            let later = answers.json()?;
             if later["state"] == "live" {
                 assert_eq!(later["status"], "complete", "{later}");
                 assert_eq!(later["reasons"], serde_json::json!([]), "{later}");
@@ -731,15 +768,15 @@ mod on_a_real_tree {
         drop(commands);
 
         answers.read_exact(&mut vec![0; filled])?;
-        let mut answers = BufReader::new(answers).lines();
-        let hello = answers.next().ok_or("no first line")??;
-        assert!(hello.starts_with(r#"{"watching":"#), "{hello}");
-        let answer = answers.next().ok_or("no answer")??;
+        let mut answers = Answers::of(answers);
+        let hello = answers.json()?;
+        assert!(hello["watching"].is_string(), "{hello}");
+        let answer = answers.json()?;
         // Read to the end, so that the program can end.
-        let rest: Result<Vec<_>, _> = answers.collect();
-        assert_eq!(rest?.len(), 1);
+        answers.json()?;
+        assert_eq!(answers.next()?, None);
         assert!(child.wait()?.success());
-        assert_held(&serde_json::from_str(&answer)?);
+        assert_held(&answer);
         Ok(())
     }
 
@@ -801,7 +838,7 @@ mod on_a_real_tree {
         let record_end = fs::File::from(std::os::windows::io::OwnedHandle::from(record_end));
         let (commands_end, mut commands) = std::io::pipe()?;
         let (answers, answers_end) = std::io::pipe()?;
-        let mut answers = BufReader::new(answers);
+        let mut answers = Answers::of(answers);
         let watched = root.clone();
         let watch = std::thread::spawn(move || {
             let commands = BufReader::new(commands_end);
@@ -812,9 +849,7 @@ mod on_a_real_tree {
             if !command.is_empty() {
                 writeln!(commands, "{command}")?;
             }
-            let mut line = String::new();
-            answers.read_line(&mut line)?;
-            Ok(serde_json::from_str(&line)?)
+            answers.json()
         };
         ask("")?;
         let start = Instant::now();
