@@ -219,6 +219,27 @@ fn what_is_dropped_says_why() -> Result<()> {
     Ok(())
 }
 
+/// Its users are other programs too, and only `main.rs` knows what its options are called.
+#[test]
+fn the_library_names_no_option_of_the_command_line() -> Result<()> {
+    let names_one = |line: &str| {
+        let mut after = line.split("--").skip(1);
+        after.any(|after| after.starts_with(|c: char| c.is_ascii_lowercase()))
+    };
+    let mut wrong = Vec::new();
+    for (file, text) in files(&["crates/kojast/src"], &["rs"])? {
+        if file.ends_with("/main.rs") || file.ends_with("/tests.rs") {
+            continue;
+        }
+        let end = text.find("\nmod tests {").unwrap_or(text.len());
+        let lines = (1..).zip(text[..end].lines());
+        let lines = lines.filter(|(_, line)| names_one(line));
+        wrong.extend(lines.map(|(n, line)| format!("{file}:{n}: {}", line.trim())));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 /// Told by the name of "everyone" that `icacls` is given.
 #[test]
 fn a_right_to_a_folder_is_taken_away_in_one_file() -> Result<()> {
