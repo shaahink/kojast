@@ -1,5 +1,5 @@
 //! Keeping the index true while the disk changes. Data in, decisions out: this file
-//! reads no files and starts no threads. `watch.rs` does the reading it asks for,
+//! reads no files and starts no threads. `engine.rs` does the reading it asks for,
 //! and a `feed` reports the events.
 //!
 //! # The ordering rule

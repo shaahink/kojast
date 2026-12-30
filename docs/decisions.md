@@ -151,6 +151,12 @@ Made while the design note for Gate A was written (W24). The detail is in `repor
 
 **K84. W38 goes before W23, and W30 after it** (2026-12-30, by the run; rule: faster, since no result changes). The plan had W30, W23, W38. W38 only moves code inside `kojast` and is wanted whether Gate A says go or not, so it runs beside W35 while the gate is read; W23 then walks through the files as both left them. W30 adds a case to the lister and the live rules and can run beside W25, which touches neither. *Rejected:* the plan's order, which leaves one lane idle while the gate is read.
 
+**K85. The error line of the protocol gets no code in version 1** (2026-12-30, by the run; rule: honest). W38 asks for error codes and for no changed byte. The kinds of error are a type in `protocol.rs`, `Refusal`; the line still has the one field `error` with words for people, and a client tells an error by that field, wherever it stands and whatever it holds. *Rejected:* a second field, which would be version 2.
+
+**K86. The engine is given the words that name options** (2026-12-30, by the run; rule: simpler). One error over the pipe says how to get an answer that is too large from a saved index, with options of `kojast`. The library may not name them and the bytes may not change, so `Service` has a field, `or_else`, that `main.rs` fills. The text for people gets its words the same way, as `Hints`. *Rejected:* leaving them out of the line and adding them in the client, which changes the line.
+
+**K87. `watch.rs` stays, as the place where the engine is put together** (2026-12-30, by the run; rule: simpler). The plan names three modules. Starting the feed, the listers, the console and the service uses all of them, and `serve.rs` and `console.rs` use the engine's question; in `engine.rs` it would close the circle that W38 has to open.
+
 Made while the blocks were ported (W25), where the design note leaves something open. The code is `crates/kojast/src/blocks`.
 
 | Id | Date, who | Decision | Reason | Rejected | Detail |

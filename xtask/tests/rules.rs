@@ -25,6 +25,7 @@ const WITH_UNSAFE: &[&str] = &[
 #[rustfmt::skip]
 const WITH_CFG: &[&str] = &[
     "crates/kojast/src/answer.rs", "crates/kojast/src/blocks/path.rs",
+    "crates/kojast/src/channel.rs",
     "crates/kojast/src/exact_path.rs",
     "crates/kojast/src/feed.rs", "crates/kojast/src/lister.rs",
     "crates/kojast/src/main.rs", "crates/kojast/src/serve.rs",
@@ -33,7 +34,7 @@ const WITH_CFG: &[&str] = &[
     "crates/kojast/tests/denied/mod.rs",
     "crates/kojast/tests/disk_facts.rs", "crates/kojast/tests/inotify_facts.rs",
     "crates/kojast/tests/serve.rs", "crates/kojast/tests/serve_facts.rs",
-    "crates/kojast/src/watch.rs",
+    "crates/kojast/src/engine.rs",
     "crates/kojast/tests/watch.rs", "crates/kojast/tests/windows_facts.rs",
     "xtask/src/churn.rs", "xtask/src/decisions.rs", "xtask/src/fixture.rs",
     "xtask/src/index_dump.rs", "xtask/src/main.rs", "xtask/src/os_listing.rs",
@@ -216,6 +217,29 @@ fn what_is_dropped_says_why() -> Result<()> {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(count > 10, "only {count} files were read");
+    Ok(())
+}
+
+/// Its users are other programs too, and only `main.rs` knows what its options are called.
+/// This looks for options, `--` and a letter, and for nothing else: the library may name a
+/// command, as `goes_on` in `watch.rs` does with `kojast search`.
+#[test]
+fn the_library_names_no_option_of_the_command_line() -> Result<()> {
+    let names_one = |line: &str| {
+        let mut after = line.split("--").skip(1);
+        after.any(|after| after.starts_with(|c: char| c.is_ascii_lowercase()))
+    };
+    let mut wrong = Vec::new();
+    for (file, text) in files(&["crates/kojast/src"], &["rs"])? {
+        if file.ends_with("/main.rs") || file.ends_with("/tests.rs") {
+            continue;
+        }
+        let end = text.find("\nmod tests {").unwrap_or(text.len());
+        let lines = (1..).zip(text[..end].lines());
+        let lines = lines.filter(|(_, line)| names_one(line));
+        wrong.extend(lines.map(|(n, line)| format!("{file}:{n}: {}", line.trim())));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
 

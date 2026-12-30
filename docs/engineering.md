@@ -37,6 +37,7 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | `unsafe` only in the files of a list | `rules.rs`: `unsafe_only_in_listed_files`; and `unsafe_code`, denied in `Cargo.toml` |
 | `cfg` for a system only in the files of a list | `rules.rs`: `cfg_for_a_system_only_in_listed_files` |
 | In product code, `.ok()`, `unwrap_or_default()`, `let _ =` and `drop(...)` of what a call returns have a comment `// Dropped:` that says why, on the line or alone on the line before | `rules.rs`: `what_is_dropped_says_why` |
+| The library names no option of the command line; `main.rs` gives it the words | `rules.rs`: `the_library_names_no_option_of_the_command_line` |
 | No path below a person's home folder in a text file; write `<name>` for the person | `rules.rs`: `no_path_below_a_home_folder` |
 | Direct dependencies are on a list, for each of our packages | `packages.rs`: `direct_dependencies_are_listed` |
 | Every package's licence can be met with MIT, Apache-2.0, BSD, ISC, Zlib or Unicode | `packages.rs`: `licences_are_permissive` |

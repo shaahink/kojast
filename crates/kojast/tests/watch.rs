@@ -2,6 +2,8 @@
 //! it cannot go on. Whether its index is right is proven by `cargo xtask churn` and
 //! the tests in `xtask/src/churn.rs`.
 
+#[cfg(any(target_os = "linux", windows))]
+mod answers;
 mod denied;
 
 use std::error::Error;
@@ -11,67 +13,17 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 #[cfg(any(target_os = "linux", windows))]
 mod on_a_real_tree {
+    use super::answers::{Answers, LIMIT};
     use super::denied::set_listable;
     use super::*;
     use kojast::{DEFAULT_LIMIT, DEFAULT_VIEW};
     use std::fs;
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{BufReader, Read, Write};
     use std::path::{Path, PathBuf};
     use std::process::{Child, ChildStdin, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::sync::mpsc::{Receiver, channel};
     use std::time::{Duration, Instant};
-
-    /// How long an answer may take, and anything else that is certain to come.
-    const LIMIT: Duration = Duration::from_secs(30);
-
-    /// The lines of a `kojast watch`, read with a limit, so that a lost answer ends the test
-    /// that waits for it and not the whole run.
-    struct Answers(Receiver<std::io::Result<String>>);
-
-    impl Answers {
-        fn of(out: impl Read + Send + 'static) -> Self {
-            let (send, answers) = channel();
-            std::thread::spawn(move || {
-                let mut lines = BufReader::new(out).lines();
-                while lines.next().is_some_and(|line| send.send(line).is_ok()) {}
-            });
-            Answers(answers)
-        }
-
-        /// `None` if it has ended.
-        fn next(&self) -> Result<Option<String>, Box<dyn Error>> {
-            self.within(LIMIT)
-        }
-
-        fn within(&self, limit: Duration) -> Result<Option<String>, Box<dyn Error>> {
-            match self.0.recv_timeout(limit) {
-                Ok(line) => Ok(Some(line?)),
-                Err(RecvTimeoutError::Disconnected) => Ok(None),
-                Err(RecvTimeoutError::Timeout) => Err(format!("no answer in {limit:?}").into()),
-            }
-        }
-
-        fn json(&self) -> Result<serde_json::Value, Box<dyn Error>> {
-            Ok(serde_json::from_str(&self.next()?.ok_or("it ended")?)?)
-        }
-    }
-
-    /// Nothing is ever said here, so no limit is too short.
-    #[test]
-    fn an_answer_that_does_not_come_is_an_error() -> TestResult {
-        let (silent, out) = std::io::pipe()?;
-        let (send, ended) = channel();
-        std::thread::spawn(move || {
-            let answer = Answers::of(silent).within(Duration::from_millis(1));
-            send.send(answer.map_err(|e| e.to_string()))
-        });
-        let answer = ended.recv_timeout(LIMIT);
-        drop(out);
-        let answer = answer.map_err(|_| "it waits without a limit")?;
-        assert!(answer.is_err(), "{answer:?}");
-        Ok(())
-    }
 
     struct Watch {
         folder: PathBuf,
@@ -532,6 +484,41 @@ mod on_a_real_tree {
         // It goes on, and a text that begins like a request can still be searched for.
         let answer = watch.ask("search {")?;
         assert!(answer.contains(r#""results":[]"#), "{answer}");
+        Ok(())
+    }
+
+    /// The bytes of version 1 of the protocol. The fields are named in the order in which
+    /// the type of the request has them.
+    #[test]
+    fn each_error_is_byte_for_byte_that_of_version_1() -> TestResult {
+        let mut watch = Watch::start()?;
+        for (line, error) in [
+            (r#"dance "x""#, r#"unknown command \"dance\""#),
+            ("", r#"unknown command \"\""#),
+            (
+                r#"{"search":"a","limt":1}"#,
+                "request not understood: unknown field `limt`, expected one of `search`, \
+                 `limit`, `view`, `sort`, `problems` at line 1 column 20",
+            ),
+            (
+                r#"{"limit":1}"#,
+                "request not understood: missing field `search` at line 1 column 11",
+            ),
+            (
+                r#"{"status":true,"x":1}"#,
+                "request not understood: unknown field `x`, expected `status` or `problems` \
+                 at line 1 column 18",
+            ),
+            (
+                r#"{"status":false}"#,
+                "request not understood: status can only be true",
+            ),
+        ] {
+            assert_eq!(watch.ask(line)?, format!(r#"{{"error":"{error}"}}"#));
+        }
+        watch.commands.write_all(b"search \xff\n")?;
+        let expected = r#"{"error":"the line is not valid UTF-8"}"#;
+        assert_eq!(watch.answer()?, expected);
         Ok(())
     }
 

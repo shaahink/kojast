@@ -13,13 +13,24 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use kojast::{
-    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Index, NotAnswered, OUTPUT_BUFFER,
-    Query, Reply, Service, Sort, View, ask, search, service_folder, unix_seconds, walk, watch,
-    watch_and_serve,
+    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, Index, NotAnswered,
+    OUTPUT_BUFFER, Query, Reply, Service, Sort, View, ask, error_in, search, service_folder,
+    unix_seconds, walk, watch, watch_and_serve,
 };
 
 /// How long a search waits for the engine.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How to get what a text answer leaves out.
+const HINTS: Hints = Hints {
+    all_rows: "; --limit 0 shows all",
+    hidden: "; --view all shows them",
+    all_problems: "; --problems 0 names all",
+};
+
+/// What an engine tells a client whose answer is larger than an engine sends.
+const OR_SAVED: &str = ", or for all of it from a saved index, which has no such bound: \
+                        kojast index --root DIR, then kojast search QUERY --saved";
 
 fn usage() -> String {
     let default_view = format!("{DEFAULT_VIEW:?}").to_lowercase();
@@ -96,12 +107,26 @@ fn main() -> ExitCode {
     match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("kojast: {e}");
-            match e.downcast_ref() {
-                Some(NotAnswered::NoEngine { .. }) => ExitCode::from(3),
-                Some(NotAnswered::WhichRoot(_)) => ExitCode::from(2),
-                Some(NotAnswered::Failed(_)) | None => ExitCode::FAILURE,
-            }
+            let list = |roots: &[PathBuf]| -> String {
+                roots.iter().map(|root| format!("\n  {root:?}")).collect()
+            };
+            let (more, code) = match e.downcast_ref() {
+                Some(NotAnswered::NoEngine { served, .. }) => {
+                    let start = "; start one with: kojast watch --root DIR --serve, or search \
+                                 the saved index with --saved";
+                    let running = match &served[..] {
+                        [] => String::new(),
+                        served => format!("\nengines are running for:{}", list(served)),
+                    };
+                    (format!("{start}{running}"), 3)
+                }
+                Some(NotAnswered::WhichRoot(roots)) => {
+                    (format!("; say which with --root:{}", list(roots)), 2)
+                }
+                Some(NotAnswered::Failed(_)) | None => (String::new(), 1),
+            };
+            eprintln!("kojast: {e}{more}");
+            ExitCode::from(code)
         }
     }
 }
@@ -263,7 +288,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 answer.write_json(&mut out)?;
                 writeln!(out)?;
             } else {
-                write!(out, "{}", answer.to_text(sort))?;
+                write!(out, "{}", answer.to_text(sort, HINTS))?;
             }
             out.flush()?;
         }
@@ -281,7 +306,8 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             if !serve {
                 return Ok(watch(&root, record, input, io::stdout())?);
             }
-            let service = Service::of_this_user()?;
+            let mut service = Service::of_this_user()?;
+            service.or_else = OR_SAVED.into();
             // A program in the background that reads from its terminal is stopped on
             // Linux, and would keep its place while it is.
             let is_terminal = io::stdin().is_terminal();
@@ -321,31 +347,25 @@ fn refuse_inside(root: &Path, record: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The answer of a running engine: its own line of JSON, or the text for people. Every
-/// choice is sent, so that the defaults are those of this program.
+/// The answer of a running engine: its own line of JSON, or the text for people.
 fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
-    let request = serde_json::json!({
-        "search": query.text,
-        "sort": query.sort,
-        "limit": query.limit,
-        "view": query.view,
-        "problems": query.problems,
-    });
-    let asked = ask(&service_folder()?, root, &request.to_string(), PATIENCE);
+    let asked = ask(&service_folder()?, root, &query.request(), PATIENCE);
     for engine in asked.passed_over {
         eprintln!("kojast: {engine}");
     }
-    let line = asked.answer?;
-    if line.starts_with(br#"{"error":"#) {
-        let answer: serde_json::Value = serde_json::from_slice(&line)?;
-        let why = answer["error"].as_str().unwrap_or("it does not say why");
+    shown(asked.answer?, query.sort, json)
+}
+
+/// What is printed of the line of an engine; an error if it says one.
+fn shown(line: Vec<u8>, sort: Sort, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
+    if let Some(why) = error_in(&line)? {
         return Err(format!("the engine could not answer: {why}").into());
     }
     if json {
         return Ok(line);
     }
     let reply: Reply = serde_json::from_slice(&line)?;
-    Ok(reply.to_text(query.sort).into_bytes())
+    Ok(reply.to_text(sort, HINTS).into_bytes())
 }
 
 /// One index per user, in the system's place for files that can be rebuilt.
@@ -361,4 +381,21 @@ fn default_index_file() -> Result<PathBuf, String> {
     };
     let cache = cache.ok_or("no cache folder is set for this user; use --index-file FILE")?;
     Ok(cache.join("kojast").join("index.kojast-index"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key alone makes it an error, whatever its value is.
+    #[test]
+    fn an_error_that_does_not_say_why_is_still_an_error() {
+        for line in [r#"{"error":null}"#, r#"{"since":1,"error":7}"#] {
+            for json in [true, false] {
+                let shown = shown(line.into(), Sort::Path, json).map_err(|e| e.to_string());
+                let expected = "the engine could not answer: it does not say why";
+                assert_eq!(shown, Err(expected.into()), "{line}, json: {json}");
+            }
+        }
+    }
 }

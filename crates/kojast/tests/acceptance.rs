@@ -18,8 +18,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use denied::Denied;
 use kojast::{
-    Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Index, Kind, Problem, Query, Row, Sort,
-    Status, View, walk,
+    Answer, DEFAULT_LIMIT, DEFAULT_VIEW, Entry, Found, Hints, Index, Kind, Problem, Query, Row,
+    Sort, Status, View, walk,
 };
 use serde_json::{Value, json};
 
@@ -272,7 +272,7 @@ fn unreadable_folder_is_refused_and_the_answer_is_partial() -> TestResult {
     assert_tree(&index, &expected);
     // Partial even when the refused folder has nothing to do with the query.
     assert_eq!(
-        search(&index, "open", Sort::Path, 0, 0).status,
+        search(&index, "open", Sort::Path, 0, 0).trust.status,
         Status::Partial
     );
 
@@ -318,7 +318,10 @@ fn entry_that_cannot_be_read_is_counted() -> TestResult {
 
     let index = walk(&temp.0)?;
     assert_eq!(paths(&index.failed), [Path::new("names-only/file")]);
-    assert_eq!(search(&index, "", Sort::Path, 0, 0).status, Status::Partial);
+    assert_eq!(
+        search(&index, "", Sort::Path, 0, 0).trust.status,
+        Status::Partial
+    );
     Ok(())
 }
 
@@ -606,13 +609,20 @@ fn a_limit_in_size_order_keeps_the_largest() {
 }
 
 #[test]
-fn a_cut_answer_tells_people_how_many_there_are_and_how_to_get_them() {
-    let index = index_of(&[("a", 1), ("b", 1), ("c", 1)]);
-    let text = |limit| search(&index, "", Sort::Path, limit, 0).to_text(Sort::Path);
-    let cut = text(2);
+fn a_cut_answer_tells_people_how_many_there_are_and_how_to_get_them() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    index_of(&[("a", 1), ("b", 1), ("c", 1)]).save(&file)?;
+    let text = |limit: &str| -> Result<String, Box<dyn Error>> {
+        let output = kojast(&file, &["search", "", "--limit", limit], None)?;
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    let cut = text("2")?;
     let expected = "\n3 matches, 2 shown; --limit 0 shows all\n";
     assert!(cut.contains(expected), "{cut}");
-    assert!(text(3).contains("\n3 matches\n"), "{}", text(3));
+    let whole = text("3")?;
+    assert!(whole.contains("\n3 matches\n"), "{whole}");
+    Ok(())
 }
 
 #[test]
@@ -725,9 +735,10 @@ fn the_help_says_how_much_an_engine_sends_and_how_to_get_the_rest() -> TestResul
 fn answer_states_its_status_and_age() {
     let index = index_of(&[]);
     let answer = search(&index, "nothing", Sort::Path, 0, 1090);
-    assert_eq!(answer.status, Status::Complete);
-    assert_eq!((answer.taken_at, answer.age_seconds), (1000, 90));
-    let text = answer.to_text(Sort::Path);
+    assert_eq!(answer.trust.status, Status::Complete);
+    let taken = &answer.trust.taken;
+    assert_eq!((taken.taken_at, taken.age_seconds), (1000, 90));
+    let text = answer.to_text(Sort::Path, Hints::default());
     assert!(text.contains("0 matches"), "{text}");
     assert!(text.contains("complete"), "{text}");
     assert!(text.contains("1 minute ago"), "{text}");
@@ -752,7 +763,7 @@ fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
     index.refused.push(problem("shut"));
     index.failed.push(problem("odd"));
     let answer = search(&index, "none", Sort::Path, 0, 1000);
-    let text = answer.to_text(Sort::Path);
+    let text = answer.to_text(Sort::Path, Hints::default());
     assert!(text.contains("partial (denied, failed)"), "{text}");
     let answer = serde_json::to_value(answer)?;
     assert_eq!(answer["status"], "partial");
