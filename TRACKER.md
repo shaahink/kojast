@@ -134,7 +134,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Swap | W30 folders the engine cannot follow say so | W23 | todo, next run; it now also takes X34, X36, X37 and the lesser points of W35's last reader |
 | Swap | X44 the first scan as fast as before W35 | | done: the whole drive scans in 34.55 s where the phase's start takes 34.74 and the close took 39.38; a reader found no difference in 5,000 random sequences (`tracker/phase-3/x44.md`) |
 | Swap | X10 the cause of "Access is denied" on Windows (with X40) | | done: two faults with one error, neither a wrong answer of the product (`tracker/phase-3/x10.md`) |
-| Swap | W23a the crate `kojast-core`: the moves, and nothing in the core names the protocol | W24, W35, W38, X44 | todo, second run (K102) |
+| Swap | W23a the crate `kojast-core`: the moves, and nothing in the core names the protocol | W24, W35, W38, X44 | done: index, view, live rules, search and the blocks are in `crates/kojast-core`; no answer differs (a second reader) and nothing is slower (`tracker/phase-3/w23a.md`); decisions K109 to K111 by the run; left: X46 to X48 |
 | Swap | W23b the boundary in front of the index, with the six points of X35 | W23a | todo, second run (K102) |
 | Swap | W38 `watch.rs` in three; one protocol module | | done; decisions K85 to K87 by the run; what it leaves for W23 and W39 is in `tracker/phase-3/w38.md` |
 | Swap | W25 the blocks, ported test-first, checked against the map | | done as a module the engine does not use, in `crates/kojast/src/blocks`; W23 moves it; decisions K88 to K91 by the run; before the engine answers from it: X25 to X28, and the timings on the real trees |
