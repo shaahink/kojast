@@ -6,6 +6,7 @@
 
 mod answer;
 mod ask;
+mod engine;
 mod error;
 mod exact_path;
 mod fault;
@@ -19,16 +20,15 @@ mod serve;
 mod store;
 mod view;
 mod walk;
-mod watch;
 
 pub use answer::{
     Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, OUTPUT_BUFFER, Problems, Query,
     Reason, Reply, Sort, State, Status, search,
 };
 pub use ask::{Asked, NotAnswered, ask};
+pub use engine::{watch, watch_and_serve};
 pub use error::Error;
 pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
 pub use serve::{Bounds, Service, service_folder};
 pub use view::View;
 pub use walk::walk;
-pub use watch::{watch, watch_and_serve};

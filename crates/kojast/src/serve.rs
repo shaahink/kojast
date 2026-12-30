@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
+use crate::engine::{Post, error_line, question, start};
 use crate::misleading::write_json;
-use crate::watch::{Post, error_line, question, start};
 use crate::{Error, exact_path};
 
 #[cfg(target_os = "linux")]

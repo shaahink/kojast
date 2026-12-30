@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::Error;
+use crate::engine::start;
 use crate::live::{Listing, Look};
 use crate::walk::entry_of;
-use crate::watch::start;
 
 /// More threads than this are not started, however many the machine can run at once.
 const MOST_LISTERS: usize = 8;
