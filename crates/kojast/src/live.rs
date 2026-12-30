@@ -408,6 +408,15 @@ impl Live {
         }
     }
 
+    /// Whether the root was given up. Then nothing below it is open either, so no event and
+    /// no other listing can have it asked for.
+    pub fn root_is_given_up(&self) -> bool {
+        self.given_up.contains_key(Path::new(""))
+    }
+
+    /// Asks for the root anew if it was given up. To be called now and then while it is.
+    pub fn ask_for_root(&mut self) {}
+
     /// `folder` could not be watched.
     pub fn not_watched(&mut self, folder: &Path, why: String) {
         self.unwatched.insert(folder.to_path_buf(), why);
@@ -855,6 +864,28 @@ mod tests {
             assert_eq!(named, [(&system(path), &why)]);
             assert!(live.refused.is_empty() && live.failed.is_empty());
         }
+    }
+
+    /// No event can say that the cause has passed, and no other listing can succeed.
+    #[test]
+    fn a_root_given_up_is_asked_for_until_it_can_be_listed() {
+        let mut live = tree();
+        event(&mut live, "", Change::Touched, folder());
+        assert_eq!(fail_until_given_up(&mut live, ""), 4);
+        assert!(live.root_is_given_up());
+        for _ in 0..3 {
+            live.ask_for_root();
+            assert!(fail_until_given_up(&mut live, "") > 0);
+            assert!(live.root_is_given_up() && live.unwatched.len() == 1);
+        }
+        live.ask_for_root();
+        assert!(!live.root_is_given_up());
+        live.ask_for_root(); // It is asked for already.
+        fill(&mut live, "", names(&[("d", folder())]));
+        fill(&mut live, "d", names(&[("new", file(1))]));
+        assert_eq!((live.waiting(), live.next_work()), (0, None));
+        assert!(live.unwatched.is_empty() && live.failed.is_empty());
+        assert_eq!(paths(&live), ["d", "d/new"]);
     }
 
     /// Each pause is longer than the one before, so that a cause has time to pass.

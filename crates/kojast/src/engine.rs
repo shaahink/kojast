@@ -357,13 +357,14 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::channel;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
 
     use super::{
-        Age, Feed, Inbox, Listers, Message, Query, Root, State, Taken, Watcher, report,
+        Age, Feed, Inbox, Listers, Message, Query, Root, State, Taken, Watcher, question, report,
         search_trusting, to_line, trust,
     };
     use crate::View;
@@ -615,6 +616,62 @@ mod tests {
         assert!(
             error.contains("bad one") && error.contains("on purpose"),
             "{error}"
+        );
+        Ok(())
+    }
+
+    /// With no event, and on a disk that is healthy again.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_was_given_up_is_live_again_when_the_cause_has_passed() -> TestResult {
+        let name = format!("kojast-root-given-up-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(folder.join("d"))?;
+        let disk = fs::canonicalize(&folder)?;
+        let (mut feed, mut reader) = Feed::open(&disk)?;
+        start(move || while reader.next().is_ok() {})?;
+        feed.watch(Path::new(""))?;
+        let (post, inbox) = Inbox::new();
+        let list_post = post.clone();
+        let is_failing = Arc::new(AtomicBool::new(true));
+        let fails = Arc::clone(&is_failing);
+        let list = move |path: &Path| match fails.load(Ordering::SeqCst) {
+            true => Listing::Failed("on purpose".into()),
+            false => crate::lister::list(path),
+        };
+        let hand_over =
+            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
+        let listers = Listers::start_with(1, &disk, list, hand_over)?;
+        let root = Root {
+            shown: folder.clone(),
+            disk,
+        };
+        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new());
+        start(move || drop(watcher.serve(inbox)))?;
+        let limit = Instant::now() + Duration::from_secs(30);
+        let wait_for = |state: &str| -> Result<Value, Box<dyn Error>> {
+            loop {
+                let line = "status".to_string();
+                let answer = question(&post, line, usize::MAX).ok_or("the engine ended")?;
+                let answer: Value = serde_json::from_slice(&answer)?;
+                if answer["state"] == state {
+                    return Ok(answer);
+                }
+                if Instant::now() > limit {
+                    return Err(format!("not {state}: {answer}").into());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let named = wait_for("degraded")?;
+        assert_eq!(named["unwatched_folders"]["count"], 1, "{named}");
+        is_failing.store(false, Ordering::SeqCst);
+        let healthy = wait_for("live");
+        fs::remove_dir_all(&folder)?;
+        let healthy = healthy?;
+        assert_eq!(
+            (&healthy["status"], &healthy["entries"]),
+            (&json!("complete"), &json!(1))
         );
         Ok(())
     }
