@@ -744,8 +744,9 @@ fn hundredths(process: u32) -> Result<u64, Box<dyn Error>> {
 }
 
 /// Prints what `make` costs who watches `root`, which has `entries` and gets `more` by it: first
-/// the time, and a second time how often the table of mounts is read. Each reading begins with a
-/// step back to the start of it, and nothing else in the program takes one.
+/// the time, and a second time how often the table of mounts is read, and of how many names it is
+/// asked whether something is mounted there. Each reading begins with a step back to the start of
+/// the table, and nothing else in the program takes one, or has that flag in its question.
 fn print_cost(
     what: &str,
     root: &Path,
@@ -757,7 +758,7 @@ fn print_cost(
     for is_counted in [false, true] {
         let mut program = Command::new(if is_counted { "strace" } else { kojast });
         if is_counted {
-            program.args(["-f", "--seccomp-bpf", "-e", "trace=lseek", "-o"]);
+            program.args(["-f", "--seccomp-bpf", "-e", "trace=lseek,statx", "-o"]);
             program.arg(&steps).arg(kojast);
         }
         let mut watch = Watch::by(program, root)?;
@@ -777,8 +778,9 @@ fn print_cost(
         drop(watch.0.stdin.take()); // It ends by itself then.
         watch.ended()?;
         let steps = fs::read_to_string(&steps)?;
-        let readings = steps.lines().filter(|line| line.contains("SEEK_SET"));
-        println!("{what}: the table was read {} times", readings.count());
+        let count = |what| steps.lines().filter(|line| line.contains(what)).count();
+        let (readings, questions) = (count("SEEK_SET"), count("AT_STATX_DONT_SYNC"));
+        println!("{what}: the table was read {readings} times, {questions} names were asked about");
     }
     Ok(())
 }
@@ -830,12 +832,11 @@ fn many_new_folders_are_followed_beside_a_short_table() -> TestResult {
             make_many(&root, &again.to_string(), folders, files)
         })?;
     }
+    let root = temp.folder("files")?;
     for n in 0..2_000 {
         fs::write(root.join(format!("file-false-{n}")), "")?;
     }
-    let there = 2 + 2 * (2_000 * 11 + 1) + 2 * (10_000 * 3 + 1) + 2_000;
-    let what = "2000 renamed files";
-    print_cost(what, &root, (there, 1), |again| {
+    print_cost("2000 renamed files", &root, (2_000, 1), |again| {
         rename_many(&root, "file", 2_000, again)
     })
 }

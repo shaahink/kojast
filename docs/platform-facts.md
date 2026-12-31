@@ -39,7 +39,7 @@ All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`, thos
 - A program that starts gets a folder in `/proc`, and neither that nor its end is reported to a watch of `/proc`. `a_program_that_starts_brings_no_event_about_its_folder_in_proc`
 - inotify(7) says that `/dev/pts` cannot be watched either. It can: a new terminal is reported. `a_new_terminal_is_reported_in_dev_pts`
 - `statfs` tells the kind of the file system a folder lies on, by a number that is the same for all in it. `a_folder_says_on_what_kind_of_file_system_it_lies`
-- What is mounted or unmounted brings no event to a watch of the folder it is mounted on, nor to one of the folder above. `/proc/self/mountinfo`, held open, is marked "with priority" for `poll` once after each such change. A watch on a mounted file system ends with that (`IN_UNMOUNT`, `IN_IGNORED`). `a_mount_brings_no_event_and_the_table_of_mounts_wakes_who_waits`, in the hosted run `mounts` only. A rename of a folder above a mount changes the table without that mark: read in `fs/namespace.c` and `fs/namei.c` of the system, not tested
+- What is mounted or unmounted brings no event to a watch of the folder it is mounted on, nor to one of the folder above. `/proc/self/mountinfo`, held open, is marked "with priority" for `poll` once after each such change. A watch on a mounted file system ends with that (`IN_UNMOUNT`, `IN_IGNORED`). `a_mount_brings_no_event_and_the_table_of_mounts_wakes_who_waits`, in the hosted run `mounts` only. A rename of a folder above a mount, or of the mount point itself in another mount namespace, changes the table without that mark: for a folder read in `fs/namespace.c` and `fs/namei.c` of the system, not tested
 
 ## Windows and `ReadDirectoryChangesW`
 
