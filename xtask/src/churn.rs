@@ -160,7 +160,7 @@ fn change_and_compare(
         }
     }
     println!("churn seed {}, {} changes", options.seed, script.ops.len());
-    println!("  {in_scan} changes were made before the first scan was finished");
+    println!("  {in_scan} {RACED}");
     // The second half on an index that is live.
     let live = match watcher.wait_until_live()? {
         Ok(status) => status,
@@ -203,10 +203,15 @@ fn change_and_compare(
     Ok(verdict)
 }
 
-fn never_quiet(status: &str) -> Verdict {
+pub fn never_quiet(status: &str) -> Verdict {
     println!("  NEVER QUIET: no compare is made. Last status: {status}");
+    let _ = Verdict::NeverQuiet; // Not told apart yet.
     Verdict::ProductFault
 }
+
+/// Follows the number of changes that fell into the first scan, one at least. The gate adds
+/// them up (`check.rs`).
+pub const RACED: &str = "changes were made before the first scan was finished";
 
 fn numbered(ops: &[Op]) -> String {
     let lines = ops.iter().enumerate();

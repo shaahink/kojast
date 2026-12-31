@@ -46,6 +46,8 @@ pub struct Watcher {
     commands: Option<ChildStdin>,
     answers: Receiver<std::io::Result<String>>,
     markers: usize,
+    /// Our empty lines may still be on their way into the program's output.
+    filler: Option<Filler>,
     /// For an answer, and until it is live or quiet.
     pub limit: Duration,
 }
@@ -75,7 +77,6 @@ pub struct Held {
     watcher: Watcher,
     output: PipeReader,
     lines: Sender<std::io::Result<String>>,
-    filler: Option<Filler>,
 }
 
 /// Writes the empty lines that fill the pipe.
@@ -104,9 +105,11 @@ impl Held {
             mut watcher,
             output,
             lines,
-            filler,
         } = self;
-        take_lines(output, lines, filler)?;
+        take_lines(output, lines);
+        if let Some(filler) = watcher.filler.take() {
+            filler.join().map_err(|_| "the filler panicked")??; // Too early.
+        }
         let hello = watcher.answer()?;
         if !hello.starts_with(r#"{"watching":"#) {
             return Err(format!("kojast watch began with {hello:?}").into());
@@ -127,15 +130,8 @@ fn fill(output: &mut PipeReader, out: &PipeWriter) -> Result<Filler> {
 
 /// Passes on every whole line but the empty ones, which are ours. A last one without its end is
 /// what a program had written when it ended: then the exit code says why
-/// ([`Watcher::why_it_ended`]), and not the half line. Returns when the last of ours is
-/// written. Linux keeps only a write of up to 4096 bytes in one piece, so in a longer answer
-/// written meanwhile one of ours could stand, and its first part be taken for a line (X103).
-/// What the program writes before that is short: its first line and two answers to `status`.
-fn take_lines(
-    output: PipeReader,
-    lines: Sender<std::io::Result<String>>,
-    filler: Option<Filler>,
-) -> Result<()> {
+/// ([`Watcher::why_it_ended`]), and not the half line.
+fn take_lines(output: PipeReader, lines: Sender<std::io::Result<String>>) {
     thread::spawn(move || {
         let mut output = BufReader::new(output);
         loop {
@@ -153,10 +149,6 @@ fn take_lines(
             }
         }
     });
-    if let Some(filler) = filler {
-        filler.join().map_err(|_| "the filler panicked")??;
-    }
-    Ok(())
 }
 
 impl Watcher {
@@ -183,7 +175,7 @@ impl Watcher {
         let (mut output, out) = std::io::pipe()?;
         let filler = fill(&mut output, &out)?;
         let mut held = Watcher::spawn(&mut watch(kojast, root, record), output, out)?;
-        held.filler = Some(filler);
+        held.watcher.filler = Some(filler);
         Ok(held)
     }
 
@@ -196,18 +188,29 @@ impl Watcher {
             commands,
             answers,
             markers: 0,
+            filler: None,
             limit: LIMIT,
         };
         Ok(Held {
             watcher,
             output,
             lines,
-            filler: None,
         })
     }
 
-    /// Sends a command without waiting. Answers come in the order of the commands.
+    /// Sends a command without waiting for the answer. Answers come in the order of the commands.
+    ///
+    /// Before the first that is not `status`, the last of our empty lines must be written. Linux
+    /// keeps only a write of up to 4096 bytes in one piece, so in a longer answer written
+    /// meanwhile one of ours could stand, and its first part be taken for a line (X103). The
+    /// first line and what `status` is answered are shorter. To wait earlier would let the first
+    /// scan end before a change is made.
     pub fn send(&mut self, command: &str) -> Result<()> {
+        if command != "status"
+            && let Some(filler) = self.filler.take()
+        {
+            filler.join().map_err(|_| "the filler panicked")??;
+        }
         let commands = self.commands.as_mut().ok_or("kojast was stopped")?;
         let sent = commands.write_all(format!("{command}\n").as_bytes());
         sent.map_err(|e| self.why_it_ended(e.into()))
@@ -386,28 +389,73 @@ mod tests {
         let (send, lines) = channel();
         out.write_all(b"{\"whole\":1}\n\n{\"half\":\"")?;
         drop(out);
-        take_lines(output, send, None)?;
+        take_lines(output, send);
         let lines: std::io::Result<Vec<String>> = lines.iter().collect();
         assert_eq!(lines?, [r#"{"whole":1}"#]);
         Ok(())
     }
 
-    /// X103. What is written once the lines are taken over is long, as the answer to a search
-    /// is, and must not meet our own empty lines in the pipe.
+    /// A `Held` whose program is over at once, so that a test can write in its place.
+    fn held(output: PipeReader, filler: Filler) -> Result<Held> {
+        let (lines, answers) = channel();
+        let mut program = Command::new(std::env::current_exe()?);
+        program.arg("--list").stdout(Stdio::null());
+        let watcher = Watcher {
+            child: program.spawn()?,
+            commands: None,
+            answers,
+            markers: 0,
+            filler: Some(filler),
+            limit: LIMIT,
+        };
+        Ok(Held {
+            watcher,
+            output,
+            lines,
+        })
+    }
+
+    /// The program lists its first folder when it has written its first line. Whoever makes the
+    /// changes must go on then, or none of them falls into the first scan.
+    #[test]
+    fn the_first_line_is_waited_for_and_not_the_last_of_the_empty_ones() -> Result<()> {
+        let (output, mut out) = std::io::pipe()?;
+        let (go_on, waits) = channel::<()>();
+        let filler = thread::spawn(move || {
+            let _ = waits.recv(); // Dropped: an error means the same, that it may end.
+            Ok(())
+        });
+        out.write_all(b"\n\n{\"watching\":1}\n")?;
+        let held = held(output, filler)?;
+        let (send, released) = channel();
+        thread::spawn(move || send.send(held.release().map(drop).map_err(|e| e.to_string())));
+        let released = released.recv_timeout(LIMIT);
+        drop(go_on);
+        released.map_err(|_| "it waits for the filler")??;
+        Ok(())
+    }
+
+    /// X103. The answer to a search is long, and must not meet our own empty lines in the pipe.
     #[test]
     fn a_long_line_is_not_cut_by_the_empty_ones_that_fill_the_pipe() -> Result<()> {
         const LONG: usize = 12_000;
         const COUNT: usize = 100;
         let (mut output, mut out) = std::io::pipe()?;
         let filler = fill(&mut output, &out)?;
-        let (send, lines) = channel();
-        take_lines(output, send, Some(filler))?;
+        let hello = "{\"watching\":1}\n";
+        let mut first = out.try_clone()?;
+        // It waits for room, as the program does.
+        let first = thread::spawn(move || first.write_all(hello.as_bytes()));
+        let mut watcher = held(output, filler)?.release()?;
+        first.join().map_err(|_| "the writer panicked")??;
+        // Nobody takes it here, but what has to come before it has been done.
+        assert!(watcher.send(r#"{"search":""}"#).is_err());
         let line = "x".repeat(LONG) + "\n";
         let program = thread::spawn(move || -> std::io::Result<()> {
             (0..COUNT).try_for_each(|_| out.write_all(line.as_bytes()))
         });
         let lengths: std::io::Result<Vec<usize>> =
-            lines.iter().map(|line| Ok(line?.len())).collect();
+            watcher.answers.iter().map(|line| Ok(line?.len())).collect();
         program.join().map_err(|_| "the writer panicked")??;
         assert_eq!(lengths?, [LONG; COUNT]);
         Ok(())

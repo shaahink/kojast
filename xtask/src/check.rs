@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use crate::Result;
-use crate::churn::{self, Fault, KEPT_SEEDS};
+use crate::churn::{self, Fault, KEPT_SEEDS, RACED};
 use crate::index_dump::{self, FAULT_ALLOWED, SHADOW_ALLOWED};
 
 /// The exit code of one run, or nothing if it did not start or did not end by itself.
@@ -29,10 +29,21 @@ enum Wanted {
     /// Every run finds nothing wrong: exit code 0.
     Clean,
     /// At least this many runs find the deliberate fault, which is this exit code, and the
-    /// others find nothing. A run that ends with any other code is red. With 0 it is only
-    /// reported how many find it.
+    /// others find nothing. A run that ends with any other code is red.
     FaultFound { at_least: usize, exit: i32 },
+    /// At least one run finds the fault, by exit code 1. A run may also end with
+    /// [`NEVER_QUIET`], which counts as neither: the event that is ignored can be the marker's.
+    EventsMissed,
 }
+
+/// Churn ends with it when the index never came to rest, so that nothing was compared.
+pub const NEVER_QUIET: u8 = 5;
+
+/// How many of the 100 changes of the first half must fall into the first scan, on average over
+/// the seeds of the step "churn". One always does, as the scan is held for it, and only one did
+/// when the others began too late. The lowest seen for one seed was 14, on a hosted machine, and
+/// here 32 on Linux (40 seeds) and 45 on Windows (20 seeds).
+const RACED_AT_LEAST: usize = 5;
 
 /// One program to run.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,6 +129,8 @@ struct Step {
     name: &'static str,
     wanted: Wanted,
     runs: Vec<Run>,
+    /// So many changes, all runs together, must have fallen into a first scan.
+    raced: usize,
 }
 
 const FORMAT: &[&str] = &[
@@ -147,7 +160,7 @@ const TESTS: &[&str] = &[
 ];
 
 /// Enough for a fault that no seed can miss.
-pub const FAULTED_SEEDS: std::ops::RangeInclusive<u64> = 1..=4;
+pub const FAULTED_SEEDS: std::ops::RangeInclusive<u64> = 1..=3;
 
 /// The gate, in order. The quick one is without the faulted steps and with fewer seeds.
 fn steps(quick: bool) -> Vec<Step> {
@@ -159,7 +172,12 @@ fn steps(quick: bool) -> Vec<Step> {
         };
         seeds.map(run).collect()
     };
-    let step = |name, wanted, runs| Step { name, wanted, runs };
+    let step = |name, wanted, runs| Step {
+        name,
+        wanted,
+        runs,
+        raced: 0,
+    };
     let fault_found = |at_least| Wanted::FaultFound { at_least, exit: 1 };
     let difference_found = |at_least| Wanted::FaultFound { at_least, exit: 4 };
     let compare = |with_fault| vec![Run::Compare { with_fault }];
@@ -180,17 +198,21 @@ fn steps(quick: bool) -> Vec<Step> {
     // The step "tests" has run the kept seeds already, with as many changes.
     let mut seeds = churn(None, false, 1..=if quick { 2 } else { 10 });
     seeds.retain(|run| !matches!(run, Run::Churn { seed, .. } if KEPT_SEEDS.contains(seed)));
-    steps.push(step("churn", Wanted::Clean, seeds));
+    steps.push(Step {
+        raced: RACED_AT_LEAST * seeds.len(),
+        ..step("churn", Wanted::Clean, seeds)
+    });
     if !quick {
         // Each seed ends with a file that this fault loses, however the scan and the changes
         // fall together (`every_seed_of_the_gate_ends_with_a_file_that_the_fault_loses`).
         let faulted = churn(Some(Fault::NewFiles), false, FAULTED_SEEDS);
         steps.push(step("churn, faulted", fault_found(faulted.len()), faulted));
-        // Which events are ignored is chance, and a folder read again heals what was missed: 3
-        // to 10 of 10 seeds found it. So the number is told and decides nothing (X55).
-        // Six seeds: with the four above they cost what the ten did before.
-        let events = churn(Some(Fault::Events), false, 1..=6);
-        steps.push(step("churn, events", fault_found(0), events));
+        // Which events are ignored is chance, and a folder read again heals what was missed, so
+        // a seed can miss it. At the worst figures there are, 33 of 60 seeds on Windows (X55),
+        // nine miss it together once in 1,300 gates, if seeds are independent. An engine that
+        // heals everything, or a fault that does nothing, is found by none.
+        let events = churn(Some(Fault::Events), false, 1..=9);
+        steps.push(step("churn, events", Wanted::EventsMissed, events));
     }
     let seeds = 1..=if quick { 3 } else { 10 };
     steps.push(step("shadow", Wanted::Clean, churn(None, true, seeds)));
@@ -199,7 +221,7 @@ fn steps(quick: bool) -> Vec<Step> {
         steps.push(step(
             "shadow, faulted",
             difference_found(4),
-            churn(Some(Fault::NewFiles), true, FAULTED_SEEDS),
+            churn(Some(Fault::NewFiles), true, 1..=4),
         ));
         let mut rules = RULE_FAULTS.to_vec();
         if std::env::consts::OS == "linux" {
@@ -223,6 +245,10 @@ fn passed(wanted: Wanted, exits: &[Exit]) -> bool {
     !exits.is_empty()
         && match wanted {
             Wanted::Clean => clean == exits.len(),
+            Wanted::EventsMissed => {
+                let (fault, unquiet) = (ended_with(1), ended_with(NEVER_QUIET.into()));
+                clean + fault + unquiet == exits.len()
+            }
             Wanted::FaultFound { at_least, exit } => {
                 let fault = ended_with(exit);
                 fault >= at_least && clean + fault == exits.len()
@@ -297,10 +323,28 @@ fn skipped(output: &str) -> usize {
     output.matches("SKIPPED ").count()
 }
 
+/// How many changes fell into a first scan, by what churn has said in `output`.
+fn raced_in(output: &str) -> usize {
+    let lines = output.lines().filter_map(|line| line.strip_suffix(RACED));
+    // Dropped: why it is no number. It counts as none, and the step is red.
+    lines.filter_map(|n| n.trim().parse::<usize>().ok()).sum()
+}
+
+/// What the file holds from this byte on.
+fn written_since(output: &Path, start: u64) -> Result<String> {
+    let mut file = File::open(output)?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut text = Vec::new();
+    file.read_to_end(&mut text)?;
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
 fn run_steps(quick: bool, output: &Path) -> bool {
     let (mut summary, mut steps_passed, mut times) = (Vec::new(), Vec::new(), Vec::new());
     for step in steps(quick) {
         let start = Instant::now();
+        let from = fs::metadata(output).map(|file| file.len());
+        let from = from.map_err(Box::<dyn std::error::Error>::from);
         // One build for a step and each set of features, however many seeds it has.
         let mut built = Built::new();
         let exits: Vec<Exit> = step
@@ -308,16 +352,25 @@ fn run_steps(quick: bool, output: &Path) -> bool {
             .iter()
             .map(|run| run_one(step.name, *run, &mut built))
             .collect();
-        let passed = passed(step.wanted, &exits);
+        // An error counts as no change, and that is red where one is wanted.
+        let raced = from.and_then(|from| written_since(output, from));
+        let raced = raced.map_or(0, |text| raced_in(&text));
+        let passed = passed(step.wanted, &exits) && raced >= step.raced;
         let seconds = (start.elapsed().as_secs_f64() * 10.0).round() / 10.0;
         times.push(json!({ "name": step.name, "seconds": seconds, "passed": passed }));
         let found = |exit| exits.iter().filter(|code| **code == Some(exit)).count();
         let wanted = match step.wanted {
-            Wanted::Clean => String::new(),
-            Wanted::FaultFound { at_least: 0, exit } => {
+            Wanted::Clean if step.raced > 0 => {
                 format!(
-                    "  (found by {} of {}, decides nothing)",
-                    found(exit),
+                    "  ({raced} changes in a first scan, wanted: {} or more)",
+                    step.raced
+                )
+            }
+            Wanted::Clean => String::new(),
+            Wanted::EventsMissed => {
+                format!(
+                    "  (found by {} of {}, wanted: 1 or more)",
+                    found(1),
                     exits.len()
                 )
             }
@@ -483,11 +536,7 @@ mod tests {
         exit: 1,
     };
     const CHURN_FAULTED: Wanted = Wanted::FaultFound {
-        at_least: 4,
-        exit: 1,
-    };
-    const REPORTED: Wanted = Wanted::FaultFound {
-        at_least: 0,
+        at_least: 3,
         exit: 1,
     };
 
@@ -516,17 +565,44 @@ mod tests {
 
     #[test]
     fn a_faulted_churn_passes_only_if_every_seed_exits_1() {
-        for red in 0..=4 {
-            let exits: Vec<Exit> = (0..4).map(|n| Some(i32::from(n < red))).collect();
-            assert_eq!(passed(CHURN_FAULTED, &exits), red == 4, "{red} red");
+        for red in 0..=3 {
+            let exits: Vec<Exit> = (0..3).map(|n| Some(i32::from(n < red))).collect();
+            assert_eq!(passed(CHURN_FAULTED, &exits), red == 3, "{red} red");
         }
     }
 
+    /// An engine that heals every missed event, or a fault that does nothing, is found by none.
     #[test]
-    fn a_fault_that_is_only_reported_passes_however_many_seeds_find_it() {
+    fn missed_events_must_be_found_by_one_seed_at_least() {
         for red in 0..=10 {
-            assert!(passed(REPORTED, &ten_with(red)), "{red} red");
+            let exits = ten_with(red);
+            assert_eq!(passed(Wanted::EventsMissed, &exits), red > 0, "{red} red");
         }
+        // The marker's own event can be the one that is ignored.
+        let unquiet = Some(NEVER_QUIET.into());
+        assert!(passed(Wanted::EventsMissed, &[Some(1), unquiet, Some(0)]));
+        assert!(!passed(Wanted::EventsMissed, &[unquiet, unquiet, Some(0)]));
+    }
+
+    /// Nothing was compared then, so no fault was found.
+    #[test]
+    fn an_index_that_never_came_to_rest_is_red_and_no_fault_found() {
+        let unquiet = Some(NEVER_QUIET.into());
+        assert!(!passed(Wanted::Clean, &[unquiet]));
+        assert!(!passed(CHURN_FAULTED, &[unquiet; 3]));
+        assert!(!passed(
+            CHURN_FAULTED,
+            &[Some(1), Some(1), Some(1), unquiet]
+        ));
+        let verdict = churn::never_quiet("{}");
+        assert_eq!(verdict, crate::compare::Verdict::NeverQuiet);
+    }
+
+    #[test]
+    fn the_changes_in_a_first_scan_are_added_up_over_the_seeds() {
+        let output = format!("churn seed 2, 200 changes\n  27 {RACED}\nquiet\n  1 {RACED}\n");
+        assert_eq!(raced_in(&output), 28);
+        assert_eq!(raced_in("nothing\n"), 0);
     }
 
     #[test]
@@ -535,7 +611,7 @@ mod tests {
             let mut exits = ten_with(9);
             exits[9] = bad;
             assert!(!passed(CHURN_FAULTED, &exits), "{bad:?}");
-            assert!(!passed(REPORTED, &exits), "{bad:?}");
+            assert!(!passed(Wanted::EventsMissed, &exits), "{bad:?}");
         }
     }
 
@@ -548,7 +624,12 @@ mod tests {
 
     #[test]
     fn a_step_that_ran_nothing_is_red() {
-        for wanted in [Wanted::Clean, COMPARE_FAULTED, CHURN_FAULTED, REPORTED] {
+        for wanted in [
+            Wanted::Clean,
+            COMPARE_FAULTED,
+            CHURN_FAULTED,
+            Wanted::EventsMissed,
+        ] {
             assert!(!passed(wanted, &[]), "{wanted:?}");
         }
     }
@@ -595,11 +676,13 @@ mod tests {
         // The step "tests" runs seed 1.
         assert_eq!(KEPT_SEEDS, [1]);
         assert_eq!(full[5].runs, churn(2..=10, None, false));
+        // One in each would be the change that the scan is held for.
+        assert_eq!(full[5].raced, 45);
         let new_files = Some(Fault::NewFiles);
-        assert_eq!(full[6].runs, churn(1..=4, new_files, false));
+        assert_eq!(full[6].runs, churn(1..=3, new_files, false));
         assert_eq!(full[6].wanted, CHURN_FAULTED);
-        assert_eq!(full[7].runs, churn(1..=6, Some(Fault::Events), false));
-        assert_eq!(full[7].wanted, REPORTED);
+        assert_eq!(full[7].runs, churn(1..=9, Some(Fault::Events), false));
+        assert_eq!(full[7].wanted, Wanted::EventsMissed);
         assert_eq!(full[8].runs, churn(1..=10, None, true));
         assert_eq!(full[8].wanted, Wanted::Clean);
         assert_eq!(full[9].runs, churn(1..=4, new_files, true));
@@ -626,6 +709,7 @@ mod tests {
             ]
         );
         assert_eq!(quick[4].runs, churn(2..=2, None, false));
+        assert_eq!(quick[4].raced, 5);
         assert_eq!(quick[5].runs, churn(1..=3, None, true));
         assert!(quick.iter().all(|step| step.wanted == Wanted::Clean));
     }

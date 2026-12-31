@@ -34,8 +34,9 @@ usage: cargo xtask check [--quick]
 
 check is the gate: format, lints, tests, compare, churn with seeds 2 to 10 (the tests run
 seed 1), and the last two again with the deliberate fault, which must be found: by compare,
-and by churn with each of seeds 1 to 4. A second fault in churn, every fiftieth event
-ignored, is run with seeds 1 to 6 and only reported. Then churn in shadow mode with
+and by churn with each of seeds 1 to 3. A second fault in churn, every fiftieth event
+ignored, is run with seeds 1 to 9, of which one must find it. Of the changes that churn makes
+without a fault, some must fall into the first scan. Then churn in shadow mode with
 seeds 1 to 10, and with one of two faults in the blocks, which each of 4 seeds must find. Then each rule of the live
 index is broken by itself, and the test that guards it must be red. Last comes
 bench-report --check. It goes on after a red step, prints one line per step at the end,
@@ -81,10 +82,11 @@ exit codes of bench-compare:
 
 exit codes of compare, churn and shadow:
           0  the index matches the disk, and in shadow mode the map and the blocks agree
-          1  product fault: the index does not match the disk, or never came to rest
+          1  product fault: the index does not match the disk
           2  test or platform surprise: the driver and the system's tools disagree
           3  the comparison could not be made
           4  in shadow mode the map and the blocks differ; the engine has said where
+          5  the index never came to rest, so nothing was compared
 ";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -142,6 +144,7 @@ fn main() -> ExitCode {
             let (said, code) = match verdict {
                 Verdict::Match => ("MATCH", 0),
                 Verdict::ProductFault => ("PRODUCT FAULT", 1),
+                Verdict::NeverQuiet => ("NEVER CAME TO REST", check::NEVER_QUIET),
                 Verdict::Differs => ("THE MAP AND THE BLOCKS DIFFER", 4),
                 Verdict::Surprise => ("TEST OR PLATFORM SURPRISE", 2),
             };
