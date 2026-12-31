@@ -1214,6 +1214,32 @@ mod tests {
         Ok(())
     }
 
+    /// Where something is mounted on it, that is refused; another namespace can do it.
+    #[test]
+    fn a_mounted_file_that_is_renamed_itself_is_watched_under_its_new_name()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let [old, new, other] = ["d/f", "d/g", "../other"].map(|name| mounts.root.join(name));
+        std::fs::write(&old, "")?;
+        std::fs::hard_link(&old, &other)?;
+        mounts.are(&[(30, "/f", &old)])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        feed.watch(Path::new("d"))?;
+        assert_eq!(feed.look_again()?, []);
+        std::fs::rename(&old, &new)?;
+        mounts.are(&[(30, "/f", &new)])?;
+        assert!(is_followed(
+            &mounts,
+            &mut feed,
+            &mut reader,
+            &other,
+            "d/g",
+            ""
+        )?);
+        Ok(())
+    }
+
     /// Its reading takes long if it is long. A table that is cut short makes each one an error.
     #[test]
     fn many_renames_have_the_table_read_once() -> Result<(), Box<dyn std::error::Error>> {

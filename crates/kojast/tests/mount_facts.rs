@@ -658,6 +658,40 @@ fn a_mount_while_the_folder_above_the_root_is_shut_is_followed_when_it_opens() -
     Ok(())
 }
 
+/// Renames a file on which something is mounted here, in a namespace where nothing is: here that
+/// is refused. The mount goes with it.
+fn rename_elsewhere(from: &Path, to: &Path) -> TestResult {
+    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+    let script = r#"umount "$1" && mv -T "$1" "$2""#;
+    run("unshare", &["-m", "sh", "-c", script, "sh", &from, &to])
+}
+
+/// As another container can do it that has the same folder. The table is not marked as changed.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mounted_file_is_followed_when_another_namespace_renames_it() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    for is_from_outside in [false, true] {
+        let mut temp = Temp::new("elsewhere")?;
+        let (root, out) = (temp.folder("root")?, temp.folder("out")?);
+        let (source, d) = (temp.root.join("source"), root.join("d"));
+        fs::create_dir(&d)?;
+        fs::write(&source, "four")?;
+        let from = if is_from_outside { &out } else { &d }.join("f");
+        fs::write(&from, "")?;
+        temp.mount_on(&["--bind", &source.to_string_lossy()], &from)?;
+        let mut watch = Watch::on(&root)?;
+        watch.whole(if is_from_outside { 1 } else { 2 }, "what was there")?;
+        rename_elsewhere(&from, &d.join("inner"))?;
+        temp.mounted = vec![d.join("inner")];
+        watch.until("search inner", "found", |found| found["total"] == 1)?;
+        watch.whole(2, "the folder and the file")?;
+        assert_followed(&mut watch, &source, "inner", "after the rename")?;
+    }
+    Ok(())
+}
+
 /// It is another folder then, and nobody asks anything.
 #[test]
 #[ignore = "mounts something: only in the hosted run `mounts`"]
@@ -761,6 +795,15 @@ fn make_many(root: &Path, name: &str, folders: u64, files: u64) -> std::io::Resu
     fs::write(root.join(format!("{name}-last")), "")
 }
 
+/// Gives each of the many that are called so its other name, and makes one more file as the last.
+fn rename_many(root: &Path, what: &str, many: u64, again: bool) -> std::io::Result<()> {
+    for n in 0..many {
+        let name = |is: bool| root.join(format!("{what}-{is}-{n}"));
+        fs::rename(name(again), name(!again))?;
+    }
+    fs::write(root.join(format!("{what}-renamed-{again}")), "")
+}
+
 /// As a build does it, beside the mounts that the machine has. It prints the cost.
 #[test]
 #[ignore = "installs a program: only in the hosted run `mounts`"]
@@ -787,7 +830,14 @@ fn many_new_folders_are_followed_beside_a_short_table() -> TestResult {
             make_many(&root, &again.to_string(), folders, files)
         })?;
     }
-    Ok(())
+    for n in 0..2_000 {
+        fs::write(root.join(format!("file-false-{n}")), "")?;
+    }
+    let there = 2 + 2 * (2_000 * 11 + 1) + 2 * (10_000 * 3 + 1) + 2_000;
+    let what = "2000 renamed files";
+    print_cost(what, &root, (there, 1), |again| {
+        rename_many(&root, "file", 2_000, again)
+    })
 }
 
 /// A host of many containers. It prints what a long table costs, and no time is asked for here.
@@ -837,15 +887,19 @@ fn one_more_mount_beside_ten_thousand_is_followed() -> TestResult {
     })?;
     // Fewer: each was heard twice once, and the table read as often.
     for n in 0..200 {
-        fs::create_dir(root.join(format!("false-{n}")))?;
+        fs::create_dir(root.join(format!("folder-false-{n}")))?;
     }
+    let there = 10_002 + 2 * 2_001 + 200;
     let what = "200 renamed folders beside ten thousand mounts";
-    print_cost(what, &root, (10_002 + 2 * 2_001 + 200, 1), |again| {
-        for n in 0..200 {
-            let name = |is: bool| root.join(format!("{is}-{n}"));
-            fs::rename(name(again), name(!again))?;
-        }
-        fs::write(root.join(format!("renamed-{again}")), "")
+    print_cost(what, &root, (there, 1), |again| {
+        rename_many(&root, "folder", 200, again)
+    })?;
+    for n in 0..2_000 {
+        fs::write(root.join(format!("file-false-{n}")), "")?;
+    }
+    let what = "2000 renamed files beside ten thousand mounts";
+    print_cost(what, &root, (there + 2 + 2_000, 1), |again| {
+        rename_many(&root, "file", 2_000, again)
     })?;
     temp.mounted.clear();
     run("umount", &["-l", many.to_str().ok_or("not Unicode")?]) // With all that is below it.
