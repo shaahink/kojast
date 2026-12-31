@@ -135,19 +135,42 @@ none
 "@
 }
 
-# A repository with a phase branch, and the task T9 with one commit of code and its notes.
-function New-World([string]$Closes = '#37, #38') {
+# A copy of the first world, which is made once: that takes thirty commands of git. Only the
+# paths in git's own files are of the copy.
+function New-World {
     $script:count++
-    $w = @{ root = "$top/$script:count"; origin = "$top/$script:count/origin.git"; main = "$top/$script:count/main" }
-    $w.task = "$($w.main)/.claude/worktrees/t9"
-    $w.outside = "$($w.root)/outside"
+    if (-not $script:first) { $script:first = New-FirstWorld }
+    $w = @{ gated = $script:first.gated }
+    $from, $to = "$top/first", "$top/$script:count"
+    Copy-Item -Recurse -Force -LiteralPath $from $to
+    foreach ($file in "$to/main/.git/config", "$to/main/.git/worktrees/t9/gitdir", "$to/main/.claude/worktrees/t9/.git") {
+        (Get-Item -Force -LiteralPath $file).Attributes = 'Normal' # git hides the last of the three.
+        [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace(($from -replace '\\', '/'), ($to -replace '\\', '/')))
+    }
+    Set-Places $w $to
+    $w.state = @{ origin = $w.origin; lock = "$($w.main)/target/run/landing.lock"; title = 'T9: a change'; base = 'phase-4'; fork = $false; pr = $true; phasePr = $true
+        body = "Older words.`n"; started = $false; staleHead = $false; rollup = @((Check linux), (Check windows), (Check nightly 'SKIPPED'))
+        quick = Run @((Job linux), (Job windows), (Job nightly 'skipped')); full = Run-FullGate }
+    $w
+}
+function Set-Places($w, $root) {
+    $w.root = $root; $w.origin = "$root/origin.git"; $w.main = "$root/main"
+    $w.task = "$root/main/.claude/worktrees/t9"; $w.outside = "$root/outside"
+}
+# The stand-in answers from the state of the world as it is now.
+function Save-State($w) { $w.state | ConvertTo-Json -Depth 9 | Set-Content "$($w.root)/bin/state.json" }
+
+# A repository with a phase branch, and the task T9 with one commit of code and its notes.
+function New-FirstWorld {
+    $w = @{}
+    Set-Places $w "$top/first"
     New-Item -ItemType Directory -Force $w.root, "$($w.root)/bin" | Out-Null
-    git init -q --bare -b main $w.origin
-    git init -q -b main $w.main
+    git init -q --template= --bare -b main $w.origin
+    git init -q --template= -b main $w.main
     foreach ($pair in @('user.name', 'T'), @('user.email', 't@t'), @('commit.gpgsign', 'false'), @('core.autocrlf', 'false')) {
         Git-At $w.main config $pair[0] $pair[1]
     }
-    Git-At $w.main remote add origin $w.origin
+    Git-At $w.main remote add origin ($w.origin -replace '\\', '/')
     Put "$($w.main)/.gitignore" "target`n.claude"
     Put "$($w.main)/TRACKER.md" "# T`n`n**Phase branch:** ``phase-4``"
     Put "$($w.main)/crates/a.rs" ((1..30 | ForEach-Object { "line $_" }) -join "`n")
@@ -166,7 +189,7 @@ function New-World([string]$Closes = '#37, #38') {
     Git-At $w.main worktree add -q $w.task -b task/t9 origin/phase-4
     Edit-Line $w.task 15 'the task'
     $w.gated = Commit $w.task 'T9: a change'
-    Put "$($w.task)/$notesPath" (Notes $w.gated $Closes)
+    Put "$($w.task)/$notesPath" (Notes $w.gated)
     Commit $w.task 'T9: notes' | Out-Null
     Git-At $w.main push -q origin task/t9
     Put "$($w.task)/target/debug/built" 'x'
@@ -174,9 +197,6 @@ function New-World([string]$Closes = '#37, #38') {
     $fakeGh | Set-Content "$($w.root)/bin/gh.ps1"
     'Add-Content -LiteralPath "$PSScriptRoot/docker.log" ($args -join " "); exit 0' | Set-Content "$($w.root)/bin/docker.ps1"
     Put "$($w.root)/names.txt" "# made up`nZanzibarPlan"
-    $w.state = @{ origin = $w.origin; lock = "$($w.main)/target/run/landing.lock"; title = 'T9: a change'; base = 'phase-4'; fork = $false; pr = $true; phasePr = $true
-        body = "Older words.`n"; started = $false; staleHead = $false; rollup = @((Check linux), (Check windows), (Check nightly 'SKIPPED'))
-        quick = Run @((Job linux), (Job windows), (Job nightly 'skipped')); full = Run-FullGate }
     $w
 }
 function Edit-Line($folder, $number, $text) {
@@ -202,7 +222,7 @@ function Add-ToPhase($w, [scriptblock]$change) {
 
 function Invoke-Tool($w, [string]$name) {
     if (-not (Test-Path "$($w.root)/bin/kept")) {
-        $w.state | ConvertTo-Json -Depth 9 | Set-Content "$($w.root)/bin/state.json"; Set-Content "$($w.root)/bin/kept" ''
+        Save-State $w; Set-Content "$($w.root)/bin/kept" ''
     }
     $env:KOJAST_PRIVATE_NAMES = "$($w.root)/names.txt"
     $more = @($args | Where-Object { $null -ne $_ })
@@ -420,9 +440,10 @@ $tests = [ordered]@{
 
     # The checks.
     'a check that is red, skipped, missing or of another head is refused' = {
+        $w = New-World
         foreach ($quick in (Run @((Job linux), (Job windows 'skipped'))), (Run @((Job linux 'failure'), (Job windows)) 'failure'),
             (Run @((Job linux))), (Run @((Job linux), (Job windows), (Job more 'failure')) 'failure'), (Run @() 'skipped')) {
-            $w = New-World; $w.state.quick = $quick
+            $w.state.quick = $quick; Save-State $w
             Assert-Refused $w 'run 100'
         }
         $w = New-World; $w.state.quick.status = 'in_progress'
@@ -468,15 +489,17 @@ $tests = [ordered]@{
 
     'the newest check of a name decides, and an unfinished one stops' = {
         $late = '2026-12-31T09:00:00Z'
+        $w = New-World
+        $good = $w.state.rollup
         foreach ($name in 'linux', 'windows') {
             foreach ($more in (Check $name '' $null 'QUEUED'), (Check $name '' $late 'IN_PROGRESS'), (Check $name 'FAILURE' $late), (Check $name 'SKIPPED' $late)) {
-                $w = New-World; $w.state.rollup += $more
+                $w.state.rollup = $good + $more; Save-State $w
                 Assert-Refused $w "check $name"
             }
         }
-        $w = New-World; $w.state.rollup = @(Check linux)
+        $w.state.rollup = @(Check linux); Save-State $w
         Assert-Refused $w 'check windows'
-        $w = New-World; $w.state.rollup += Check linux 'FAILURE' '2026-12-30T00:00:00Z'
+        $w.state.rollup = $good + (Check linux 'FAILURE' '2026-12-30T00:00:00Z'); Save-State $w
         Assert-Lands $w | Out-Null
     }
 
@@ -505,7 +528,7 @@ $tests = [ordered]@{
     }
     'a landing that was ended just after the merge is finished'   = {
         $w = New-World
-        $w.state | ConvertTo-Json -Depth 9 | Set-Content "$($w.root)/bin/state.json"
+        Save-State $w
         Push-Location $w.main
         try { & "$($w.root)/bin/gh.ps1" pr merge 5 --match-head-commit (Git-At $w.task rev-parse HEAD) --subject 'T9' } finally { Pop-Location }
         $before = Get-Everything $w
@@ -554,7 +577,6 @@ $tests = [ordered]@{
             $r = Invoke-Tool $w land -Say $text
             Assert ($r.code -eq 1 -and $r.out -match 'list of names' -and -not (@(Calls $w) -match 'comment')) "posted: $($text -replace '\s', '_'): $($r.out)"
         }
-        Set-Notes $w (Notes $w.gated)
         Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task "for the Blue`nHeron" | Out-Null
         Git-At $w.main push -q origin task/t9
         Assert-Refused $w 'list of names'
@@ -671,6 +693,7 @@ $tests = [ordered]@{
 }
 
 $script:count = 0
+$script:first = $null
 $red = 0
 $chosen = @($tests.Keys | Where-Object { $_ -like "*$Only*" })
 if (-not $chosen) { "no test has `"$Only`" in its name"; exit 1 }

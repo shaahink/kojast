@@ -15,8 +15,8 @@ What it may do is little, and each point has a test in tools/landing-tests.ps1:
 Whatever it cannot tell, it refuses. The rebase is made in a clone in the temporary folder, so
 the checkout of the worker stays as it is, and a dry run too leaves nothing behind.
 
-Exit codes: 0 landed; 1 refused, nothing was merged; 3 merged, but what the last lines name is
-still to be done by hand.
+Exit codes: 0 landed; 1 refused, nothing was merged; 3 merged, or it cannot be told, and what the
+last lines name is left. Started again, it sees that the task is merged and does only what is left.
 
 red.ps1 and fold.ps1 load this file for its functions; loaded so, it does nothing by itself.
 #>
@@ -35,6 +35,10 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 # Or a name that is not Latin is read wrongly from git, and then not found by the search.
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+# git sets some of these for a hook. They would send a command to another repository than the one
+# it names, or hide a difference from the search.
+'DIR', 'WORK_TREE', 'INDEX_FILE', 'COMMON_DIR', 'OBJECT_DIRECTORY', 'ALTERNATE_OBJECT_DIRECTORIES', 'NAMESPACE', 'PREFIX', 'EXTERNAL_DIFF' |
+    ForEach-Object { Remove-Item "env:GIT_$_" -ErrorAction Ignore }
 
 function Stop-With([string]$Why) { throw "refused: $Why" }
 
@@ -69,9 +73,11 @@ function Get-PhaseBranch([string]$Checkout) {
 
 # gh, always for the repository that is the origin of the main checkout.
 function Invoke-Gh {
-    $url = Invoke-Git $Main remote get-url origin
-    $slug = if ($url -match 'github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$') { $Matches[1] } else { 'no/repository' }
-    if ($slug -eq 'no/repository' -and $Gh -eq 'gh') { Stop-With 'the origin is not on GitHub' }
+    if (-not $script:Slug) {
+        $url = Invoke-Git $Main remote get-url origin
+        $script:Slug = $url -match 'github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$' ? $Matches[1] : 'no/repository'
+        if ($Slug -eq 'no/repository' -and $Gh -eq 'gh') { $script:Slug = $null; Stop-With 'the origin is not on GitHub' }
+    }
     $out = & $Gh @args -R $slug 2>&1
     $code = $LASTEXITCODE
     if ($code -ne 0) { Stop-With "gh $($args[0..1] -join ' ') ended with ${code}: $($out -join ' / ')" }
@@ -86,6 +92,10 @@ function Invoke-Change([string]$What, [scriptblock]$Do) {
 }
 
 function New-TemporaryPath { Join-Path ([IO.Path]::GetTempPath()) "kojast-land-$([guid]::NewGuid().ToString('N'))" }
+# What cannot be deleted there stays, with a word: it must not end a landing in the middle.
+function Remove-Temporary([string]$Path) {
+    try { if (Test-Path -LiteralPath $Path) { Remove-Item -Recurse -Force -LiteralPath $Path } } catch { Write-Host "left in the temporary folder: $Path" }
+}
 
 # The search of outgoing.ps1 over a range. Its output holds the lines of the list, so it is
 # not shown, and an error of it is not either.
@@ -95,24 +105,26 @@ function Test-Range([string]$Checkout, [string]$Range) {
     @{ code = $code; lines = ("$said" -match '(\d+) added lines searched') ? [int]$Matches[1] : 0 }
 }
 
-# Refuses a text that holds a name of the list. outgoing.ps1 searches commits, so the text is
-# made one, in a repository of its own.
-function Assert-Text([string]$Text, [string]$What) {
+# Whether a text passes the search. outgoing.ps1 searches commits, so the text is made one, in
+# a repository of its own: line by line, and once more with all white space made one space, as a
+# name can be broken by a line end.
+function Test-Text([string]$Text) {
     $box = New-TemporaryPath
     try {
         git init -q $box
         $as = '-c', 'user.name=x', '-c', 'user.email=x', '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false'
         Invoke-Git $box @as commit -q --allow-empty -m a | Out-Null
         # The space: a line that begins with "++" would look like the head of a difference.
-        $lines = @($Text -split '\r?\n' | ForEach-Object { " $_" })
+        $lines = @(@($Text -split '\r\n|\r|\n') + ($Text -replace '\s+', ' ') | ForEach-Object { " $_" })
         [IO.File]::WriteAllText("$box/text", ($lines -join "`n") + "`n")
         Invoke-Git $box @as add -f text | Out-Null
         Invoke-Git $box @as commit -q -m b | Out-Null
         $found = Test-Range $box 'HEAD~1..HEAD'
-    } finally { if (Test-Path -LiteralPath $box) { Remove-Item -Recurse -Force -LiteralPath $box } }
-    if ($found.code -ne 0 -or $found.lines -ne $lines.Count) {
-        Stop-With "$What was not passed by the search for the list of names (outgoing.ps1: $($found.code)); it is not posted"
-    }
+        $found.code -eq 0 -and $found.lines -eq $lines.Count
+    } finally { Remove-Temporary $box }
+}
+function Assert-Text([string]$Text, [string]$What) {
+    if (-not (Test-Text $Text)) { Stop-With "$What was not passed by the search for the list of names (outgoing.ps1); nothing is posted" }
 }
 
 # The open pull request of a branch, or nothing. One from a fork can have a branch of any name.
@@ -124,17 +136,28 @@ function Get-Request([string]$Branch, [string]$Base) {
     $ours
 }
 
-# Adds a line to the state file and posts it on the phase's pull request.
-function Add-StateLine([string]$Line) {
+# Whether a comment on an issue or a pull request holds these words.
+function Test-Said([string]$Kind, [int]$Number, [string]$Words) {
+    $comments = (Invoke-Gh $Kind view $Number --json comments | ConvertFrom-Json).comments
+    @($comments | Where-Object { "$($_.body)".Contains($Words) }).Count -gt 0
+}
+
+# Adds a line to the state file and posts it on the phase's pull request. With $Once, only where
+# there is no line yet that holds these words.
+function Add-StateLine([string]$Line, [string]$Once = '') {
     Assert-Text $Line 'the line for the state'
-    $line = "$(Get-Date -Format 'yyyy-MM-ddTHH:mm') $Line"
-    Invoke-Change "write to target/run/state.md: $line" {
-        New-Item -ItemType Directory -Force "$Main/target/run" | Out-Null
-        Add-Content -LiteralPath "$Main/target/run/state.md" $line
+    $file = "$Main/target/run/state.md"
+    $stamped = "$(Get-Date -Format 'yyyy-MM-ddTHH:mm') $Line"
+    if (-not ($Once -and (Test-Path -LiteralPath $file) -and [IO.File]::ReadAllText($file).Contains($Once))) {
+        Invoke-Change "write to target/run/state.md: $stamped" {
+            New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
+            Add-Content -LiteralPath $file $stamped
+        }
     }
     $phases = Get-Request $Phase 'main'
     if (-not $phases) { Write-Host "$Phase has no pull request into main: the line is in the file only"; return }
-    Invoke-Change "post it on pull request $($phases.number)" { Invoke-Gh pr comment $phases.number --body $line }
+    if ($Once -and (Test-Said 'pr' $phases.number $Once)) { return }
+    Invoke-Change "post it on pull request $($phases.number)" { Invoke-Gh pr comment $phases.number --body $stamped }
 }
 
 # The block that notes begin with, as a table. The first line that is no field ends it.
@@ -220,13 +243,40 @@ function Test-BringsCode([string]$Checkout, [string]$From, [string]$To) {
     $false
 }
 
-# Refuses unless the commits of two ranges are the same patches, one for one.
+# The patch of a commit, each byte one character, without the ids of the files and the places of
+# the hunks, which a rebase may change. --text: the bytes of every file, whatever .gitattributes says.
+function Get-Patch([string]$Checkout, [string]$Commit) {
+    $file = New-TemporaryPath
+    try {
+        Invoke-Git $Checkout diff-tree -p --text --no-commit-id --no-renames --no-ext-diff --no-textconv --no-color `
+            --unified=3 --src-prefix=a/ --dst-prefix=b/ "--output=$file" $Commit | Out-Null
+        [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file)) -replace '(?m)^index .*\n' -replace '(?m)^@@ -\S+ \+\S+ @@.*$', '@@'
+    } finally { Remove-Temporary $file }
+}
+
+# Refuses unless the commits of two ranges are the same patches, one for one. range-diff sees
+# another surrounding; it does not see the bytes of a file that has no text difference.
 function Assert-SamePatches([string]$Checkout, [string]$Before, [string]$After, [int]$Count) {
-    if ($Count -eq 0) { return }
     $lines = @(Invoke-Git $Checkout range-diff --no-color $Before $After)
     $same = @($lines -match '^\s*\d+:\s+[0-9a-f]+ = \s*\d+:\s+[0-9a-f]+ ')
     if ($lines.Count -ne $Count -or $same.Count -ne $Count) {
-        Stop-With "git range-diff $Before $After shows a changed patch: gate the task again"
+        Stop-With "git range-diff $Before $After shows a changed patch, which is not what was gated: gate the task again"
+    }
+    $old, $new = $Before, $After | ForEach-Object { , @(Invoke-Git $Checkout rev-list --reverse $_) }
+    foreach ($i in 0..($Count - 1)) {
+        if (-not [string]::Equals((Get-Patch $Checkout $old[$i]), (Get-Patch $Checkout $new[$i]), 'Ordinal')) {
+            Stop-With "$($new[$i]) has other bytes than $($old[$i]), so it is not what was gated: gate the task again"
+        }
+    }
+}
+
+# Refuses unless a commit holds, in every file, the phase branch with the gated change and nothing
+# else. The patches do not tell in which of two equal places a change was made; this does.
+function Assert-SameFiles([string]$Checkout, [string]$GatedBase, [string]$Gated, [string]$Onto, [string]$Commit) {
+    $want = @(Invoke-Git $Checkout merge-tree --write-tree --no-messages "--merge-base=$GatedBase" $Onto $Gated)[0]
+    if ($want -ne (Invoke-Git $Checkout rev-parse "$Commit^{tree}")) {
+        $files = @(Invoke-Git $Checkout diff --name-only --no-renames $want $Commit) -join ', '
+        Stop-With "$Commit is not what was gated in ${files}: gate the task again"
     }
 }
 
@@ -283,7 +333,13 @@ function Invoke-Landing {
     if ((Invoke-Git $Main rev-parse --abbrev-ref HEAD) -cne $Phase) { Stop-With "the main checkout is not on $Phase" }
 
     $request = Get-Request $branch $Phase
-    if (-not $request) { Stop-With "there is no open pull request of $branch into $Phase" }
+    if (-not $request) {
+        $landed = Invoke-Gh pr list --state merged --head $branch --base $Phase --limit 50 --json 'number,mergeCommit,isCrossRepository' | ConvertFrom-Json |
+            Where-Object { -not $_.isCrossRepository } | Sort-Object number | Select-Object -Last 1
+        if (-not $landed) { Stop-With "there is no open pull request of $branch into $Phase" }
+        Complete-Landing $landed.number $landed.mergeCommit.oid (Read-LandedIssues $origin $landed.mergeCommit.oid $notes) $clock -Again
+        return
+    }
     $number = $request.number
     $subject = "$($request.title) (#$number)"
     if ($subject.Length -gt 72) { $subject = $request.title }
@@ -301,8 +357,12 @@ function Invoke-Landing {
         # Step 1. The block, and what came after the gated commit.
         $block = Read-Block (Invoke-Git $work show "${head}:$notes") $notes
         if ($block.task -cne $Task) { Stop-With "$notes names the task $($block.task)" }
-        if ($block.status -notmatch '^(done|stopped at green)\b') { Stop-With "the status in $notes is: $($block.status)" }
-        if ($block.gate -cmatch '\bRED\b') { Stop-With "the gate in $notes is red" }
+        if ($block.status -cne 'done') { Stop-With "the status in $notes is: $($block.status)" }
+        # Only what says that both are green, in one of the two forms of the template.
+        $log = '[^\s,;<>]+'
+        if ($block.gate -cnotmatch "^(windows GREEN $log, linux GREEN $log|hosted full gate, run \d+: windows GREEN, linux GREEN)(; before it .+)?$") {
+            Stop-With "the gate in $notes does not say GREEN for both systems in a form of the template: $($block.gate)"
+        }
         if ($block.gated -notmatch '^[0-9a-f]{7,40}\b') { Stop-With "$notes, gated: no commit" }
         $gated = Invoke-Git $work rev-parse --verify "$($Matches[0])^{commit}"
         $base = Invoke-Git $work merge-base $onto $head
@@ -317,7 +377,7 @@ function Invoke-Landing {
             Assert-SamePatches $work "$gatedBase..$gated" "$base..$($commits[$gatedCount - 1])" $gatedCount
         }
         foreach ($commit in $commits | Select-Object -Skip $gatedCount) {
-            $files = @(Invoke-Git $work diff-tree --no-commit-id --name-only --no-renames -r $commit)
+            $files = @(Invoke-Git $work -c core.quotePath=true diff-tree --no-commit-id --name-only --no-renames -r $commit)
             if ($files | Where-Object { $_ -cne $notes }) { Stop-With "$commit comes after the gated commit and changes more than the notes" }
         }
 
@@ -325,11 +385,12 @@ function Invoke-Landing {
         Invoke-Git $work rebase -q --no-autosquash $onto | Out-Null
         $new = Invoke-Git $work rev-parse HEAD
         if ($new -ne $head) { Assert-SamePatches $work "$base..$head" "$onto..$new" $commits.Count }
+        $rebased = @(Invoke-Git $work rev-list --reverse "$onto..$new")
+        Assert-SameFiles $work $gatedBase $gated $onto $rebased[$gatedCount - 1]
         $bringsCode = Test-BringsCode $work $gatedBase $onto
 
         # Step 3. What goes out: each commit by itself, as one can hold what the next takes away.
-        $out = @(Invoke-Git $work rev-list --reverse "$onto..$new")
-        foreach ($range in @("$onto..$new") + @($out | ForEach-Object { "$_~1..$_" })) {
+        foreach ($range in @("$onto..$new") + @($rebased | ForEach-Object { "$_~1..$_" })) {
             $found = Test-Range $work $range
             if ($found.code -ne 0) { Stop-With "outgoing.ps1 ended with $($found.code) for $range" }
         }
@@ -377,29 +438,70 @@ function Invoke-Landing {
         if ($now.state -ne 'OPEN' -or $now.baseRefName -cne $Phase -or $now.headRefName -cne $branch -or $now.isCrossRepository -or
             $now.headRefOid -ne ($DryRun ? $head : $new) -or $now.title -cne $request.title) { Stop-With "pull request $number is not what it was" }
         if (((Invoke-Git $work ls-remote $origin "refs/heads/$Phase") -split "`t")[0] -ne $onto) { Stop-With "$Phase has moved meanwhile: land again" }
-        if (-not $DryRun -or $new -eq $head) { Assert-NoRedCheck $now.statusCheckRollup }
+        if (-not $DryRun -or $new -eq $head) { Assert-Checks $now.statusCheckRollup }
         if ($now.isDraft) { Invoke-Change "mark pull request $number as ready" { Invoke-Gh pr ready $number } }
         Invoke-Change "merge pull request $number into ${Phase}: $subject" {
             $failed = $null
             try { Invoke-Gh pr merge $number --squash --match-head-commit $new --subject $subject } catch { $failed = $_ }
-            $after = Invoke-Gh pr view $number --json 'state,mergeCommit' | ConvertFrom-Json
-            if ($after.state -ne 'MERGED') { Stop-With "pull request $number is not merged. $failed" }
-            $script:merged = $after.mergeCommit.oid
+            $script:merged = Find-Merged $work $origin $number $onto $new $failed
         }
-    } finally { if (Test-Path -LiteralPath $work) { Remove-Item -Recurse -Force -LiteralPath $work } }
+    } finally { Remove-Temporary $work }
     if ($DryRun) { $script:merged = '<the merged commit>' }
+    if (-not $script:merged) {
+        "whether pull request $number is merged could not be told; left: start this again for $Task when GitHub answers"
+        exit 3
+    }
+    Complete-Landing $number $script:merged $block.issues $clock
+}
 
-    # From here on the task is merged: a step that fails is named at the end, and the rest is done.
-    $script:owed = @()
-    function Step([string]$What, [scriptblock]$Do) { try { & $Do } catch { $script:owed += "${What}: $_" } }
+# The commit that a pull request was merged as, or nothing if that cannot be told. Refuses only
+# when GitHub says that it is not merged.
+function Find-Merged([string]$Work, [string]$Origin, [int]$Number, [string]$Onto, [string]$New, $Failed) {
+    $state = $null
+    foreach ($try in 1..3) {
+        try {
+            $after = Invoke-Gh pr view $Number --json 'state,mergeCommit' | ConvertFrom-Json
+            if ($after.state -eq 'MERGED' -and $after.mergeCommit.oid) { return $after.mergeCommit.oid }
+            $state = $after.state
+        } catch { Write-Host "GitHub gave no answer about pull request $Number" }
+        Start-Sleep -Seconds $PollSeconds
+    }
+    # The phase branch tells it too: the first commit after the one that was landed on, with the same files.
+    try {
+        Invoke-Git $Work fetch -q --no-tags $Origin "refs/heads/$Phase" | Out-Null
+        $first = @(Invoke-Git $Work rev-list --reverse --first-parent "$Onto..FETCH_HEAD")[0]
+        if ($first -and (Invoke-Git $Work rev-parse "$first^{tree}") -eq (Invoke-Git $Work rev-parse "$New^{tree}")) { return $first }
+    } catch { Write-Host 'and git gave none about the phase branch' }
+    if ($Failed -and $state -in 'OPEN', 'CLOSED') { Stop-With "pull request $Number is not merged. $Failed" }
+}
 
+# The issues that the notes of a merged task close, or nothing and a step that is left.
+function Read-LandedIssues([string]$Origin, [string]$Merged, [string]$Notes) {
+    $box = New-TemporaryPath
+    try {
+        Invoke-Git $Main clone -q --bare --no-tags --single-branch --reference $Main --branch $Phase $Origin $box | Out-Null
+        (Read-Block (Invoke-Git $box show "${Merged}:$Notes") $Notes).issues
+    } catch { $script:owed += "the issues, as the notes could not be read: $_" } finally { Remove-Temporary $box }
+}
+
+# Steps 8 to 10. The task is merged: nothing is a refusal any more. A step that fails is named at
+# the end, and the rest is done. $Again: some may be done already, so each is looked at first.
+$script:owed = @()
+function Step([string]$What, [scriptblock]$Do) { try { & $Do } catch { $script:owed += "${What}: $_" } }
+function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clock, [switch]$Again) {
+    $branch = "task/$($Task.ToLowerInvariant())"
     # Step 8. The issues.
-    foreach ($issue in $block.issues) {
-        Step "issue $issue" {
-            $text = "Repaired by task $Task in $script:merged on $Phase (pull request #$number). This issue closes when $Phase reaches main."
+    $label = 'fixed: awaits merge'
+    foreach ($issue in $Issues) {
+        Step "the comment on issue $issue" {
+            if ($Again -and (Test-Said 'issue' $issue $Merged)) { return }
+            $text = "Repaired by task $Task in $Merged on $Phase (pull request #$Number). This issue closes when $Phase reaches main."
             Assert-Text $text 'the comment'
             Invoke-Change "comment on issue $issue" { Invoke-Gh issue comment $issue --body $text }
-            Invoke-Change "label issue $issue" { Invoke-Gh issue edit $issue --add-label 'fixed: awaits merge' }
+        }
+        Step "the label of issue $issue" {
+            if ($Again -and $label -in (Invoke-Gh issue view $issue --json labels | ConvertFrom-Json).labels.name) { return }
+            Invoke-Change "label issue $issue" { Invoke-Gh issue edit $issue --add-label $label }
         }
     }
     # Step 9. The build output.
@@ -415,26 +517,36 @@ function Invoke-Landing {
         Invoke-Change "pull $Phase in the main checkout" { Invoke-Git $Main pull -q --ff-only --no-tags origin $Phase }
     }
     Step 'the line for the state' {
-        $issues = $block.issues ? ($block.issues | ForEach-Object { "#$_" }) -join ' ' : 'no issue'
+        $about = $Issues ? ($Issues | ForEach-Object { "#$_" }) -join ' ' : 'no issue'
         $free = [math]::Round((Get-Item -LiteralPath $Main).PSDrive.Free / 1GB)
-        Add-StateLine "landed ${Task}: $script:merged; $issues; $([math]::Round($clock.Elapsed.TotalMinutes)) minutes; $free GB free"
+        $begin = "landed ${Task}: $Merged"
+        Add-StateLine "$begin; $about; $([math]::Round($Clock.Elapsed.TotalMinutes)) minutes; $free GB free" ($Again ? $begin : '')
     }
     if ($script:owed) {
-        "$Task is merged as $script:merged, but this is still to be done by hand:"
-        $script:owed
+        "$Task is merged as $Merged; left:"
+        $script:owed -replace 'refused: '
+        'start this again to do only what is left'
         exit 3
     }
-    if ($DryRun) { "dry run: $Task would land, as far as can be told before the push" } else { "landed $Task as $script:merged" }
+    if ($Again) { "$Task is merged already as $Merged; what was left is $($DryRun ? 'named above' : 'done')" }
+    elseif ($DryRun) { "dry run: $Task would land, as far as can be told before the push" }
+    else { "landed $Task as $Merged" }
 }
 
-# Of several runs of one check only the latest counts. A skipped one is not red here: that
-# `linux` and `windows` were not skipped is told from their run.
-function Assert-NoRedCheck($Checks) {
-    $latest = $Checks | Group-Object { "$($_.workflowName)/$($_.name)$($_.context)" } |
-        ForEach-Object { $_.Group | Sort-Object startedAt | Select-Object -Last 1 }
-    foreach ($check in $latest) {
-        $state = $check.conclusion ? $check.conclusion : ($check.state ? $check.state : $check.status)
-        if ($state -notin 'SUCCESS', 'SKIPPED') { Stop-With "the check $($check.name)$($check.context) is $state" }
+# All checks of the head. One that is not finished stops the landing, and of several with one
+# name the newest decides. `linux` and `windows` must be there; another may have been skipped.
+function Assert-Checks($Checks) {
+    foreach ($name in 'linux', 'windows') {
+        if ($name -cnotin $Checks.name) { Stop-With "there is no check $name on the head" }
+    }
+    foreach ($group in $Checks | Group-Object { "$($_.name)$($_.context)" }) {
+        $running = $group.Group | Where-Object { $_.status -and $_.status -ne 'COMPLETED' } | Select-Object -First 1
+        if ($running) { Stop-With "the check $($group.Name) is not finished ($($running.status)): land again when it is" }
+        $last = $group.Group | Sort-Object startedAt | Select-Object -Last 1
+        $state = $last.conclusion ? $last.conclusion : $last.state
+        if ($state -ne 'SUCCESS' -and ($state -ne 'SKIPPED' -or $group.Name -in 'linux', 'windows')) {
+            Stop-With "the check $($group.Name) is $state"
+        }
     }
 }
 

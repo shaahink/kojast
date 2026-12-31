@@ -60,65 +60,86 @@ function Read-Rows([string]$File) {
     if ($bugs) { Write-Host "${name}: $bugs lines under `"Bugs for GitHub`", which are filed by hand" }
 }
 
-# The ids that a document holds as rows of its own; one that a text only cites does not count.
-function Get-Ids([string[]]$Text) {
+# Whether a document has the row of this id. In a table the id stands in the first cell, in the
+# changelog in any line, whatever a person has put around it since. An id in another cell only
+# cites the row. K-T1-1 is not K-T1-10.
+function Test-HasRow([Collections.Generic.List[string]]$Text, $Row) {
+    $id = "(?<![\w-])$([regex]::Escape($Row.id))(?![\w-])"
     foreach ($line in $Text) {
-        if ($line -match '^\|[\s*`]*([KX]-[^\s|*`]+)[\s*`]*\|' -or $line -match '<!-- (L-\S+) -->\s*$') { $Matches[1] }
+        if ($Row.to -ne 'log') { $line = $line -match '^\s*\|((?:\\.|[^|\\])*)' ? $Matches[1] : '' }
+        if ($line -match $id) { return $true }
     }
+    $false
+}
+
+# Puts lines after the one at $At, each with its line ending. No byte of an old line changes.
+function Add-After([Collections.Generic.List[string]]$Text, [int]$At, [string[]]$New) {
+    if ($Text[$At] -match '\r?\n$') {
+        $end = $Matches[0]
+        $Text.InsertRange($At + 1, [string[]]@($New | ForEach-Object { "$_$end" }))
+        return
+    }
+    # The last line of a file, without an ending: the new ones bring that of the line before it.
+    $end = $At -gt 0 -and $Text[$At - 1].EndsWith("`r`n") ? "`r`n" : "`n"
+    $Text.InsertRange($At + 1, [string[]]@($New | ForEach-Object { "$end$_" }))
 }
 
 function Add-TableRow([Collections.Generic.List[string]]$Text, $Row, [string]$Name) {
-    $last = $Text.FindLastIndex({ param($line) $line.StartsWith('|') })
+    $last = $Text.FindLastIndex({ param($line) $line.Trim().StartsWith('|') })
     if ($last -lt 0 -or [regex]::Matches($Text[$last], '(?<!\\)\|').Count - 1 -ne $Row.cells) {
         Stop-With "the last table of $Name does not have $($Row.cells) columns"
     }
-    $Text.Insert($last + 1, $Row.line)
+    Add-After $Text $last $Row.line
 }
 
 # Below "### <kind>" of the phase's unreleased section; both are made if they are missing.
 function Add-LogRow([Collections.Generic.List[string]]$Text, $Row) {
     $word = ('zero one two three four five six seven eight nine ten' -split ' ')[[int]($Phase -replace '\D')]
     $first = $Text.FindIndex({ param($line) $line.StartsWith('## ') })
-    if ($first -lt 0) { $Text.Add(''); $first = $Text.Count }
-    if ($first -eq $Text.Count -or $Text[$first] -notmatch "^## \[?Unreleased\]?(: phase $word\b.*)?\s*$") {
-        $Text.InsertRange($first, [string[]]@("## Unreleased: phase $word", ''))
+    if ($first -lt 1) { Stop-With 'CHANGELOG.md has no section below its title' }
+    if ($Text[$first] -notmatch "^## \[?Unreleased\]?(: phase $word\b.*)?\s*$") {
+        Add-After $Text ($first - 1) "## Unreleased: phase $word", ''
     }
     $end = $Text.FindIndex($first + 1, { param($line) $line.StartsWith('## ') })
     if ($end -lt 0) { $end = $Text.Count }
     $at = $Text.FindIndex($first, $end - $first, { param($line) $line.TrimEnd() -ceq "### $($Row.kind)" })
-    if ($at -lt 0) {
-        while (-not $Text[$end - 1].Trim()) { $end-- }
-        $Text.InsertRange($end, [string[]]@('', "### $($Row.kind)", '', $Row.line))
-        return
+    $new = @($Row.line)
+    if ($at -lt 0) { $new = '', "### $($Row.kind)", '', $Row.line } else {
+        $next = $at + 1
+        while ($next -lt $end -and -not $Text[$next].StartsWith('### ')) { $next++ }
+        $end = $next
     }
-    $next = $at + 1
-    while ($next -lt $end -and -not $Text[$next].StartsWith('### ')) { $next++ }
-    while (-not $Text[$next - 1].Trim()) { $next-- }
-    if ($next -eq $at + 1) { $Text.Insert($next, ''); $next++ }
-    $Text.Insert($next, $Row.line)
+    while (-not $Text[$end - 1].Trim()) { $end-- }
+    if ($end - 1 -eq $at) { $new = '', $Row.line }
+    Add-After $Text ($end - 1) $new
 }
 
 function Invoke-Fold {
     $paths = @{ log = 'CHANGELOG.md'; Decisions = 'docs/decisions.md'; Findings = "tracker/$Phase/findings.md" }
-    $texts = @{}; $known = @{}; $ends = @{}
+    # Strict, so that a byte that is no UTF-8 stops the fold; a byte order mark stays in the first line.
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $texts = @{}
     foreach ($to in $paths.Keys) {
-        $raw = [IO.File]::ReadAllText("$Repo/$($paths[$to])")
-        $ends[$to] = $raw.Contains("`r`n") ? "`r`n" : "`n"
-        $texts[$to] = [Collections.Generic.List[string]]($raw.TrimEnd() -split '\r?\n')
-        $known[$to] = @(Get-Ids $texts[$to])
+        $raw = $utf8.GetString([IO.File]::ReadAllBytes("$Repo/$($paths[$to])"))
+        $texts[$to] = [Collections.Generic.List[string]]@([regex]::Matches($raw, '[^\n]*\n|[^\n]+$').Value)
     }
     $seen = @{}; $added = @()
     foreach ($row in Get-Notes | ForEach-Object { Read-Rows $_.FullName }) {
         if ($seen[$row.id]) { Stop-With "$($row.where): the id $($row.id) is used twice" }
         $seen[$row.id] = $true
-        if ($row.id -in $known[$row.to]) { continue }
+        if (Test-HasRow $texts[$row.to] $row) { continue }
         if ($row.to -eq 'log') { Add-LogRow $texts.log $row } else { Add-TableRow $texts[$row.to] $row $paths[$row.to] }
         $added += $row
+    }
+    if ($added -and -not (Test-Text ($added.line -join "`n"))) {
+        # Which one, by its place and id; the name itself is not shown.
+        $bad = @($added | Where-Object { -not (Test-Text $_.line) } | ForEach-Object { "$($_.where), $($_.id)" })
+        Stop-With "not passed by the search for the list of names (outgoing.ps1), so nothing is written: $($bad -join '; ')"
     }
     foreach ($to in $added.to | Sort-Object -Unique) {
         $new = @($added | Where-Object to -EQ $to).id -join ', '
         Invoke-Change "add to $($paths[$to]): $new" {
-            [IO.File]::WriteAllText("$Repo/$($paths[$to])", ($texts[$to] -join $ends[$to]) + $ends[$to])
+            [IO.File]::WriteAllBytes("$Repo/$($paths[$to])", $utf8.GetBytes(-join $texts[$to]))
         }
     }
     "$($added.Count) rows added, $($seen.Count - $added.Count) were there"
