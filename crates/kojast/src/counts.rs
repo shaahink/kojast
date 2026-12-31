@@ -79,6 +79,44 @@ unsafe impl GlobalAlloc for Counting {
     }
 }
 
+/// What the heap of the process has given out, and what it has committed for that.
+#[cfg(windows)]
+fn heap() -> (usize, usize) {
+    use std::ffi::c_void;
+
+    /// `HEAP_SUMMARY` of `heapapi.h`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Summary {
+        size: u32,
+        given_out: usize,
+        committed: usize,
+        reserved: usize,
+        most: usize,
+    }
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        safe fn GetProcessHeap() -> *mut c_void;
+        fn HeapSummary(heap: *mut c_void, flags: u32, summary: *mut Summary) -> i32;
+    }
+    let mut summary = Summary {
+        size: size_of::<Summary>() as u32,
+        ..Summary::default()
+    };
+    // SAFETY: the heap of the process lives as long as it does and is locked by the call, as no
+    // flag says otherwise. `summary` has the layout that is asked for, with its size in the first
+    // field, and outlives the call.
+    match unsafe { HeapSummary(GetProcessHeap(), 0, &raw mut summary) } {
+        0 => (0, 0),
+        _ => (summary.given_out, summary.committed),
+    }
+}
+
+#[cfg(not(windows))]
+fn heap() -> (usize, usize) {
+    (0, 0)
+}
+
 /// Writes the counts twice a second, as one line of JSON, to a file in the temp folder that has
 /// the number of this process in its name, until the engine ends. `beat` goes up each time, so
 /// that whoever reads it sees that it is not an old one.
@@ -94,8 +132,9 @@ pub(crate) fn report(latest: Arc<Latest>) -> Result<(), Error> {
             beat += 1;
             let [held, pieces, asked, calls] =
                 [&HELD, &PIECES, &ASKED, &CALLS].map(|count| count.load(Relaxed));
+            let (given, committed) = heap();
             let line = format!(
-                r#"{{"beat":{beat},"held":{held},"pieces":{pieces},"asked":{asked},"calls":{calls},"blocks":{blocks},"index":{index}}}"#
+                r#"{{"beat":{beat},"held":{held},"pieces":{pieces},"asked":{asked},"calls":{calls},"blocks":{blocks},"index":{index},"given":{given},"committed":{committed}}}"#
             );
             // While somebody reads the file it cannot be replaced, and the next beat is near.
             // Dropped: if it never can be, the reader misses the beat and says so.

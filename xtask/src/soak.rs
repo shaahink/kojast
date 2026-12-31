@@ -197,6 +197,14 @@ fn soak(root: PathBuf, outside: &Path, kojast: &Path, options: &Options) -> Resu
             held.asked >> 20,
             held.calls,
         );
+        println!(
+            "  HEAP {done} changes, bytes an entry: private {at_rest:.1} = given out {:.1} + kept \
+             {:.1} + not the heap's {:.1}; our own {:.1}",
+            each(held.given),
+            each(held.committed) - each(held.given),
+            at_rest - each(held.committed),
+            each(held.held),
+        );
         own.push((done, each(held.held)));
         sleep(TO_PACK);
         let later = memory(&client)?;
@@ -432,6 +440,8 @@ struct Held {
     pieces: u64,
     asked: u64,
     calls: u64,
+    given: u64,
+    committed: u64,
 }
 
 impl Counts {
@@ -459,6 +469,8 @@ impl Counts {
             pieces: of("pieces")?,
             asked: of("asked")?,
             calls: of("calls")?,
+            given: of("given")?,
+            committed: of("committed")?,
         })
     }
 }
