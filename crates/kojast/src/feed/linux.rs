@@ -453,7 +453,6 @@ impl Feed {
     fn look_at_table(&mut self) -> io::Result<Vec<Event>> {
         // Before it is read: a change from now on is said again.
         self.is_told.store(false, Ordering::SeqCst);
-        self.is_old = false;
         let now = self.read_table()?;
         // While the root is away its paths are not those of the table. Whoever takes this looks
         // for it, and has it watched and read again if it is back: then the table is compared.
@@ -1061,6 +1060,7 @@ mod tests {
         assert_eq!(why.kind(), io::ErrorKind::Unsupported);
         let why = why.to_string();
         assert!(why.starts_with("a file is mounted in it"), "{why}");
+        assert_eq!(feed.look_again()?, [], "it was said just now");
         // Whoever names the folder hears of it when that changes.
         let of_folder = Event::Name("d".into(), Change::Touched);
         mounts.are(&[])?;
@@ -1085,6 +1085,7 @@ mod tests {
         mounts.are(&[(30, "/f", &old)])?;
         let (mut feed, mut reader, _) = mounts.open_silent()?;
         feed.watch(Path::new(""))?;
+        assert_eq!(feed.look_again()?, []);
         std::fs::rename(mounts.root.join("d"), mounts.root.join("e"))?;
         mounts.are(&[(30, "/f", &new)])?;
         let events = mounts.events(&mut feed, &mut reader, "")?;
@@ -1148,6 +1149,7 @@ mod tests {
         mounts.are(&[(30, "/f", &out.join("f"))])?;
         let (mut feed, mut reader, _) = mounts.open_silent()?;
         feed.watch(Path::new(""))?;
+        assert_eq!(feed.look_again()?, []);
         std::fs::rename(&out, mounts.root.join("in"))?;
         mounts.are(&[(30, "/f", &mounts.root.join("in/f"))])?;
         assert!(is_followed(
@@ -1196,13 +1198,18 @@ mod tests {
     fn a_root_below_a_shut_folder_is_not_taken_for_another()
     -> Result<(), Box<dyn std::error::Error>> {
         let mounts = Mounts::new()?;
+        let d = mounts.root.join("d");
+        mounts.are(&[(30, "/", &d)])?;
         let (mut feed, _reader, _) = mounts.open_silent()?;
         feed.watch(Path::new(""))?;
-        mounts.are(&[(30, "/", &mounts.root.join("d"))])?;
+        mounts.are(&[])?;
         set_mode(&mounts.temp.0, 0)?;
         let found = feed.look_again();
         set_mode(&mounts.temp.0, 0o700)?;
         assert_eq!(found?, [unsure("d")]);
+        // The root can have been away as well, and be back.
+        mounts.are(&[(30, "/", &d)])?;
+        assert_eq!(feed.look_again()?, [unsure("d")]);
         assert_eq!(feed.look_again()?, []);
         Ok(())
     }
@@ -1213,6 +1220,7 @@ mod tests {
         let mounts = Mounts::new()?;
         let (mut feed, mut reader, _) = mounts.open_silent()?;
         feed.watch(Path::new(""))?;
+        assert_eq!(feed.look_again()?, []);
         mounts.table_is(b"cut short")?;
         for (from, to) in [("d", "e"), ("e", "d"), ("d", "e")] {
             std::fs::rename(mounts.root.join(from), mounts.root.join(to))?;
@@ -1246,6 +1254,8 @@ mod tests {
         assert!(events.contains(&of_folder), "{events:?}");
         assert!(feed.watch(Path::new("d")).is_err());
         assert_eq!(feed.look_again()?, [], "it was said");
+        std::fs::remove_file(&file)?;
+        feed.watch(Path::new("d"))?; // Nothing is left to be said.
         Ok(())
     }
 
@@ -1267,7 +1277,8 @@ mod tests {
             loss.extend(number.to_ne_bytes());
         }
         let events = feed.next_events(&mut loss.as_slice())?;
-        assert_eq!(events.first(), Some(&Event::Lost));
+        assert_eq!(events, [Event::Lost]);
+        assert_eq!(feed.look_again()?, [unsure("d/f"), unsure("e/f")]);
         feed.watch(Path::new(""))?;
         feed.watch(Path::new("e"))?;
         assert!(is_followed(
