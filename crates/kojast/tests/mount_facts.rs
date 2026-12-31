@@ -477,7 +477,10 @@ fn a_mounted_file_is_followed_by_both_its_paths() -> TestResult {
         found["status"] == "complete" && found["results"][0]["size"] == 0
     })?;
     temp.mount_on(&["--bind", "/proc/version"], &root.join("f"))?;
-    let named = watch.until("status", "named", |status| status["status"] == "partial")?;
+    let named = watch.until("status", "named", |status| {
+        status["unwatched_folders"]["count"] == 1 && status["pending"] == 0
+    })?;
+    assert_eq!(named["status"], "partial", "{named}");
     let first = &named["unwatched_folders"]["first"][0];
     assert_eq!(first["path"], "", "{named}");
     let why = first["error"].as_str().unwrap_or_default();
