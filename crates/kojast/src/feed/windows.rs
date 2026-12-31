@@ -59,12 +59,16 @@ pub struct Feed {
     known_short: BTreeSet<OsString>,
     /// The name in the last record, if that was the first half of a rename.
     renamed: Option<OsString>,
-    /// What each short name led to when it was last looked up. None after a loss.
+    /// What each short name led to when it was last looked up. Dropped when the name goes, all
+    /// of it after a loss, and at any time without harm: see `old_in`.
     led_to: BTreeMap<PathBuf, OsString>,
     /// Folders in which a short name went, by the records of this batch, and what it had led
     /// to: see `old_in`.
     shortened: BTreeSet<(PathBuf, Option<OsString>)>,
 }
+
+/// How many are kept in `Feed::led_to`. Names whose folder went stay in it.
+const MOST_LED_TO: usize = 256;
 
 /// Where the root is.
 pub struct Place {
@@ -267,6 +271,9 @@ impl Feed {
                 // If the short name has gone to something else since the change, then what
                 // had it has an event of its own for that, or the short name has, as above.
                 Ok(real) => {
+                    if self.led_to.len() >= MOST_LED_TO {
+                        self.led_to.pop_first();
+                    }
                     self.led_to.insert(path.join(&part), real.clone());
                     // Also if it is the real name there: that can be another folder's, which
                     // got it since.
@@ -1028,6 +1035,25 @@ mod tests {
             assert_eq!(said, [listed, edited(name)]);
         }
         drop(stripping);
+        Ok(())
+    }
+
+    #[test]
+    fn no_more_short_names_are_remembered_than_the_most() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        for n in 0..=MOST_LED_TO {
+            let name = format!("{n}~1");
+            fs::write(temp.0.join(&name), "")?;
+            feed.next_events(&mut record(0, FILE_ACTION_ADDED, &name).as_slice())?;
+            assert_eq!(feed.led_to.len(), MOST_LED_TO.min(n + 1));
+        }
+        let last = format!("{MOST_LED_TO}~1");
+        assert!(feed.led_to.contains_key(Path::new(&last)), "the last");
+        feed.next_events(&mut record(0, FILE_ACTION_REMOVED, &last).as_slice())?;
+        assert_eq!(feed.led_to.len(), MOST_LED_TO - 1, "one that went");
+        assert_eq!(feed.next_events(&mut [].as_slice())?, [Event::Lost]);
+        assert!(feed.led_to.is_empty(), "after a loss");
         Ok(())
     }
 
