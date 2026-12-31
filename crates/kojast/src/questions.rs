@@ -3,12 +3,19 @@
 //! thread that owns the index knows nothing of it and goes on with the changes meanwhile. It
 //! is told only of what a question finds out: news of the root, and a failure in this program.
 //!
-//! **A large answer** is counted before it is made. If the counts of its rows and problems
-//! alone say that it is over the bound, not one row is made. The others are made one at a time,
-//! so that eight clients who ask for everything do not hold it eight times. Who had to wait for
-//! that begins again when it has the turn, so its answer is no older than one that did not wait.
+//! **A large answer** is counted before it is sent. If the counts of its rows and problems
+//! alone say that it is over the bound, not one row is made. The others are searched for, put
+//! in order and counted one at a time. Who had to wait for that begins again when it has the
+//! turn, so its answer is no older than one that did not wait.
+//!
+//! **Then its rows are sent as they are made,** and never held together. The turn is given back
+//! before that, or a client that reads slowly would hold up all who want a large answer. So as
+//! many are sent at once as there are clients' places, and one more for the engine's own output.
+//! Each holds a buffer, the snapshot, and if it goes by size 16 bytes for each row. Nothing can
+//! be refused any more: what fails now cuts the line, which then has no end.
 
 use std::collections::VecDeque;
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -22,13 +29,15 @@ use crate::answer::search_trusting;
 use crate::engine::Message;
 use crate::pool::Pool;
 use crate::protocol::{
-    LEAST_ROW, Line, Refusal, Request, StatusRequest, Taken, Written, length_of, line_of,
+    LEAST_ROW, Line, Refusal, Request, StatusRequest, Taken, To, Written, length_of, line_of,
+    send_line,
 };
 use crate::snapshot::{Latest, Reading};
 use crate::{Error, Query};
 
-/// How long a search may take, with the making of its rows (`docs/decisions.md`, K69). A debug
-/// build makes rows some ten times slower, and its tests ask for the largest answer there is.
+/// How long a search may take until the first byte of its answer is sent: with the wait for its
+/// turn, the sort and the count (`docs/decisions.md`, K69). A debug build makes rows some ten
+/// times slower, and its tests ask for the largest answer there is.
 const SEARCH_PATIENCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 30 } else { 5 });
 
 /// An answer of more bytes than this is large (`docs/decisions.md`, K82).
@@ -37,7 +46,7 @@ const LARGE: usize = 256 << 10;
 /// What [`Stop`] points to.
 type AskToStop = dyn Fn() -> bool + Send + Sync;
 
-/// The turn to make a large answer. One has it at a time, and it goes on in the order in which
+/// The turn to prepare a large answer. One has it at a time, and it goes on in the order in which
 /// it was asked for: else who has just had it could take it again and again.
 #[derive(Default)]
 struct Turns {
@@ -85,6 +94,16 @@ impl Turns {
 
 #[cfg(test)]
 impl Questions {
+    /// The whole line that answers `line`. `None` if the engine ends.
+    pub fn answer(&self, line: &str, bound: usize) -> Option<Vec<u8>> {
+        let mut whole = Vec::new();
+        let sent = self.answer_to(line, bound, &mut |piece| {
+            whole.extend_from_slice(piece);
+            Ok(())
+        });
+        sent.map(|_| whole)
+    }
+
     /// The turn, for a test elsewhere that makes others wait for it.
     pub fn hold_the_turn(&self) -> Option<impl Sized + '_> {
         self.turns.take(Duration::ZERO)
@@ -107,12 +126,20 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// What came of a question.
+enum Made {
+    /// A small answer or an error, which is still to be sent.
+    Line(Vec<u8>),
+    /// A large answer: whether it was sent.
+    Sent(io::Result<()>),
+}
+
 /// What one question has used so far.
 #[derive(Default)]
 struct Spent<'a> {
     /// When its search began. The patience is counted from there, also if it begins again.
     begin: Option<Instant>,
-    /// To make a large answer. Kept until the answer is made.
+    /// For a large answer. Kept until the first byte is sent.
     turn: Option<Turn<'a>>,
 }
 
@@ -169,15 +196,16 @@ impl Questions {
         })
     }
 
-    /// The line that answers `line`, of at most `bound` bytes, with its end. `None` if the
-    /// engine ends, so whoever waits is to be left without an answer.
-    pub fn answer(&self, line: &str, bound: usize) -> Option<Vec<u8>> {
+    /// Gives `to` the line that answers `line`, of at most `bound` bytes, with its end: a large
+    /// one in pieces. `None` if the engine ends, so whoever waits is to be left without an answer,
+    /// or with a part of one. An error is that of `to`, which is not called again after it.
+    pub fn answer_to(&self, line: &str, bound: usize, to: &mut To) -> Option<io::Result<()>> {
         // Nothing that a panic leaves half done is used again.
-        let made = catch_unwind(AssertUnwindSafe(|| self.make(line, bound)));
+        let made = catch_unwind(AssertUnwindSafe(|| self.make(line, bound, to)));
         // The panic has printed its text.
         let failed = |_| Err(Error::Worker("an answer could not be made".into()));
         match made.unwrap_or_else(failed) {
-            Ok(answer) => answer,
+            Ok(sent) => sent,
             // It ends the engine, as when a lister fails.
             Err(e) => {
                 let _ = self.owner.send(Message::Ended(Err(e))); // Dropped: or it has ended.
@@ -187,7 +215,7 @@ impl Questions {
         }
     }
 
-    fn make(&self, line: &str, bound: usize) -> Result<Option<Vec<u8>>, Error> {
+    fn make(&self, line: &str, bound: usize, to: &mut To) -> Result<Option<io::Result<()>>, Error> {
         let mut spent = Spent::default();
         loop {
             // What fails here is that the owner is gone, and `read` then says so.
@@ -200,22 +228,26 @@ impl Questions {
             if spent.turn.is_none()
                 && let Some(counts) = self.compared(line, reading.is_catching_up())
             {
-                return Ok(Some(counts));
+                return Ok(Some(to(&counts)));
             }
-            let answer = match Request::read(line) {
+            let made = match Request::read(line) {
                 Ok(Request::Search(request)) => {
-                    self.search(&reading, &(&request).into(), bound, &mut spent)?
+                    self.search(&reading, &(&request).into(), bound, &mut spent, to)?
                 }
                 Ok(Request::Status(request)) => {
-                    self.status(&reading, &request, bound, &mut spent)?
+                    self.status(&reading, &request, bound, &mut spent, to)?
                 }
-                Err(refusal) => Some(refusal.line()),
+                Err(refusal) => Some(Made::Line(refusal.line())),
             };
             // Changes can have come while it waited. To read only their count again is not
             // enough: they can be applied by now, and what was found before lacks them.
-            if answer.is_some() {
-                return Ok(answer);
-            }
+            let Some(made) = made else { continue };
+            // Whoever is slow to read holds up nobody, also if it had the turn, nor a snapshot.
+            drop((spent, reading));
+            return Ok(Some(match made {
+                Made::Line(line) => to(&line),
+                Made::Sent(sent) => sent,
+            }));
         }
     }
 
@@ -226,7 +258,8 @@ impl Questions {
         query: &Query,
         bound: usize,
         spent: &mut Spent<'a>,
-    ) -> Result<Option<Vec<u8>>, Error> {
+        to: &mut To,
+    ) -> Result<Option<Made>, Error> {
         #[cfg(test)]
         self.amid_question.call();
         let taken = Taken::at(&self.root, reading.taken_at, reading.now);
@@ -235,7 +268,7 @@ impl Questions {
         let trust = snapshot.trust(reading.unapplied, 1, taken.clone());
         let wanted = match Wanted::new(query) {
             Ok(wanted) => wanted,
-            Err(why) => return Ok(Some(Refusal::TooManyWords(why).line())),
+            Err(why) => return Ok(Some(Made::Line(Refusal::TooManyWords(why).line()))),
         };
         let stop = self.stop(spent.begin());
         let index = &snapshot.index;
@@ -245,7 +278,7 @@ impl Questions {
         };
         let mut found = match found {
             Ok(found) => found,
-            Err(Stopped::Asked) => return Ok(Some(self.stopped(spent))),
+            Err(Stopped::Asked) => return Ok(Some(Made::Line(self.stopped(spent)))),
             Err(why) => return Err(Error::Search(why)),
         };
         let rows = match query.limit {
@@ -257,7 +290,7 @@ impl Questions {
             found.trust = snapshot.trust(reading.unapplied, query.problems, taken);
             found
         };
-        self.line(answer, least, bound, spent, &*stop)
+        self.line(answer, least, bound, spent, &*stop, to)
     }
 
     /// As [`Questions::search`].
@@ -267,15 +300,16 @@ impl Questions {
         request: &StatusRequest,
         bound: usize,
         spent: &mut Spent<'a>,
-    ) -> Result<Option<Vec<u8>>, Error> {
+        to: &mut To,
+    ) -> Result<Option<Made>, Error> {
         let report = |problems| reading.snapshot.report(reading.unapplied, problems);
         let least = report(1).trust.least_of_problems(request.problems);
         let report = || report(request.problems);
-        self.line(report, least, bound, spent, &|| false)
+        self.line(report, least, bound, spent, &|| false, to)
     }
 
-    /// The line for an `answer` that takes `least` bytes or more, or the error in its place.
-    /// Up to [`LARGE`] it is just made. `None` as in [`Questions::search`].
+    /// The line for an `answer` that takes `least` bytes or more, or the error in its place. Up
+    /// to [`LARGE`] it is just made, and a larger one is sent here. `None` as in [`Questions::search`].
     fn line<'a, T: Line + Send>(
         &'a self,
         answer: impl FnOnce() -> T + Send,
@@ -283,66 +317,82 @@ impl Questions {
         bound: usize,
         spent: &mut Spent<'a>,
         stop: &AskToStop,
-    ) -> Result<Option<Vec<u8>>, Error> {
+        to: &mut To,
+    ) -> Result<Option<Made>, Error> {
         if least > bound {
-            return Ok(Some(self.too_large(bound)));
+            return Ok(Some(Made::Line(self.too_large(bound))));
         }
         if least > LARGE {
-            return self.large_line(answer, bound, spent, stop);
+            return self.large_line(answer, bound, spent, stop, to);
         }
         let answer = answer();
-        match line_of(&answer, bound.min(LARGE), 0, stop)? {
+        let line = match answer.prepare(stop) {
+            Ok(()) => line_of(&answer, bound.min(LARGE), stop)?,
+            Err(_) => Written::Stopped,
+        };
+        match line {
             Written::TooLarge if bound > LARGE => {
-                self.large_line(move || answer, bound, spent, stop)
+                self.large_line(move || answer, bound, spent, stop, to)
             }
-            line => Ok(Some(self.or_error(line, bound, spent))),
+            line => Ok(Some(Made::Line(self.or_error(line, bound, spent)))),
         }
     }
 
-    /// Waits for the turn, counts the line, and makes it if it is within the bound, in no more
-    /// room than it needs. On a thread of its own: the allocator of Linux gives each thread a
-    /// part of the memory and keeps there what was given back, so eight clients would hold it
-    /// eight times all the same. The part of a thread that has ended goes to the next.
+    /// Waits for the turn, counts the line, gives the turn back and sends the line if it is
+    /// within the bound. If there is none, nothing is counted: a line of any length is sent. On
+    /// a thread of its own: the allocator of Linux gives each thread a part of the memory and
+    /// keeps there what was given back. The part of a thread that has ended goes to the next.
     fn large_line<'a, T: Line>(
         &'a self,
         answer: impl FnOnce() -> T + Send,
         bound: usize,
         spent: &mut Spent<'a>,
         stop: &AskToStop,
-    ) -> Result<Option<Vec<u8>>, Error> {
+        to: &mut To,
+    ) -> Result<Option<Made>, Error> {
         if spent.turn.is_none() {
             let patience = self.patience.saturating_sub(spent.begin().elapsed());
             spent.turn = self.turns.take(patience);
             if spent.turn.is_none() {
-                return Ok(Some(self.busy()));
+                return Ok(Some(Made::Line(self.busy())));
             }
             if spent.has_waited() {
                 return Ok(None);
             }
         }
-        let mut answer = Some(answer);
+        let (mut answer, turn) = (Some(answer), &mut spent.turn);
         let mut make = || -> Result<_, Error> {
-            // What comes next can be a sort, which is not stopped.
             let Some(answer) = answer.take().filter(|_| !stop()) else {
                 return Ok(Written::Stopped);
             };
             let answer = answer();
-            Ok(match length_of(&answer, bound, stop)? {
-                Written::Whole(length) => line_of(&answer, length, length + 1, stop)?,
-                Written::TooLarge => Written::TooLarge,
-                Written::Stopped => Written::Stopped,
-            })
+            if answer.prepare(stop).is_err() {
+                return Ok(Written::Stopped);
+            }
+            if bound < usize::MAX {
+                match length_of(&answer, bound, stop)? {
+                    Written::Whole(_) => {}
+                    Written::TooLarge => return Ok(Written::TooLarge),
+                    Written::Stopped => return Ok(Written::Stopped),
+                }
+            }
+            drop(turn.take());
+            send_line(&answer, to).map(Written::Whole)
         };
         let made = thread::scope(|scope| {
             let maker = thread::Builder::new().spawn_scoped(scope, &mut make);
             maker.ok().map(|maker| maker.join()) // Dropped: this thread makes it then.
         });
-        let line = match made {
-            Some(Ok(line)) => line,
+        let made = match made {
+            Some(Ok(made)) => made,
             Some(Err(panic)) => resume_unwind(panic),
             None => make(),
         };
-        Ok(Some(self.or_error(line?, bound, spent)))
+        Ok(Some(match made? {
+            Written::Whole(sent) => Made::Sent(sent),
+            Written::TooLarge => Made::Line(self.too_large(bound)),
+            Written::Stopped => Made::Line(self.stopped(spent)),
+        }))
     }
 
     fn or_error(&self, line: Written<Vec<u8>>, bound: usize, spent: &Spent) -> Vec<u8> {
@@ -400,7 +450,7 @@ impl Questions {
 mod tests {
     use std::ffi::OsString;
     use std::process::Command;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, channel};
 
     use kojast_core::live::{Listing, Live, Look, Work};
@@ -487,9 +537,6 @@ mod tests {
                 assert_eq!(rows.as_array().map(Vec::len), Some(expected), "{line}");
                 let length = whole.len() - 1;
                 assert_eq!(questions.answer(&line, length).as_ref(), Some(&whole));
-                if length > LARGE {
-                    assert_eq!(whole.capacity(), whole.len(), "more room than it needs");
-                }
                 let refused = questions.answer(&line, length - 1).ok_or("no answer")?;
                 let refused: Value = serde_json::from_slice(&refused)?;
                 assert_eq!(refused["code"], "too_large", "{line}");
@@ -586,13 +633,17 @@ mod tests {
         // With its turn the time is over.
         let ask = || {
             let mut spent = Spent::default();
+            let mut to = |_: &[u8]| Ok(());
             let mut line = || {
                 let report = || reading.snapshot.report(reading.unapplied, 0);
-                questions.line(report, LARGE + 1, usize::MAX, &mut spent, &|| true)
+                questions.line(report, LARGE + 1, usize::MAX, &mut spent, &|| true, &mut to)
             };
             // As `make`: who has waited begins again.
             let made = line().and_then(|made| made.map_or_else(&mut line, |made| Ok(Some(made))));
-            made.map_err(|e| e.to_string())
+            match made.map_err(|e| e.to_string())? {
+                Some(Made::Line(line)) => Ok(Some(line)),
+                _ => Err("it was sent".to_string()),
+            }
         };
         let turn = questions.turns.take(LIMIT);
         let late = thread::scope(|scope| {
@@ -642,6 +693,37 @@ mod tests {
         let status = field(questions.answer("status", usize::MAX), "state")?;
         assert_eq!(status, "behind");
         assert_eq!((&answer["state"], &answer["pending"]), (&status, &1.into()));
+        Ok(())
+    }
+
+    /// By then it is a small answer, or an error. Whoever is slow to read it has not the turn.
+    #[test]
+    fn a_small_answer_after_a_wait_is_sent_without_the_turn() -> Fallible<()> {
+        for (files, bound) in [(1, usize::MAX), (20_001, 1_000_000)] {
+            let (mut questions, _messages) = questions()?;
+            questions.patience = LIMIT;
+            let next =
+                snapshot_about(|_| (0..files).map(|n| (format!("file {n}").into(), file(1))))?;
+            let turn = questions.turns.take(LIMIT);
+            let in_line = thread::scope(|scope| {
+                let late = scope.spawn(|| {
+                    let mut in_line = None;
+                    let sent = questions.answer_to(EVERY_FILE, bound, &mut |_| {
+                        in_line = Some(questions.in_line());
+                        Ok(())
+                    });
+                    sent.and(in_line)
+                });
+                while questions.in_line() < 2 && !late.is_finished() {
+                    thread::yield_now();
+                }
+                questions.latest.raise();
+                assert!(questions.latest.publish(next, 1));
+                drop(turn);
+                late.join()
+            });
+            assert_eq!(in_line.map_err(|_| "a panic")?, Some(0));
+        }
         Ok(())
     }
 
@@ -714,7 +796,14 @@ mod tests {
         };
         let made = catch_unwind(AssertUnwindSafe(|| {
             let mut spent = Spent::default();
-            let line = questions.line(panics, LARGE + 1, usize::MAX, &mut spent, &|| false);
+            let line = questions.line(
+                panics,
+                LARGE + 1,
+                usize::MAX,
+                &mut spent,
+                &|| false,
+                &mut |_| Ok(()),
+            );
             line.is_ok()
         }));
         let panic = made.err().ok_or("no panic")?;
@@ -801,11 +890,173 @@ mod tests {
                 times[0], times[10], times[20]
             );
         }
-        for clients in [0, 1, 8] {
+        // The second is an answer of nearly 32 MB, the most that a client gets.
+        for (files, clients) in [(660_000, 1), (285_000, 8)] {
             for sort in ["path", "size"] {
-                let (held, length) = held(200_000, clients, sort)?;
-                println!("{clients} clients by {sort}: {held} bytes held, {length} in an answer");
+                let rest = held(files, 0, sort)?.0;
+                let (held, length) = held(files, clients, sort)?;
+                println!(
+                    "{files} files, {clients} clients by {sort}: {rest} bytes at rest, {held} \
+                     held, {length} in an answer"
+                );
             }
+        }
+        Ok(())
+    }
+
+    /// The rows are made while they are sent: with a bound all are counted first, and without
+    /// one the first piece goes out before most are made. The pieces are the line that `serde`
+    /// writes. While they go, the turn is free, so another large answer is made meanwhile; and
+    /// a change that is published then is not in them: all rows and the state are of one moment.
+    #[test]
+    fn rows_go_out_in_pieces_and_all_are_of_one_moment() -> Fallible<()> {
+        for (bound, sort) in [
+            (usize::MAX, "path"),
+            (usize::MAX, "size"),
+            (32 << 20, "path"),
+        ] {
+            let (questions, _messages) = questions()?;
+            let line = EVERY_FILE.replace('}', &format!(r#","sort":"{sort}"}}"#));
+            let expected = questions.answer(&line, bound).ok_or("no answer")?;
+            let next = Mutex::new(Some(snapshot_about(|_| {
+                (0..9000).map(|n| (format!("file {n:05}").into(), file(1)))
+            })?));
+            let (mut sent, mut pieces, mut made) = (Vec::new(), Vec::new(), Vec::new());
+            let answered = questions.answer_to(&line, bound, &mut |piece| {
+                if let Some(next) = next.lock().map_err(|_| io::ErrorKind::Other)?.take() {
+                    assert_eq!(questions.in_line(), 0, "the turn is not free");
+                    questions.latest.raise();
+                    assert!(questions.latest.publish(next, 1));
+                    let other = field(questions.answer(EVERY_FILE, bound), "total");
+                    assert_eq!(other.map_err(|e| e.to_string()), Ok(9000.into()));
+                }
+                sent.extend_from_slice(piece);
+                pieces.push(piece.len());
+                made.push(ROWS_MADE.get());
+                Ok(())
+            });
+            assert!(matches!(answered, Some(Ok(()))));
+            assert!(sent == expected, "{bound}, {sort}: another answer");
+            assert!(pieces.len() > 3 && pieces.iter().all(|length| *length <= LARGE));
+            let (first, last) = (made[0], made[made.len() - 1]);
+            match bound {
+                usize::MAX => assert!(first < 7000 && last == 20_000, "{first}, {last}"),
+                _ => assert!(first > 20_000 && last == 40_000, "{first}, {last}"),
+            }
+            let answer: Value = serde_json::from_slice(&sent)?;
+            assert_eq!(
+                (&answer["state"], &answer["total"]),
+                (&"live".into(), &20_000.into())
+            );
+        }
+        Ok(())
+    }
+
+    /// A client that leaves in the middle, and a mistake in this program there: what was sent
+    /// has no end, nothing is sent after it, no error either, and the turn is free.
+    #[test]
+    fn what_fails_while_rows_go_out_leaves_a_line_without_its_end() -> Fallible<()> {
+        for panics in [false, true] {
+            let (questions, messages) = questions()?;
+            let mut sent = Vec::new();
+            let mut calls = 0;
+            let answered = questions.answer_to(EVERY_FILE, usize::MAX, &mut |piece| {
+                calls += 1;
+                if calls == 3 {
+                    assert!(!panics, "on purpose");
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                sent.extend_from_slice(piece);
+                Ok(())
+            });
+            assert_eq!(calls, 3);
+            assert!(sent.len() > LARGE && !sent.contains(&b'\n'));
+            assert!(serde_json::from_slice::<Value>(&sent).is_err());
+            assert_eq!(questions.in_line(), 0);
+            if panics {
+                assert!(answered.is_none());
+                assert!(matches!(messages.try_recv(), Ok(Message::Ended(Err(_)))));
+            } else {
+                let why = answered.ok_or("the engine ended")?.map_err(|e| e.kind());
+                assert_eq!(why, Err(io::ErrorKind::BrokenPipe));
+                assert!(messages.try_recv().is_err());
+                assert_eq!(
+                    field(questions.answer(EVERY_FILE, usize::MAX), "total")?,
+                    20_000
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// X71. The time of a search ends with the first byte: a time that ran out after it could
+    /// only cut the answer. Before it, there is an error in place of the answer.
+    #[test]
+    fn the_time_of_a_search_counts_until_the_first_byte() -> Fallible<()> {
+        let questions = questions_about_problems()?;
+        let reading = questions.latest.read().ok_or("no state")?;
+        for is_late in [false, true] {
+            let begun = Arc::new(AtomicBool::new(is_late));
+            let is_begun = Arc::clone(&begun);
+            let stop = move || is_begun.load(Ordering::SeqCst);
+            let mut said = Vec::new();
+            let mut spent = Spent::default();
+            let report = || reading.snapshot.report(reading.unapplied, 0);
+            let sent = questions.line(
+                report,
+                LARGE + 1,
+                32 << 20,
+                &mut spent,
+                &stop,
+                &mut |piece| {
+                    begun.store(true, Ordering::SeqCst);
+                    assert_eq!(questions.in_line(), 0);
+                    said.extend_from_slice(piece);
+                    Ok(())
+                },
+            );
+            match sent.map_err(|e| e.to_string())? {
+                Some(Made::Line(line)) if is_late => said = line,
+                Some(Made::Sent(Ok(()))) if !is_late => {}
+                _ => return Err("neither".into()),
+            }
+            let answer: Value = serde_json::from_slice(&said)?;
+            assert_eq!(answer.get("error").is_some(), is_late);
+            assert_eq!(answer.get("entries").is_some(), !is_late);
+        }
+        Ok(())
+    }
+
+    /// Issue 47. Whether the answer is expected to be large or not.
+    #[test]
+    fn a_sort_that_is_stopped_gives_an_error_line() -> Fallible<()> {
+        #[derive(serde::Serialize)]
+        struct Endless;
+        impl Line for Endless {
+            fn prepare(&self, _stop: &dyn Fn() -> bool) -> Result<(), Stopped> {
+                Err(Stopped::Asked)
+            }
+        }
+        let (questions, _messages) = questions()?;
+        for least in [0, LARGE + 1] {
+            let (mut spent, mut to) = (Spent::default(), |_: &[u8]| Ok(()));
+            let made = questions.line(
+                || Endless,
+                least,
+                usize::MAX,
+                &mut spent,
+                &|| false,
+                &mut to,
+            );
+            let Some(Made::Line(line)) = made? else {
+                return Err("no line".into());
+            };
+            let words = field(Some(line), "error")?;
+            assert!(
+                words
+                    .as_str()
+                    .is_some_and(|words| words.contains("was stopped"))
+            );
         }
         Ok(())
     }
@@ -867,6 +1118,8 @@ mod tests {
         let number = |name| -> Fallible<usize> { Ok(std::env::var(name)?.parse()?) };
         let clients = number("KOJAST_TEST_CLIENTS")?;
         let sort = std::env::var("KOJAST_TEST_SORT")?;
+        // One as on the engine's own output, and many as from clients.
+        let bound = if clients == 1 { usize::MAX } else { 32 << 20 };
         let line = format!(r#"{{"search":"e","limit":0,"sort":"{sort}"}}"#);
         let mut questions = made_up(number("KOJAST_TEST_FILES")?)?.0;
         questions.patience = LIMIT;
@@ -877,7 +1130,7 @@ mod tests {
                 scope.spawn(|| {
                     all_there.wait();
                     let (mut sent, mut end) = (0, Vec::new());
-                    let answered = send(&questions, &line, 32 << 20, &mut |bytes| {
+                    let answered = questions.answer_to(&line, bound, &mut |bytes| {
                         if sent == 0 {
                             assert!(bytes.starts_with(b"{\"status\""));
                             begun.fetch_add(1, Ordering::SeqCst);
@@ -901,16 +1154,6 @@ mod tests {
         let length = length.load(Ordering::SeqCst);
         println!("held {}; length {length};", most_held()?);
         Ok(())
-    }
-
-    /// Has `line` answered, and what goes to the client in one piece given to `to`.
-    fn send(
-        questions: &Questions,
-        line: &str,
-        bound: usize,
-        to: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
-    ) -> Option<std::io::Result<()>> {
-        questions.answer(line, bound).map(|answer| to(&answer))
     }
 
     /// In folders of 500, so that making it takes little more than it holds.
@@ -980,14 +1223,14 @@ mod tests {
             let found = found.map_err(|e| e.to_string())?;
             let asked = AtomicUsize::new(0);
             let third = || asked.fetch_add(1, Ordering::SeqCst) == 2;
-            assert_eq!(line_of(&found, usize::MAX, 0, &third)?, Written::Stopped);
+            assert_eq!(line_of(&found, usize::MAX, &third)?, Written::Stopped);
             assert_eq!(asked.load(Ordering::SeqCst), 3, "not asked again");
             // And while they are counted.
             asked.store(0, Ordering::SeqCst);
             assert_eq!(length_of(&found, usize::MAX, &third)?, Written::Stopped);
             assert_eq!(asked.load(Ordering::SeqCst), 3, "not asked again");
             // The rows are written the short way, and the line is the same.
-            let whole = line_of(&found, usize::MAX, 0, &|| false)?;
+            let whole = line_of(&found, usize::MAX, &|| false)?;
             assert_eq!(whole, Written::Whole(to_line(&found, usize::MAX, "")?));
         }
         Ok(())

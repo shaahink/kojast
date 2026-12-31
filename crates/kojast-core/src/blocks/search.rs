@@ -2,7 +2,7 @@
 //! what the shares found is put together in their order. Who does the shares is up to
 //! [`Threads`]; nothing here starts a thread or reads a clock.
 
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::sync::{Arc, OnceLock};
 
@@ -11,9 +11,65 @@ use super::tidy::{self, Hidden};
 use super::{Blocks, Place, bits, path};
 use crate::{Row, Sort, Stop, Stopped, Threads, View, Wanted};
 
-/// A match and what the order by size goes by. The greatest comes first: no size is below
-/// every size, and of two alike the first in path order counts as greater.
-type BySize = (Option<u64>, Reverse<Place>);
+/// A match and what the order by size goes by, in 16 bytes, as an answer with every row holds
+/// one for each. The greatest comes first: no size is below every size, and of two alike the
+/// first in path order counts as greater.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BySize {
+    /// 0 if there is none.
+    size: u64,
+    block: u32,
+    at: u16,
+    has_size: bool,
+}
+
+impl BySize {
+    /// No block has [`BEFORE`] entries and no memory 2^32 blocks. If it were not so, the
+    /// place would be past the end, where taking the row is a panic and no other row.
+    fn new(size: Option<u64>, (block, at): Place) -> Self {
+        BySize {
+            size: size.unwrap_or(0),
+            block: u32::try_from(block).unwrap_or(u32::MAX),
+            at: u16::try_from(at).unwrap_or(BEFORE),
+            has_size: size.is_some(),
+        }
+    }
+
+    fn place(&self) -> Place {
+        (self.block as usize, self.at.into())
+    }
+}
+
+impl Ord for BySize {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let key = |hit: &Self| (hit.has_size, hit.size, Reverse((hit.block, hit.at)));
+        key(self).cmp(&key(other))
+    }
+}
+
+impl PartialOrd for BySize {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// So many matches are gathered or sorted within a few milliseconds.
+const BETWEEN_ASKING: usize = 1 << 16;
+
+/// The greatest first. Asks between parts of it whether to give up: a sort by itself cannot be
+/// stopped, so the greater half is put before the rest until a part is small.
+fn sort(hits: &mut [BySize], stop: &dyn Fn() -> bool) -> Result<(), Stopped> {
+    if stop() {
+        return Err(Stopped::Asked);
+    }
+    if hits.len() <= BETWEEN_ASKING {
+        hits.sort_unstable_by(|a, b| b.cmp(a));
+        return Ok(());
+    }
+    let (greater, _, rest) = hits.select_nth_unstable_by(hits.len() / 2, |a, b| b.cmp(a));
+    sort(greater, stop)?;
+    sort(rest, stop)
+}
 
 /// Up to so many rows by size are found while the blocks are looked at. For more, only what
 /// matches is noted, and the order is made when the first row is taken: until then a search
@@ -58,7 +114,7 @@ impl Part {
         let is_by_size = what.sort == Sort::Size;
         if is_by_size && what.most <= FEW {
             for i in bits::each(&found) {
-                let new = (block.size(i), Reverse((at, i)));
+                let new = BySize::new(block.size(i), (at, i));
                 keep(&mut self.by_size, what.most, new);
             }
         } else if count > 0 && (is_by_size || self.kept < what.most) {
@@ -94,12 +150,23 @@ impl Hits<'_> {
         self.hidden
     }
 
+    /// Makes the order by size, if it is not there, which else the first row does. That can be
+    /// of every entry, so this asks meanwhile whether to give up.
+    pub fn put_in_order(&self, stop: &dyn Fn() -> bool) -> Result<(), Stopped> {
+        if self.sort == Sort::Size && self.by_size.get().is_none() {
+            let sorted = self.sorted(stop)?;
+            self.by_size.get_or_init(|| sorted);
+        }
+        Ok(())
+    }
+
     /// The first matches in the order asked for, no more than the limit.
     pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
         let is_by_path = self.sort == Sort::Path;
         let by_path = is_by_path.then(|| self.places().take(self.most));
-        let by_size = (!is_by_path).then(|| self.by_size.get_or_init(|| self.sorted()));
-        let by_size = by_size.into_iter().flatten().map(|(_, Reverse(at))| *at);
+        let in_order = || self.sorted(&|| false).unwrap_or_default(); // Dropped: it never stops.
+        let by_size = (!is_by_path).then(|| self.by_size.get_or_init(in_order));
+        let by_size = by_size.into_iter().flatten().map(BySize::place);
         let list = &self.blocks.list;
         let mut paths = Paths::new(list, self.total.min(self.most) > FEW);
         let places = by_path.into_iter().flatten().chain(by_size);
@@ -115,20 +182,29 @@ impl Hits<'_> {
     }
 
     /// The first by size. No more is held meanwhile than is wanted.
-    fn sorted(&self) -> Vec<BySize> {
+    fn sorted(&self, stop: &dyn Fn() -> bool) -> Result<Vec<BySize>, Stopped> {
         let list = &self.blocks.list;
-        let all = self.places();
-        let all = all.map(|(block, at)| (list[block].size(at), Reverse((block, at))));
+        let mut all = self.places().enumerate().map(|(n, at)| {
+            if n % BETWEEN_ASKING == 0 && stop() {
+                return Err(Stopped::Asked);
+            }
+            Ok(BySize::new(list[at.0].size(at.1), at))
+        });
         let mut first = Vec::with_capacity(self.total.min(self.most));
         if self.total <= self.most {
-            first.extend(all);
+            for new in all {
+                first.push(new?);
+            }
         } else {
             let mut least_on_top = BinaryHeap::with_capacity(self.most);
-            all.for_each(|new| keep(&mut least_on_top, self.most, new));
+            all.try_for_each(|new| {
+                keep(&mut least_on_top, self.most, new?);
+                Ok(())
+            })?;
             first.extend(least_on_top.into_iter().map(|Reverse(hit)| hit));
         }
-        first.sort_unstable_by(|a, b| b.cmp(a));
-        first
+        sort(&mut first, stop)?;
+        Ok(first)
     }
 }
 
@@ -510,6 +586,45 @@ pub(crate) mod tests {
             }
         }
         Ok(())
+    }
+
+    /// Issue 47. It is asked while the matches are gathered and between parts of the sort, and
+    /// whenever it says so there is no order; asked again without that, it is the right one.
+    #[test]
+    fn a_sort_by_size_is_stopped_between_its_parts() -> Result<(), String> {
+        let blocks = Blocks::from_rows(tree(300, 1000)).map_err(|e| format!("{e:?}"))?;
+        for (limit, least) in [(0, 10), (200_000, 8)] {
+            let what = Wanted::new(&Query {
+                sort: Sort::Size,
+                limit,
+                ..query("")
+            });
+            let what = what.map_err(|e| format!("{e:?}"))?;
+            let hits = blocks.search(&what, &Caller, &go_on());
+            let hits = hits.map_err(|e| e.to_string())?;
+            assert!(hits.total() > 300_000);
+            let asked = AtomicUsize::new(0);
+            for more in 0.. {
+                asked.store(0, Ordering::Relaxed);
+                let stop = || asked.fetch_add(1, Ordering::Relaxed) == more;
+                if hits.put_in_order(&stop).is_ok() {
+                    break;
+                }
+                assert_eq!(asked.load(Ordering::Relaxed), more + 1, "it went on");
+                assert!(hits.by_size.get().is_none());
+            }
+            let asked = asked.load(Ordering::Relaxed);
+            assert!(asked >= least, "asked {asked} times only");
+            let sizes: Vec<_> = hits.rows().map(|row| row.entry.size).collect();
+            assert_eq!(sizes.len(), hits.total().min(what.most));
+            assert!(sizes.is_sorted_by(|a, b| a >= b));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_match_by_size_takes_sixteen_bytes() {
+        assert_eq!(size_of::<BySize>(), 16);
     }
 
     /// X52. With all rows wanted the sort can be of every entry.

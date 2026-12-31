@@ -7,6 +7,7 @@
     reason = "pipes of the standard library are newer, and only the tests use them"
 )]
 
+use std::cell::Cell;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 use kojast_core::live::Live;
 use serde_json::{Value, json};
 
-use super::{Bounds, Complaints, Place, Service, attend, claim, drop_the_rest, system};
+use super::{Bounds, Complaints, Place, Service, attend, claim, drop_the_rest, system, write_all};
 use crate::ask::{Asked, NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
 use crate::protocol::{PROTOCOL, hello};
 use crate::questions::Questions;
@@ -248,6 +249,144 @@ fn a_client_that_does_not_read_holds_up_nobody() -> Result<(), String> {
         stuck.read_until(b'\n', &mut rest)?;
         let answer: Value = serde_json::from_slice(&rest)?;
         assert_eq!(answer["results"].as_array().map(Vec::len), Some(4000 + 1));
+        Ok(())
+    })
+}
+
+/// Two readers by a clock of the test: one takes a byte and then nothing, one a byte a second.
+/// An answer has 10 seconds of waiting, however many pieces it has, and no more. What we need
+/// to make the next piece, an hour here, is not taken from an honest reader's time.
+#[test]
+fn a_client_has_so_long_for_all_pieces_together() {
+    let clock = Cell::new(Instant::now());
+    let pass = |time| clock.set(clock.get() + time);
+    let second = Duration::from_secs(1);
+    // Gives how many bytes were taken, of pieces of one length, and how long it waited.
+    let send = |length: usize, take: &dyn Fn(usize, Instant) -> std::io::Result<usize>| {
+        let (mut left, mut taken, mut waited) = (10 * second, 0, Duration::ZERO);
+        let ended = (0..100).try_for_each(|_| {
+            pass(3600 * second);
+            let begin = clock.get();
+            let sent = write_all(
+                &vec![0; length],
+                &mut left,
+                || clock.get(),
+                |_, until| {
+                    let now = take(taken, until)?;
+                    taken += now;
+                    Ok(now)
+                },
+            );
+            waited += clock.get() - begin;
+            sent
+        });
+        (ended.map_err(|e| e.kind()), taken, waited)
+    };
+    let late = Err(std::io::ErrorKind::TimedOut);
+    let one_and_no_more = |taken, until: Instant| {
+        if taken == 1 {
+            clock.set(until);
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(1)
+    };
+    assert_eq!(send(1000, &one_and_no_more), (late, 1, 10 * second));
+    let one_a_second = |_, _| {
+        pass(second);
+        Ok(1)
+    };
+    assert_eq!(send(1000, &one_a_second), (late, 10, 10 * second));
+    // Each piece by itself is in time.
+    assert_eq!(send(3, &one_a_second), (late, 10, 10 * second));
+    let all_at_once = |_, _| {
+        pass(second / 20);
+        Ok(1000)
+    };
+    assert_eq!(send(1000, &all_at_once), (Ok(()), 100_000, 5 * second));
+}
+
+/// There is one place, for an hour, and nothing but its leaving can free it. A part of the
+/// answer is no answer.
+#[test]
+fn a_client_that_leaves_in_the_middle_of_an_answer_gives_back_its_place() -> Result<(), String> {
+    limited(|| {
+        let names: Vec<_> = (0..4000)
+            .map(|n| format!("{n}{}", "n".repeat(230)))
+            .collect();
+        let bounds = Bounds {
+            places: 1,
+            ..patient()
+        };
+        let mut engine = Engine::start(bounds, &names)?;
+        for _ in 0..5 {
+            let mut client = engine.connect()?;
+            writeln!(client.get_mut(), r#"{{"search":"n","limit":0}}"#)?;
+            client.get_mut().read_exact(&mut [0; 1000])?;
+        }
+        let answer = engine.ask(r#"{"search":"n","limit":0}"#)?;
+        assert_eq!(answer["results"].as_array().map(Vec::len), Some(4000 + 1));
+        // It is the client's trouble alone.
+        assert_eq!(engine.tell(b"search file")?["total"], 1);
+        Ok(())
+    })
+}
+
+/// The program that started the engine asks for everything and does not read it. Nothing ends
+/// that, but it has neither the clients' only place nor the turn.
+#[test]
+fn an_own_output_that_nobody_reads_holds_up_no_client() -> Result<(), String> {
+    limited(|| {
+        let names: Vec<_> = (0..4000)
+            .map(|n| format!("{n}{}", "n".repeat(230)))
+            .collect();
+        let bounds = Bounds {
+            places: 1,
+            ..patient()
+        };
+        let mut engine = Engine::start(bounds, &names)?;
+        let every_row = r#"{"search":"n","limit":0}"#;
+        writeln!(engine.commands, "{every_row}")?;
+        engine.answers.get_mut().read_exact(&mut [0])?;
+        for _ in 0..2 {
+            let answer = engine.ask(every_row)?;
+            assert_eq!(answer["results"].as_array().map(Vec::len), Some(4000 + 1));
+        }
+        let mut rest = Vec::from(b"{");
+        engine.answers.read_until(b'\n', &mut rest)?;
+        let answer: Value = serde_json::from_slice(&rest)?;
+        assert_eq!(answer["total"], 4000 + 1);
+        Ok(())
+    })
+}
+
+/// The protocol is still 1. This client reads a line as that of 0.1.0 did: up to its end, and
+/// an answer without one is an error. So it reads a large answer as this engine sends it, and
+/// takes no part of one for an answer, wherever it is cut, also if only the end is missing.
+#[test]
+fn a_client_of_version_1_reads_a_large_answer_and_refuses_a_cut_one() -> Result<(), String> {
+    limited(|| {
+        let names: Vec<_> = (0..2000)
+            .map(|n| format!("{n}{}", "n".repeat(230)))
+            .collect();
+        let engine = Engine::start(patient(), &names)?;
+        let whole = engine.ask_within(r#"{"search":"n","limit":0}"#, LIMIT)?;
+        assert!(whole.len() > 2 * (256 << 10), "{}", whole.len());
+        assert_eq!(serde_json::from_slice::<Value>(&whole)?["total"], 2001);
+        let me = system::this_user()?;
+        let piece = 256 << 10;
+        for length in [1, piece, 2 * piece, whole.len() - 1, whole.len()] {
+            let stand_in = StandIn::new(&me)?;
+            let client = stand_in.asked_by(system::this_user()?);
+            let lines = vec![stand_in.hello(PROTOCOL)?, whole[..length].to_vec()];
+            joined(stand_in.talk(lines, true))??;
+            match joined(client)? {
+                Ok(line) => assert!(length == whole.len() && line == whole),
+                Err(why) => {
+                    assert!(length < whole.len());
+                    assert!(why.to_string().contains("too early"), "{why}");
+                }
+            }
+        }
         Ok(())
     })
 }
