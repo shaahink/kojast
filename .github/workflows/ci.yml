@@ -85,7 +85,7 @@ jobs:
           changed="$RUNNER_TEMP/changed"
           if [[ $GITHUB_EVENT_NAME == pull_request && ( $BASE == main || $BASE == phase-* ) ]] &&
             git rev-parse --quiet --verify 'HEAD^2' &&
-            git diff --raw -z --no-renames --ignore-submodules=none 'HEAD^1' HEAD > "$changed" &&
+            git diff --raw -z --no-renames --ignore-submodules=none 'HEAD^1' HEAD -- . ':!.github/workflows/ci.yml' > "$changed" &&
             [[ -s $changed ]]
           then
             documents=true
