@@ -40,7 +40,7 @@ const WITH_CFG: &[&str] = &[
     "crates/kojast/tests/watch.rs", "crates/kojast/tests/windows_facts.rs",
     "xtask/src/churn.rs", "xtask/src/decisions.rs", "xtask/src/fixture.rs",
     "xtask/src/index_dump.rs", "xtask/src/main.rs", "xtask/src/os_listing.rs",
-    "xtask/src/watcher.rs", "xtask/tests/listing_facts.rs",
+    "xtask/tests/listing_facts.rs",
 ];
 
 /// Folders whose files are not in the repository.

@@ -223,9 +223,11 @@ jobs:
       - name: The soak
         if: ${{ env.RUN == 'soak' }}
         shell: pwsh
+        # A quarter of an hour. On Windows on the drive of RUNNER_TEMP: the system's took ten times as long.
         run: |
-          if (Test-Path xtask/src/soak.rs) { cargo xtask soak; exit $LASTEXITCODE }
-          'There is no soak yet (task W40s): nothing was run.'
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          cargo run --locked --release --package xtask -- soak --minutes 70
+          exit $LASTEXITCODE
       # Built as the ordinary user; only the test itself runs as root.
       - name: The facts about mounts, as root
         if: ${{ env.RUN == 'mounts' }}
