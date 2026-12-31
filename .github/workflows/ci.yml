@@ -222,6 +222,7 @@ jobs:
           exit 0
       - name: The soak
         if: ${{ env.RUN == 'soak' }}
+        shell: pwsh
         # Red first: the engine that ignores every fiftieth event. The next commit runs the good one.
         run: |
           cargo run --locked --release --package xtask -- soak --changes 100000 --with-deliberate-fault 2>&1 |
