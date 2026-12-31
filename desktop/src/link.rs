@@ -20,6 +20,7 @@ use kojast::NotAnswered;
 
 use crate::answers::{self, Hello, Said};
 use crate::args::Connect;
+use crate::format;
 use crate::process::{Probe, Usage};
 
 /// How long a question to an engine that serves may take. The engine gives a search up
@@ -189,9 +190,12 @@ impl Own {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
         }
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("the engine, {program:?}, cannot be started: {e}"))?;
+        let mut child = command.spawn().map_err(|e| {
+            format!(
+                "the engine, {}, cannot be started: {e}",
+                format::quoted(program)
+            )
+        })?;
         let (Some(input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -245,8 +249,9 @@ impl Own {
         };
         if hello.protocol != answers::PROTOCOL {
             return Err(format!(
-                "The engine {program:?} speaks version {} of the protocol and this window \
+                "The engine {} speaks version {} of the protocol and this window \
                  version {}. Build both from the same sources.",
+                format::quoted(program),
                 hello.protocol,
                 answers::PROTOCOL
             ));
@@ -294,8 +299,8 @@ impl Served {
         let asked = kojast::ask(&self.folder, Some(&self.root), line, patience);
         asked.answer.map_err(|why| match why {
             NotAnswered::NoEngine { .. } => Lost::Ended(format!(
-                "The engine that served {:?} is gone; it was not started by this window.",
-                self.root
+                "The engine that served {} is gone; it was not started by this window.",
+                format::quoted(&self.root)
             )),
             why => Lost::NotNow(why.to_string()),
         })
@@ -346,7 +351,8 @@ pub fn connect(start: &Start, stopper: &Stopper) -> Result<Connected, String> {
     let root = &start.root;
     if let Err(e) = std::fs::read_dir(root) {
         return Err(format!(
-            "{root:?} is not a folder that can be searched: {e}"
+            "{} is not a folder that can be searched: {e}",
+            format::quoted(root)
         ));
     }
     let mut note = None;
@@ -395,10 +401,12 @@ fn serving(root: &Path) -> Result<Served, String> {
     match served.ask("status", TO_FIND) {
         Ok(_) => Ok(served),
         Err(Lost::Ended(_)) => Err(format!(
-            "{NONE_SERVES} {root:?}. Start one with: kojast watch --root DIR --serve"
+            "{NONE_SERVES} {}. Start one with: kojast watch --root DIR --serve",
+            format::quoted(root)
         )),
         Err(Lost::NotNow(why)) => Err(format!(
-            "An engine serves {root:?} and could not be asked: {why}."
+            "An engine serves {} and could not be asked: {why}.",
+            format::quoted(root)
         )),
     }
 }

@@ -116,6 +116,8 @@ pub struct Window {
 
     /// The name's share of the width that name and folder have together.
     name_share: f32,
+    /// The engine ended while rows of it were shown.
+    lost_rows: bool,
     is_panel_open: bool,
     is_help_open: bool,
     names_all_problems: bool,
@@ -190,7 +192,10 @@ impl Window {
             match text.and_then(|text| script::parse(&text)) {
                 Ok(steps) => Some(Player::new(steps)),
                 Err(why) => {
-                    message = Some(format!("the script {path:?} cannot be played: {why}"));
+                    message = Some(format!(
+                        "the script {} cannot be played: {why}",
+                        crate::format::quoted(path)
+                    ));
                     None
                 }
             }
@@ -255,6 +260,7 @@ impl Window {
             first_drawn: None,
             drawn: None,
             name_share: 0.5,
+            lost_rows: false,
             is_panel_open: false,
             is_help_open: false,
             names_all_problems: false,
@@ -367,7 +373,9 @@ impl Window {
                 }
                 News::Ended(why) => {
                     (self.phase, self.waiting_since) = (Phase::Ended(why), None);
-                    self.engine = None;
+                    self.lost_rows = self.list.is_some();
+                    // What a dead engine said is shown nowhere: neither rows nor a state.
+                    (self.engine, self.list, self.picked, self.seen) = (None, None, None, None);
                 }
             }
         }

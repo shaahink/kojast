@@ -35,13 +35,13 @@ pub fn show(window: &mut Window, ui: &mut Ui) {
                 ui.label(match window.connect {
                     Connect::Running => {
                         "This window was told to use only an engine that already serves the \
-                         folder (--connect running). Start one with: kojast watch --root DIR \
-                         --serve"
+                         folder (--connect running)."
                     }
-                    Connect::Auto | Connect::Own => {
+                    Connect::Auto | Connect::Own if window.lost_rows => {
                         "Nothing is searched until an engine runs. The rows that were here \
                          are gone with it: nobody can say any more whether they still hold."
                     }
+                    Connect::Auto | Connect::Own => "Nothing is searched until an engine runs.",
                 });
                 ask_for_root(window, ui, "Start again");
                 ui.weak(format!(

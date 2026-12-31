@@ -193,6 +193,12 @@ pub fn plain(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// A path as a sentence names it: in quotes, as it is written, without a character that
+/// could mislead.
+pub fn quoted(path: &std::path::Path) -> String {
+    format!("\"{}\"", plain(&path.to_string_lossy()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

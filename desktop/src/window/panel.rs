@@ -28,7 +28,9 @@ pub fn show(window: &mut Window, ui: &mut Ui) {
             engine(window, ui);
             let Some(seen) = window.seen.take() else {
                 ui.add_space(10.0);
-                ui.weak("The engine has not answered a status yet.");
+                if window.engine.is_some() {
+                    ui.weak("The engine has not answered a status yet.");
+                }
                 timings(window, ui);
                 return;
             };
