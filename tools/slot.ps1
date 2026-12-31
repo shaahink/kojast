@@ -151,6 +151,6 @@ public static void Join() {
     [Console]::Error.WriteLine("slot: $_")
     exit 2
 } finally {
-    # Ctrl+C comes only here, and pwsh by itself would end with 0.
+    # Ctrl+C comes only here; without this the code would be left to pwsh.
     if (-not $over) { [Environment]::Exit(130) }
 }

@@ -150,7 +150,8 @@ function Set-Drive([switch]$Stopped) {
 # OneDrive runs again, as another process than before, and nothing says that a window is open.
 function Assert-Again($before) {
     Wait-Until { $before.HasExited } 'the first OneDrive to end'
-    Wait-Until { (Get-Content "$folder/started-drive") -ne $before.Id } 'OneDrive to be started again'
+    # Not there for a moment, while the stand-in replaces it.
+    Wait-Until { ($id = Get-Content "$folder/started-drive" -ErrorAction Ignore) -and $id -ne $before.Id } 'OneDrive to be started again'
     Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be removed'
     $again = Get-Started drive
     Assert (-not $again.HasExited) 'OneDrive runs after the window'
