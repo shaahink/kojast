@@ -1038,6 +1038,97 @@ mod tests {
         Ok(())
     }
 
+    /// X-W45-7. The system gives the short name to the next file when the one that had it goes
+    /// under its long name, and no record says so. Everything is looked at as soon as it is done.
+    #[test]
+    fn a_short_name_that_the_next_file_got_leaves_no_old_size() -> TestResult {
+        for (folder, step) in [
+            ("", "delete a_long_name"),
+            ("", "move a_long_name some_other_name"),
+            ("d/", "delete d/a_long_name"),
+            ("d/", "move d e"),
+        ] {
+            let mut held = Held::new()?;
+            let write = format!("write {folder}a_long_name 1");
+            let through = format!("write {folder}ALONGN~1 2");
+            for step in [
+                "folder d",
+                write.as_str(),
+                "look",
+                through.as_str(),
+                "look",
+                step,
+                "look",
+            ] {
+                assert!(held.step(step)?, "{step}");
+            }
+            if !held.root.join("d").exists() {
+                assert!(held.step("folder d")?);
+            }
+            let next = format!("write {folder}a_long_name_two ");
+            assert!(held.step(&format!("{next}0"))? && held.step("look")?);
+            assert!(held.step(&format!("{next}5"))? && held.step("look")?);
+            let long = held
+                .root
+                .join(folder.replace('/', r"\"))
+                .join("a long name two");
+            let short = long.with_file_name("ALONGN~1");
+            assert_eq!(path_of(&open_to_ask(&short)?)?, long, "{step}");
+            let stripping = begin_to_strip(&long)?;
+            held.catch_up()?;
+            drop(stripping);
+            held.catch_up()?;
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{step}: {wrong:?}");
+        }
+        Ok(())
+    }
+
+    /// X-W45-8. The folder is listed after the first record of a read, while the short name is
+    /// still being taken away. That is over when the last one is looked at, and only then is
+    /// what was listed applied.
+    #[test]
+    fn a_listing_made_before_the_files_were_asked_does_not_bring_an_old_size() -> TestResult {
+        let mut held = Held::new()?;
+        let long = held.root.join("a long name");
+        fs::write(&long, "")?;
+        fs::write(held.root.join("other"), "")?;
+        fs::write(&long, "12345")?;
+        held.catch_up()?;
+        assert!(held.wrong()?.is_empty());
+
+        let mut stripping = Some(begin_to_strip(&long)?);
+        let gone = "ALONGN~1";
+        let length = u32::try_from(record(0, 0, gone).len())?;
+        let two = [
+            record(length, FILE_ACTION_REMOVED, gone),
+            record(0, FILE_ACTION_MODIFIED, "other"),
+        ];
+        let two = two.concat();
+        let mut batch = two.as_slice();
+        let mut listings = Vec::new();
+        while !batch.is_empty() {
+            for event in held.feed.next_events(&mut batch)? {
+                let root = &held.root;
+                held.live.apply(event, |path| look_for(&root.join(path)))?;
+                while let Some(work) = held.live.next_work() {
+                    if let Work::List(folder, point) = work {
+                        let listing = list(&held.root.join(&folder));
+                        listings.push((folder, point, listing));
+                    }
+                }
+            }
+            drop(stripping.take());
+        }
+        for (folder, point, listing) in listings {
+            held.live.listed(&folder, point, listing)?;
+        }
+        held.list()?;
+        let wrong = held.wrong()?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        Ok(())
+    }
+
     #[test]
     fn no_more_short_names_are_remembered_than_the_most() -> TestResult {
         let temp = Temp::new()?;
