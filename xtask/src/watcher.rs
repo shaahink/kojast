@@ -332,7 +332,6 @@ impl Watcher {
         index_dump::parse(self.answer()?.as_bytes())
     }
 
-    #[cfg(all(test, target_os = "linux"))]
     pub fn process_id(&self) -> u32 {
         self.child.id()
     }

@@ -11,6 +11,7 @@ mod os_listing;
 mod release;
 mod script;
 mod shadow;
+mod soak;
 mod watcher;
 
 use std::error::Error;
@@ -29,6 +30,8 @@ usage: cargo xtask check [--quick]
                          [--with-deliberate-fault | --program FILE]
                          [--record DIR --note TEXT]
        cargo xtask shadow ROOT --scratch DIR [--files 20000] [--with-deliberate-fault]
+       cargo xtask soak [--seed 1] [--changes 2000000] [--minutes 60]
+                        [--with-deliberate-fault]
        cargo xtask bench-report [--check]
        cargo xtask bench-compare OLD NEW
        cargo xtask bench-compare RUN
@@ -62,10 +65,17 @@ removes files, only in a new folder in DIR, which must be in ROOT. After a chang
 compares what is near, and everything after the scan and after the burst. It prints
 counts, and a path of ROOT only if the map and the blocks differ there.
 
+soak makes a tree of 200,000 entries in the temp folder and scattered changes to it, while a
+client asks all the time. After every 100,000 it lets the engine come to rest, compares all
+that it sends with a search of its own over what it has made, and prints the engine's private
+memory. When the minutes are over it makes no more changes and says how many there were. It
+is long: the hosted run `soak` is the place for it.
+
 --with-deliberate-fault  judges a Kojast that drops every hundredth entry, or for
                          churn one that loses new files, or in shadow
                          mode one whose blocks keep the old details of an entry, or
-                         for churn with an even seed hide nothing in the view tidy
+                         for churn with an even seed hide nothing in the view tidy, or for
+                         soak one that ignores every fiftieth event
 --program FILE           judges this kojast and builds none
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
@@ -86,7 +96,7 @@ release-notes prints what CHANGELOG.md has under the heading of VERSION, such as
 prints nothing and exits with 3 if there is no such heading or nothing stands under it. A
 heading is the version alone, or the version, a comma and a date such as 2026-12-31.
 
-exit codes of compare, churn and shadow:
+exit codes of compare, churn, shadow and soak:
           0  the index matches the disk, and in shadow mode the map and the blocks agree
           1  product fault: the index does not match the disk
           2  test or platform surprise: the driver and the system's tools disagree
@@ -108,6 +118,7 @@ enum Command {
     /// From the seed in the options to this one.
     Churn(churn::Options, u64),
     Shadow(shadow::Options),
+    Soak(soak::Options),
     BenchReport {
         check: bool,
     },
@@ -150,6 +161,7 @@ fn main() -> ExitCode {
             churn::run_all(options, last),
         ),
         Command::Shadow(options) => ("shadow mode".to_string(), shadow::run(&options)),
+        Command::Soak(options) => (format!("soak seed {}", options.seed), soak::run(&options)),
     };
     match outcome {
         Ok(verdict) => {
@@ -211,6 +223,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     }
     if command == "shadow" {
         return parse_shadow(args);
+    }
+    if command == "soak" {
+        return parse_soak(args);
     }
     let (mut root, mut with_fault, mut shadow) = (None, false, None);
     let (mut seed, mut ops, mut record, mut note) = (None, None, None, None);
@@ -298,6 +313,29 @@ fn parse_shadow(mut args: impl Iterator<Item = OsString>) -> std::result::Result
         root,
         scratch,
         files,
+        with_fault,
+    }))
+}
+
+fn parse_soak(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
+    let (mut seed, mut changes, mut minutes, mut with_fault) = (1, 2_000_000, 60, false);
+    while let Some(arg) = args.next() {
+        let number = |value: Option<OsString>| {
+            let number = value.and_then(|value| value.to_str()?.parse::<u32>().ok());
+            number.ok_or(format!("{arg:?} needs a number"))
+        };
+        match arg.to_str() {
+            Some("--with-deliberate-fault") => with_fault = true,
+            Some("--seed") => seed = number(args.next())?,
+            Some("--changes") => changes = number(args.next())?,
+            Some("--minutes") => minutes = number(args.next())?,
+            _ => return Err(format!("unexpected argument {arg:?}")),
+        }
+    }
+    Ok(Command::Soak(soak::Options {
+        seed: seed.into(),
+        changes: changes as usize,
+        minutes: minutes.into(),
         with_fault,
     }))
 }

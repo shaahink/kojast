@@ -222,10 +222,11 @@ jobs:
           exit 0
       - name: The soak
         if: ${{ env.RUN == 'soak' }}
-        shell: pwsh
+        # Red first: the engine that ignores every fiftieth event. The next commit runs the good one.
         run: |
-          if (Test-Path xtask/src/soak.rs) { cargo xtask soak; exit $LASTEXITCODE }
-          'There is no soak yet (task W40s): nothing was run.'
+          cargo run --locked --release --package xtask -- soak --changes 100000 --with-deliberate-fault 2>&1 |
+            Where-Object { "$_" -notmatch 'kojast: applied event' }
+          exit $LASTEXITCODE
       # Built as the ordinary user; only the test itself runs as root.
       - name: The facts about mounts, as root
         if: ${{ env.RUN == 'mounts' }}
