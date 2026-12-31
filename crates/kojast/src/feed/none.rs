@@ -47,7 +47,11 @@ impl Feed {
         not_built()
     }
 
-    pub fn next_events(&mut self, _batch: &mut &[u8]) -> io::Result<Vec<Event>> {
+    pub fn next_events(
+        &mut self,
+        _batch: &mut &[u8],
+        _: &dyn Fn(&Path) -> bool,
+    ) -> io::Result<Vec<Event>> {
         not_built()
     }
 

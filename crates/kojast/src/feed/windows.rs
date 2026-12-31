@@ -36,7 +36,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use crate::lister::{list, with_stand_ins};
 use crate::walk::{is_gone, look};
 use crate::{Error, Kind};
-use calls::{Changes, open_to_ask, path_of};
+use calls::{Changes, id_of, open_to_ask, path_of};
 
 /// Bytes that one read can return, and so also what the system keeps between two reads
 /// (`what_is_kept_between_reads_has_the_size_of_the_first_read`).
@@ -61,12 +61,15 @@ pub struct Feed {
     renamed: Option<OsString>,
     /// What each short name led to when it was last looked up. Dropped when the name goes or
     /// what it led to does, all of it after a loss, and at any time without harm: see `old_in`.
-    led_to: BTreeMap<PathBuf, OsString>,
+    led_to: BTreeMap<PathBuf, (OsString, u64)>,
     /// Folders in which a short name went, by the records of this batch.
     shortened: BTreeMap<PathBuf, Shortened>,
     /// How many folders had all their files asked.
     #[cfg(test)]
     asked: std::cell::Cell<usize>,
+    /// How many names were looked up on the disk.
+    #[cfg(test)]
+    looked_up: std::cell::Cell<usize>,
 }
 
 /// What is to be done about a folder in which short names went: see `Feed::let_go`.
@@ -131,6 +134,8 @@ impl Feed {
             shortened: BTreeMap::new(),
             #[cfg(test)]
             asked: Default::default(),
+            #[cfg(test)]
+            looked_up: Default::default(),
         };
         // `place` was opened first and is still there, so both are the same folder.
         place.look().map_err(failed)?;
@@ -167,7 +172,12 @@ impl Feed {
         Ok(())
     }
 
-    pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
+    /// `is_settled` is `Live::is_settled`.
+    pub fn next_events(
+        &mut self,
+        batch: &mut &[u8],
+        is_settled: &dyn Fn(&Path) -> bool,
+    ) -> io::Result<Vec<Event>> {
         if batch.is_empty() {
             // `an_overflow_is_a_read_without_bytes_and_the_feed_recovers`
             self.renamed = None;
@@ -190,7 +200,7 @@ impl Feed {
             self.note_if_set_by_hand(&record.name);
         }
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
-        let mut events = Vec::from_iter(self.event(&record.name, change));
+        let mut events = Vec::from_iter(self.event(&record.name, change, is_settled));
         self.renamed = is_old.then_some(record.name);
         if change == Change::Vanished {
             self.forget_what_led_to(&events);
@@ -205,7 +215,7 @@ impl Feed {
     /// folder went, and no record says so.
     fn forget_what_led_to(&mut self, events: &[Event]) {
         if let [Event::Name(path, _)] = events {
-            self.led_to.retain(|short, real| {
+            self.led_to.retain(|short, (real, _)| {
                 let is_it = short.parent() == path.parent() && Some(&**real) == path.file_name();
                 !is_it && !short.starts_with(path)
             });
@@ -273,7 +283,12 @@ impl Feed {
     /// short names, like `ALONGF~1.TEX`
     /// (`a_change_through_a_short_name_is_reported_under_the_short_name`). Nothing if the
     /// index has no place for what it is about.
-    fn event(&mut self, name: &OsStr, change: Change) -> Option<Event> {
+    fn event(
+        &mut self,
+        name: &OsStr,
+        change: Change,
+        is_settled: &dyn Fn(&Path) -> bool,
+    ) -> Option<Event> {
         let units: Vec<u16> = name.encode_wide().collect();
         let parts = units.split(|unit| *unit == u16::from(b'\\'));
         let mut path = PathBuf::new();
@@ -292,33 +307,49 @@ impl Feed {
                 path.push(part);
                 continue;
             }
+            let whole = path.join(&part);
+            let now = self.real_name(&whole);
             if is_last && change == Change::Vanished {
-                // Nobody can tell which name in that folder it was, and what has it now has an
-                // event of its own. The folder's listing says what is gone (rule 6 of
-                // `live.rs`), and has what was changed under this name when something else had
-                // it already, which was looked at in its place. No file id is needed: this says
-                // nothing about the folder itself, and what replaces that has an event of its
-                // own too. But what was changed below another folder that had the name only
-                // reading all of it finds.
-                let was = self.led_to.remove(&path.join(&part));
+                // What the name still leads to is not what has lost it.
+                let was = self.led_to.remove(&whole);
+                let was = was.filter(|was| !now.as_ref().is_ok_and(|now| now == was));
+                // It was a real name if it was seen as one, or if the index has it as an entry and
+                // nothing has it now. Then this is an event like any other. A look for a short name
+                // can have found a new real one ahead of its record; but each that is found is
+                // taken for one record at the most, and the short name has a record too, so one is
+                // left over that finds none.
+                let is_real = match &was {
+                    Some((name, _)) => *name == part,
+                    None => is_settled(&whole) && now.is_err_and(|e| is_gone(&e)),
+                };
+                if is_real {
+                    path = whole;
+                    break;
+                }
                 // If it led to a folder, what went below that may have been looked for in another.
                 self.led_to.retain(|short, _| {
                     !short.starts_with(&path) || short.parent() == Some(path.as_path())
                 });
+                // Nobody can tell which name in that folder it was, and what has it now has an
+                // event of its own. The folder's listing says what is gone (rule 6 of
+                // `live.rs`), and has what was changed under this name when something else had
+                // it already, which was looked at in its place. This says nothing about the
+                // folder itself, and what replaces that has an event of its own too. But what was
+                // changed below another folder that had the name only reading all of it finds.
                 let gone = self.shortened.entry(path).or_default();
-                gone.in_depth |= is_known || was.as_ref().is_some_and(|was| *was != part);
+                gone.in_depth |= is_known || was.is_some();
                 gone.ask_all |= was.is_none();
-                gone.files.extend(was);
+                gone.files.extend(was.map(|(name, _)| name));
                 return None; // Kept back, see `let_go`.
             }
-            match self.real_name(&path.join(&part)) {
+            match now {
                 // If the short name has gone to something else since the change, then what
                 // had it has an event of its own for that, or the short name has, as above.
-                Ok(real) => {
+                Ok((real, id)) => {
                     if self.led_to.len() >= MOST_LED_TO {
                         self.led_to.pop_first();
                     }
-                    self.led_to.insert(path.join(&part), real.clone());
+                    self.led_to.insert(whole, (real.clone(), id));
                     // Also if it is the real name there: that can be another folder's, which
                     // got it since.
                     if !is_last && !is_known {
@@ -345,10 +376,14 @@ impl Feed {
     /// How `path` is spelled on the disk, or why that cannot be found out. That
     /// others have it open does not matter
     /// (`a_file_that_is_open_for_one_program_alone_can_be_asked_about`).
-    fn real_name(&self, path: &Path) -> io::Result<OsString> {
-        let real = path_of(&open_to_ask(&self.root.join(path))?)?;
+    fn real_name(&self, path: &Path) -> io::Result<(OsString, u64)> {
+        #[cfg(test)]
+        self.looked_up.set(self.looked_up.get() + 1);
+        let file = open_to_ask(&self.root.join(path))?;
+        let real = path_of(&file)?;
         let name = real.file_name().map(OsStr::to_os_string);
-        name.ok_or_else(|| io::Error::other("it has no name"))
+        let name = name.ok_or_else(|| io::Error::other("it has no name"))?;
+        Ok((name, id_of(&file)?))
     }
 
     fn is_refused(&self, path: &Path) -> bool {
@@ -617,13 +652,13 @@ mod tests {
             (r"x~1\f", Change::Appeared, "", Change::Unsure),
             (r"d\A~1\b\c", Change::Edited, "d", Change::Unsure),
         ] {
-            let event = feed.event(name.as_ref(), change);
+            let event = feed.event(name.as_ref(), change, &|_| false);
             if event != Some(Event::Name(folder.into(), expected)) {
                 wrong.push((name, event));
             }
         }
         let is_shut = feed.real_name(Path::new(r"d\shut~1")).is_err();
-        let event = feed.event(r"d\shut~1".as_ref(), Change::Edited);
+        let event = feed.event(r"d\shut~1".as_ref(), Change::Edited, &|_| false);
         drop(shut);
         fs::remove_dir_all(&root)?;
         assert!(wrong.is_empty(), "{wrong:?}");
@@ -741,7 +776,7 @@ mod tests {
                 (FILE_ACTION_REMOVED, is_gone, 0),
             ] {
                 let bytes = record(0, action, &name);
-                for event in held.feed.next_events(&mut bytes.as_slice())? {
+                for event in held.feed.next_events(&mut bytes.as_slice(), &|_| false)? {
                     live.apply(event, |path| look_for(&held.root.join(path)))?;
                 }
                 let mut asked = Vec::new();
@@ -768,7 +803,10 @@ mod tests {
         let code = i32::try_from(ERROR_NOTIFY_ENUM_DIR)?;
         let begun = reader.begun.take();
         let batch = reader.heard(Err(io::Error::from_raw_os_error(code)), begun)?;
-        assert_eq!(feed.next_events(&mut batch.as_slice())?, [Event::Lost]);
+        assert_eq!(
+            feed.next_events(&mut batch.as_slice(), &|_| false)?,
+            [Event::Lost]
+        );
         std::thread::spawn(move || reader.next());
         feed.watch(Path::new(""))?;
         Ok(())
@@ -859,7 +897,11 @@ mod tests {
 
         fn apply(&mut self, mut batch: &[u8]) -> TestResult {
             loop {
-                for event in self.feed.next_events(&mut batch)? {
+                let live = &self.live;
+                let events = self
+                    .feed
+                    .next_events(&mut batch, &|path| live.is_settled(path))?;
+                for event in events {
                     let root = &self.root;
                     self.live.apply(event, |path| look_for(&root.join(path)))?;
                     if !self.is_slow {
@@ -1065,25 +1107,38 @@ mod tests {
             record(0, FILE_ACTION_REMOVED, "GONE~2"),
         ];
         let mut two: &[u8] = &two.concat();
-        assert_eq!(feed.next_events(&mut two)?, [], "kept back");
-        let last = [again.clone(), edited("a long name")];
-        assert_eq!(feed.next_events(&mut two)?, last);
+        assert_eq!(feed.next_events(&mut two, &|_| false)?, [], "kept back");
+        let last = [again, edited("a long name")];
+        assert_eq!(feed.next_events(&mut two, &|_| false)?, last);
         let other = record(0, FILE_ACTION_MODIFIED, "other");
-        assert_eq!(feed.next_events(&mut other.as_slice())?, [edited("other")]);
+        assert_eq!(
+            feed.next_events(&mut other.as_slice(), &|_| false)?,
+            [edited("other")]
+        );
         fs::write(temp.0.join("1"), "")?;
         fs::write(temp.0.join("x~1"), "")?;
-        // Real names of that form. The second is not taken for set by hand.
-        for (name, listed) in [("1", again), ("x~1", touched.clone())] {
-            let new = record(0, FILE_ACTION_RENAMED_NEW_NAME, name);
-            let appeared = Event::Name(name.into(), Change::Appeared);
-            assert_eq!(feed.next_events(&mut new.as_slice())?, [appeared]);
-            let gone = record(0, FILE_ACTION_REMOVED, name);
-            let said = feed.next_events(&mut gone.as_slice())?;
-            assert_eq!(said, [listed, edited(name)]);
+        // Real names of that form, which were seen to be that. Something can have them again.
+        for name in ["1", "x~1"] {
+            for is_made_again in [false, true] {
+                let path = temp.0.join(name);
+                fs::write(&path, "")?;
+                let new = record(0, FILE_ACTION_RENAMED_NEW_NAME, name);
+                feed.next_events(&mut new.as_slice(), &|_| false)?;
+                fs::rename(&path, temp.0.join(format!("away {name} {is_made_again}")))?;
+                if is_made_again {
+                    fs::write(&path, "")?;
+                }
+                let gone = record(0, FILE_ACTION_REMOVED, name);
+                let said = feed.next_events(&mut gone.as_slice(), &|_| false)?;
+                assert_eq!(said, [Event::Name(name.into(), Change::Vanished)]);
+            }
         }
         drop(stripping);
         let gone = record(0, FILE_ACTION_REMOVED, "GONE~1");
-        assert_eq!(feed.next_events(&mut gone.as_slice())?, [touched]);
+        assert_eq!(
+            feed.next_events(&mut gone.as_slice(), &|_| false)?,
+            [touched]
+        );
         Ok(())
     }
 
@@ -1165,7 +1220,7 @@ mod tests {
             let mut batch = records.as_slice();
             let mut listings = Vec::new();
             while !batch.is_empty() {
-                for event in held.feed.next_events(&mut batch)? {
+                for event in held.feed.next_events(&mut batch, &|_| false)? {
                     let root = &held.root;
                     held.live.apply(event, |path| look_for(&root.join(path)))?;
                     while let Some(work) = held.live.next_work() {
@@ -1205,12 +1260,133 @@ mod tests {
         }
         held.catch_up()?;
         (held.listings, _) = (0, held.feed.asked.take());
+        held.feed.looked_up.take();
         for path in &new {
             fs::remove_file(path)?;
         }
         held.catch_up()?;
         assert!(held.wrong()?.is_empty());
         assert_eq!((held.listings, held.feed.asked.take()), (0, 0));
+        assert_eq!(held.feed.looked_up.take(), FILES, "one question for each");
+        Ok(())
+    }
+
+    /// The file `one long name` has the short name `OTHER` after `steps`, is written, and loses
+    /// the name; then comes `last`. All that is looked at while the name is still being taken
+    /// away.
+    fn leaves_no_old_size(steps: &str, last: &str) -> TestResult {
+        for by in ["one_long_name", "OTHER"] {
+            let mut held = Held::new()?;
+            let write = format!("write {by} 5");
+            let steps = BEFORE.split(", ").chain(steps.split(", "));
+            for step in steps.chain([write.as_str()]) {
+                assert!(held.step(step.trim_start())?, "{step:?}");
+            }
+            let stripping = begin_to_strip(&held.root.join("one long name"))?;
+            for step in last.split(", ") {
+                assert!(held.step(step)?, "{step:?}");
+            }
+            held.catch_up()?;
+            drop(stripping);
+            held.catch_up()?;
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{by}, {last}: {wrong:?}");
+        }
+        Ok(())
+    }
+
+    /// The index still has the real name when the records come.
+    #[test]
+    fn a_real_name_that_goes_and_comes_as_a_short_one() -> TestResult {
+        for (steps, last) in [
+            (
+                "write OTHER 1, look, delete OTHER, short one_long_name OTHER",
+                "look",
+            ),
+            (
+                "folder OTHER, look, clear OTHER, short one_long_name OTHER",
+                "look",
+            ),
+        ] {
+            leaves_no_old_size(steps, last)?;
+        }
+        Ok(())
+    }
+
+    /// A look for the short name finds the real one, ahead of its record.
+    #[test]
+    fn a_short_name_that_goes_and_comes_as_a_real_one() -> TestResult {
+        for (steps, last) in [
+            ("short one_long_name OTHER", "write OTHER 7"),
+            ("short one_long_name OTHER, look", "write OTHER 7"),
+            ("short one_long_name OTHER", "folder OTHER"),
+            (
+                "short one_long_name OTHER",
+                "write OTHER 7, glance, delete OTHER",
+            ),
+            (
+                "short one_long_name OTHER",
+                "write OTHER 7, glance, delete OTHER, write OTHER 8",
+            ),
+        ] {
+            leaves_no_old_size(steps, last)?;
+        }
+        Ok(())
+    }
+
+    /// It is given to another file before the first record is looked at.
+    #[test]
+    fn a_short_name_that_goes_and_comes_as_another_files() -> TestResult {
+        for (steps, last) in [
+            ("short one_long_name OTHER", "short two_long_name OTHER"),
+            (
+                "short one_long_name OTHER, look",
+                "short two_long_name OTHER",
+            ),
+        ] {
+            leaves_no_old_size(steps, last)?;
+        }
+        Ok(())
+    }
+
+    /// The index has `other`, and the records say `OTHER`.
+    #[test]
+    fn a_real_name_in_small_letters_is_not_the_short_one() -> TestResult {
+        let steps = "write other 1, look, delete other, short one_long_name OTHER";
+        leaves_no_old_size(steps, "look")
+    }
+
+    /// After a loss the index still has the real name, which is a short one by now. Before the
+    /// first listing it has none at all.
+    #[test]
+    fn an_entry_is_not_trusted_after_a_loss_or_before_the_first_listing() -> TestResult {
+        for is_lost in [false, true] {
+            let mut held = Held::new()?;
+            fs::write(held.root.join("OTHER"), "")?;
+            if is_lost {
+                held.catch_up()?;
+                assert!(held.live.is_settled(Path::new("OTHER")));
+            }
+            fs::remove_file(held.root.join("OTHER"))?;
+            assert!(held.step("write one_long_name 0")?);
+            assert!(held.step("short one_long_name OTHER")?);
+            assert!(held.step("write one_long_name 5")?);
+            let stripping = begin_to_strip(&held.root.join("one long name"))?;
+            held.is_slow = true;
+            if is_lost {
+                held.live.apply(Event::Lost, |_| Look::Nothing)?;
+            }
+            held.feed.known_short.insert("OTHER".into());
+            assert!(!held.live.is_settled(Path::new("OTHER")));
+            let gone = record(0, FILE_ACTION_REMOVED, "OTHER");
+            let live = &held.live;
+            let said = held
+                .feed
+                .next_events(&mut gone.as_slice(), &|path| live.is_settled(path))?;
+            let edited = Event::Name("one long name".into(), Change::Edited);
+            assert!(said.contains(&edited), "{is_lost}: {said:?}");
+            drop(stripping);
+        }
         Ok(())
     }
 
@@ -1221,14 +1397,22 @@ mod tests {
         for n in 0..=MOST_LED_TO {
             let name = format!("{n}~1");
             fs::write(temp.0.join(&name), "")?;
-            feed.next_events(&mut record(0, FILE_ACTION_ADDED, &name).as_slice())?;
+            feed.next_events(&mut record(0, FILE_ACTION_ADDED, &name).as_slice(), &|_| {
+                false
+            })?;
             assert_eq!(feed.led_to.len(), MOST_LED_TO.min(n + 1));
         }
         let last = format!("{MOST_LED_TO}~1");
         assert!(feed.led_to.contains_key(Path::new(&last)), "the last");
-        feed.next_events(&mut record(0, FILE_ACTION_REMOVED, &last).as_slice())?;
+        feed.next_events(
+            &mut record(0, FILE_ACTION_REMOVED, &last).as_slice(),
+            &|_| false,
+        )?;
         assert_eq!(feed.led_to.len(), MOST_LED_TO - 1, "one that went");
-        assert_eq!(feed.next_events(&mut [].as_slice())?, [Event::Lost]);
+        assert_eq!(
+            feed.next_events(&mut [].as_slice(), &|_| false)?,
+            [Event::Lost]
+        );
         assert!(feed.led_to.is_empty(), "after a loss");
         Ok(())
     }

@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use calls::{Changes, begin_to_strip, open_to_ask, path_of};
+use calls::{Changes, begin_to_strip, id_of, open_to_ask, path_of};
 use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -1113,6 +1113,24 @@ fn a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away() -> TestRe
         fs::remove_file(&long)?;
         probe.all()?;
     }
+    Ok(())
+}
+
+/// So whether a name still leads to the same file can be told, also when the next one that was
+/// made has the same names.
+#[test]
+fn a_file_has_one_id_under_all_its_names_and_the_next_file_another() -> TestResult {
+    let probe = Probe::started(ROOM, |root| fs::write(root.join("a long name"), "x"))?;
+    let long = probe.at("a long name");
+    set_short_name(&long, "OTHER")?;
+    let id = |name| id_of(&open_to_ask(&probe.at(name))?);
+    let first = id("a long name")?;
+    assert_eq!(id("OTHER")?, first);
+    fs::rename(&long, probe.at("moved"))?;
+    assert_eq!(id("moved")?, first);
+    fs::remove_file(probe.at("moved"))?;
+    fs::write(&long, "x")?;
+    assert_ne!(id("a long name")?, first);
     Ok(())
 }
 

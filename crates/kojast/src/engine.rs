@@ -274,7 +274,10 @@ impl Watcher {
     /// too, see `feed.rs`.
     fn apply(&mut self, mut batch: &[u8]) -> Result<(), Error> {
         loop {
-            let events = self.feed.next_events(&mut batch);
+            let live = &self.live;
+            let events = self
+                .feed
+                .next_events(&mut batch, &|path| live.is_settled(path));
             self.apply_all(events)?;
             if batch.is_empty() {
                 return Ok(());

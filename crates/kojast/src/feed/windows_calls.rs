@@ -24,11 +24,11 @@ use std::sync::mpsc::Sender;
 
 use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED,
-    FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_ATTRIBUTES,
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_ATTRIBUTES,
     FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-    FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, GetFinalPathNameByHandleW,
-    ReadDirectoryChangesW, VOLUME_NAME_DOS,
+    FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, GetFileInformationByHandle,
+    GetFinalPathNameByHandleW, ReadDirectoryChangesW, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 
@@ -144,6 +144,18 @@ pub fn open_to_ask(path: &Path) -> io::Result<File> {
         .access_mode(0)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
+}
+
+/// What tells `file` from any other on its drive, whatever its names are.
+pub fn id_of(file: &File) -> io::Result<u64> {
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` is open until this returns, and `about` is a local that outlives the call,
+    // of the type that the call writes.
+    let accepted = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut about) };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(u64::from(about.nFileIndexHigh) << 32 | u64::from(about.nFileIndexLow)),
+    }
 }
 
 /// The full path that `file` has now, in the `\\?\` form and spelled as on the disk.
