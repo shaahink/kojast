@@ -244,7 +244,8 @@ impl Latest {
     /// The latest look at the root succeeded and found `news`, if any. Gives the news there is
     /// for the owner, which is counted as in [`Latest::raise`]. In one hold, so nothing is live
     /// between. If it is the first after one that failed, and something can be lost, the root
-    /// counts as touched: that has it listed, and what failed below it, and not the tree.
+    /// counts as touched: that has it listed, and what failed below it. A folder that is not
+    /// watched is read with all below it.
     fn look_succeeded(&self, news: Option<Event>) -> Option<Event> {
         let mut held = self.lock();
         let has_missed = held.look_failed.is_some() && held.has_missed();

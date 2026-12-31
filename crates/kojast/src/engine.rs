@@ -255,8 +255,8 @@ impl Watcher {
     }
 
     /// If something could not be seen, the cause may be above the root and pass before anybody
-    /// asks. A look at the root now fails too then, and the next that succeeds has it all asked
-    /// for again.
+    /// asks. If it is still there, a look at the root now fails too, and the next that succeeds
+    /// has it all asked for again. If it has passed already, nothing is.
     fn suspect_root(&mut self, has_unseen: bool) -> Result<(), Error> {
         match has_unseen && !self.latest.last_look_failed() {
             true => self.check_root(),
