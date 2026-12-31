@@ -802,62 +802,115 @@ mod tests {
             );
         }
         for clients in [0, 1, 8] {
-            println!("{clients} clients: {} bytes held", held(200_000, clients)?);
+            for sort in ["path", "size"] {
+                let (held, length) = held(200_000, clients, sort)?;
+                println!("{clients} clients by {sort}: {held} bytes held, {length} in an answer");
+            }
         }
         Ok(())
     }
 
-    /// X72. Each in a process of its own, which makes the same index and nothing else, so what
-    /// is over the first is held by the answers.
+    /// X71, X135. The rows go out as they are made, so most of them are never held together.
+    /// Each count is of a process of its own, which makes the same index and nothing else, so
+    /// what is over the first is held by the answer.
     #[test]
-    fn eight_large_answers_at_once_hold_no_more_than_two() -> Fallible<()> {
-        let [rest, one, eight] = [0, 1, 8].map(|clients| held(30_000, clients));
-        let (rest, one, eight) = (rest?, one?, eight?);
-        let (one, eight) = (one.saturating_sub(rest), eight.saturating_sub(rest));
-        assert!(one > 1 << 20, "one held {one} bytes, so nothing was seen");
-        assert!(eight <= 2 * one, "one held {one} bytes, eight {eight}");
+    fn an_answer_with_every_row_holds_less_than_half_of_it() -> Fallible<()> {
+        for sort in ["path", "size"] {
+            let rest = held(100_000, 0, sort)?.0;
+            let (one, length) = held(100_000, 1, sort)?;
+            let one = one.saturating_sub(rest);
+            assert!(length > 8 << 20, "{length} bytes, so nothing was seen");
+            assert!(one <= length / 2, "by {sort}: {one} held of {length} bytes");
+        }
+        Ok(())
+    }
+
+    /// X72, X-W26d1-1. None of the eight reads on before all have had the first of their answer, so
+    /// what each holds for a slow reader is held at one time.
+    #[test]
+    fn eight_clients_that_read_slowly_hold_no_more_than_two_answers() -> Fallible<()> {
+        let rest = held(100_000, 0, "size")?.0;
+        let (eight, length) = held(100_000, 8, "size")?;
+        let eight = eight.saturating_sub(rest);
+        assert!(length > 8 << 20, "{length} bytes, so nothing was seen");
+        assert!(
+            eight <= 2 * length,
+            "{eight} held for answers of {length} bytes"
+        );
         Ok(())
     }
 
     /// The most that a process holds at any time, in bytes, which makes an index of so many
-    /// `files` and has it asked for every row by so many `clients` at once.
-    fn held(files: usize, clients: usize) -> Fallible<u64> {
+    /// `files` and has it asked for every row by so many `clients` at once; and the length of
+    /// one answer.
+    fn held(files: usize, clients: usize, sort: &str) -> Fallible<(u64, u64)> {
         let this = std::env::current_exe()?;
         let name = "questions::tests::many_ask_for_every_row";
         let output = Command::new(this)
             .args(["--exact", name, "--ignored", "--nocapture"])
             .env("KOJAST_TEST_FILES", files.to_string())
             .env("KOJAST_TEST_CLIENTS", clients.to_string())
+            .env("KOJAST_TEST_SORT", sort)
             .output()?;
         let said = String::from_utf8_lossy(&output.stdout);
-        let held = said.split("held ").nth(1).and_then(|s| s.split(';').next());
-        let held = held.ok_or_else(|| format!("{output:?}"))?;
-        Ok(held.trim().parse()?)
+        let number = |what| -> Fallible<u64> {
+            let number = said.split(what).nth(1).and_then(|s| s.split(';').next());
+            let number = number.ok_or_else(|| format!("{output:?}"))?;
+            Ok(number.trim().parse()?)
+        };
+        Ok((number("held ")?, number("length ")?))
     }
 
     #[test]
-    #[ignore = "the child of the test before, which says how many files and clients"]
+    #[ignore = "the child of the tests before, which say how many files and clients"]
     fn many_ask_for_every_row() -> Fallible<()> {
         let number = |name| -> Fallible<usize> { Ok(std::env::var(name)?.parse()?) };
         let clients = number("KOJAST_TEST_CLIENTS")?;
+        let sort = std::env::var("KOJAST_TEST_SORT")?;
+        let line = format!(r#"{{"search":"e","limit":0,"sort":"{sort}"}}"#);
         let mut questions = made_up(number("KOJAST_TEST_FILES")?)?.0;
         questions.patience = LIMIT;
         let all_there = std::sync::Barrier::new(clients);
+        let (begun, length) = (AtomicUsize::new(0), AtomicUsize::new(0));
         thread::scope(|scope| {
             for _ in 0..clients {
                 scope.spawn(|| {
                     all_there.wait();
-                    let line = r#"{"search":"e","limit":0,"sort":"size"}"#;
-                    let answer = questions.answer(line, 32 << 20);
-                    let is_whole = answer.is_some_and(|line| line.starts_with(b"{\"status\""));
+                    let (mut sent, mut end) = (0, Vec::new());
+                    let answered = send(&questions, &line, 32 << 20, &mut |bytes| {
+                        if sent == 0 {
+                            assert!(bytes.starts_with(b"{\"status\""));
+                            begun.fetch_add(1, Ordering::SeqCst);
+                            let begin = Instant::now();
+                            while begun.load(Ordering::SeqCst) < clients {
+                                assert!(begin.elapsed() < LIMIT, "one waits for another");
+                                thread::sleep(Duration::from_millis(1));
+                            }
+                        }
+                        sent += bytes.len();
+                        end = bytes[bytes.len().saturating_sub(3)..].to_vec();
+                        Ok(())
+                    });
                     // The places of an engine do not end after an answer either.
                     all_there.wait();
-                    assert!(is_whole);
+                    assert!(matches!(answered, Some(Ok(()))) && end.ends_with(b"\n"));
+                    length.store(sent, Ordering::SeqCst);
                 });
             }
         });
-        println!("held {};", most_held()?);
+        let length = length.load(Ordering::SeqCst);
+        println!("held {}; length {length};", most_held()?);
         Ok(())
+    }
+
+    /// Has `line` answered, and what goes to the client in one piece given to `to`.
+    fn send(
+        questions: &Questions,
+        line: &str,
+        bound: usize,
+        to: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> Option<std::io::Result<()>> {
+        questions.answer(line, bound).map(|answer| to(&answer))
     }
 
     /// In folders of 500, so that making it takes little more than it holds.
