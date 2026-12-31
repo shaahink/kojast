@@ -64,7 +64,8 @@
 //!    (`root_is_seen`), so whoever does the reading makes one after each failure (`has_doubt`).
 //!    A folder whose listing is on its way waits for that, so that its watch and its listing are
 //!    asked for as one. What fails again then has a reason of its own, and stands, also through
-//!    `Edited` events, or a program that goes on writing there would keep the index behind. It is
+//!    `Edited` events, or a program that goes on writing there would keep the index behind. Only
+//!    if such an event has the new listing skip the name, one more follows. It is
 //!    a new failure after any other event, or if a look above it had failed since: when that one succeeds, all that
 //!    is named below is asked for, as after a touch. For the root that failed this comes as a
 //!    `Touched`, whoever looked. A full table of watches is no such failure.
@@ -201,11 +202,14 @@ enum Part {
     Details,
     Listing,
     Watch,
+    /// Not a failure of its own: a listing that was to have the details skipped the name, so one
+    /// more was asked for. Only among what was asked for again.
+    Skipped,
 }
 
 /// Paths, and which parts of each have failed.
 #[derive(Default)]
-struct Failures(BTreeMap<PathBuf, [bool; 3]>);
+struct Failures(BTreeMap<PathBuf, [bool; 4]>);
 
 impl Failures {
     fn has(&self, path: &Path, part: Part) -> bool {
@@ -219,7 +223,7 @@ impl Failures {
     fn remove(&mut self, path: &Path, part: Part) {
         if let Some(parts) = self.0.get_mut(path) {
             parts[part as usize] = false;
-            if *parts == [false; 3] {
+            if *parts == [false; 4] {
                 self.0.remove(path);
             }
         }
@@ -376,23 +380,27 @@ impl Live {
         if change != Change::Edited {
             self.starts_anew(&path);
         }
-        let stands = self.asked_again.has(&path, Part::Details);
+        let standing = self.standing(&path);
         let seen = look(&path);
+        let is_awaited = |open: &Open| open.waiting.is_some();
         let is_unseen = matches!(seen, Look::Failed(_) | Look::Unreadable(_));
         let has_failed = matches!(seen, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
         let is_new_error = self.put(&path, seen, again)?;
         if is_unseen {
-            if stands {
-                self.asked_again.add(&path, Part::Details); // It may have been forgotten.
-            }
+            self.stand_again(&path, standing);
             self.has_failed(&path, Part::Details);
+            // Rule 7: the awaited listing was the new try, and skips the name now. One more, and
+            // not one for each event.
+            if standing == [true, false] && self.open.get(folder).is_some_and(is_awaited) {
+                self.asked_again.add(&path, Part::Skipped);
+                self.list_later(folder);
+            }
         }
         // If it was not open, it is by now, and read again (rule 5).
         if change == Change::Touched && was_open && self.open.contains_key(&path) {
             self.touch(&path);
         }
         // While a listing is awaited, that one skips the name, so an old error counts too.
-        let is_awaited = |open: &Open| open.waiting.is_some();
         if is_new_error || has_failed && self.open.get(folder).is_some_and(is_awaited) {
             self.list_later(folder);
         }
@@ -454,6 +462,23 @@ impl Live {
     fn has_succeeded(&mut self, path: &Path, part: Part) {
         self.to_ask.remove(path, part);
         self.asked_again.remove(path, part);
+        if matches!(part, Part::Details) {
+            self.asked_again.remove(path, Part::Skipped);
+        }
+    }
+
+    /// Whether the details of `path` were asked for again, and whether that was skipped. For who
+    /// has the path forgotten because it has no entry now: see `stand_again`.
+    fn standing(&self, path: &Path) -> [bool; 2] {
+        [Part::Details, Part::Skipped].map(|part| self.asked_again.has(path, part))
+    }
+
+    fn stand_again(&mut self, path: &Path, standing: [bool; 2]) {
+        for (part, stands) in [Part::Details, Part::Skipped].into_iter().zip(standing) {
+            if stands {
+                self.asked_again.add(path, part);
+            }
+        }
     }
 
     /// Something has changed at `path`, so what fails there or below it from now on is a new
@@ -473,12 +498,14 @@ impl Live {
         let to_ask = std::mem::take(&mut self.to_ask).0;
         let mut last: Option<&Path> = None;
         for (path, parts) in &to_ask {
-            let [_, listing, watch] = *parts;
+            let [_, listing, watch, _] = *parts;
             // With one of them all below it is read again.
             let is_asked = last.is_some_and(|last| path.starts_with(last));
             let is_folder = (listing || watch) && !is_asked;
             if is_folder && self.is_on_its_way(path) {
-                self.to_ask.0.insert(path.clone(), [false, listing, watch]);
+                self.to_ask
+                    .0
+                    .insert(path.clone(), [false, listing, watch, false]);
             }
             for part in [Part::Details, Part::Listing, Part::Watch] {
                 if parts[part as usize] && !self.to_ask.has(path, part) {
@@ -786,8 +813,7 @@ impl Live {
         let failed = passing.map(|(name, _)| name.clone()).collect();
         // Rule 7. What follows forgets a name that has no entry any more.
         let paths = errors.iter().map(|(name, _)| folder.join(name));
-        let stands = |path: &PathBuf| self.asked_again.has(path, Part::Details);
-        let standing: BTreeSet<_> = paths.filter(stands).collect();
+        let standing: Vec<_> = paths.map(|path| self.standing(&path)).collect();
         for name in self.index.set_children(folder, &listed, touched, &failed)? {
             self.forget(&folder.join(name));
         }
@@ -809,12 +835,10 @@ impl Live {
             }
         }
         let mut has_new_errors = false;
-        for (name, error) in errors {
+        for ((name, error), standing) in errors.into_iter().zip(standing) {
             let path = folder.join(name);
             has_new_errors |= self.put(&path, error, false)?;
-            if standing.contains(&path) {
-                self.asked_again.add(&path, Part::Details);
-            }
+            self.stand_again(&path, standing);
             self.has_failed(&path, Part::Details);
         }
         let folders = listed.iter().filter(|(_, it)| it.kind == Kind::Folder);
