@@ -30,14 +30,21 @@ const SCHEMA: u64 = 1;
 /// 0.75 and 1.32 from two.
 const LEAST_SAMPLES: usize = 6;
 
-/// One row of `bench/targets.toml`; the keys are explained there.
+/// The limits of one row of `bench/targets.toml`; the keys are explained there.
 type Target = BTreeMap<String, f64>;
+
+#[derive(Debug, Default, PartialEq)]
+struct Row {
+    target: Target,
+    of: Option<String>,
+    unit: Option<String>,
+}
 
 #[derive(Debug, Default, PartialEq)]
 struct Targets {
     phase_start: String,
-    /// By scenario and metric, with what `of` names.
-    rows: BTreeMap<(String, String), (Target, Option<String>)>,
+    /// By scenario and metric.
+    rows: BTreeMap<(String, String), Row>,
 }
 
 /// What a comparison comes to.
@@ -107,6 +114,18 @@ const KEYS: [&str; 9] = [
 
 const MUSTS: [&str; 3] = ["must", "must_p99", "must_of"];
 
+/// Those of `tools/measure.ps1`, and the one of W40. A row of any other would never be read.
+const SCENARIOS: [&str; 5] = [
+    "code",
+    "whole-drive",
+    "linux",
+    "linux-few-watches",
+    "ten-million",
+];
+
+/// What a figure with a target can be in. A count is not among them: it may be nought or less.
+const UNITS: [&str; 4] = ["ms", "s", "bytes", "bytes_per_entry"];
+
 /// The part of TOML that `bench/targets.toml` uses. Anything else is an error, so that no
 /// target is passed over.
 fn parse_targets(text: &str) -> Result<Targets> {
@@ -120,6 +139,10 @@ fn parse_targets(text: &str) -> Result<Targets> {
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             let (scenario, metric) = name.split_once('.').ok_or(wrong("no scenario.metric"))?;
+            let is_name = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+            if !SCENARIOS.contains(&scenario) || metric.is_empty() || !metric.chars().all(is_name) {
+                return Err(wrong("no known scenario, or no name of a metric").into());
+            }
             let key = (scenario.to_string(), metric.to_string());
             if targets.rows.contains_key(&key) {
                 return Err(wrong("a second row of this name").into());
@@ -135,19 +158,22 @@ fn parse_targets(text: &str) -> Result<Targets> {
             (None, Some(text)) if key == "phase_start" => {
                 std::mem::replace(&mut targets.phase_start, text.into()).is_empty()
             }
-            (Some((_, of)), Some(text)) if key == "of" => of.replace(text.into()).is_none(),
-            // The rule is written for Everything over all it holds, and for nothing else.
-            (Some((target, _)), Some("everything")) if key == "stop_of" => {
-                target.insert(key.into(), 0.0).is_none()
+            (Some(row), Some(text)) if key == "of" => row.of.replace(text.into()).is_none(),
+            (Some(row), Some(text)) if key == "unit" && UNITS.contains(&text) => {
+                row.unit.replace(text.into()).is_none()
             }
-            (Some((target, _)), None) if KEYS.contains(&key) => {
+            // The rule is written for Everything over all it holds, and for nothing else.
+            (Some(row), Some("everything")) if key == "stop_of" => {
+                row.target.insert(key.into(), 0.0).is_none()
+            }
+            (Some(row), None) if KEYS.contains(&key) => {
                 // Rust reads "nan" and "inf" too, and no figure is over them.
                 let value = value
                     .parse()
                     .ok()
                     .filter(|v: &f64| v.is_finite() && *v > 0.0);
                 let value = value.ok_or(wrong("not a number over nought"))?;
-                target.insert(key.into(), value).is_none()
+                row.target.insert(key.into(), value).is_none()
             }
             _ => return Err(wrong("not understood").into()),
         };
@@ -155,15 +181,16 @@ fn parse_targets(text: &str) -> Result<Targets> {
             return Err(wrong("a key given twice").into());
         }
     }
-    let of_nothing = |(target, of): &(Target, Option<String>)| {
-        of.is_none() && (target.contains_key("must_of") || target.contains_key("stretch_of"))
+    let is_whole = |row: &Row| {
+        let has = |key: &str| row.target.contains_key(key);
+        let compares = has("must_of") || has("stretch_of");
+        (row.of.is_some() || !compares)
+            && has("stop") == has("stop_of")
+            && (row.unit.is_some() || !MUSTS.iter().any(|must| has(must)))
     };
-    let half_a_stop = |(target, _): &(Target, Option<String>)| {
-        target.contains_key("stop") != target.contains_key("stop_of")
-    };
-    let mut rows = targets.rows.values();
-    if targets.phase_start.is_empty() || rows.any(|row| of_nothing(row) || half_a_stop(row)) {
-        return Err("targets: no phase_start, or a must_of or stop without its other half".into());
+    if targets.phase_start.is_empty() || !targets.rows.values().all(is_whole) {
+        let what = "no phase_start, or a must without its unit, a must_of without of, half a stop";
+        return Err(format!("targets: {what}").into());
     }
     Ok(targets)
 }
@@ -394,6 +421,7 @@ fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> Judgement {
         }
         let row = rows(&metric.name);
         let before = old.0.measured(&metric.name, old.1);
+        let before = before.filter(|before| before.unit == metric.unit);
         let ratio = before.as_ref().map(|before| metric.median / before.median);
         let mut notes = Vec::new();
         if let Some((before, ratio)) = before.as_ref().zip(ratio)
@@ -401,7 +429,7 @@ fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> Judgement {
         {
             notes.push(format!("{ratio:.2} times {}", shown(before)));
         }
-        if let Some(limit) = row.and_then(|(target, _)| target.get("ratio")) {
+        if let Some(limit) = row.and_then(|row| row.target.get("ratio")) {
             notes.push(match before.as_ref().zip(ratio) {
                 None => {
                     is_red = true;
@@ -419,8 +447,8 @@ fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> Judgement {
                 }
             });
         }
-        if let Some((target, of)) = row {
-            let found = against(target, of.as_deref(), metric, new, ratio);
+        if let Some(row) = row {
+            let found = against(row, metric, new, ratio);
             notes.extend(found.said);
             not_measured += found.not_measured;
             missed.extend(found.misses_must.then(|| metric.name.clone()));
@@ -432,7 +460,7 @@ fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> Judgement {
         }
     }
     let mut not_asked = 0;
-    for ((scenario, name), (target, _)) in &targets.rows {
+    for ((scenario, name), Row { target, .. }) in &targets.rows {
         if *scenario != new.scenario {
             continue;
         }
@@ -449,7 +477,9 @@ fn judge(targets: &Targets, old: (&Record, &str), new: &Record) -> Judgement {
         let Some(stop) = target.get("stop") else {
             continue;
         };
-        let verdict = match (now, new.measured(name, "everything")) {
+        let theirs = new.measured(name, "everything");
+        let theirs = theirs.filter(|theirs| now.is_none_or(|now| now.unit == theirs.unit));
+        let verdict = match (now, theirs) {
             _ if !new.asked_everything => {
                 not_asked += 1;
                 "Everything was not asked".into()
@@ -516,28 +546,27 @@ fn matches(record: &Record, question: &str) -> String {
 }
 
 /// The targets of its row that a figure misses or that were not measured.
-fn against(
-    target: &Target,
-    of: Option<&str>,
-    metric: &Metric,
-    record: &Record,
-    ratio: Option<f64>,
-) -> Against {
-    let over_nought = |name: &str, subject| {
+fn against(row: &Row, metric: &Metric, record: &Record, ratio: Option<f64>) -> Against {
+    let target = &row.target;
+    // A limit says nothing of a figure in another unit, so then nothing was measured.
+    let other_unit = row.unit.as_ref().filter(|unit| **unit != metric.unit);
+    let units = other_unit.map(|unit| format!(" is in {unit} and the figure in {}:", metric.unit));
+    let units = units.unwrap_or_default();
+    let in_unit = |name: &str, subject| {
         let other = record.measured(name, subject);
-        other.filter(|m| m.median > 0.0)
+        other.filter(|m| m.unit == metric.unit)
     };
     // Everything has two figures, over all it holds and in the root. The harder one counts.
-    let (others, wanted) = match of {
+    let (others, wanted) = match row.of.as_deref() {
         Some("everything") => (
             ["everything", "everything_root"]
                 .iter()
-                .filter_map(|subject| Some((*subject, over_nought(&metric.name, subject)?)))
+                .filter_map(|subject| Some((*subject, in_unit(&metric.name, subject)?)))
                 .collect(),
             2,
         ),
         Some(of) => (
-            Vec::from_iter(over_nought(of, "new").map(|other| (of, other))),
+            Vec::from_iter(in_unit(of, "new").map(|other| (of, other))),
             1,
         ),
         None => (Vec::new(), 0),
@@ -568,8 +597,10 @@ fn against(
             let Some(wanted) = target.get(&key) else {
                 continue;
             };
-            let Some(figure) = figure else {
-                found.said.push(format!("{key} {wanted} not measured"));
+            let Some(figure) = figure.filter(|_| other_unit.is_none()) else {
+                found
+                    .said
+                    .push(format!("{key} {wanted}{units} not measured"));
                 found.not_measured += 1;
                 found.lacks_must |= word == "must";
                 break;
@@ -834,6 +865,7 @@ mod tests {
 # a comment
 phase_start = \"aaaaaaa\"
 [code.search_e] # another
+unit = \"ms\"
 must = 10
 stretch_p99 = 8
 ratio = 1.2
@@ -889,31 +921,45 @@ ratio = 1.1
         let targets = parse_targets(TARGETS)?;
         assert_eq!(targets.phase_start, "aaaaaaa");
         assert_eq!(targets.rows.len(), 2);
-        let (e, of) = &targets.rows[&("code".into(), "search_e".into())];
+        let row = &targets.rows[&("code".into(), "search_e".into())];
+        let e = &row.target;
         assert_eq!((e["must"], e["stretch_p99"], e["ratio"]), (10.0, 8.0, 1.2));
-        assert_eq!(of.as_deref(), Some("everything"));
+        assert_eq!(row.of.as_deref(), Some("everything"));
+        assert_eq!(row.unit.as_deref(), Some("ms"));
         Ok(())
     }
 
     #[test]
     fn a_target_that_is_not_understood_is_an_error() -> Result<()> {
+        let good = "phase_start = \"a\"\n[code.x]\nunit = \"ms\"\n";
+        assert!(parse_targets(&format!("{good}must = 1\n")).is_ok());
         for wrong in [
-            "[code.x]\nmsut = 1",
-            "[code.x]\nmust = ten",
-            "[code.x]\nmust = nan",
-            "[code.x]\nmust = inf",
-            "[code.x]\nmust = 0",
-            "[code.x]\nmust = 1\nmust = 2",
-            "[code.x]\nmust = 1\n[code.x]\nratio = 1",
-            "[x]\nmust = 1",
-            "[code.x]\nmust",
-            "[code.x]\nmust_of = 1",
+            "msut = 1",
+            "Must = 1",
+            "must_p9 = 1",
+            "must = ten",
+            "must = nan",
+            "must = inf",
+            "must = 0",
+            "must = 1\nmust = 2",
+            "must = 1\n[code.x]\nratio = 1",
+            "must",
+            "must_of = 1",
+            "unit = \"s\"",
+        ] {
+            let text = format!("{good}{wrong}\n");
+            assert!(parse_targets(&text).is_err(), "accepted: {wrong}");
+        }
+        for wrong in [
             "must = 1",
+            "[x]",
+            "[code.x]\nunit = \"count\"",
+            "[code.x]\nunit = ms",
         ] {
             let text = format!("phase_start = \"a\"\n{wrong}\n");
             assert!(parse_targets(&text).is_err(), "accepted: {wrong}");
         }
-        assert!(parse_targets("[code.x]\nmust = 1\n").is_err(), "no start");
+        assert!(parse_targets("[code.x]\nratio = 1\n").is_err(), "no start");
         Ok(())
     }
 
@@ -921,7 +967,7 @@ ratio = 1.1
     fn the_targets_in_the_repository_are_understood() -> Result<()> {
         let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
         let row = &targets.rows[&("whole-drive".into(), "search_e_by_size".into())];
-        assert_eq!((row.0["must"], row.0["stretch"]), (25.0, 12.0));
+        assert_eq!((row.target["must"], row.target["stretch"]), (25.0, 12.0));
         // The three of K108, and what has no must (R10).
         for (scenario, name, must) in [
             ("code", "file_made_seen", Some(1000.0)),
@@ -933,8 +979,8 @@ ratio = 1.1
             ("code", "eight_clients_search_e", None),
             ("linux", "memory_per_entry", None),
         ] {
-            let (target, _) = &targets.rows[&(scenario.into(), name.into())];
-            assert_eq!(target.get("must").copied(), must, "{scenario}.{name}");
+            let row = &targets.rows[&(scenario.into(), name.into())];
+            assert_eq!(row.target.get("must").copied(), must, "{scenario}.{name}");
         }
         Ok(())
     }
@@ -1084,7 +1130,7 @@ ratio = 1.1
         let mut counts = good.clone();
         let of_e = counts.metrics.iter_mut().filter(|m| m.name == "search_e");
         of_e.for_each(|m| (m.unit, m.median, m.p99) = ("count".into(), 0.0, Some(0.0)));
-        assert_eq!(word(&counts).3, e(), "nought over nought");
+        assert_eq!(word(&counts).3, e(), "counts");
         let mut other = good.clone();
         other.scenario = "cod".into();
         assert_eq!(word(&other).1, 2, "a scenario that nobody knows");
@@ -1093,7 +1139,7 @@ ratio = 1.1
 
     #[test]
     fn a_must_that_no_scenario_measures_is_never_met() -> Result<()> {
-        let text = format!("{TARGETS}[code.start_from_saved_index]\nmust = 1\n");
+        let text = format!("{TARGETS}[code.start_from_saved_index]\nunit = \"s\"\nmust = 1\n");
         let good = searched("a", 9.5, 10.0)?;
         let judged = judge(&parse_targets(&text)?, (&good, "new"), &good);
         assert_eq!(
@@ -1216,7 +1262,7 @@ ratio = 1.1
 
     #[test]
     fn a_must_without_its_unit_is_an_error() {
-        for must in ["must = 1", "must_p99 = 1"] {
+        for must in ["must = 1", "must_p99 = 1", "of = \"y\"\nmust_of = 1"] {
             let text = format!("phase_start = \"a\"\n[code.x]\n{must}\n");
             assert!(parse_targets(&text).is_err(), "accepted: {must}");
         }
@@ -1767,7 +1813,7 @@ ratio = 1.1
         for question in questions {
             for scenario in ["code", "whole-drive"] {
                 let row = targets.rows.get(&(scenario.into(), question.name.clone()));
-                let stop = row.and_then(|(target, _)| target.get("stop"));
+                let stop = row.and_then(|row| row.target.get("stop"));
                 assert_eq!(stop, Some(&1.5), "{scenario}.{}", question.name);
             }
         }
