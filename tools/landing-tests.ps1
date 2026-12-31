@@ -32,6 +32,8 @@ switch ("$($all[0]) $($all[1])") {
         } else { Json @($request | Where-Object { $s.pr }) }
     }
     'pr view' {
+        # While it lands, nobody else can take the lock.
+        try { [IO.File]::Open($s.lock, 'Open', 'ReadWrite', 'ReadWrite').Dispose(); Set-Content "$PSScriptRoot/unlocked" '' } catch { }
         if (Test-Path "$PSScriptRoot/merged") {
             $request.state = 'MERGED'; $request.mergeCommit = @{ oid = "$(Get-Content "$PSScriptRoot/merged")" }
         }
@@ -149,7 +151,7 @@ function New-World([string]$Closes = '#37, #38') {
     $fakeGh | Set-Content "$($w.root)/bin/gh.ps1"
     'Add-Content -LiteralPath "$PSScriptRoot/docker.log" ($args -join " ")' | Set-Content "$($w.root)/bin/docker.ps1"
     Put "$($w.root)/names.txt" "# made up`nZanzibarPlan"
-    $w.state = @{ origin = $w.origin; title = 'T9: a change'; base = 'phase-4'; fork = $false; pr = $true; phasePr = $true
+    $w.state = @{ origin = $w.origin; lock = "$($w.main)/target/run/landing.lock"; title = 'T9: a change'; base = 'phase-4'; fork = $false; pr = $true; phasePr = $true
         body = "Older words.`n"; started = $false; staleHead = $false; rollup = @()
         quick = Run @((Job linux), (Job windows), (Job nightly 'skipped')); full = Run-FullGate }
     $w
@@ -265,6 +267,7 @@ $tests = [ordered]@{
         }
         Assert ((Get-Content -Raw "$($w.main)/target/run/state.md") -match "T9.*$merged.*#37 #38.*GB free") 'no line in the state file'
         Assert ($calls -match "^pr comment 7 .*$merged") 'the line was not posted'
+        Assert (-not (Test-Path "$($w.root)/bin/unlocked")) 'another landing could have run beside it'
         Assert (-not ($calls -match '--admin|--auto|^workflow')) 'a call that is not allowed or not needed'
     }
     'no other ref is pushed, whatever git is set to'              = {
@@ -373,7 +376,9 @@ $tests = [ordered]@{
             Assert-Refused $w 'run 200' -MayPush
         }
         # The second try: the branch is rebased already, and the gate is still owed.
-        Assert-Refused $w 'run 200' -MayPush
+        # A red one is not tried again until it is green.
+        Assert-Refused $w 'run 200'
+        Assert (@(@(Calls $w) -match '^workflow run').Count -eq 1) 'a second full gate was started'
         $w = New-World
         Add-ToPhase $w { Put "$($w.main)/docs/other.md" 'x' }
         Assert-Lands $w | Out-Null
