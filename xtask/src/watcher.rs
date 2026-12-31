@@ -366,6 +366,20 @@ impl Drop for Watcher {
 mod tests {
     use super::*;
 
+    /// The engine ends where it is when it has found a difference. If the half line were passed on,
+    /// it would be reported as one that cannot be read, and the exit code never be looked at.
+    #[test]
+    fn a_line_that_the_program_did_not_finish_is_not_passed_on() -> Result<()> {
+        let (output, mut out) = std::io::pipe()?;
+        let (send, lines) = channel();
+        out.write_all(b"{\"whole\":1}\n\n{\"half\":\"")?;
+        drop(out);
+        take_lines(output, send, None)?;
+        let lines: std::io::Result<Vec<String>> = lines.iter().collect();
+        assert_eq!(lines?, [r#"{"whole":1}"#]);
+        Ok(())
+    }
+
     /// X103. What is written once the lines are taken over is long, as the answer to a search
     /// is, and must not meet our own empty lines in the pipe.
     #[test]
