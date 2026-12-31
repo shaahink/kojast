@@ -22,7 +22,7 @@ The reasons are in `reports/Design note, asking the running engine.md`.
 
 ## `unsafe`
 
-All `unsafe` code is in two files, both for Windows calls: `crates/kojast/src/feed/windows_calls.rs` and `crates/kojast/src/serve/windows_calls.rs`. An independent review of the `unsafe` blocks was done on 2026-12-30 (task W37): none was found unsound. What it found beside them is in `reports/Security review 2026-12-30.md`; the findings about the service for other programs are task W42 in `TRACKER.md`, not done yet.
+All `unsafe` code is in two files, both for Windows calls: `crates/kojast/src/feed/windows_calls.rs` and `crates/kojast/src/serve/windows_calls.rs`. An independent review of the `unsafe` blocks was done on 2026-12-30 (task W37): none was found unsound. What it found beside them is in `reports/Security review 2026-12-30.md`; the findings about the service for other programs are the tasks W42a to W42c in `TRACKER.md`, not done yet.
 
 ## Reporting a problem
 

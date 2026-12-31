@@ -1,6 +1,6 @@
 # Kojast
 
-An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Early stage: a command-line tool and library in `crates/kojast` (walk, live changes on Linux and Windows, an engine other programs can ask) on a core without I/O in `crates/kojast-core` (the compact index, search and the live rules) with its checks in `xtask`, and a desktop window over the engine in `desktop/` (a workspace of its own, outside the gate; `desktop/README.md`), beside the research, the benchmarks, throwaway prototypes in `spikes/`, and the documents. The compact index is the work of phase three; since task W26b the engine answers from it.
+An open-source, cross-platform instant filename search tool modelled on voidtools Everything. Early stage: a command-line tool and library in `crates/kojast` (walk, live changes on Linux and Windows, an engine other programs can ask) on a core without I/O in `crates/kojast-core` (the compact index, search and the live rules) with its checks in `xtask`, and a desktop window over the engine in `desktop/` (a workspace of its own, outside the gate; `desktop/README.md`), beside the research, the benchmarks, throwaway prototypes in `spikes/`, and the documents. Since phase three (task W26b) the engine answers from the compact index.
 
 - **Branches:** `main` is the owner's and only the owner merges into it. Work lands on the phase branch named in `TRACKER.md`. The repository is public: nothing from the owner's disk (file names, paths under the home folder) goes into a tracked file.
 
@@ -22,4 +22,4 @@ An open-source, cross-platform instant filename search tool modelled on voidtool
 - `bench/` has the scripts used to measure other tools; reuse them to measure this one against the same file tree (Docker volume `ifs-corpus`; the `ifs-` prefix is from the folder's old name).
 - Raw-volume benchmarks on Windows need admin and `sudo` is disabled: put all elevated steps in one script and warn before the UAC prompt.
 - Several studied tools are GPL (anything, FSearch, Kerything). Use their ideas, never their code.
-- Code under `spikes/` is throwaway and exempt from the lint rules. Nothing is copied from it wholesale. Since 2026-12-29 (the owner's decision 2 in `TRACKER.md`) the compact index of `spikes/live-index` is ported test-first: file by file, each function with its test, under the product's lints.
+- Code under `spikes/` is throwaway and exempt from the lint rules. Nothing is copied from it wholesale. Since 2026-12-29 (the owner's decision 2 in `tracker/phase-3.md`) the compact index of `spikes/live-index` is ported test-first: file by file, each function with its test, under the product's lints.
