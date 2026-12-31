@@ -37,7 +37,8 @@ pub struct Options {
     pub changes: usize,
     /// No change is made after so long, however many are left.
     pub minutes: u64,
-    pub with_fault: bool,
+    /// A feature that breaks the engine.
+    pub fault: Option<&'static str>,
 }
 
 const ENTRIES: usize = 200_000;
@@ -100,29 +101,35 @@ const WORDS: [&str; 6] = [
 const ENDS: [&str; 4] = ["txt", "rs", "jpeg", "json"];
 
 pub fn run(options: &Options) -> Result<Verdict> {
-    let kojast = build(options.with_fault)?;
+    let kojast = build(options.fault)?;
     let name = format!("kojast-soak-{}", std::process::id());
     let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
     let outside = workspace.folder("outside")?;
     let ran = soak(workspace.folder("tree")?, &outside, &kojast, options);
-    workspace.remove()?;
-    ran
+    let removed = workspace.remove();
+    // First why the soak ended: what cannot be removed may only follow from that.
+    let verdict = ran?;
+    removed?;
+    Ok(verdict)
 }
 
-/// The product as it is given out, as a debug build has other figures.
-fn build(with_fault: bool) -> Result<PathBuf> {
+/// The product as it is given out, as a debug build has other figures, but for the counts of what
+/// it holds: they add nothing to a piece of memory, only a few steps to getting one.
+fn build(fault: Option<&str>) -> Result<PathBuf> {
     let this = std::env::current_exe()?;
     let beside = this.parent().ok_or("this program is in no folder")?;
-    let target = beside.join(if with_fault { "soak-faulted" } else { "soak" });
+    let target = beside.join(fault.map_or("soak", |_| "soak-faulted"));
+    let features = [Some(index_dump::COUNTS), fault];
+    let features: Vec<&str> = features.into_iter().flatten().collect();
     let mut build = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
     build
         .args(["build", "--release", "--locked", "--quiet"])
         .args(["--package", "kojast", "--target-dir"])
-        .arg(&target);
-    if with_fault {
-        build
-            .args(["--features", index_dump::IGNORES_EVENTS])
-            .env(index_dump::FAULT_ALLOWED, "1");
+        .arg(&target)
+        .args(["--features", &features.join(",")])
+        .env(index_dump::COUNTS_ALLOWED, "1");
+    if fault.is_some() {
+        build.env(index_dump::FAULT_ALLOWED, "1");
     }
     let built = build.stderr(Stdio::inherit()).status()?;
     if !built.success() {
@@ -162,7 +169,8 @@ fn soak(root: PathBuf, outside: &Path, kojast: &Path, options: &Options) -> Resu
         behind: 0,
     };
     let (mut all_by_one, mut admitted, mut done) = (0, 0, 0);
-    let mut curve = Vec::new();
+    let (mut curve, mut own) = (Vec::new(), Vec::new());
+    let mut counts = Counts::of(client.watcher.process_id());
     loop {
         let status = match client.watcher.settle(&mut changer.tree)? {
             Ok(status) => status,
@@ -171,9 +179,25 @@ fn soak(root: PathBuf, outside: &Path, kojast: &Path, options: &Options) -> Resu
         sleep(TO_PACK);
         let entries = changer.tree.tree.entries.len();
         let memory = |client: &Client| -> Result<f64> {
-            Ok(private_bytes(client.watcher.process_id())? as f64 / entries as f64)
+            Ok(memory_of(client.watcher.process_id())?.0 as f64 / entries as f64)
         };
-        let at_rest = memory(&client)?;
+        let (at_rest, resident) = memory_of(client.watcher.process_id())?;
+        let each = |bytes: u64| bytes as f64 / entries as f64;
+        let at_rest = each(at_rest);
+        let held = counts.read()?;
+        println!(
+            "  MEMORY {done} changes, {entries} entries, bytes an entry: private {at_rest:.1}, \
+             resident {:.1}, our own {:.1}, of them the index {:.1} in {} blocks; {} pieces; \
+             so far {} MiB asked for in {} calls",
+            each(resident),
+            each(held.held),
+            each(held.index),
+            held.blocks,
+            held.pieces,
+            held.asked >> 20,
+            held.calls,
+        );
+        own.push((done, each(held.held)));
         sleep(TO_PACK);
         let later = memory(&client)?;
         let (meanwhile, behind) = (client.answers, client.behind);
@@ -289,6 +313,31 @@ fn soak(root: PathBuf, outside: &Path, kojast: &Path, options: &Options) -> Resu
     if let Some(said) = growth(&curve) {
         println!("  {said}");
     }
+    println!("  our own bytes an entry after so many changes: {own:.1?}");
+    for nth in 0..done / MILLION {
+        if let (Some(process), Some(own)) = (million(&curve, nth), million(&own, nth)) {
+            println!(
+                "  million {}: private {:.1} ({:.1} to {:.1}), our own {:.1} ({:.1} to {:.1}), \
+                 x {:.2}",
+                nth + 1,
+                process.mean,
+                process.lowest,
+                process.highest,
+                own.mean,
+                own.lowest,
+                own.highest,
+                process.mean / own.mean,
+            );
+        }
+    }
+    match grown(&own) {
+        None => println!("  NOT JUDGED: whether our own bytes grow, as that takes two million"),
+        Some((growth, true)) => {
+            println!("  WRONG: our own bytes grow, x {growth:.3} in the second million");
+            return Ok(Verdict::ProductFault);
+        }
+        Some((growth, false)) => println!("  our own bytes: x {growth:.3} in the second million"),
+    }
     Ok(Verdict::Match)
 }
 
@@ -320,34 +369,105 @@ fn too_little(
 /// The second million of changes against the first, by the means of all readings at rest: one
 /// reading goes up and down by a third. The last figure is that of two single readings.
 fn growth(curve: &[(usize, f64)]) -> Option<String> {
-    const MILLION: usize = 1_000_000;
-    let of = |from: usize| {
-        let to = from + MILLION;
-        let in_it = curve
-            .iter()
-            .filter(|(done, _)| (from + 1..=to).contains(done));
-        let all: Vec<f64> = in_it.map(|(_, bytes)| *bytes).collect();
-        let last = curve.iter().find(|(done, _)| *done == to)?.1;
-        let mean = all.iter().sum::<f64>() / all.len() as f64;
-        let lowest = all.iter().copied().fold(f64::INFINITY, f64::min);
-        let highest = all.iter().copied().fold(0.0, f64::max);
-        Some((mean, lowest, highest, last))
-    };
-    let (one, two) = (of(0)?, of(MILLION)?);
+    let (one, two) = (million(curve, 0)?, million(curve, 1)?);
     let base = curve.first()?.1;
     Some(format!(
         "bytes an entry: {base:.1} at first; {:.1} in the first million ({:.1} to {:.1}), {:.1} in \
          the second ({:.1} to {:.1}): x {:.3}, and memory_after_2m_changes wants 1.05 at most; \
          by the two single readings x {:.3}",
-        one.0,
-        one.1,
-        one.2,
-        two.0,
-        two.1,
-        two.2,
-        two.0 / one.0,
-        two.3 / one.3,
+        one.mean,
+        one.lowest,
+        one.highest,
+        two.mean,
+        two.lowest,
+        two.highest,
+        two.mean / one.mean,
+        two.last / one.last,
     ))
+}
+
+const MILLION: usize = 1_000_000;
+
+/// The readings at rest in one million of changes.
+struct Million {
+    mean: f64,
+    lowest: f64,
+    highest: f64,
+    last: f64,
+}
+
+/// `None` if the changes did not come to its end.
+fn million(curve: &[(usize, f64)], nth: usize) -> Option<Million> {
+    let (from, to) = (nth * MILLION, (nth + 1) * MILLION);
+    let in_it = curve
+        .iter()
+        .filter(|(done, _)| (from + 1..=to).contains(done));
+    let all: Vec<f64> = in_it.map(|(_, bytes)| *bytes).collect();
+    Some(Million {
+        mean: all.iter().sum::<f64>() / all.len() as f64,
+        lowest: all.iter().copied().fold(f64::INFINITY, f64::min),
+        highest: all.iter().copied().fold(0.0, f64::max),
+        last: curve.iter().find(|(done, _)| *done == to)?.1,
+    })
+}
+
+/// How much our own bytes are in the second million against the first, by the means, and whether
+/// that is too much. It is the process that the target is for, but part of that is the
+/// allocator's, which no line of ours can keep flat.
+fn grown(own: &[(usize, f64)]) -> Option<(f64, bool)> {
+    let growth = million(own, 1)?.mean / million(own, 0)?.mean;
+    Some((growth, growth > 1.05))
+}
+
+/// What the engine counts of its own memory (`crates/kojast/src/counts.rs`).
+struct Counts {
+    file: PathBuf,
+    beat: u64,
+}
+
+struct Held {
+    held: u64,
+    index: u64,
+    blocks: u64,
+    pieces: u64,
+    asked: u64,
+    calls: u64,
+}
+
+impl Counts {
+    fn of(process: u32) -> Self {
+        let name = format!("kojast-counts-{process}.json");
+        Counts {
+            file: std::env::temp_dir().join(name),
+            beat: 0,
+        }
+    }
+
+    /// The latest. An error if none came since the last call: an old one would never grow.
+    fn read(&mut self) -> Result<Held> {
+        let read: Value = serde_json::from_str(&std::fs::read_to_string(&self.file)?)?;
+        let of = |name: &str| read[name].as_u64().ok_or(format!("no count of {name}"));
+        let beat = of("beat")?;
+        if beat <= self.beat {
+            return Err("the engine does not count any more".into());
+        }
+        self.beat = beat;
+        Ok(Held {
+            held: of("held")?,
+            index: of("index")?,
+            blocks: of("blocks")?,
+            pieces: of("pieces")?,
+            asked: of("asked")?,
+            calls: of("calls")?,
+        })
+    }
+}
+
+impl Drop for Counts {
+    fn drop(&mut self) {
+        // Dropped: it is a file of some bytes in the temp folder.
+        let _ = std::fs::remove_file(&self.file);
+    }
 }
 
 /// What is wrong with what an answer says of itself, whatever it found.
@@ -508,6 +628,8 @@ struct Changer {
     /// The files that change: the number of the folder, and the name.
     files: Vec<(usize, String)>,
     noise: Vec<OsString>,
+    /// How many files change, but for one more or less.
+    wanted: usize,
     made: usize,
     /// Every edit gets a second of its own.
     second: i128,
@@ -521,6 +643,7 @@ impl Changer {
             folders: Vec::new(),
             files: Vec::new(),
             noise: Vec::new(),
+            wanted: 0,
             made: 0,
             second: 1_600_000_000,
         };
@@ -547,10 +670,11 @@ impl Changer {
         while new.tree.tree.entries.len() < ENTRIES {
             new.make()?;
         }
+        new.wanted = new.files.len();
         Ok(new)
     }
 
-    /// One change, anywhere in the tree. The number of entries stays about the same.
+    /// One change, anywhere in the tree. The number of entries stays the same, but for one.
     fn change(&mut self) -> Result<()> {
         if self.below(2000) == 0 {
             // A folder with all that is in it gets a new name, mostly in another folder.
@@ -565,8 +689,9 @@ impl Changer {
         let n = self.below(self.files.len());
         let path = self.path(n);
         match self.below(100) {
-            0..30 => self.make()?,
-            30..60 => {
+            // One and the other in turn, so that readings are about as many entries.
+            0..60 if self.files.len() < self.wanted => self.make()?,
+            0..60 => {
                 self.tree.delete_file(path)?;
                 self.files.swap_remove(n);
             }
@@ -662,24 +787,32 @@ fn moves(folder: usize) -> bool {
 }
 
 /// What the system says that the program holds alone: on Linux its anonymous memory, on
-/// Windows its private bytes, as in the records of `bench`.
-fn private_bytes(process: u32) -> Result<u64> {
+/// Windows its private bytes, as in the records of `bench`. And what of it all is in memory now:
+/// on Windows the working set.
+fn memory_of(process: u32) -> Result<(u64, u64)> {
     if std::env::consts::OS == "linux" {
         let rollup = std::fs::read_to_string(format!("/proc/{process}/smaps_rollup"))?;
-        let line = rollup
-            .lines()
-            .find_map(|line| line.strip_prefix("Anonymous:"));
-        let kilobytes = line.and_then(|line| line.trim().strip_suffix(" kB"));
-        return Ok(kilobytes
-            .ok_or("no Anonymous in smaps_rollup")?
-            .parse::<u64>()?
-            << 10);
+        let of = |name: &str| -> Result<u64> {
+            let line = rollup.lines().find_map(|line| line.strip_prefix(name));
+            let kilobytes = line.and_then(|line| line.trim().strip_suffix(" kB"));
+            Ok(kilobytes
+                .ok_or("smaps_rollup lacks a line")?
+                .parse::<u64>()?
+                << 10)
+        };
+        return Ok((of("Anonymous:")?, of("Rss:")?));
     }
-    let ask = format!("(Get-Process -Id {process}).PrivateMemorySize64");
+    let ask =
+        format!("$p = Get-Process -Id {process}; \"$($p.PrivateMemorySize64) $($p.WorkingSet64)\"");
     let said = Command::new("pwsh")
         .args(["-NoProfile", "-Command", &ask])
         .output()?;
-    Ok(String::from_utf8(said.stdout)?.trim().parse()?)
+    let said = String::from_utf8(said.stdout)?;
+    let (private, resident) = said
+        .trim()
+        .split_once(' ')
+        .ok_or("two figures were asked for")?;
+    Ok((private.parse()?, resident.parse()?))
 }
 
 #[cfg(test)]
@@ -814,6 +947,26 @@ mod tests {
             let args = ["soak", zero, "0"].map(OsString::from);
             assert!(crate::parse(args.into_iter()).is_err(), "{zero} 0");
         }
+    }
+
+    /// The process may keep what was given back. What the engine holds itself may not grow.
+    #[test]
+    fn growth_of_what_the_engine_holds_itself_is_wrong() {
+        let flat = [
+            (0, 9.0),
+            (MILLION / 2, 40.0),
+            (MILLION, 50.0),
+            (2 * MILLION, 47.0),
+        ];
+        assert!(grown(&flat).is_some_and(|(_, is_wrong)| !is_wrong));
+        let grows = [
+            (0, 9.0),
+            (MILLION / 2, 40.0),
+            (MILLION, 50.0),
+            (2 * MILLION, 48.0),
+        ];
+        assert!(grown(&grows).is_some_and(|(_, is_wrong)| is_wrong));
+        assert!(grown(&grows[..3]).is_none());
     }
 
     #[test]

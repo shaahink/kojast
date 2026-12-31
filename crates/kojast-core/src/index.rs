@@ -237,6 +237,18 @@ impl Index {
         }
     }
 
+    /// How many blocks there are, and the bytes they hold with their spare room. A map has none.
+    #[cfg(feature = "counts")]
+    pub fn held(&self) -> (usize, usize) {
+        let blocks = match &self.0 {
+            Held::Map(_) => return (0, 0),
+            Held::Blocks(blocks) => blocks,
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.blocks(),
+        };
+        (blocks.block_count(), blocks.bytes())
+    }
+
     /// An empty index held by the map and by the blocks, which are compared after each change
     /// and for each answer. What it gives is what the map gives.
     #[cfg(any(test, feature = "shadow-mode"))]

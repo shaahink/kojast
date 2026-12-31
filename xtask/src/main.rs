@@ -31,7 +31,7 @@ usage: cargo xtask check [--quick]
                          [--record DIR --note TEXT]
        cargo xtask shadow ROOT --scratch DIR [--files 20000] [--with-deliberate-fault]
        cargo xtask soak [--seed 1] [--changes 2000000] [--minutes 60]
-                        [--with-deliberate-fault]
+                        [--with-deliberate-fault | --with-kept-names]
        cargo xtask bench-report [--check]
        cargo xtask bench-compare [--line] OLD NEW
        cargo xtask bench-compare [--line] RUN
@@ -76,6 +76,7 @@ is long: the hosted run `soak` is the place for it.
                          mode one whose blocks keep the old details of an entry, or
                          for churn with an even seed hide nothing in the view tidy, or for
                          soak one that ignores every fiftieth event
+--with-kept-names        judges in soak a Kojast that keeps the names of removed entries
 --program FILE           judges this kojast and builds none
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
@@ -329,14 +330,15 @@ fn parse_shadow(mut args: impl Iterator<Item = OsString>) -> std::result::Result
 }
 
 fn parse_soak(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
-    let (mut seed, mut changes, mut minutes, mut with_fault) = (1, 2_000_000, 60, false);
+    let (mut seed, mut changes, mut minutes, mut fault) = (1, 2_000_000, 60, None);
     while let Some(arg) = args.next() {
         let number = |value: Option<OsString>| {
             let number = value.and_then(|value| value.to_str()?.parse::<u32>().ok());
             number.ok_or(format!("{arg:?} needs a number"))
         };
         match arg.to_str() {
-            Some("--with-deliberate-fault") => with_fault = true,
+            Some("--with-deliberate-fault") => fault = Some(index_dump::IGNORES_EVENTS),
+            Some("--with-kept-names") => fault = Some(index_dump::BLOCKS_KEEP_REMOVED),
             Some("--seed") => seed = number(args.next())?,
             Some("--changes") => changes = number(args.next())?,
             Some("--minutes") => minutes = number(args.next())?,
@@ -350,7 +352,7 @@ fn parse_soak(mut args: impl Iterator<Item = OsString>) -> std::result::Result<C
         seed: seed.into(),
         changes: changes as usize,
         minutes: minutes.into(),
-        with_fault,
+        fault,
     }))
 }
 

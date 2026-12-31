@@ -10,6 +10,8 @@ mod answer;
 mod ask;
 mod channel;
 mod console;
+#[cfg(feature = "counts")]
+mod counts;
 #[cfg(test)]
 #[path = "../tests/denied/mod.rs"]
 mod denied;
