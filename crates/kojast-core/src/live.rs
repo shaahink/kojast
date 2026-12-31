@@ -62,8 +62,10 @@
 //!    passed. This is so for a name, a listing and a watch, whether refused or not, and whoever
 //!    made the look. A look at the root that begins after the failure is enough
 //!    (`root_is_seen`), so whoever does the reading makes one after each failure (`has_doubt`).
-//!    What fails again then has a reason of its own, and stands. It is a new failure if an event
-//!    had it asked for, or if a look above it had failed since: when that one succeeds, all that
+//!    A folder whose listing is on its way waits for that, so that its watch and its listing are
+//!    asked for as one. What fails again then has a reason of its own, and stands, also through
+//!    `Edited` events, or a program that goes on writing there would keep the index behind. It is
+//!    a new failure after any other event, or if a look above it had failed since: when that one succeeds, all that
 //!    is named below is asked for, as after a touch. For the root that failed this comes as a
 //!    `Touched`, whoever looked. A full table of watches is no such failure.
 
@@ -229,6 +231,13 @@ impl Failures {
             self.0.remove(&path);
         }
     }
+
+    /// Forgets all below `path`, but not `path`.
+    fn forget_below(&mut self, path: &Path) {
+        let own = self.0.remove(path);
+        self.forget(path);
+        self.0.extend(own.map(|parts| (path.to_path_buf(), parts)));
+    }
 }
 
 /// The index of one root, and what is still to be done to make it true.
@@ -364,15 +373,18 @@ impl Live {
         }
         let was_open = self.open.contains_key(&path);
         let again = !matches!(change, Change::Edited | Change::Touched);
-        if again || !was_open {
+        if change != Change::Edited {
             self.starts_anew(&path);
         }
+        let stands = self.asked_again.has(&path, Part::Details);
         let seen = look(&path);
         let is_unseen = matches!(seen, Look::Failed(_) | Look::Unreadable(_));
         let has_failed = matches!(seen, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
         let is_new_error = self.put(&path, seen, again)?;
         if is_unseen {
-            self.asked_again.remove(&path, Part::Details); // Rule 7: an event had it asked for.
+            if stands {
+                self.asked_again.add(&path, Part::Details); // It may have been forgotten.
+            }
             self.has_failed(&path, Part::Details);
         }
         // If it was not open, it is by now, and read again (rule 5).
@@ -396,6 +408,8 @@ impl Live {
         if !fault::REFUSAL_BELOW_STANDS {
             self.ask_for_what_was_refused_below(folder);
         }
+        // What waited for a look is asked for now: all that is named, and `folder` itself.
+        self.to_ask.forget_below(folder);
         self.list_again(folder);
     }
 
@@ -457,14 +471,21 @@ impl Live {
     /// Rule 7: a look at the root has succeeded that began after all that failed until now.
     pub fn root_is_seen(&mut self) {
         let to_ask = std::mem::take(&mut self.to_ask).0;
-        for (path, parts) in &to_ask {
-            let all = self.asked_again.0.entry(path.clone()).or_default();
-            all.iter_mut().zip(parts).for_each(|(had, now)| *had |= now);
-        }
         let mut last: Option<&Path> = None;
-        for (path, [_, listing, watch]) in &to_ask {
+        for (path, parts) in &to_ask {
+            let [_, listing, watch] = *parts;
             // With one of them all below it is read again.
-            if !(*listing || *watch) || last.is_some_and(|last| path.starts_with(last)) {
+            let is_asked = last.is_some_and(|last| path.starts_with(last));
+            let is_folder = (listing || watch) && !is_asked;
+            if is_folder && self.is_on_its_way(path) {
+                self.to_ask.0.insert(path.clone(), [false, listing, watch]);
+            }
+            for part in [Part::Details, Part::Listing, Part::Watch] {
+                if parts[part as usize] && !self.to_ask.has(path, part) {
+                    self.asked_again.add(path, part);
+                }
+            }
+            if !is_folder || self.to_ask.0.contains_key(path) {
                 continue;
             }
             // Else it is no longer known, or waits for one above it.
@@ -484,6 +505,12 @@ impl Live {
                 self.list_later(folder);
             }
         }
+    }
+
+    /// Whether a listing of `folder` was given out and has not come.
+    fn is_on_its_way(&self, folder: &Path) -> bool {
+        let is_given_out = |open: &Open| open.waiting.is_some() && open.point <= self.given_out;
+        self.open.get(folder).is_some_and(is_given_out)
     }
 
     /// Whether a listing of `folder` was asked for and not given out, so that it will be read
@@ -565,8 +592,10 @@ impl Live {
                 let is_owed = std::mem::replace(&mut open.later, Later::No) == Later::Owed;
                 let has_new_errors = self.reconcile(folder, &touched, names)?;
                 self.has_succeeded(folder, Part::Listing);
-                if !self.unwatched.contains_key(folder) {
-                    self.has_succeeded(folder, Part::Watch);
+                match self.unwatched.contains_key(folder) {
+                    false => self.has_succeeded(folder, Part::Watch),
+                    // It may have waited for this listing.
+                    true => self.has_doubt |= self.to_ask.has(folder, Part::Watch),
                 }
                 if tries.failed > 0 {
                     self.ask_for_what_was_refused_below(folder); // Rule 7.
@@ -605,6 +634,8 @@ impl Live {
                         self.failed.remove(&path);
                     }
                 }
+                self.to_ask.forget_below(folder);
+                self.asked_again.forget_below(folder);
                 self.has_failed(folder, Part::Listing);
                 self.refused.insert(folder.to_path_buf(), why.clone());
                 if folder.as_os_str().is_empty() {
@@ -1431,7 +1462,7 @@ pub(crate) mod tests {
     /// is asked for, and the folder that is listed to ask for it.
     type Failing = (fn(&mut Live), fn(&mut Live), &'static str);
 
-    const FAILING: [Failing; 6] = [
+    const FAILING: [Failing; 5] = [
         (read_e, |live| give(live, "d/e", refused()), "d/e"),
         (
             read_e,
@@ -1457,14 +1488,9 @@ pub(crate) mod tests {
             "d",
         ),
         (
-            |live| event(live, "d/x", Change::Edited, Look::Failed("no".into())),
+            |live| event(live, "d/x", Change::Appeared, Look::Failed("no".into())),
             |live| give(live, "d", in_d(&[("x", Look::Failed("no".into()))])),
             "d",
-        ),
-        (
-            |live| event(live, "d", Change::Edited, Look::Failed("no".into())),
-            |live| give(live, "", names(&[("d", Look::Failed("no".into()))])),
-            "",
         ),
     ];
 
@@ -1480,7 +1506,8 @@ pub(crate) mod tests {
         live.refused.len() + live.failed.len() + live.unwatched.len()
     }
 
-    /// Rule 7. Once for each failure: what fails again stands, until an event has it asked for.
+    /// Rule 7. Once for each failure: what fails again stands, until something happens there that
+    /// is more than an edit.
     #[test]
     fn what_failed_is_asked_for_once_more_when_the_root_is_seen() {
         for (nth, (ask, fail, asked_by)) in FAILING.into_iter().enumerate() {
@@ -1527,7 +1554,41 @@ pub(crate) mod tests {
             give(&mut live, "d/e", refused());
             live.root_is_seen();
             assert_eq!(lists(&mut live), ["d/e"], "{touched:?}");
+            give(&mut live, "d", in_d(&[("f", folder())]));
+            assert_eq!(lists(&mut live), [""; 0], "{touched:?}: `x` was asked for");
         }
+    }
+
+    /// The disk that refuses a folder refuses its watch too. That is one failure, and while the
+    /// listing is on its way nobody knows the whole of it.
+    #[test]
+    fn a_missing_watch_waits_for_the_listing_that_is_on_its_way() {
+        let mut live = tree();
+        read_e(&mut live);
+        for expected in [vec!["d/e"], vec![]] {
+            work(&mut live);
+            live.not_watched(&system("d/e"), "no".into());
+            live.watch_has_failed(&system("d/e"));
+            assert!(live.has_doubt());
+            live.root_is_seen();
+            assert_eq!(lists(&mut live), [""; 0]);
+            give(&mut live, "d/e", refused());
+            assert!(live.has_doubt());
+            live.root_is_seen();
+            let e = live.open.get(&system("d/e")).map(|open| open.point);
+            assert_eq!(lists(&mut live), expected);
+            assert_eq!(e.is_some(), !expected.is_empty());
+        }
+
+        let mut live = tree();
+        read_e(&mut live);
+        work(&mut live);
+        live.not_watched(&system("d/e"), "no".into());
+        live.watch_has_failed(&system("d/e"));
+        assert!(live.has_doubt());
+        live.root_is_seen();
+        give(&mut live, "d/e", names(&[("y", file(1))]));
+        assert!(live.has_doubt(), "nobody would look again");
     }
 
     /// Or a program that goes on writing to such a file keeps the engine behind. A folder is read
@@ -1576,28 +1637,33 @@ pub(crate) mod tests {
     #[test]
     fn a_name_that_was_refused_with_its_folder_is_asked_for_in_a_later_outage() {
         let bad = || Look::Unreadable("no".into());
-        let mut live = tree();
-        event(&mut live, "d", Change::Touched, folder());
-        event(&mut live, "d/x", Change::Edited, bad());
-        give(&mut live, "d", refused());
-        live.root_is_seen();
-        give(&mut live, "d", in_d(&[]));
-        give(&mut live, "d/e", names(&[("y", file(1))]));
-        work(&mut live);
-        assert_eq!((named(&live), live.waiting()), (0, 0));
-
         // Another name has the folder listed, without an event about `x`.
-        event(
-            &mut live,
-            "d/z",
-            Change::Appeared,
-            Look::Failed("no".into()),
-        );
-        event(&mut live, "d/z", Change::Vanished, Look::Nothing);
-        give(&mut live, "d", in_d(&[("x", bad())]));
-        work(&mut live);
-        live.root_is_seen();
-        assert_eq!(lists(&mut live), ["d"]);
+        let list_d = |live: &mut Live, listing: Listing| {
+            event(live, "d/z", Change::Appeared, Look::Failed("no".into()));
+            event(live, "d/z", Change::Vanished, Look::Nothing);
+            give(live, "d", listing);
+            work(live);
+        };
+        for stood_before in [false, true] {
+            let mut live = tree();
+            if stood_before {
+                list_d(&mut live, in_d(&[("x", bad())]));
+                live.root_is_seen();
+                give(&mut live, "d", in_d(&[("x", bad())]));
+            } else {
+                event(&mut live, "d/x", Change::Edited, bad());
+            }
+            list_d(&mut live, refused());
+            live.root_is_seen();
+            give(&mut live, "d", in_d(&[]));
+            give(&mut live, "d/e", names(&[("y", file(1))]));
+            work(&mut live);
+            assert_eq!((named(&live), live.waiting()), (0, 0));
+
+            list_d(&mut live, in_d(&[("x", bad())]));
+            live.root_is_seen();
+            assert_eq!(lists(&mut live), ["d"], "{stood_before}");
+        }
     }
 
     /// A listing that succeeds after one that failed has what is below asked for, but not what
@@ -1615,6 +1681,33 @@ pub(crate) mod tests {
         work(&mut live);
         live.root_is_seen();
         assert_eq!(lists(&mut live), ["d"]);
+    }
+
+    /// What stands is asked for with all else then, and what comes of that is new.
+    #[test]
+    fn what_stands_is_new_after_a_touch_above_it_or_a_look_that_succeeds_again() {
+        let above: [fn(&mut Live); 2] = [
+            |live| event(live, "", Change::Touched, folder()),
+            |live| {
+                event(live, "d", Change::Edited, Look::Failed("no".into()));
+                event(live, "d", Change::Edited, folder());
+            },
+        ];
+        for (nth, above) in above.into_iter().enumerate() {
+            let mut live = tree();
+            read_e(&mut live);
+            for _ in 0..2 {
+                give(&mut live, "d/e", refused());
+                live.root_is_seen();
+            }
+            work(&mut live);
+            assert_eq!(live.waiting(), 0, "it stands");
+            above(&mut live);
+            work(&mut live);
+            give(&mut live, "d/e", refused());
+            live.root_is_seen();
+            assert_eq!(lists(&mut live), ["d/e"], "{nth}");
+        }
     }
 
     /// Nor does an old failure make a new one stand if it had succeeded between them. No event is

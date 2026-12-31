@@ -1741,6 +1741,7 @@ mod tests {
         for kind in [ErrorKind::StorageFull, ErrorKind::PermissionDenied] {
             watcher.live.apply(news.clone(), |_| seen(Kind::Folder))?;
             watcher.not_watched(Path::new("d"), &kind.into());
+            list(&mut watcher.live, "d", Listing::Names(Vec::new()))?;
             left.push(watcher.live.has_doubt());
         }
         fs::remove_dir_all(&folder)?;
