@@ -16,7 +16,7 @@ An experiment of phase four (`tracker/phase-4/plan.md`, section 9). Throwaway, n
 
 ## How it was measured
 
-- One window with both build places held, 2026-12-31, 06:27 to 06:34. 20 samples after one that is not counted; medians. Eight threads, one for each the processor has.
+- In one window with both build places held, 2026-12-31, from 06:32:48 to 06:34:36; tests that disturbed the first 30 s of that window were over by then. 20 samples after one that is not counted; medians. Eight threads, one for each the processor has.
 - **Not the same clock.** Kojast: in this program's own process, from the question until 100 rows with their paths are built. Everything 1.4 with its service: over window messages, until the reply is in the asking process. The same questions asked of the engine itself, from another process, took 0.4 to 0.7 ms more on `C:\Code` (E0; its tree had grown by a tenth).
 - **Not the same entries.** Kojast: two indexes saved at e3a3da4, 655,755 and 2,750,501 entries. Everything: all it holds, 1,211,955. The time for each million entries is in brackets, then the matches and the entries searched.
 - **The folder both hold in full** (group `judged`) has 102,301 entries in each. For those rows "searched" is that folder; that Everything looks at no more than that is not known.
