@@ -8,6 +8,8 @@ Each test has its own pair of places and its own folder, named by KOJAST_SLOT_TE
 takes nor waits for the real places, and OneDrive is a stand-in. Nothing here depends on timing:
 the commands wait for files that the test makes, and every wait has a limit that names the test.
 Exits with 1 if a test was red.
+
+Before each test it looks whether a real measuring window is open, and waits until it is closed.
 #>
 param([int]$Times = 1, [string]$Only = '')
 $ErrorActionPreference = 'Stop'
@@ -56,7 +58,7 @@ foreach ($one in @('-NoProfile', '-File') + $args) { $start.ArgumentList.Add($on
 $start.UseShellExecute = $false
 $process = [Diagnostics.Process]::Start($start)
 while (-not (Test-Path "$PSScriptRoot/started-session") -and -not $process.HasExited -and
-    -not ((Get-Content "$PSScriptRoot/waits.txt" -ErrorAction Ignore) -match 'build waits')) { Start-Sleep -Milliseconds 50 }
+    -not ((Get-Content "$PSScriptRoot/waits.txt" -ErrorAction Ignore) -match '(build|session) waits')) { Start-Sleep -Milliseconds 50 }
 $null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
 $null = [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
 $process.WaitForExit()
@@ -214,6 +216,63 @@ $tests = [ordered]@{
         Send-Go $first; Send-Go $second; Send-Go b
         foreach ($one in $a, $s, $t, $b) { Assert-Code $one 0 'each of them' }
     }
+    'a session goes before the builds that came earlier' = {
+        $a = Start-Hold a; $b = Start-Hold b
+        Wait-Started a $a; Wait-Started b $b
+        $builds = foreach ($name in 'c', 'd', 'e') { $one = Start-Hold $name; Wait-Waiting $name $one; $one }
+        $s = Start-Hold s '-Session'
+        Wait-Waiting s $s
+        Send-Go a; Send-Go b
+        Wait-Started s $s
+        foreach ($name in 'c', 'd', 'e') { Assert (-not (Test-Started $name)) "$name stands back" }
+        foreach ($name in 's', 'c', 'd', 'e') { Send-Go $name }
+        foreach ($one in @($a, $b, $s) + $builds) { Assert-Code $one 0 'each of them' }
+    }
+    'builds get their places in the order they came' = {
+        $a = Start-Hold a; $b = Start-Hold b
+        Wait-Started a $a; Wait-Started b $b
+        $names = 'c', 'd', 'e', 'f'
+        $builds = foreach ($name in $names) { $one = Start-Hold $name; Wait-Waiting $name $one; $one }
+        $before = 'a'
+        foreach ($n in 0..3) {
+            Send-Go $before
+            Wait-Until { $names | Where-Object { $_ -ge $names[$n] -and (Test-Started $_) } } 'the next build to run'
+            foreach ($later in $names | Where-Object { $_ -gt $names[$n] }) { Assert (-not (Test-Started $later)) "$later does not go before $($names[$n])" }
+            Wait-Started $names[$n] $builds[$n]
+            $before = $names[$n]
+        }
+        Send-Go $before; Send-Go b
+        foreach ($one in @($a, $b) + $builds) { Assert-Code $one 0 'each build' }
+    }
+    'a ticket of a process that is gone holds nobody back' = {
+        $null = New-Item -ItemType Directory "$folder/tickets"
+        Set-Content "$folder/tickets/0000000000000000001-session-1" '' # as after a loss of power
+        $a = Start-Hold a; $b = Start-Hold b
+        Wait-Started a $a; Wait-Started b $b
+        $s = Start-Hold s '-Session'
+        Wait-Waiting s $s
+        $c = Start-Hold c
+        Wait-Waiting c $c
+        $s.Kill()
+        Send-Go a
+        Wait-Started c $c
+        Send-Go b; Send-Go c
+        foreach ($one in $a, $b, $c) { Assert-Code $one 0 'each build' }
+        Assert (-not (Get-ChildItem "$folder/tickets")) 'no ticket is left'
+    }
+    'a session that gives up lets the builds go on' = {
+        $a = Start-Hold a; $b = Start-Hold b
+        Wait-Started a $a; Wait-Started b $b
+        Assert-Code (Start-Script "$folder/ctrlc.ps1", $slot, '-Session', '--', "$folder/hold.ps1", 's') 130 'the session ended with Ctrl+C'
+        Assert-Code (Start-Hold s '-Session', '-Minutes', '0.02') 2 'the session past its limit'
+        Assert (-not (Get-ChildItem "$folder/tickets")) 'no ticket is left'
+        $c = Start-Hold c
+        Wait-Waiting c $c
+        Send-Go a
+        Wait-Started c $c
+        Send-Go b; Send-Go c
+        foreach ($one in $a, $b, $c) { Assert-Code $one 0 'each build' }
+    }
     'an ended wrapper leaves no command running' = {
         $a = Start-Hold a -kind parent
         Wait-Started a $a
@@ -358,6 +417,37 @@ $tests = [ordered]@{
         Assert-Code (Start-Script $window, 'exit 0') 0 'the next window'
         Assert (-not (Test-Path "$folder/measuring")) 'the mark is removed in the end'
     }
+    'a guard has nothing to wait for if OneDrive was not asked to end' = {
+        $before = Set-Drive
+        $w = Start-Script "$folder/hold.ps1", 'w' # in place of a window that is ended just before it asks
+        Wait-Started w $w
+        Set-Mark $w.Id $w.StartTime.ToFileTimeUtc()
+        $guard = Start-Script $window, '-Guard', "$($w.Id)", '-Run', $folder, '-Drive', "$folder\OneDrive.exe", '-Seconds', '3'
+        Send-Go w
+        Assert-Code $guard 0 'the guard'
+        Assert (-not ((Get-Waits) -match 'still runs')) 'it did not wait for OneDrive to end'
+        Assert (-not (Test-Path "$folder/measuring")) 'the mark is removed'
+        Assert (-not $before.HasExited -and (Get-Events) -eq 'drive /background') 'OneDrive is left alone'
+    }
+    'OneDrive that ends while the next window looks is started again' = {
+        $before = Set-Drive
+        Set-Content "$folder/measuring" '{"id":0,"started":1,"ran":true}' # a window and its guard were both ended
+        # The second look for OneDrive finds it gone.
+        Set-Content "$folder/looks.ps1" @'
+param($window)
+$looks = 0
+function Get-Process {
+    if ($args[1] -eq 'OneDrive' -and ++$script:looks -eq 2) { $one = [Diagnostics.Process]::GetProcessById((Get-Content "$PSScriptRoot/started-drive")); $one.Kill(); $one.WaitForExit() }
+    Microsoft.PowerShell.Management\Get-Process @args
+}
+& $window -Seconds 3 'exit 0'
+exit $LASTEXITCODE
+'@
+        $env:KOJAST_SLOT = 'session'
+        try { $w = Start-Script "$folder/looks.ps1", $window } finally { $env:KOJAST_SLOT = $null }
+        Assert-Code $w 0 'the window'
+        $null = Assert-Again $before
+    }
     'of two windows started at once in one session one is refused' = {
         Set-Drive -Stopped
         foreach ($case in 'free', 'stale', 'free again') {
@@ -420,9 +510,13 @@ $tests = [ordered]@{
     }
 }
 
+$git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
+if ($LASTEXITCODE) { throw 'git does not say where the main checkout is' }
+$real = Join-Path (Split-Path $git) 'target/run/measuring'
 $red = 0
 foreach ($round in 1..$Times) {
     foreach ($name in $tests.Keys | Where-Object { $_ -match $Only }) {
+        while (Test-Path $real) { Start-Sleep -Seconds 5 }
         $folder = Join-Path ([IO.Path]::GetTempPath()) "kojast-slot-$PID-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
         $null = New-Item -ItemType Directory $folder
         foreach ($one in $scripts.Keys) { Set-Content "$folder/$one.ps1" $scripts[$one] }
