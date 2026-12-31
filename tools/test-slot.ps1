@@ -22,8 +22,11 @@ $path = $env:PATH
 $scripts = @{
     hold   = @'
 param($name)
-Set-Content "$env:KOJAST_SLOT_TEST/new-$name" $PID; Move-Item "$env:KOJAST_SLOT_TEST/new-$name" "$env:KOJAST_SLOT_TEST/started-$name"
+Set-Content "$env:KOJAST_SLOT_TEST/new-$name" $PID
 $clock = [Diagnostics.Stopwatch]::StartNew()
+while (-not (Test-Path "$env:KOJAST_SLOT_TEST/started-$name") -and $clock.Elapsed.TotalSeconds -lt 60) {
+    Move-Item "$env:KOJAST_SLOT_TEST/new-$name" "$env:KOJAST_SLOT_TEST/started-$name" -ErrorAction Ignore; Start-Sleep -Milliseconds 20
+}
 while (-not (Test-Path "$env:KOJAST_SLOT_TEST/go-$name")) { if ($clock.Elapsed.TotalSeconds -gt 300) { exit 99 }; Start-Sleep -Milliseconds 50 }
 '@
     # Holds through a program of its own, as cargo does with rustc.
@@ -98,6 +101,11 @@ function Wait-Until([scriptblock]$what, [string]$for) {
         Start-Sleep -Milliseconds 50
     }
 }
+# A file that is there, also when another program (a virus scanner) has it open for a moment.
+function Read-File([string]$name) {
+    Wait-Until { try { $script:text = [IO.File]::ReadAllText("$folder/$name"); $true } catch { $false } } "$name to be readable"
+    $script:text.TrimEnd()
+}
 function Assert([bool]$holds, [string]$what) { if (-not $holds) { throw "not so: $what" } }
 
 function Start-Script([string[]]$arguments) {
@@ -126,7 +134,7 @@ function Wait-Waiting([string]$name, $process) {
     Assert (-not (Test-Started $name)) "$name does not run while it waits"
     Assert (-not $process.HasExited) "$name waits, and has not ended"
 }
-function Get-Waits { @(Get-Content "$folder/waits.txt" -ErrorAction Ignore) }
+function Get-Waits { @(if (Test-Path "$folder/waits.txt") { (Read-File 'waits.txt') -split '\r?\n' }) }
 function Send-Go([string]$name) { $null = New-Item "$folder/go-$name" }
 function Assert-Code($process, [int]$code, [string]$what) {
     Wait-Until { $process.HasExited } "$what to end"
@@ -134,7 +142,7 @@ function Assert-Code($process, [int]$code, [string]$what) {
 }
 # The process by its handle, so that a number that is given out again does not count as alive.
 function Get-Started([string]$name) {
-    $process = Get-Process -Id (Get-Content "$folder/started-$name")
+    $process = Get-Process -Id (Read-File "started-$name")
     $null = $process.Handle
     $script:begun += $process
     $process
@@ -158,7 +166,7 @@ function Assert-Again($before) {
     Assert (-not $again.HasExited) 'OneDrive runs after the window'
     $again
 }
-function Get-Events { (Get-Content "$folder/events") -join '|' }
+function Get-Events { (Read-File 'events') -split '\r?\n' -join '|' }
 function Set-Mark($id, $started) { Set-Content "$folder/measuring" (@{ id = $id; started = $started; ran = $false } | ConvertTo-Json -Compress) }
 
 $tests = [ordered]@{
@@ -232,11 +240,11 @@ $tests = [ordered]@{
         $says = "$folder/says.ps1"
         $direct = Start-Script (@($says) + $hard) # what pwsh itself hands to a script
         Assert-Code $direct 7 'the script alone'
-        $alone = Get-Content -Raw "$folder/said" | ConvertFrom-Json
+        $alone = Read-File 'said' | ConvertFrom-Json
         foreach ($way in @($pwsh, '-NoProfile', '-File', $says), @($says)) {
             Remove-Item "$folder/said"
             Assert-Code (Start-Script (@($slot, '-Minutes', '1', '--') + $way + $hard)) 7 'the wrapper'
-            $said = Get-Content -Raw "$folder/said" | ConvertFrom-Json
+            $said = Read-File 'said' | ConvertFrom-Json
             $raw = $said.raw[-$hard.Count..-1]
             Assert (($raw -join '|') -ceq ($hard -join '|')) "the program gets them as given: $($raw -join '|')"
             Assert (($said.args -join '|') -ceq ($alone.args -join '|')) "a script gets them as without the wrapper: $($said.args -join '|')"
@@ -250,7 +258,7 @@ $tests = [ordered]@{
         Set-Content "$folder/cargo.cmd" '@echo %KOJAST_SLOT%>>"%KOJAST_SLOT_TEST%\cargo-ran"'
         $g = Start-Script $gate, '-System', 'windows', '-Quick'
         Assert-Code $g 0 'the gate'
-        Assert ((Get-Content "$folder/cargo-ran") -eq 'build') 'the gate ran in a build place'
+        Assert ((Read-File 'cargo-ran') -eq 'build') 'the gate ran in a build place'
         Assert-Code (Start-Script $measure, '-Build', 'no-such-commit') 2 'a build of no commit'
         Assert-Code (Start-Script $measure, '-Scenario', 'code', '-New', 'no-such-build', '-Everything') 2 'a session of no build'
         $took = @((Get-Waits) -match 'took')
@@ -325,7 +333,7 @@ $tests = [ordered]@{
         Assert-Code (Start-Script $window, 'exit 0') 1 'the window beside one that is open'
         Set-Content "$folder/measuring" 'opened by hand'
         Assert-Code (Start-Script $window, 'exit 0') 1 'the window beside one opened by hand'
-        Assert ((Get-Content "$folder/measuring") -eq 'opened by hand') 'the mark of the other is left'
+        Assert ((Read-File 'measuring') -eq 'opened by hand') 'the mark of the other is left'
         Assert (-not (Test-Path "$folder/events")) 'OneDrive is left alone'
     }
     'a window ended before OneDrive ran again leaves it to the next' = {
@@ -362,7 +370,7 @@ $tests = [ordered]@{
             Assert-Code $lost[0] 1 'the refused window'
             $name, $other = ($both[0] -eq $lost[0]) ? @("y$case", $both[1]) : @("x$case", $both[0])
             Wait-Started $name $other
-            Assert ((Get-Content -Raw "$folder/measuring" | ConvertFrom-Json).id -eq $other.Id) 'the mark is that of the window that measures'
+            Assert ((Read-File 'measuring' | ConvertFrom-Json).id -eq $other.Id) 'the mark is that of the window that measures'
             Send-Go $name
             Assert-Code $other 0 'the window that measures'
             Assert (-not (Test-Path "$folder/measuring")) 'its mark is removed'
@@ -375,7 +383,7 @@ $tests = [ordered]@{
         Set-Mark $PID (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
         Send-Go session
         Assert-Code $w 0 'the window'
-        Assert ((Get-Content -Raw "$folder/measuring" | ConvertFrom-Json).id -eq $PID) 'the mark of the other is left'
+        Assert ((Read-File 'measuring' | ConvertFrom-Json).id -eq $PID) 'the mark of the other is left'
     }
     'a mark that is held open while a window opens breaks nothing off' = {
         $before = Set-Drive
