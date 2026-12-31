@@ -18,7 +18,7 @@ use serde_json::json;
 
 use crate::Result;
 use crate::churn::{self, Fault, KEPT_SEEDS, RACED};
-use crate::index_dump::{self, FAULT_ALLOWED, SHADOW_ALLOWED};
+use crate::index_dump::{self, COUNTS_ALLOWED, FAULT_ALLOWED, SHADOW_ALLOWED};
 
 /// The exit code of one run, or nothing if it did not start or did not end by itself.
 type Exit = Option<i32>;
@@ -156,11 +156,11 @@ const LINTS: &[&str] = &[
     "clippy", "--locked", "-p", "kojast", "-p", "kojast-core", "-p", "xtask", "--all-targets", "--",
     "-D", "warnings",
 ];
-/// The same for what only shadow mode has.
+/// The same for what only shadow mode and the counts of the soak have.
 #[rustfmt::skip]
 const SHADOW_LINTS: &[&str] = &[
     "clippy", "--locked", "-p", "kojast", "-p", "kojast-core", "--features",
-    "kojast/shadow-mode", "--all-targets", "--", "-D", "warnings",
+    "kojast/shadow-mode,kojast/counts", "--all-targets", "--", "-D", "warnings",
 ];
 #[rustfmt::skip]
 const TESTS: &[&str] = &[
@@ -467,7 +467,8 @@ impl Run {
         let cargo = || {
             let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
             cargo.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
-            cargo.env(SHADOW_ALLOWED, "1"); // Only a build with the feature reads it.
+            // Only a build with the feature reads its variable.
+            cargo.env(SHADOW_ALLOWED, "1").env(COUNTS_ALLOWED, "1");
             cargo
         };
         match self {
