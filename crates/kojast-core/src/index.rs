@@ -24,11 +24,9 @@ use crate::{Blocks, Entry, Row, Stop, Stopped, Threads, Wanted, blocks};
 
 /// Every entry of one root, by its path relative to it. The root is not an entry. Each
 /// entry is in the root or in a folder that is an entry.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Index(Held);
 
-/// A clone of the blocks is a snapshot and costs next to nothing; one of a map is a second map.
-#[derive(Clone)]
 enum Held {
     Map(Map),
     Blocks(Blocks),
@@ -82,6 +80,17 @@ impl Index {
     /// The same, held by the map: for tests and timings, which compare with it.
     pub fn from_rows_in_a_map(rows: Vec<Row>) -> Result<Self, Misfit> {
         Ok(Index(Held::Map(Map::from_rows(rows)?)))
+    }
+
+    /// The entries as they are now. A copy of the list of blocks, which are shared, costs next
+    /// to nothing; one of a map is a second map. In shadow mode it is of the blocks alone.
+    pub fn snapshot(&self) -> Self {
+        Index(match &self.0 {
+            Held::Map(map) => Held::Map(map.clone()),
+            Held::Blocks(blocks) => Held::Blocks(blocks.clone()),
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => Held::Blocks(both.blocks().clone()),
+        })
     }
 
     /// Every entry, in path order.

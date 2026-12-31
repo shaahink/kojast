@@ -18,6 +18,11 @@ use crate::index_dump::{self, Dump};
 /// `docs/matches.md`, decision 8.
 pub const LIMIT: Duration = Duration::from_secs(30);
 
+/// In shadow mode, which compares every entry after each change. Its questions do not wait for
+/// that, so all of it can still be to do when the last is answered. On a busy machine 30 seconds
+/// were too few for the changes of one seed.
+pub const SHADOW_LIMIT: Duration = Duration::from_secs(300);
+
 /// How often the status is asked for. It decides nothing: the marker does.
 pub const PAUSE: Duration = Duration::from_millis(5);
 
@@ -41,6 +46,8 @@ pub struct Watcher {
     commands: Option<ChildStdin>,
     answers: Receiver<std::io::Result<String>>,
     markers: usize,
+    /// For an answer, and until it is live or quiet.
+    pub limit: Duration,
 }
 
 /// The answer to `status`, as far as it is used here.
@@ -72,8 +79,8 @@ pub struct Held {
 
 impl Held {
     /// Asks two times for the status and lets the scan begin when the first of them is
-    /// certain to be in the queue of the index. Questions there go before listings
-    /// (`crates/kojast/src/inbox.rs`), so the first answer is given during the scan.
+    /// certain to have been read. It is answered at once, from the state before the scan
+    /// (`crates/kojast/src/questions.rs`).
     pub fn ask_first(mut self) -> Result<Watcher> {
         let mut commands = self.watcher.commands.take().ok_or("kojast was stopped")?;
         // The program asks one line before it reads the next, so once most of the second
@@ -124,7 +131,9 @@ impl Watcher {
         let (output, out) = std::io::pipe()?;
         let mut command = watch(kojast, root, None);
         command.env("KOJAST_SHADOW", "near");
-        Watcher::spawn(&mut command, output, out)?.release()
+        let mut watcher = Watcher::spawn(&mut command, output, out)?.release()?;
+        watcher.limit = SHADOW_LIMIT;
+        Ok(watcher)
     }
 
     /// Starts watching `root` and holds the first scan until [`Held::ask_first`].
@@ -148,6 +157,7 @@ impl Watcher {
             commands,
             answers,
             markers: 0,
+            limit: LIMIT,
         };
         Ok(Held {
             watcher,
@@ -179,7 +189,7 @@ impl Watcher {
 
     /// The next answer.
     pub fn answer(&mut self) -> Result<String> {
-        match self.answers.recv_timeout(LIMIT) {
+        match self.answers.recv_timeout(self.limit) {
             Ok(line) => Ok(line?),
             Err(RecvTimeoutError::Timeout) => Err("kojast watch does not answer".into()),
             Err(RecvTimeoutError::Disconnected) => {
@@ -230,7 +240,7 @@ impl Watcher {
             if status.state == "live" && status.pending == 0 {
                 return Ok(Ok(status));
             }
-            if start.elapsed() > LIMIT {
+            if start.elapsed() > self.limit {
                 return Ok(Err(NeverQuiet(status)));
             }
             thread::sleep(PAUSE);
@@ -258,7 +268,7 @@ impl Watcher {
             if live && status.marker.as_ref() == Some(&marker) {
                 return Ok(Ok(status));
             }
-            if start.elapsed() > LIMIT {
+            if start.elapsed() > self.limit {
                 return Ok(Err(NeverQuiet(status)));
             }
             if live && status.lost > lost {

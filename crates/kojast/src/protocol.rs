@@ -392,14 +392,28 @@ pub(crate) struct Report {
 
 /// Bytes in memory, up to a bound, with room for the end of the line. No more is reserved
 /// than that.
-struct Bounded {
+struct Bounded<'a> {
     bytes: Vec<u8>,
     bound: usize,
     is_full: bool,
+    /// Asked after every [`BETWEEN_ASKING`] bytes, whether to give it up.
+    stop: &'a dyn Fn() -> bool,
+    ask_at: usize,
+    is_stopped: bool,
 }
 
-impl Write for Bounded {
+/// Some hundred rows, so within a few milliseconds and not for each piece of a row.
+const BETWEEN_ASKING: usize = 64 << 10;
+
+impl Write for Bounded<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.bytes.len() >= self.ask_at {
+            self.ask_at = self.bytes.len() + BETWEEN_ASKING;
+            self.is_stopped = (self.stop)();
+            if self.is_stopped {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+        }
         if bytes.len() > self.bound - self.bytes.len() {
             self.is_full = true;
             return Err(io::ErrorKind::OutOfMemory.into());
@@ -428,19 +442,34 @@ pub(crate) fn to_line(
     bound: usize,
     or_else: &str,
 ) -> Result<Vec<u8>, Error> {
+    // Dropped: nothing. It is there, as nobody stops it.
+    to_line_until(value, bound, or_else, &|| false).map(Option::unwrap_or_default)
+}
+
+/// The same, and `None` if `stop` has said so meanwhile: a row is made when it is written.
+pub(crate) fn to_line_until(
+    value: &impl Serialize,
+    bound: usize,
+    or_else: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<Vec<u8>>, Error> {
     let mut line = Bounded {
         bytes: Vec::new(),
         bound,
         is_full: false,
+        stop,
+        ask_at: BETWEEN_ASKING,
+        is_stopped: false,
     };
     match write_json(&mut line, value) {
         Ok(()) => {
             line.bytes.push(b'\n');
-            Ok(line.bytes)
+            Ok(Some(line.bytes))
         }
+        Err(_) if line.is_stopped => Ok(None),
         Err(_) if line.is_full => {
             let or_else = or_else.into();
-            Ok(Refusal::AnswerTooLarge { bound, or_else }.line())
+            Ok(Some(Refusal::AnswerTooLarge { bound, or_else }.line()))
         }
         Err(e) => Err(Error::io("write", Path::new("an answer"), e.into())),
     }

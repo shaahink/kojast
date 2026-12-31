@@ -10,14 +10,14 @@
 //!
 //! **One connection, one question.** The engine says its first line, the client asks with
 //! one line and gets one. Each of a few threads does this with one client at a time, with
-//! a deadline for each half. The thread that owns the index only turns an answer into
-//! bytes. So a client that is silent, slow or gone holds up its own place, for some
+//! a deadline for each half, and makes the answer itself. So a client that is silent, slow or gone holds up its own place, for some
 //! seconds, and nothing else.
 
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 use crate::Error;
 use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
 use crate::channel::system;
-use crate::engine::{Post, question};
 use crate::protocol::{PROTOCOL, Refusal, Request};
+use crate::questions::Questions;
 use crate::threads::start;
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
@@ -198,25 +198,25 @@ impl Complaints {
     }
 }
 
-/// Attends to clients, each listener on a thread of its own, until the owner of the
-/// index is gone.
+/// Attends to clients, each listener on a thread of its own, until the engine ends.
 pub(crate) fn attend(
     listeners: Vec<system::Listener>,
     hello: &[u8],
-    post: &Post,
+    questions: &Arc<Questions>,
     bounds: Bounds,
     complaints: &Complaints,
 ) -> Result<(), Error> {
     for mut listener in listeners {
-        let (hello, post, complaints) = (hello.to_vec(), post.clone(), complaints.clone());
+        let (hello, complaints) = (hello.to_vec(), complaints.clone());
+        let questions = Arc::clone(questions);
         start(move || {
             loop {
                 match listener.accept() {
                     // What goes wrong with one client is that client's trouble: it has
                     // left or was too slow, and nobody is there to be told.
-                    Ok(stream) => match talk(stream, &hello, &post, &bounds) {
-                        Ok(Owner::Gone) => return,
-                        Ok(Owner::There) | Err(_) => {}
+                    Ok(stream) => match talk(stream, &hello, &questions, &bounds) {
+                        Ok(Engine::Ends) => return,
+                        Ok(Engine::GoesOn) | Err(_) => {}
                     },
                     // Such as too many open files. The place must not be lost for it.
                     Err(e) => {
@@ -230,26 +230,26 @@ pub(crate) fn attend(
     Ok(())
 }
 
-enum Owner {
-    There,
-    Gone,
+enum Engine {
+    GoesOn,
+    Ends,
 }
 
 /// One client, from its coming to its leaving.
 fn talk(
     mut stream: system::Stream,
     hello: &[u8],
-    post: &Post,
+    questions: &Questions,
     bounds: &Bounds,
-) -> io::Result<Owner> {
+) -> io::Result<Engine> {
     let until = Instant::now() + bounds.to_ask;
     write_all(&mut stream, hello, until)?;
     let answer = match read_line(&mut stream, bounds.line, until)? {
-        Line::None => return Ok(Owner::There),
+        Line::None => return Ok(Engine::GoesOn),
         Line::Wrong(why) => why.line(),
-        Line::Text(line) => match question(post, line, bounds.answer) {
+        Line::Text(line) => match questions.answer(&line, bounds.answer) {
             Some(answer) => answer,
-            None => return Ok(Owner::Gone),
+            None => return Ok(Engine::Ends),
         },
     };
     let until = Instant::now() + bounds.to_read;
@@ -258,7 +258,7 @@ fn talk(
     // (`what_a_client_has_not_read_is_lost_when_it_is_disconnected`), and what it still
     // sends is dropped.
     drop_the_rest(|room| stream.read(room, until), until)?;
-    Ok(Owner::There)
+    Ok(Engine::GoesOn)
 }
 
 /// Until there is no more, or until the deadline: a client that always has more to send

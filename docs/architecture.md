@@ -44,6 +44,7 @@ The modules of `crates/kojast-core/src`:
 | `view.rs` | What a view hides, with the table of the rules |
 | `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
 | `fault.rs` | The deliberate faults in those rules, all off |
+| `problems.rs` | The lists of paths with problems: a tree whose nodes are shared with the snapshots, so a change copies some twenty of them and not the list (K146) |
 | `exact_path.rs` | How a path is written in JSON without loss |
 | `blocks.rs`, `blocks/` | **The compact index:** blocks of entries in path order, changed in place. The engine, `kojast index` and `kojast search --saved` hold their entries in it (section 10) |
 | `keys.rs` | What is below a folder, in anything sorted by path |
@@ -57,12 +58,13 @@ The modules of `crates/kojast/src`:
 | `walk.rs` | The walk of `kojast index`: 8 threads, no links followed, no changes followed |
 | `store.rs` | The saved file: writing the index and reading it back. `SavedIndex` is what a walk gives and the file holds: the entries, the root, the time, and what could not be read |
 | `watch.rs` | Puts an engine together: opens the feed, starts the threads, and joins the modules below |
-| `engine.rs` | The loop that owns the index: takes messages and questions, does the input and output that `live.rs` asks for, finds the answers |
+| `engine.rs` | The loop that owns the index: takes messages, does the input and output that `live.rs` asks for, publishes snapshots |
+| `snapshot.rs` | The snapshot last published with the count of what is not in it, under one lock; and the look at the root, under a second |
+| `questions.rs` | Makes an answer from that snapshot, on the thread of whoever asks |
 | `protocol.rs` | What an engine and a client say to each other, as types for both: the first line, the requests, the answers, how far they can be trusted, the errors; and how each becomes a line |
 | `console.rs` | The conversation on the engine's own standard input and output |
 | `lister.rs` | The threads that list folders for the engine. One that panics ends the engine with an error that names the folder |
 | `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
-| `inbox.rs` | Whose turn it is: questions, or events and listings |
 | `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |
 | `answer.rs` | What was found together with how far it can be trusted, and the answer as text for people |
 | `serve.rs` | What an engine does for other programs |
@@ -77,11 +79,14 @@ Who uses whom; `core` is `kojast-core`, which uses nothing of `kojast`. Each lin
 
 ```
 main      uses watch, ask, answer, walk, store
-watch     uses serve, console, engine, lister, feed, inbox, protocol, channel, walk, threads, core
-serve     uses ask, engine (to pose a question), protocol, channel, threads
+watch     uses serve, console, engine, questions, snapshot, lister, feed, protocol, channel, walk, threads, core
+serve     uses ask, questions, protocol, channel, threads
 ask       uses protocol, channel, walk, threads
-console   uses engine (to pose a question), protocol, threads
-engine    uses answer, protocol, lister, feed, inbox, pool, shadow, walk, core
+console   uses questions, protocol, threads
+questions uses engine (its messages), snapshot, answer, protocol, pool, shadow, core
+engine    uses snapshot, lister, feed, pool, shadow, walk, core
+snapshot  uses protocol, core
+shadow    uses protocol, pool, core
 lister    uses walk, threads, core
 answer    uses protocol, core
 protocol  uses core
@@ -90,7 +95,6 @@ feed      uses core
 channel   uses serve/
 store     uses core
 pool      uses threads, core
-shadow    uses core
 ```
 
 In the core, `live` uses `index`, `index` uses `search` and `view`, and so does `blocks`; `keys` serves `live` and `index`. Left out: `error.rs` and `misleading.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
@@ -99,19 +103,26 @@ In the core, `live` uses `index`, `index` uses `search` and `view`, and so does 
 
 ## 4. The engine's threads
 
-**One thread owns the index.** It is the one that called `watch`. It alone applies changes and finds answers. Everything else sends it messages through one inbox:
+**One thread owns the index.** It is the one that called `watch`. It alone applies changes, and it answers nothing. What has changed reaches it as messages through one channel, in the order they were sent:
 
 | Thread | How many | Does |
 |---|---|---|
-| Owner | 1 | Applies events and listings, answers questions, turns each answer into bytes. Never waits for whoever asked. Packs the index, a step at a time, when nothing waits for it |
+| Owner | 1 | Applies events and listings, and publishes a snapshot when nothing waits for it, otherwise every 20 ms. Packs the index, a step at a time, when nothing waits for it |
 | Feed reader | 1 | Waits for the system's next batch of changes and passes it on |
 | Listers | up to 8, fewer on a smaller machine | List folders. At most 64 finished listings wait to be taken |
-| Searchers | one fewer than listers | Do the shares of a search together with the owner, which waits for them (`pool.rs`) |
-| Own input and output | 2; none with `--serve` at a terminal | Read commands from standard input, write answers to standard output |
-| Clients | 8 with `--serve` | Each serves one other program at a time, with deadlines |
+| Searchers | one fewer than listers | Do the shares of the searches together with the threads that ask, which wait for them (`pool.rs`) |
+| Own input and output | 2; none with `--serve` at a terminal | One reads commands from standard input and makes the answers, one writes them to standard output |
+| Clients | 8 with `--serve` | Each serves one other program at a time, with deadlines, and makes its answer |
 | Complaints | 1 with `--serve` | Says on standard error what broke, once |
 
-Questions have a queue of their own. After a question, events and listings get as much of the owner's time as the question took, so a question does not wait behind a burst and the index does not starve (`inbox.rs`).
+**Whoever asks makes the answer,** from the snapshot last published, so a question waits for no change and no change for a question. What keeps such an answer honest (`snapshot.rs`):
+
+- A batch of the feed is counted as unapplied before it is sent to the owner. The count goes down only in the hold of the lock in which a snapshot that has the batch is stored, and an answer takes both in one hold (K65). So an answer about a snapshot that lacks a known change says `behind`.
+- Before each answer the asking thread looks at the root, under a second lock that covers the look, the count and the message to the owner (K66). Nobody can see "no news" while another thread has the news and has not counted it.
+- What is promised begins with the count: a question that looked at the root before news of a change came back from the system can still be answered `live` in the moment before the change is counted, and it was sent before that change was known.
+- `taken_at` is the last moment at which the index was live, kept when the first change after it is counted.
+
+While changes wait to be applied, a search has the thread that asks and no other, so that the owner has processors left (K142). A panic or a failed share on the thread that asks ends the engine (K143).
 
 ## 5. Events are hints
 
@@ -142,7 +153,7 @@ Every answer, live or saved, for people or as JSON, says how far it can be trust
 | `total`, `truncated`, `limit` | All matches; whether rows were left out; the limit, 100 unless the request names one, 0 for all |
 | `view`, `hidden` | The view applied and how many matches it hid. `all` hides nothing. `tidy` hides what tools make: `.git`, `node_modules`, build output, caches (the table is in `view.rs`) |
 
-A cut answer can be `complete`: the index has the other rows. The order is by path or by size. What a query matches is in `docs/matches.md`. A search with more than 64 words, or one that took 5 seconds, has an error line and no answer (K69, K70).
+A cut answer can be `complete`: the index has the other rows. The order is by path or by size. What a query matches is in `docs/matches.md`. A search with more than 64 words, or one that took 5 seconds with the writing of its rows, has an error line and no answer (K69, K70, K141).
 
 ## 7. How another program asks
 
@@ -169,8 +180,8 @@ The index is a list of blocks in path order, each with some hundred entries in c
 
 - **The engine answers from the blocks,** and a saved file, whose format has not changed, is read into them.
 - **During the first scan** each listing is one change of the blocks. When no folder waits to be listed any more, the depths of all entries are checked, and only then is the scan over: a wrong depth is a wrong path, so it is an error that ends the engine, and no answer has said `complete` by then (`live.rs`, `see_if_scanned`; K125).
-- **Packing:** when the owner has nothing else to do, it asks whether the index is loose: it holds more than 1.3 times what it would if packed, or was changed as often as it has entries (K61). Then it writes 32 blocks anew, takes what has come meanwhile, and goes on when it is idle again. So a question waits for one such step at the most. An engine that is never idle is not packed; that costs memory, never a right answer (K124).
-- **Not built yet:** answers from a snapshot, off the owner thread (W26c); answers written as they are made, so an answer for all rows is still made whole in memory (W26d).
+- **Packing:** when the owner has nothing else to do, it asks whether the index is loose: it holds more than 1.3 times what it would if packed, or was changed as often as it has entries (K61). Then it writes 32 blocks anew, takes what has come meanwhile, and goes on when it is idle again. A question waits for none of it. An engine that is never idle is not packed; that costs memory, never a right answer (K124).
+- **Not built yet:** answers written as they are made, so an answer for all rows is still made whole in memory (W26d).
 
 The blocks are checked against the map in the tests of the core and, in shadow mode, in the running engine (`docs/verification.md`, section 2).
 

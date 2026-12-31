@@ -10,12 +10,12 @@
 //! [`Compared::Near`] it cannot see damage far from every change that is gone again before
 //! all is compared.
 
-use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt::Debug;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::Misfit;
 use super::map::{Hits, Map, row};
@@ -42,6 +42,8 @@ pub struct Counts {
     pub looks: u64,
     /// Answers to searches: their rows, order, total and what the view hid.
     pub answers: u64,
+    /// Those of the answers that the blocks were asked for by one thread.
+    pub by_one: u64,
     /// Steps of packing, after each of which everything was compared.
     pub packed: u64,
     /// Those of the changes that came between two steps of one packing.
@@ -60,7 +62,6 @@ impl Compared {
 }
 
 /// An index that is held twice.
-#[derive(Clone)]
 pub struct Shadow {
     map: Map,
     blocks: Blocks,
@@ -68,8 +69,8 @@ pub struct Shadow {
     /// Changes since the scan was over or packing was last done.
     changes: Option<u64>,
     is_packing: bool,
-    counts: Cell<Counts>,
-    difference: OnceCell<String>,
+    counts: Mutex<Counts>,
+    difference: OnceLock<String>,
 }
 
 impl Shadow {
@@ -80,13 +81,17 @@ impl Shadow {
             compared,
             changes: None,
             is_packing: false,
-            counts: Cell::default(),
-            difference: OnceCell::new(),
+            counts: Mutex::default(),
+            difference: OnceLock::new(),
         }
     }
 
     pub(super) fn map(&self) -> &Map {
         &self.map
+    }
+
+    pub(super) fn blocks(&self) -> &Blocks {
+        &self.blocks
     }
 
     /// The first difference, with what was done and the path. The index is not to be used any
@@ -97,7 +102,7 @@ impl Shadow {
 
     /// What has been compared so far.
     pub fn counts(&self) -> Counts {
-        self.counts.get()
+        *self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Compares every entry now, and asks whether the blocks are sound. The number of entries,
@@ -211,7 +216,10 @@ impl Shadow {
             same(&numbers, &(expected.total, expected.hidden))?;
             compare_rows(given.rows(), expected.rows.iter().copied())
         });
-        self.count(|counts| counts.answers += 1);
+        self.count(|counts| {
+            counts.answers += 1;
+            counts.by_one += u64::from(threads.count() <= 1);
+        });
         Ok(expected)
     }
 
@@ -273,9 +281,7 @@ impl Shadow {
     }
 
     fn count(&self, add: impl FnOnce(&mut Counts)) {
-        let mut counts = self.counts.get();
-        add(&mut counts);
-        self.counts.set(counts);
+        add(&mut self.counts.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -345,6 +351,7 @@ mod tests {
     use super::*;
     use crate::blocks::fault::{self, Fault};
     use crate::blocks::search::tests::Lost;
+    use crate::blocks::search::tests::Many;
     use crate::blocks::tests::{file, folder, tree};
     use crate::model::go_on;
     use crate::{Caller, Query, Sort, View};
@@ -399,6 +406,18 @@ mod tests {
             let gone = both.set_children("folder 0005".as_ref(), &listed, &none, &none);
             assert_eq!(gone.map(|gone| gone.len()), Ok(700));
             ask(&both, "1")?;
+            let what = Wanted::new(&Query {
+                text: "1",
+                sort: Sort::Path,
+                limit: 5,
+                view: View::All,
+                problems: 0,
+            });
+            let what = what.map_err(|why| why.to_string())?;
+            let by_many = both
+                .search(&what, &Many(3), &go_on())
+                .map(|hits| hits.total);
+            assert!(by_many.is_ok_and(|total| total > 5));
             both.scan_is_over()?;
             assert_eq!(both.is_loose(), both.blocks.is_loose());
             while !both.pack_some(3)? {}
@@ -406,8 +425,8 @@ mod tests {
             assert_eq!(both.difference(), None);
             let counts = both.counts();
             assert_eq!(
-                (counts.changes, counts.looks, counts.answers),
-                (6, 2, 4),
+                (counts.changes, counts.looks, counts.answers, counts.by_one),
+                (6, 2, 5, 4),
                 "{counts:?}"
             );
             // Near a change are some blocks of 512, and not all entries each time.

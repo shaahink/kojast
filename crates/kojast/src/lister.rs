@@ -389,7 +389,7 @@ mod tests {
     fn a_touch_on_the_root_lists_one_folder() -> TestResult {
         let temp = Temp::new()?;
         fs::create_dir_all(temp.0.join("d").join("e"))?;
-        let (mut feed, mut reader) = crate::feed::Feed::open(&temp.0)?;
+        let (mut feed, mut reader, _) = crate::feed::Feed::open(&temp.0)?;
         let (send, batches) = channel();
         start(move || while send.send(reader.next()).is_ok() {})?;
         let (listers, handed) = listers(2, &temp.0)?;

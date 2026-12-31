@@ -1,69 +1,50 @@
-//! The thread that owns the index: takes what comes in, applies it, and answers questions.
-//! It does the input and output that `live.rs` asks for; the rules about what is newer than
-//! what are there. `watch.rs` starts it and everything that sends to it.
+//! The thread that owns the index: takes what comes in, applies it, and publishes the state
+//! that questions are answered from. It does the input and output that `live.rs` asks for; the
+//! rules about what is newer than what are there. `watch.rs` starts it and everything that
+//! sends to it.
 //!
 //! All other threads only send messages, which arrive in one queue, so batches of the feed
 //! are applied in order. Listings of different folders arrive in any order; each has its
 //! own point in the feed.
 //!
-//! Questions do not stand in that queue: after each question the owner takes messages for
-//! about as long as the question took (`inbox.rs`). So an answer can come before the events
-//! that were there first. It then says `behind`, because those are counted before they are
-//! sent. The owner makes an answer into bytes, since it borrows from the index, and never
-//! waits for whoever asked.
+//! Questions do not come here (`questions.rs`). They read the latest snapshot, which is
+//! published when nothing waits, and every 20 ms while something does (`snapshot.rs`). Until
+//! then their answers say `behind`, because a change is counted before it is sent here.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Sender, channel};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::time::{Duration, Instant};
 
+use kojast_core::fault;
 use kojast_core::live::{Event, Listing, Live, Look, Work};
-use kojast_core::{Stop, Stopped, Wanted, fault};
 
-use crate::answer::search_trusting;
+use crate::Error;
 use crate::feed::{Feed, is_spelled_so};
-use crate::inbox::{self, Inbox, Next};
-use crate::lister::{Listers, usual_count};
+use crate::lister::Listers;
+#[cfg(feature = "shadow-mode")]
 use crate::pool::Pool;
-use crate::protocol::{
-    Following, Problems, Refusal, Report, Request, State, Taken, Trust, to_line,
-};
 #[cfg(feature = "shadow-mode")]
 use crate::shadow;
+use crate::snapshot::{Latest, Snapshot};
 use crate::walk::{is_gone, look, not_seen};
-use crate::{Error, Problem, Query, unix_seconds};
 
 pub(crate) enum Message {
     /// A batch from the feed, or why there will be no more.
     Feed(io::Result<Vec<u8>>),
     /// A listing of the folder, or that its lister panicked.
     Listed(PathBuf, u64, Result<Listing, Error>),
-    /// Our own input has ended and all of it is answered, or it broke, or our output. Not
-    /// sent by an engine that serves others.
-    InputEnded(Result<(), Error>),
-}
-
-/// A line that wants an answer.
-pub(crate) struct Question {
-    pub line: String,
-    /// The largest answer, in bytes.
-    pub bound: usize,
-    /// For the answer, with the end of its line. If nobody waits for it any more, it is
-    /// dropped.
-    pub reply: Sender<Vec<u8>>,
-}
-
-pub(crate) type Post = inbox::Post<Message, Question>;
-
-/// Asks the owner of the index and waits for the answer. `None` if the owner is gone.
-pub(crate) fn question(post: &Post, line: String, bound: usize) -> Option<Vec<u8>> {
-    let (reply, answer) = channel();
-    let asked = post.ask(Question { line, bound, reply });
-    // Dropped: it can only mean that the owner is gone, which is what `None` says.
-    asked.then(|| answer.recv().ok()).flatten()
+    /// News of the root that a question has met, or that the root is gone.
+    Root(io::Result<Event>),
+    /// The engine is to end: our own input has ended and all of it is answered, or it broke,
+    /// or our output, all of which an engine that serves others does not say; or a question
+    /// has met a mistake in this program.
+    Ended(Result<(), Error>),
+    /// Both indexes are to be asked this too. The sender is for what has been compared, if
+    /// that was the question. True if the answer is searched for by one thread.
+    #[cfg(feature = "shadow-mode")]
+    Compare(String, bool, std::sync::mpsc::Sender<Vec<u8>>),
 }
 
 /// How long a root that is not watched is left alone before it is asked for again. As the
@@ -79,44 +60,47 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
-/// How many blocks are packed in one step, for which a question may have to wait: about 10 ms
+/// How many blocks are packed in one step, for which a change may have to wait: about 10 ms
 /// (`docs/decisions.md`, K62).
 const PACKED_AT_ONCE: usize = 32;
 
-/// How long a search may take (`docs/decisions.md`, K69). Nothing is applied meanwhile, and
-/// nobody else is answered.
-const SEARCH_PATIENCE: Duration = Duration::from_secs(5);
+/// How long changes that were applied may wait to be published while more come in
+/// (`docs/decisions.md`, K68).
+const PUBLISHING_PAUSE: Duration = Duration::from_millis(20);
 
 pub(crate) struct Watcher {
     root: Root,
     feed: Feed,
     pub live: Live,
     listers: Listers,
-    /// As many as there are listers, with the thread that owns the index.
-    searchers: Pool,
-    /// Batches read from the feed and not applied yet.
-    unapplied: Arc<AtomicUsize>,
+    latest: Arc<Latest>,
+    /// How many of the changes counted in `latest` are applied and not published yet.
+    applied: usize,
+    published_at: Instant,
     /// Since when the root is left alone, or when it was last asked for since then.
     root_alone_since: Option<Instant>,
-    age: Age,
-    /// [`SEARCH_PATIENCE`], but for a test.
-    patience: Duration,
-    /// Said when an answer is too large; see [`Refusal`](crate::protocol::Refusal).
-    or_else: String,
+    /// For what is asked of both indexes.
+    #[cfg(feature = "shadow-mode")]
+    searchers: Pool,
     #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
     fault: every_fiftieth::Fault,
 }
 
+/// No question is answered from an index that nobody keeps true any more.
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.latest.end();
+    }
+}
+
 impl Watcher {
-    /// Of a root that `feed` watches already, with nothing listed yet. `started` is when
-    /// the scan began, in seconds, and `unapplied` counts what the feed has sent.
+    /// Of a root that `feed` watches already, with nothing listed yet. Questions are
+    /// answered from what it publishes in `latest`.
     pub fn new(
         root: Root,
         feed: Feed,
         listers: Listers,
-        unapplied: Arc<AtomicUsize>,
-        started: i64,
-        or_else: String,
+        latest: Arc<Latest>,
     ) -> Result<Self, Error> {
         #[cfg(not(feature = "shadow-mode"))]
         let live = Live::new();
@@ -127,72 +111,101 @@ impl Watcher {
             feed,
             live,
             listers,
-            searchers: Pool::new(usual_count())?,
-            unapplied,
+            latest,
+            applied: 0,
+            published_at: Instant::now(),
             root_alone_since: None,
-            age: Age(started),
-            patience: SEARCH_PATIENCE,
-            or_else,
+            #[cfg(feature = "shadow-mode")]
+            searchers: Pool::new(crate::lister::usual_count())?,
             #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
             fault: every_fiftieth::Fault::new(),
         })
     }
 
     /// Until an error, or until our own input has ended.
-    pub fn serve(&mut self, mut inbox: Inbox<Message, Question>) -> Result<(), Error> {
+    pub fn serve(&mut self, messages: &Receiver<Message>) -> Result<(), Error> {
         self.do_work()?;
+        let mut goes_on = true;
         loop {
             self.ask_for_root()?;
-            let begin = Instant::now();
-            match inbox.take() {
-                Some(Next::Question(question)) => {
-                    self.check_root()?;
-                    let answer = self.answer(&question.line, question.bound)?;
-                    #[cfg(feature = "shadow-mode")]
-                    shadow::agreed(&self.live)?;
-                    // Dropped: who does not wait for it any more has left.
-                    drop(question.reply.send(answer));
+            let message = match messages.try_recv() {
+                Ok(message) => Some(message),
+                Err(TryRecvError::Disconnected) => return Err(all_ended()),
+                // Whoever ended it has sent the reason before that.
+                Err(TryRecvError::Empty) if !goes_on => {
+                    return Err(Error::Worker("a lock was left broken".into()));
                 }
-                Some(Next::Message(Message::Feed(batch))) => {
+                Err(TryRecvError::Empty) => {
+                    // Only now, so whatever comes waits for one step at the most, and an engine
+                    // that has much to do does not look at every block each time (K124).
+                    let is_packing = self.live.pack_some(PACKED_AT_ONCE)?;
+                    goes_on = self.publish()?;
+                    match is_packing || !goes_on {
+                        true => None,
+                        false => self.wait(messages)?,
+                    }
+                }
+            };
+            match message {
+                None => {}
+                Some(Message::Feed(batch)) => {
                     if batch.is_err() {
                         self.check_root()?; // Says it better if the root is gone.
                     }
                     self.apply(&batch.map_err(|e| self.broken("read the changes of", e))?)?;
-                    self.unapplied.fetch_sub(1, Ordering::SeqCst);
+                    self.applied += 1;
                 }
-                Some(Next::Message(Message::Listed(folder, point, listing))) => {
+                Some(Message::Listed(folder, point, listing)) => {
                     self.listed(&folder, point, listing?)?;
                 }
-                Some(Next::Message(Message::InputEnded(how))) => return how,
-                None => {
-                    // Only now, so whatever comes waits for one step at the most, and an engine
-                    // that has much to do does not look at every block each time (K124).
-                    let is_packing = self.live.pack_some(PACKED_AT_ONCE)?;
-                    // If it is live now, it is until something comes.
-                    let state = trust(&self.live, self.unapplied(), 1, ()).state;
-                    let root = self.root_alone_since.map(|_| ROOT_PAUSE);
-                    let waited = inbox.wait(is_packing.then_some(Duration::ZERO).or(root));
-                    waited.map_err(|_| Error::Worker("all of them ended".into()))?;
-                    self.age.taken_at(state, unix_seconds(SystemTime::now())?);
+                Some(Message::Root(news)) => self.news_of_root(news)?,
+                Some(Message::Ended(how)) => return how,
+                #[cfg(feature = "shadow-mode")]
+                Some(Message::Compare(line, by_one, reply)) => {
+                    let searchers = (!by_one).then_some(&self.searchers);
+                    shadow::ask_both(&self.live, &line, searchers, &reply);
                 }
             }
-            // In a check the owner is hardly ever idle, so it packs after each turn too.
+            // In a check the owner is hardly ever idle, so it packs after each turn too. No
+            // state is published before it was compared.
             #[cfg(feature = "shadow-mode")]
             self.live
                 .pack_some(PACKED_AT_ONCE)
                 .map_err(Error::from)
                 .and_then(|_| shadow::agreed(&self.live))?;
-            // Nothing was in hand after a wait, and then this says nothing.
-            inbox.took(begin.elapsed());
             if self.live.root_is_gone {
                 let gone = io::Error::from(io::ErrorKind::NotFound);
                 return Err(self.broken("keep watching", gone));
             }
+            if self.published_at.elapsed() >= PUBLISHING_PAUSE {
+                goes_on = self.publish()?;
+            }
         }
     }
 
-    fn unapplied(&self) -> usize {
-        self.unapplied.load(Ordering::SeqCst)
+    /// The next message; nothing if it is time to ask for the root again.
+    fn wait(&self, messages: &Receiver<Message>) -> Result<Option<Message>, Error> {
+        let received = match self.root_alone_since {
+            None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(_) => messages.recv_timeout(ROOT_PAUSE),
+        };
+        match received {
+            Ok(message) => Ok(Some(message)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(all_ended()),
+        }
+    }
+
+    /// Lets questions see the index as it is now. False if the engine is to end, for a reason
+    /// that is among the messages.
+    fn publish(&mut self) -> Result<bool, Error> {
+        let applied = std::mem::take(&mut self.applied);
+        let goes_on = self.latest.publish(Snapshot::of(&self.live), applied);
+        self.published_at = Instant::now();
+        if !goes_on {
+            self.check_root()?; // If that is why, not many messages later.
+        }
+        Ok(goes_on)
     }
 
     /// Applies one batch, record by record: watching or forgetting a folder because
@@ -247,13 +260,19 @@ impl Watcher {
 
     /// Asks for news of the root that the feed does not deliver. An error if it is gone.
     fn check_root(&mut self) -> Result<(), Error> {
-        let news = self.feed.check_root();
-        if let Some(event) = news.map_err(|e| self.broken("keep watching", e))? {
-            let disk = &self.root.disk;
-            self.live.apply(event, |path| look_for(&disk.join(path)))?;
-            self.do_work()?;
+        match self.latest.look_at_root(|news| news) {
+            Some(news) => self.news_of_root(news),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Of a look by this thread or another. It was counted.
+    fn news_of_root(&mut self, news: io::Result<Event>) -> Result<(), Error> {
+        let event = news.map_err(|e| self.broken("keep watching", e))?;
+        let disk = &self.root.disk;
+        self.live.apply(event, |path| look_for(&disk.join(path)))?;
+        self.applied += 1;
+        self.do_work()
     }
 
     /// While the root is not watched: has it read again when [`ROOT_PAUSE`] has passed. Asked
@@ -301,100 +320,13 @@ impl Watcher {
         Ok(())
     }
 
-    /// The line that answers `line`, of at most `bound` bytes.
-    fn answer(&mut self, line: &str, bound: usize) -> Result<Vec<u8>, Error> {
-        #[cfg(feature = "shadow-mode")]
-        if line == shadow::COMPARE {
-            return Ok(shadow::compare(&self.live));
-        }
-        match Request::read(line) {
-            Ok(Request::Search(request)) => self.search(&(&request).into(), bound),
-            Ok(Request::Status(request)) => self.status(request.problems, bound),
-            Err(refusal) => Ok(refusal.line()),
-        }
-    }
-
-    fn status(&self, problems: usize, bound: usize) -> Result<Vec<u8>, Error> {
-        let status = report(&self.live, self.unapplied(), problems);
-        to_line(&status, bound, &self.or_else)
-    }
-
-    fn search(&mut self, query: &Query, bound: usize) -> Result<Vec<u8>, Error> {
-        // Read once: the age must go by the same state as the one that is said.
-        let unapplied = self.unapplied();
-        let state = trust(&self.live, unapplied, 1, ()).state;
-        let now = unix_seconds(SystemTime::now())?;
-        let taken = Taken::at(&self.root.shown, self.age.taken_at(state, now), now);
-        let trust = trust(&self.live, unapplied, query.problems, taken);
-        let wanted = match Wanted::new(query) {
-            Ok(wanted) => wanted,
-            Err(why) => return Ok(Refusal::TooManyWords(why).line()),
-        };
-        let (begin, patience) = (Instant::now(), self.patience);
-        let stop: Stop = Arc::new(move || begin.elapsed() >= patience);
-        let index = self.live.index();
-        match search_trusting(index, trust, query, &wanted, &self.searchers, &stop) {
-            Ok(found) => to_line(&found, bound, &self.or_else),
-            Err(Stopped::Asked) => Ok(Refusal::SearchStopped(patience.as_secs()).line()),
-            // A thread of the search has failed, which ends the engine as with a lister.
-            Err(why) => Err(Error::Search(why)),
-        }
-    }
-
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
         Error::io(doing, &self.root.shown, error)
     }
 }
 
-/// The last moment, in seconds, at which the index was live: then it had everything. At
-/// first the start of the scan, before which nobody was looking.
-struct Age(i64);
-
-impl Age {
-    /// How old an answer has to say it is that is given `now` in this state.
-    fn taken_at(&mut self, state: State, now: i64) -> i64 {
-        if state == State::Live {
-            self.0 = now;
-        }
-        self.0
-    }
-}
-
-/// How far the index can be trusted. `unapplied` batches of the feed wait to be applied.
-/// Each list names `most` paths, or all if that is 0.
-fn trust<T>(live: &Live, unapplied: usize, most: usize, taken: T) -> Trust<T> {
-    let following = Following {
-        scanned: live.scanned,
-        pending: live.waiting() + unapplied,
-        unwatched: problems(&live.unwatched, most),
-    };
-    let refused = problems(&live.refused, most);
-    Trust::judge(
-        Some(following),
-        refused,
-        problems(&live.failed, most),
-        taken,
-    )
-}
-
-/// The answer to `status`.
-fn report(live: &Live, unapplied: usize, most_problems: usize) -> Report {
-    let marker = live.marker.as_ref();
-    Report {
-        trust: trust(live, unapplied, most_problems, ()),
-        marker: marker.map(|name| name.to_string_lossy().into_owned()),
-        events: live.events,
-        lost: live.lost,
-        entries: live.index().len(),
-    }
-}
-
-fn problems(all: &BTreeMap<PathBuf, String>, most: usize) -> Problems {
-    let problem = |(path, error): (&PathBuf, &String)| Problem {
-        path: path.clone(),
-        error: error.clone(),
-    };
-    Problems::of(all.iter().map(problem), most)
+fn all_ended() -> Error {
+    Error::Worker("all of them ended".into())
 }
 
 /// What has the name `path` now. An event can give a name that is no longer the right
@@ -446,24 +378,25 @@ mod tests {
     use std::ffi::OsString;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
     #[cfg(any(target_os = "linux", windows))]
     use std::sync::mpsc::Receiver;
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{Sender, channel};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use kojast_core::Caller;
     use kojast_core::live::{Change, Event, Listing, Live, Look, Work};
+    use kojast_core::{Caller, Stop, Wanted};
     use serde_json::{Value, json};
 
-    use super::{
-        Age, Feed, Inbox, Listers, Message, Post, Query, Refusal, Root, State, Stop, Taken, Trust,
-        Wanted, Watcher, question, report, search_trusting, to_line, trust,
-    };
-    use crate::protocol::{PROTOCOL, hello};
+    use super::{Feed, Latest, Listers, Message, Root, Snapshot, Watcher};
+    use crate::answer::search_trusting;
+    use crate::feed::Place;
+    use crate::lister::usual_count;
+    use crate::protocol::{PROTOCOL, Refusal, Taken, Trust, hello, to_line};
+    use crate::questions::Questions;
     use crate::threads::start;
-    use crate::{Answer, Entry, Hints, Index, Kind, Reply, SavedIndex, Sort, View, search};
+    use crate::{Answer, Entry, Hints, Index, Kind, Query, Reply, SavedIndex, Sort, View, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -541,9 +474,17 @@ mod tests {
             view: View::All,
             problems: 10,
         };
-        let taken_at = Age(1).taken_at(trust(live, unapplied, 1, ()).state, 9);
-        let taken = Taken::at(Path::new("r"), taken_at, 9);
-        let trust = trust(live, unapplied, query.problems, taken);
+        // It began at 1, and it is 9 now. The changes that wait have come in between.
+        let time = Arc::new(AtomicI64::new(1));
+        let clock = Arc::clone(&time);
+        let clock = move || clock.load(Ordering::SeqCst);
+        let latest = Latest::new(Snapshot::of(live), clock, || Ok(None));
+        (0..unapplied).for_each(|_| latest.raise());
+        time.store(9, Ordering::SeqCst);
+        let reading = latest.read().ok_or("it is over")?;
+        let taken = Taken::at(Path::new("r"), reading.taken_at, reading.now);
+        let snapshot = &reading.snapshot;
+        let trust = snapshot.trust(reading.unapplied, query.problems, taken);
         let answer = answer_of(live, trust, &query)?;
         let answer = serde_json::to_value(answer)?;
         let is_complete = reasons.is_empty();
@@ -552,7 +493,7 @@ mod tests {
         assert_eq!(answer["state"], state, "{answer}");
         assert_eq!(answer["reasons"], json!(reasons), "{answer}");
         assert_eq!(answer["results"].as_array().map(Vec::len), Some(found));
-        let status = serde_json::to_value(report(live, unapplied, 10))?;
+        let status = serde_json::to_value(snapshot.report(unapplied, 10))?;
         for field in [
             "status",
             "state",
@@ -668,7 +609,7 @@ mod tests {
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(folder.join("d"))?;
         let disk = fs::canonicalize(&folder)?;
-        let (mut feed, mut reader) = Feed::open(&disk)?;
+        let (mut feed, mut reader, place) = Feed::open(&disk)?;
         let (send, batches) = channel();
         start(move || while send.send(reader.next()).is_ok() {})?;
         let (send, listed) = channel();
@@ -680,7 +621,7 @@ mod tests {
             shown: folder.clone(),
             disk: disk.clone(),
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
+        let (mut watcher, _) = watcher_of(root, feed, listers, place, channel().0)?;
         watcher.do_work()?;
         let (root, point, listing) = listed.recv_timeout(limit)?;
         watcher.listed(&root, point, listing?)?;
@@ -714,27 +655,29 @@ mod tests {
         fs::create_dir_all(folder.join("bad one"))?;
         fs::create_dir_all(folder.join("good"))?;
         let disk = fs::canonicalize(&folder)?;
-        let (mut feed, mut reader) = Feed::open(&disk)?;
+        let (mut feed, mut reader, place) = Feed::open(&disk)?;
         start(move || while reader.next().is_ok() {})?;
         feed.watch(Path::new(""))?;
-        let (post, inbox) = Inbox::new();
+        let (post, messages) = channel();
         let list_post = post.clone();
         let list = |path: &Path| {
             assert!(!path.ends_with("bad one"), "on purpose");
             crate::lister::list(path)
         };
-        let hand_over =
-            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
+        let hand_over = move |folder, point, listing| {
+            let listed = Message::Listed(folder, point, listing);
+            list_post.send(listed).is_ok()
+        };
         let listers = Listers::start_with(2, &disk, list, hand_over)?;
         let root = Root {
             shown: folder.clone(),
             disk,
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
+        // It has a sender, so nobody being left to send is not why it ended.
+        let (mut watcher, _) = watcher_of(root, feed, listers, place, post)?;
         let (send, ended) = channel();
-        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
+        start(move || drop(send.send(watcher.serve(&messages).map_err(|e| e.to_string()))))?;
         let ended = ended.recv_timeout(Duration::from_secs(30));
-        drop(post); // Until here somebody could still send, so that is not why it ended.
         fs::remove_dir_all(&folder)?;
         let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
         let error = error.ok_or("no error")?;
@@ -754,7 +697,7 @@ mod tests {
         for (name, why) in [("nowhere/x", "nowhere"), (&"x".repeat(60_001), "too long")] {
             let name = OsString::from(name);
             let list = move |_: &Path| Listing::Names(vec![(name.clone(), seen(Kind::File))]);
-            let (folder, _post, ended) = engine_until_it_ends("kojast-misfit", list, |_| {})?;
+            let (folder, _, ended) = engine_until_it_ends("kojast-misfit", list, |_, _| {})?;
             let ended = ended.recv_timeout(Duration::from_secs(10));
             fs::remove_dir_all(&folder)?;
             let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
@@ -764,18 +707,36 @@ mod tests {
         Ok(())
     }
 
+    /// An engine that is not started, and what answers from it and posts to `owner`.
+    #[cfg(any(target_os = "linux", windows))]
+    fn watcher_of(
+        root: Root,
+        feed: Feed,
+        listers: Listers,
+        mut place: Place,
+        owner: Sender<Message>,
+    ) -> Result<(Watcher, Questions), crate::Error> {
+        let first = Snapshot::of(&Live::new());
+        let latest = Arc::new(Latest::new(first, || 0, move || place.look()));
+        let known = Arc::clone(&latest);
+        let questions = Questions::new(&root.shown, known, usual_count(), String::new(), owner)?;
+        Ok((Watcher::new(root, feed, listers, latest)?, questions))
+    }
+
     #[cfg(any(target_os = "linux", windows))]
     fn engine_without_events(
         name: &str,
         list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
-        prepare: impl FnOnce(&mut Watcher),
-    ) -> Result<(PathBuf, Post), Box<dyn Error>> {
-        let (folder, post, _) = engine_until_it_ends(name, list, prepare)?;
-        Ok((folder, post))
+        prepare: impl FnOnce(&mut Watcher, &mut Questions),
+    ) -> Result<(PathBuf, Arc<Questions>), Box<dyn Error>> {
+        let (folder, questions, _) = engine_until_it_ends(name, list, prepare)?;
+        Ok((folder, questions))
     }
 
     /// How an engine ended.
     type How = Result<(), String>;
+
+    type Started = (PathBuf, Arc<Questions>, Receiver<How>);
 
     /// An engine over a new folder that holds the folder `d`, and how it ends. No event
     /// reaches it. `prepare` is called before it starts.
@@ -783,41 +744,44 @@ mod tests {
     fn engine_until_it_ends(
         name: &str,
         list: impl Fn(&Path) -> Listing + Clone + Send + 'static,
-        prepare: impl FnOnce(&mut Watcher),
-    ) -> Result<(PathBuf, Post, Receiver<How>), Box<dyn Error>> {
+        prepare: impl FnOnce(&mut Watcher, &mut Questions),
+    ) -> Result<Started, Box<dyn Error>> {
         let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("d"))?;
         let disk = fs::canonicalize(&folder)?;
-        let (mut feed, mut reader) = Feed::open(&disk)?;
+        let (mut feed, mut reader, place) = Feed::open(&disk)?;
         start(move || while reader.next().is_ok() {})?;
         feed.watch(Path::new(""))?;
-        let (post, inbox) = Inbox::new();
+        let (post, messages) = channel();
         let list_post = post.clone();
-        let hand_over =
-            move |folder, point, listing| list_post.send(Message::Listed(folder, point, listing));
+        let hand_over = move |folder, point, listing| {
+            let listed = Message::Listed(folder, point, listing);
+            list_post.send(listed).is_ok()
+        };
         let listers = Listers::start_with(1, &disk, list, hand_over)?;
         let root = Root {
             shown: folder.clone(),
             disk,
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
-        prepare(&mut watcher);
+        let (mut watcher, mut questions) = watcher_of(root, feed, listers, place, post)?;
+        prepare(&mut watcher, &mut questions);
         let (send, ended) = channel();
-        start(move || drop(send.send(watcher.serve(inbox).map_err(|e| e.to_string()))))?;
-        Ok((folder, post, ended))
+        start(move || drop(send.send(watcher.serve(&messages).map_err(|e| e.to_string()))))?;
+        Ok((folder, Arc::new(questions), ended))
     }
 
     /// K69. The answer says so and has no rows, and the next question is answered.
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_search_that_takes_too_long_is_an_error_line_and_the_engine_goes_on() -> TestResult {
-        let prepare = |watcher: &mut Watcher| watcher.patience = Duration::ZERO;
+        let prepare =
+            |_: &mut Watcher, questions: &mut Questions| questions.patience = Duration::ZERO;
         let list = crate::lister::list;
-        let (folder, post) = engine_without_events("kojast-slow-search", list, prepare)?;
-        let live = wait_for(&post, "live");
+        let (folder, questions) = engine_without_events("kojast-slow-search", list, prepare)?;
+        let live = wait_for(&questions, "live");
         let mut answers = [r#"{"search":"d"}"#, r#"{"search":"","view":"tidy"}"#]
-            .map(|line| question(&post, line.into(), usize::MAX));
-        let after = wait_for(&post, "live");
+            .map(|line| questions.answer(line, usize::MAX));
+        let after = wait_for(&questions, "live");
         fs::remove_dir_all(&folder)?;
         live?;
         for answer in answers.iter_mut() {
@@ -829,20 +793,200 @@ mod tests {
         Ok(())
     }
 
+    /// A question is held after it has read the state, while `d` waits to be listed. Then `d`
+    /// is listed, and another question must see that it was.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_question_that_is_held_does_not_hold_up_the_changes() -> TestResult {
+        let limit = Duration::from_secs(30);
+        let (list_d, may_list) = channel::<()>();
+        let may_list = Mutex::new(may_list);
+        let may_list = Arc::new(may_list);
+        let list = move |path: &Path| {
+            if path.ends_with("d") {
+                drop(may_list.lock().map(|may| may.recv_timeout(limit))); // Or in the end.
+            }
+            crate::lister::list(path)
+        };
+        let ((held, is_held), (go_on, may_go_on)) = (channel(), channel::<()>());
+        let may_go_on = Mutex::new(may_go_on);
+        let prepare = |_: &mut Watcher, questions: &mut Questions| {
+            questions.amid_question.set(move || {
+                let _ = held.send(()); // The test may have ended.
+                drop(may_go_on.lock().map(|may| may.recv_timeout(2 * limit)));
+            });
+        };
+        let (folder, questions) = engine_without_events("kojast-held-question", list, prepare)?;
+        let (send, answers) = channel();
+        let (asking, waiting) = (Arc::clone(&questions), send.clone());
+        start(move || {
+            let answer = asking.answer(r#"{"search":"","problems":1}"#, usize::MAX);
+            drop(send.send(answer.ok_or_else(|| "the engine ended".to_string())));
+        })?;
+        is_held.recv_timeout(limit)?;
+        list_d.send(())?;
+        start(move || {
+            let settled = wait_for(&questions, "live").map_err(|e| e.to_string());
+            drop(waiting.send(settled.map(|status| status.to_string().into_bytes())));
+        })?;
+        let settled = answers.recv_timeout(limit);
+        go_on.send(())?;
+        let held = answers.recv_timeout(limit);
+        fs::remove_dir_all(&folder)?;
+        settled.map_err(|_| "the held question holds up the engine")??;
+        let held = json_of(Some(held??))?;
+        assert_eq!(held["state"], "scanning", "as it was when it was asked");
+        Ok(())
+    }
+
+    fn json_of(answer: Option<Vec<u8>>) -> Result<Value, Box<dyn Error>> {
+        Ok(serde_json::from_slice(&answer.ok_or("no answer")?)?)
+    }
+
+    /// What this task must never break: a file is made on the real disk, and from the moment
+    /// that its batch is known no answer is `complete` before the file is in it. The owner is
+    /// this thread, so each step is held for as long as it is looked at.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_change_that_is_known_and_not_published_makes_every_answer_behind() -> TestResult {
+        let limit = Duration::from_secs(30);
+        let folder = std::env::temp_dir().join(format!("kojast-known-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let disk = fs::canonicalize(&folder)?;
+        let (mut feed, mut reader, mut place) = Feed::open(&disk)?;
+        let (send, listed) = channel();
+        let listers = Listers::start(1, &disk, move |folder, point, listing| {
+            send.send((folder, point, listing)).is_ok()
+        })?;
+        let (send, batches) = channel();
+        let root = Root {
+            shown: folder.clone(),
+            disk: disk.clone(),
+        };
+        let first = Snapshot::of(&Live::new());
+        let latest = Arc::new(Latest::new(first, || 0, move || place.look()));
+        let known = Arc::clone(&latest);
+        start(move || {
+            crate::watch::read_feed(|| reader.next(), None::<fs::File>, &known, &send);
+        })?;
+        feed.watch(Path::new(""))?;
+        let asks = Arc::clone(&latest);
+        let questions = Questions::new(&folder, asks, 2, String::new(), channel().0)?;
+        let mut watcher = Watcher::new(root, feed, listers, latest)?;
+        let says = || -> Result<(String, String, u64, u64), Box<dyn Error>> {
+            let answer = questions.answer("search new", usize::MAX);
+            let answer = json_of(answer)?;
+            let status = json_of(questions.answer("status", usize::MAX))?;
+            assert_eq!(answer["state"], status["state"]);
+            assert_eq!(answer["pending"], status["pending"]);
+            let text = |name: &str| answer[name].as_str().unwrap_or("").to_string();
+            let number = |name: &str| answer[name].as_u64().unwrap_or(u64::MAX);
+            Ok((
+                text("status"),
+                text("state"),
+                number("pending"),
+                number("total"),
+            ))
+        };
+        let expect = |status: &str, state: &str, pending, total| {
+            (status.to_string(), state.to_string(), pending, total)
+        };
+
+        watcher.do_work()?;
+        let (path, point, listing) = listed.recv_timeout(limit)?;
+        watcher.listed(&path, point, listing?)?;
+        assert_eq!(says()?, expect("partial", "scanning", 1, 0));
+        assert!(watcher.publish()?);
+        assert_eq!(says()?, expect("complete", "live", 0, 0));
+
+        fs::write(disk.join("new"), "")?;
+        let mut waiting = Vec::new();
+        // One batch at the least; the system may give more, and then each counts.
+        waiting.push(batches.recv_timeout(limit)?);
+        let known = says()?;
+        assert_eq!((&*known.0, &*known.1, known.3), ("partial", "behind", 0));
+        assert!(known.2 >= 1);
+        while watcher.live.index().len() == 0 {
+            let message = waiting
+                .pop()
+                .map_or_else(|| batches.recv_timeout(limit), Ok)?;
+            let Message::Feed(batch) = message else {
+                return Err("no batch".into());
+            };
+            watcher.apply(&batch?)?;
+            watcher.applied += 1;
+            // Applied, and answers cannot see it yet.
+            let applied = says()?;
+            assert_eq!((&*applied.1, applied.3), ("behind", 0));
+        }
+        assert!(watcher.publish()?);
+        let after = says()?;
+        fs::remove_dir_all(&folder)?;
+        // Of one change the system can give another batch at any moment.
+        let is_whole = after == expect("complete", "live", 0, 1);
+        assert!(is_whole || after.1 == "behind" && after.3 == 1, "{after:?}");
+        Ok(())
+    }
+
+    /// Each asks for other things and more than once, so they are at it at the same time.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn eight_who_ask_at_once_get_what_one_gets() -> TestResult {
+        let (folder, _watcher, questions, ..) = loose_engine("kojast-eight")?;
+        let lines: Vec<String> = ["file", "9", "\"e 39\"", "", "new", "zz", "e 1 2", "0 0"]
+            .iter()
+            .enumerate()
+            .map(|(n, text)| {
+                let sort = ["path", "size"][n % 2];
+                json!({"search": text, "sort": sort, "limit": 500 * n}).to_string()
+            })
+            .collect();
+        let ask = |questions: &Questions, line: &str| questions.answer(line, usize::MAX);
+        let alone: Vec<_> = lines.iter().map(|l| ask(&questions, l)).collect();
+        assert!(alone.iter().all(Option::is_some));
+        let (send, answers) = channel();
+        let together = Arc::new(std::sync::Barrier::new(lines.len()));
+        for first in 0..lines.len() {
+            let (send, together) = (send.clone(), Arc::clone(&together));
+            let (questions, lines) = (Arc::clone(&questions), lines.clone());
+            start(move || {
+                together.wait();
+                for n in (0..3 * lines.len()).map(|n| (first + n) % lines.len()) {
+                    drop(send.send((n, questions.answer(&lines[n], usize::MAX))));
+                }
+            })?;
+        }
+        for _ in 0..3 * lines.len() * lines.len() {
+            let (n, answer) = answers.recv_timeout(Duration::from_secs(60))?;
+            assert!(answer == alone[n], "{}", lines[n]);
+        }
+        fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    type Loose = (
+        PathBuf,
+        Watcher,
+        Arc<Questions>,
+        Sender<Message>,
+        Receiver<Message>,
+    );
+
     /// An engine that is not started, over an empty folder, whose index has the folder `d` with
     /// 40,000 files and was changed as often as it has entries, so it is loose: some 80 blocks.
     #[cfg(any(target_os = "linux", windows))]
-    fn loose_engine(name: &str) -> Result<(PathBuf, Watcher), Box<dyn Error>> {
+    fn loose_engine(name: &str) -> Result<Loose, Box<dyn Error>> {
         let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(&folder)?;
         let disk = fs::canonicalize(&folder)?;
-        let (feed, _) = Feed::open(&disk)?;
+        let (feed, _, place) = Feed::open(&disk)?;
         let listers = Listers::start_with(1, &disk, |_| Listing::Gone, |_, _, _| true)?;
         let root = Root {
             shown: folder.clone(),
             disk,
         };
-        let mut watcher = Watcher::new(root, feed, listers, Arc::default(), 0, String::new())?;
+        let (owner, messages) = channel();
+        let (mut watcher, questions) = watcher_of(root, feed, listers, place, owner.clone())?;
         let file = |size| {
             Look::Entry(Entry {
                 kind: Kind::File,
@@ -868,14 +1012,52 @@ mod tests {
             let new = Event::Name(Path::new("d").join("new"), Change::Appeared);
             watcher.live.apply(new, |_| file(size))?;
         }
-        Ok((folder, watcher))
+        assert!(watcher.publish()?);
+        Ok((folder, watcher, Arc::new(questions), owner, messages))
+    }
+
+    /// A program that uses the library can still hold what answers when the owner has ended.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn nothing_is_answered_once_the_owner_is_gone() -> TestResult {
+        let (folder, watcher, questions, ..) = loose_engine("kojast-owner-gone")?;
+        let before = questions.answer("status", usize::MAX);
+        drop(watcher);
+        let after = questions.answer("status", usize::MAX);
+        fs::remove_dir_all(&folder)?;
+        assert!(before.is_some() && after.is_none());
+        Ok(())
+    }
+
+    /// K68. All messages are there from the start, so it is never idle, and the last one ends it.
+    /// Nothing was published for 20 ms, so the first change is, before the second is taken.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn changes_are_published_while_more_wait() -> TestResult {
+        let (folder, mut watcher, _questions, owner, messages) = loose_engine("kojast-busy")?;
+        for name in ["d", "e"] {
+            watcher.latest.raise();
+            let news = Event::Name(name.into(), Change::Vanished);
+            owner.send(Message::Root(Ok(news)))?;
+        }
+        owner.send(Message::Ended(Ok(())))?;
+        let long_ago = Instant::now().checked_sub(super::PUBLISHING_PAUSE);
+        watcher.published_at = long_ago.ok_or("the system has only just started")?;
+        watcher.serve(&messages)?;
+        let reading = watcher.latest.read();
+        fs::remove_dir_all(&folder)?;
+        let reading = reading.ok_or("it is over")?;
+        // None, if 20 ms went by with the second.
+        assert!(reading.unapplied < 2, "nothing was published");
+        assert_eq!(reading.snapshot.index.len(), 0);
+        Ok(())
     }
 
     /// A change of the index and a question fall between every two steps.
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn answers_are_right_between_the_steps_of_packing() -> TestResult {
-        let (folder, mut watcher) = loose_engine("kojast-steps")?;
+        let (folder, mut watcher, questions, ..) = loose_engine("kojast-steps")?;
         let mut left = Vec::new();
         let mut is_packing = true;
         while is_packing {
@@ -886,9 +1068,11 @@ mod tests {
                 let gone = Event::Name(gone, Change::Vanished);
                 watcher.live.apply(gone, |_| Look::Nothing)?;
             }
+            assert!(watcher.publish()?);
             for (text, sort) in [("file", "path"), ("\"e 39\"", "path"), ("", "size")] {
                 let line = json!({"search": text, "sort": sort, "limit": 0, "view": "all"});
-                let answer = watcher.answer(&line.to_string(), usize::MAX)?;
+                let answer = questions.answer(&line.to_string(), usize::MAX);
+                let answer = answer.ok_or("no answer")?;
                 let answer: Value = serde_json::from_slice(&answer)?;
                 let rows = answer["results"].as_array().ok_or("no rows")?;
                 let first = rows.first().ok_or("nothing found")?;
@@ -919,19 +1103,19 @@ mod tests {
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_loose_index_is_packed_when_nothing_else_is_to_be_done() -> TestResult {
-        let (folder, mut watcher) = loose_engine("kojast-loose")?;
+        let (folder, mut watcher, questions, owner, messages) = loose_engine("kojast-loose")?;
         let was_loose = watcher.live.index().is_loose();
         let limit = Instant::now() + Duration::from_secs(30);
         let mut found = Vec::new();
         while found.is_empty() || watcher.live.index().is_loose() && Instant::now() < limit {
-            let (post, inbox) = Inbox::new();
+            let (questions, owner) = (Arc::clone(&questions), owner.clone());
             let (send, answers) = channel();
             start(move || {
-                let line = r#"{"search":"file 3999","limit":3}"#.into();
-                drop(send.send(question(&post, line, usize::MAX)));
-                post.send(Message::InputEnded(Ok(())));
+                let line = r#"{"search":"file 3999","limit":3}"#;
+                drop(send.send(questions.answer(line, usize::MAX)));
+                drop(owner.send(Message::Ended(Ok(()))));
             })?;
-            watcher.serve(inbox)?;
+            watcher.serve(&messages)?;
             let answer = answers.recv()?.ok_or("no answer")?;
             let mut answer: Value = serde_json::from_slice(&answer)?;
             found.push((answer["total"].take(), answer["results"].take()));
@@ -946,11 +1130,11 @@ mod tests {
 
     /// Asks for the status until the state is `state`, for 30 seconds at the most.
     #[cfg(any(target_os = "linux", windows))]
-    fn wait_for(post: &Post, state: &str) -> Result<Value, Box<dyn Error>> {
+    fn wait_for(questions: &Questions, state: &str) -> Result<Value, Box<dyn Error>> {
         let limit = Instant::now() + Duration::from_secs(30);
         loop {
-            let line = "status".to_string();
-            let answer = question(post, line, usize::MAX).ok_or("the engine ended")?;
+            let answer = questions.answer("status", usize::MAX);
+            let answer = answer.ok_or("the engine ended")?;
             let answer: Value = serde_json::from_slice(&answer)?;
             if answer["state"] == state {
                 return Ok(answer);
@@ -972,11 +1156,11 @@ mod tests {
             true => Listing::Failed("on purpose".into()),
             false => crate::lister::list(path),
         };
-        let (folder, post) = engine_without_events("kojast-root-given-up", list, |_| {})?;
-        let named = wait_for(&post, "degraded")?;
+        let (folder, questions) = engine_without_events("kojast-root-given-up", list, |_, _| {})?;
+        let named = wait_for(&questions, "degraded")?;
         assert_eq!(named["unwatched_folders"]["count"], 1, "{named}");
         is_failing.store(false, Ordering::SeqCst);
-        let healthy = wait_for(&post, "live");
+        let healthy = wait_for(&questions, "live");
         fs::remove_dir_all(&folder)?;
         let healthy = healthy?;
         assert_eq!(
@@ -1002,9 +1186,9 @@ mod tests {
             drop(send.send(path.to_path_buf())); // The test may have ended.
             crate::lister::list(path)
         };
-        let (folder, post) = engine_without_events("kojast-silent-root", list, |_| {})?;
+        let (folder, questions) = engine_without_events("kojast-silent-root", list, |_, _| {})?;
         let fifth = listed.recv_timeout(Duration::from_secs(30));
-        let healthy = fifth.is_ok().then(|| wait_for(&post, "live"));
+        let healthy = fifth.is_ok().then(|| wait_for(&questions, "live"));
         fs::remove_dir_all(&folder)?;
         let healthy = healthy.ok_or("the owner slept on")??;
         assert_eq!(healthy["entries"], 1, "{healthy}");
@@ -1015,12 +1199,12 @@ mod tests {
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_root_that_could_not_be_watched_is_live_when_it_can_be() -> TestResult {
-        let prepare = |watcher: &mut Watcher| {
+        let prepare = |watcher: &mut Watcher, _: &mut Questions| {
             watcher.live.not_watched(Path::new(""), "on purpose".into());
         };
         let name = "kojast-unwatched-root";
-        let (folder, post) = engine_without_events(name, crate::lister::list, prepare)?;
-        let healthy = wait_for(&post, "live");
+        let (folder, questions) = engine_without_events(name, crate::lister::list, prepare)?;
+        let healthy = wait_for(&questions, "live");
         fs::remove_dir_all(&folder)?;
         assert_eq!(healthy?["entries"], 1);
         Ok(())
@@ -1037,13 +1221,13 @@ mod tests {
             drop(send.send(path.to_path_buf())); // The test may have ended.
             crate::lister::list(path)
         };
-        let prepare = |watcher: &mut Watcher| {
+        let prepare = |watcher: &mut Watcher, _: &mut Questions| {
             if let Ok(mut not_watched) = NOT_WATCHED.lock() {
                 *not_watched = Some((watcher.root.disk.clone(), 3));
             }
         };
-        let (folder, post) = engine_without_events("kojast-no-root-watch", list, prepare)?;
-        let healthy = wait_for(&post, "live");
+        let (folder, questions) = engine_without_events("kojast-no-root-watch", list, prepare)?;
+        let healthy = wait_for(&questions, "live");
         fs::remove_dir_all(&folder)?;
         assert_eq!(healthy?["entries"], 1);
         let is_d: Vec<bool> = listed.try_iter().map(|path| path.ends_with("d")).collect();
@@ -1069,9 +1253,10 @@ mod tests {
             problems: 0,
         };
         let root = Path::new("r\u{200f}");
-        let trust = trust(&live, 0, 0, Taken::at(root, 1, 9));
+        let snapshot = Snapshot::of(&live);
+        let trust = snapshot.trust(0, 0, Taken::at(root, 1, 9));
         let answer = answer_of(&live, trust, &query)?;
-        let status = report(&live, 0, 0);
+        let status = snapshot.report(0, 0);
         let refusal = Refusal::NotUnderstood(why.into());
         for (line, value) in [
             (
@@ -1122,7 +1307,8 @@ mod tests {
         );
 
         let taken = Taken::at(Path::new("r"), 1, 9);
-        let trust = trust(&live, 2, query.problems, taken);
+        let snapshot = Snapshot::of(&live);
+        let trust = snapshot.trust(2, query.problems, taken);
         let answer = answer_of(&live, trust, &query)?;
         let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
         let head = r#""status":"partial","state":"scanning","reasons":["scanning","degraded","denied","failed"],"pending":3"#;
@@ -1137,7 +1323,7 @@ mod tests {
             answer.to_text(query.sort, hints)
         );
 
-        let line = String::from_utf8(to_line(&report(&live, 2, 1), usize::MAX, "")?)?;
+        let line = String::from_utf8(to_line(&snapshot.report(2, 1), usize::MAX, "")?)?;
         let expected = format!(
             r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0}}"#
         );
@@ -1202,8 +1388,8 @@ mod tests {
             view: View::All,
             problems: 0,
         };
-        let trust_of = |taken| trust(&live, 0, query.problems, taken);
-        let trust = trust_of(Taken::at(Path::new(&odd), 9, 9));
+        let snapshot = Snapshot::of(&live);
+        let trust = snapshot.trust(0, query.problems, Taken::at(Path::new(&odd), 9, 9));
         let answer = answer_of(&live, trust, &query)?;
         let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
         let none = r#"{"count":0,"first":[]}"#;
@@ -1222,7 +1408,7 @@ mod tests {
             answer.to_text(query.sort, hints)
         );
 
-        let line = String::from_utf8(to_line(&report(&live, 0, 0), usize::MAX, "")?)?;
+        let line = String::from_utf8(to_line(&snapshot.report(0, 0), usize::MAX, "")?)?;
         let expected = format!(
             r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0}}"#
         );
@@ -1258,21 +1444,5 @@ mod tests {
             assert_eq!(first, names[..10], "{list}");
         }
         Ok(())
-    }
-
-    /// An index was as the disk is at the last moment at which it was live, and it has
-    /// not become older than that.
-    #[test]
-    fn an_answer_is_as_old_as_the_last_moment_the_index_was_live() {
-        let mut age = Age(100);
-        assert_eq!(age.taken_at(State::Scanning, 105), 100);
-        assert_eq!(age.taken_at(State::Live, 110), 110);
-        assert_eq!(age.taken_at(State::Live, 5000), 5000);
-        assert_eq!(age.taken_at(State::Behind, 5003), 5000);
-        assert_eq!(age.taken_at(State::Degraded, 5004), 5000);
-        assert_eq!(age.taken_at(State::Live, 5005), 5005);
-        // Folders never watched: nobody knows what happened there since the start.
-        let mut age = Age(100);
-        assert_eq!(age.taken_at(State::Degraded, 105), 100);
     }
 }

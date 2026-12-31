@@ -2,27 +2,29 @@
 //! changes, and answers questions about it. This file starts the parts and joins them.
 //!
 //! One thread waits for the feed, some list folders (`lister.rs`), one reads commands and
-//! one writes the answers (`console.rs`), some attend to other programs (`serve.rs`), and
-//! the one that called [`watch`] owns the index (`engine.rs`).
+//! answers them and one writes the answers (`console.rs`), some attend to other programs
+//! (`serve.rs`), some help with a search (`pool.rs`), and the one that called [`watch`] owns
+//! the index (`engine.rs`).
 
 use std::fs::File;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, channel};
 use std::time::SystemTime;
 
 use kojast_core::fault;
+use kojast_core::live::Live;
 
 use crate::channel::system;
 use crate::console::{converse, write_line};
-use crate::engine::{Message, Post, Root, Watcher};
+use crate::engine::{Message, Root, Watcher};
 use crate::feed::Feed;
-use crate::inbox::Inbox;
 use crate::lister::{Listers, usual_count};
 use crate::protocol::{PROTOCOL, hello};
+use crate::questions::Questions;
 use crate::serve::{self, Complaints, Service};
+use crate::snapshot::{Latest, Snapshot};
 use crate::threads::start;
 use crate::walk::folder_on_disk;
 use crate::{Error, unix_seconds};
@@ -97,44 +99,46 @@ fn run(
             serve::claim(&service.folder, &root.shown, &root.disk, places, &user)
         })
         .transpose()?;
-    let (mut feed, mut reader) = Feed::open(&root.disk)?;
-    let (post, inbox) = Inbox::new();
-    let unapplied = Arc::new(AtomicUsize::new(0));
+    let (mut feed, mut reader, mut whereabouts) = Feed::open(&root.disk)?;
+    let (post, messages) = channel();
+    let first = Snapshot::of(&Live::new());
+    let latest = Arc::new(Latest::new(first, now, move || whereabouts.look()));
+    let or_else = service.as_ref().map(|(service, _)| service.or_else.clone());
+    // Dropped: nothing. Our own output has no bound.
+    let or_else = or_else.unwrap_or_default();
+    let known = Arc::clone(&latest);
+    let questions = Questions::new(&root.shown, known, usual_count(), or_else, post.clone())?;
+    let questions = Arc::new(questions);
 
-    let (feed_post, counter) = (post.clone(), Arc::clone(&unapplied));
-    start(move || read_feed(|| reader.next(), record, &counter, &feed_post))?;
+    let (feed_post, known) = (post.clone(), Arc::clone(&latest));
+    start(move || read_feed(|| reader.next(), record, &known, &feed_post))?;
     let list_post = post.clone();
     let listers = Listers::start(usual_count(), &root.disk, move |folder, point, listing| {
-        list_post.send(Message::Listed(folder, point, listing))
+        let listed = Message::Listed(folder, point, listing);
+        list_post.send(listed).is_ok()
     })?;
     let (send_out, later_out) = channel();
     if let Some(commands) = commands {
-        let ending = post.clone();
         let complaints = service.as_ref().map(|(_, complaints)| complaints.clone());
-        converse(commands, later_out, &post, &root.shown, move |how| {
+        converse(commands, later_out, &questions, &root.shown, move |how| {
             match (&complaints, how) {
                 // Dropped: if nobody takes it, the owner has ended already.
-                (None, how) => drop(ending.send(Message::InputEnded(how))),
+                (None, how) => drop(post.send(Message::Ended(how))),
                 (Some(complaints), Err(e)) => complaints.say(goes_on(&e)),
                 (Some(_), Ok(())) => {}
             }
         })?;
     }
 
-    let started = unix_seconds(SystemTime::now())?;
     // An error ends it: without that there is no feed.
     let watched = feed.watch(Path::new(""));
     watched.map_err(|e| Error::io("watch", &root.shown, e))?;
     let hello = hello(&root.shown, &root.disk, PROTOCOL)?;
-    let or_else = service.as_ref().map(|(service, _)| service.or_else.clone());
-    // Dropped: nothing. Our own output has no bound.
-    let or_else = or_else.unwrap_or_default();
-    let mut watcher = Watcher::new(root, feed, listers, unapplied, started, or_else)?;
+    let mut watcher = Watcher::new(root, feed, listers, latest)?;
     if let (Some(place), Some((service, complaints))) = (&mut place, &service) {
         let listeners = std::mem::take(&mut place.listeners);
-        serve::attend(listeners, &hello, &post, service.bounds, complaints)?;
+        serve::attend(listeners, &hello, &questions, service.bounds, complaints)?;
     }
-    drop(post); // Those who still can send have their own.
     match (write_line(&mut out, &hello), &service) {
         // Dropped: nobody takes it if there is no input, or if that thread has ended.
         (Ok(()), _) => drop(send_out.send(out)),
@@ -145,11 +149,16 @@ fn run(
         }
         (Err(e), None) => return Err(e),
     }
-    let ended = watcher.serve(inbox);
+    let ended = watcher.serve(&messages);
     // First: an error can have come of a difference.
     #[cfg(feature = "shadow-mode")]
     crate::shadow::agreed(&watcher.live)?;
     ended
+}
+
+/// The seconds since 1970. A time that is too far away to be counted is the last there is.
+fn now() -> i64 {
+    unix_seconds(SystemTime::now()).unwrap_or(i64::MAX)
 }
 
 /// What is said when our own input or output is lost and clients can still ask.
@@ -159,23 +168,23 @@ fn goes_on(error: &Error) -> String {
 
 /// Passes the feed on until it fails or nobody listens. Nothing is dropped if the
 /// index falls behind; the queue grows instead.
-fn read_feed(
+pub(crate) fn read_feed(
     mut next: impl FnMut() -> io::Result<Vec<u8>>,
     mut record: Option<impl Write>,
-    unapplied: &AtomicUsize,
-    post: &Post,
+    latest: &Latest,
+    post: &Sender<Message>,
 ) {
     loop {
         let mut batch = next();
         // Before anything else, so that no answer overlooks it.
-        unapplied.fetch_add(1, Ordering::SeqCst);
+        latest.raise();
         if let (Ok(bytes), Some(file)) = (&batch, &mut record)
             && let Err(e) = file.write_all(bytes)
         {
             batch = Err(e);
         }
         let ended = batch.is_err();
-        if !post.send(Message::Feed(batch)) || ended {
+        if post.send(Message::Feed(batch)).is_err() || ended {
             return;
         }
     }
@@ -183,32 +192,39 @@ fn read_feed(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
-    use Ordering::SeqCst;
 
     /// The record notes how many batches were known to wait while it was written.
     #[test]
     fn a_batch_is_counted_before_it_is_recorded() {
-        struct Notes(Arc<AtomicUsize>, Arc<AtomicUsize>);
+        struct Notes(Arc<Latest>, Arc<Mutex<Vec<Option<usize>>>>);
+        fn waiting(latest: &Latest) -> Option<usize> {
+            latest.read().map(|reading| reading.unapplied)
+        }
         impl io::Write for Notes {
             fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.1.store(self.0.load(SeqCst), SeqCst);
+                let noted = self.1.lock().map(|mut all| all.push(waiting(&self.0)));
+                noted.map_err(|_| io::Error::other("a broken lock"))?;
                 Ok(bytes.len())
             }
             fn flush(&mut self) -> io::Result<()> {
                 Ok(())
             }
         }
-        let (unapplied, noted) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let record = Notes(Arc::clone(&unapplied), Arc::clone(&noted));
+        let first = Snapshot::of(&Live::new());
+        let latest = Arc::new(Latest::new(first, || 0, || Ok(None)));
+        let noted = Arc::new(Mutex::default());
+        let record = Notes(Arc::clone(&latest), Arc::clone(&noted));
         let mut batches = [b"a batch".to_vec()].into_iter();
         let next = || batches.next().ok_or(io::ErrorKind::UnexpectedEof.into());
-        let (post, _inbox) = Inbox::new();
-        read_feed(next, Some(record), &unapplied, &post);
-        assert_eq!(noted.load(SeqCst), 1);
+        let (post, _messages) = channel();
+        read_feed(next, Some(record), &latest, &post);
+        assert!(noted.lock().is_ok_and(|noted| *noted == [Some(1)]));
         assert_eq!(
-            unapplied.load(SeqCst),
-            2,
+            waiting(&latest),
+            Some(2),
             "the batch, and the error at the end"
         );
     }

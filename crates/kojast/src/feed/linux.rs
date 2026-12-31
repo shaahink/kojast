@@ -40,8 +40,6 @@ const HEAD: usize = 16;
 
 pub struct Feed {
     root: PathBuf,
-    /// Which folder the root was when the feed was opened, see `check_root`.
-    place: (u64, u64),
     queue: Arc<OwnedFd>,
     /// The paths each watch stands for. There can be two for a moment: a folder is
     /// found under its new path before the event that says it left the old one, and
@@ -52,6 +50,13 @@ pub struct Feed {
     watches: HashMap<PathBuf, i32>,
 }
 
+/// Where the root is.
+pub struct Place {
+    root: PathBuf,
+    /// Which folder it was when the feed was opened.
+    was: (u64, u64),
+}
+
 pub struct Reader {
     queue: Arc<OwnedFd>,
     /// What one read can fill. Each batch gets a copy of its own bytes only, because any
@@ -60,7 +65,7 @@ pub struct Reader {
 }
 
 impl Feed {
-    pub fn open(root: &Path) -> Result<(Self, Reader), Error> {
+    pub fn open(root: &Path) -> Result<(Self, Reader, Place), Error> {
         let failed = |e| Error::io("watch", root, e);
         let queue = inotify::init(CreateFlags::CLOEXEC);
         let queue = Arc::new(queue.map_err(|e| failed(e.into()))?);
@@ -70,12 +75,15 @@ impl Feed {
         };
         let feed = Feed {
             root: root.to_path_buf(),
-            place: place_of(root).map_err(failed)?,
             queue,
             paths: HashMap::new(),
             watches: HashMap::new(),
         };
-        Ok((feed, reader))
+        let place = Place {
+            root: root.to_path_buf(),
+            was: place_of(root).map_err(failed)?,
+        };
+        Ok((feed, reader, place))
     }
 
     /// The root is watched twice when `watch.rs` starts: before it says so, and again
@@ -117,17 +125,6 @@ impl Feed {
             Ok(()) | Err(Errno::INVAL) => Ok(()),
             Err(e) => Err(e.into()),
         }
-    }
-
-    /// The root is watched like any folder and reports what happens to itself, see
-    /// `next_events`. But nothing is reported when a folder above it is moved
-    /// (`a_folder_whose_parent_was_moved_says_nothing`), so whether its path still leads
-    /// to it is asked (`a_folder_keeps_its_numbers_when_it_is_moved`).
-    pub fn check_root(&mut self) -> io::Result<Option<Event>> {
-        if place_of(&self.root)? != self.place {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        Ok(None)
     }
 
     pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
@@ -202,6 +199,19 @@ impl Feed {
         } else {
             Change::Unsure
         }
+    }
+}
+
+impl Place {
+    /// The root is watched like any folder and reports what happens to itself, see
+    /// `next_events`. But nothing is reported when a folder above it is moved
+    /// (`a_folder_whose_parent_was_moved_says_nothing`), so whether its path still leads
+    /// to it is asked (`a_folder_keeps_its_numbers_when_it_is_moved`).
+    pub fn look(&mut self) -> io::Result<Option<Event>> {
+        if place_of(&self.root)? != self.was {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(None)
     }
 }
 
@@ -315,7 +325,7 @@ mod tests {
         temp: &Temp,
         change: impl FnOnce(&Path) -> io::Result<()>,
     ) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
-        let (mut feed, mut reader) = Feed::open(&temp.0)?;
+        let (mut feed, mut reader, _) = Feed::open(&temp.0)?;
         feed.watch(Path::new(""))?;
         feed.watch(Path::new("d"))?;
         change(&temp.0)?;
@@ -362,7 +372,7 @@ mod tests {
     #[test]
     fn a_batch_takes_no_more_room_than_its_bytes() -> Result<(), Box<dyn std::error::Error>> {
         let temp = Temp::new()?;
-        let (mut feed, mut reader) = Feed::open(&temp.0)?;
+        let (mut feed, mut reader, _) = Feed::open(&temp.0)?;
         feed.watch(Path::new(""))?;
         std::fs::write(temp.0.join("new"), "")?;
         let batch = reader.next()?;
