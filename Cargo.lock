@@ -26,7 +26,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kojast"
-version = "0.0.0"
+version = "0.2.0-dev"
 dependencies = [
  "kojast-core",
  "rustix",
@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "kojast-core"
-version = "0.0.0"
+version = "0.2.0-dev"
 dependencies = [
  "memchr",
  "serde",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.2.0-dev"
 dependencies = [
  "serde_json",
 ]

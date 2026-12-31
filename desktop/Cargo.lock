@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "kojast"
-version = "0.0.0"
+version = "0.2.0-dev"
 dependencies = [
  "kojast-core",
  "rustix 1.1.7",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "kojast-core"
-version = "0.0.0"
+version = "0.2.0-dev"
 dependencies = [
  "memchr",
  "serde",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "kojast-desktop"
-version = "0.0.0"
+version = "0.2.0-dev"
 dependencies = [
  "chrono",
  "egui",

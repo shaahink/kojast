@@ -16,7 +16,7 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 - On Windows one name with a colon or a backslash, as a disk written by Linux can hold, no longer ends `kojast index` and `kojast watch`. It is named under the failed entries and the rest is indexed (#37). Not tried on such a disk. <!-- L-W30a-1 -->
 
-## Unreleased: phase three
+## 0.1.0, 2026-12-31
 
 ### Added
 

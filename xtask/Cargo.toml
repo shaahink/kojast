@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-version = "0.0.0"
+version.workspace = true
 description = "Developer commands for Kojast, run as `cargo xtask`"
 edition.workspace = true
 license.workspace = true

@@ -32,6 +32,7 @@ usage: cargo xtask check [--quick]
        cargo xtask bench-report [--check]
        cargo xtask bench-compare OLD NEW
        cargo xtask bench-compare RUN
+       cargo xtask release-notes VERSION
 
 check is the gate: format, lints, tests, compare, churn with seeds 2 to 10 (the tests run
 seed 1), and the last two again with the deliberate fault, which must be found: by compare,
@@ -81,6 +82,9 @@ exit codes of bench-compare:
              or taken under different conditions
           3  they could not be read
 
+release-notes prints what CHANGELOG.md has under the heading of VERSION, such as 0.1.0, and
+exits with 3 if there is no such heading, it has no date or nothing stands under it.
+
 exit codes of compare, churn and shadow:
           0  the index matches the disk, and in shadow mode the map and the blocks agree
           1  product fault: the index does not match the disk
@@ -110,6 +114,9 @@ enum Command {
         first: String,
         second: Option<String>,
     },
+    ReleaseNotes {
+        version: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -130,6 +137,9 @@ fn main() -> ExitCode {
         }
         Command::BenchCompare { first, second } => {
             return bench_exit(bench::compare(&first, second.as_deref()));
+        }
+        Command::ReleaseNotes { version } => {
+            return bench_exit(release::print_notes(&version).map(|()| 0));
         }
         Command::Churn(options, last) if last == options.seed => {
             (format!("churn seed {last}"), churn::run(&options))
@@ -190,6 +200,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
                 second: rest.first().map(ToString::to_string),
             }),
             _ => Err("bench-report takes --check, bench-compare one or two records".into()),
+        };
+    }
+    if command == "release-notes" {
+        return match (args.next().map(OsString::into_string), args.next()) {
+            (Some(Ok(version)), None) => Ok(Command::ReleaseNotes { version }),
+            _ => Err("release-notes takes one version, such as 0.1.0".into()),
         };
     }
     if command == "shadow" {

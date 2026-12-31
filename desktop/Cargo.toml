@@ -4,7 +4,7 @@
 
 [package]
 name = "kojast-desktop"
-version = "0.0.0"
+version = "0.2.0-dev"
 description = "A native search window over a running Kojast engine"
 edition = "2024"
 license = "MIT"

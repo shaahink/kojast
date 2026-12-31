@@ -1,6 +1,6 @@
 [package]
 name = "kojast-core"
-version = "0.0.0"
+version.workspace = true
 description = "The index of Kojast, the search in it and the rules that keep it true: no I/O, no threads"
 edition.workspace = true
 license.workspace = true
