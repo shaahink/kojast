@@ -626,10 +626,11 @@ fn a_mounted_file_that_is_refused_later_has_its_folder_named() -> TestResult {
     Ok(())
 }
 
-/// The root cannot be seen then, but it has not gone, and nothing in it is given up.
+/// The root cannot be seen then, but it has not gone. What was mounted on cannot be looked at, so
+/// it is taken out and named; what nobody touched stays.
 #[test]
 #[ignore = "mounts something: only in the hosted run `mounts`"]
-fn a_mount_while_the_folder_above_the_root_is_shut_loses_nothing() -> TestResult {
+fn a_mount_while_the_folder_above_the_root_is_shut_is_followed_when_it_opens() -> TestResult {
     root_of_a_hosted_machine()?;
     let _alone = alone();
     let mut temp = Temp::new("above")?;
@@ -649,9 +650,12 @@ fn a_mount_while_the_folder_above_the_root_is_shut_loses_nothing() -> TestResult
         is_named && status["pending"] == 0
     })?;
     mode(0o755)?;
+    let opened = watch.whole(2, "one file and what is mounted");
+    println!("while it was shut: {named}; when it was open: {opened:?}");
+    opened?;
     assert_eq!(named["status"], "partial", "{named}");
-    assert_eq!(named["entries"], 3, "{named}");
-    watch.whole(2, "one file and what is mounted")
+    assert_eq!(named["entries"], 1, "{named}");
+    Ok(())
 }
 
 /// It is another folder then, and nobody asks anything.
