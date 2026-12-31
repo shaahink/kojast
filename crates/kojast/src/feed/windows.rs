@@ -64,6 +64,20 @@ pub struct Reader {
     begun: Option<Sender<io::Result<()>>>,
 }
 
+/// While the root is open, and `Place` has it open, no folder above it can be moved
+/// (`a_folder_cannot_be_renamed_while_something_below_it_is_open`). So "not found" is about
+/// the name.
+pub const ROOT_CAN_BE_AWAY: bool = false;
+
+/// Not needed here, see [`ROOT_CAN_BE_AWAY`].
+pub struct Held(PathBuf);
+
+impl Held {
+    pub fn at(&self, path: &Path) -> PathBuf {
+        self.0.join(path)
+    }
+}
+
 impl Feed {
     pub fn open(root: &Path) -> Result<(Self, Reader, Place), Error> {
         let failed = |e| Error::io("watch", root, e);
@@ -99,6 +113,14 @@ impl Feed {
                 begun.recv().map_err(ended)?
             }
         }
+    }
+
+    pub fn hold(&self) -> io::Result<Held> {
+        Ok(Held(self.root.clone()))
+    }
+
+    pub fn watch_in(&mut self, _root: &Held, folder: &Path) -> io::Result<()> {
+        self.watch(folder)
     }
 
     pub fn forget(&mut self, _folder: &Path) -> io::Result<()> {

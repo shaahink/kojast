@@ -13,6 +13,9 @@
 //!   paths relative to the root. It is called just before those events are applied,
 //!   because what a record means can depend on the events before it. It is called for
 //!   an empty batch too: on Windows that is how the system says that changes were lost.
+//! - `Feed::hold` opens the root for a moment, if it is still the same folder, to look or watch
+//!   below it through that. If `ROOT_CAN_BE_AWAY`, only that tells a name that is not there from a
+//!   root that was not there.
 //! - `Place::look` says what the system does not report about the root itself. It
 //!   is called before each answer. An error for which `is_gone` is true means that the root
 //!   is gone or is another folder; any other says nothing about it.
@@ -35,4 +38,4 @@ mod system;
 
 #[cfg(test)]
 pub use system::Place;
-pub use system::{Feed, is_spelled_so};
+pub use system::{Feed, Held, ROOT_CAN_BE_AWAY, is_spelled_so};

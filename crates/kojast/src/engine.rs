@@ -21,7 +21,8 @@ use kojast_core::fault;
 use kojast_core::live::{Event, Listing, Live, Look, Work};
 
 use crate::Error;
-use crate::feed::{Feed, is_spelled_so};
+use crate::Kind;
+use crate::feed::{Feed, Held, ROOT_CAN_BE_AWAY, is_spelled_so};
 use crate::lister::Listers;
 #[cfg(feature = "shadow-mode")]
 use crate::pool::Pool;
@@ -68,9 +69,57 @@ const PACKED_AT_ONCE: usize = 32;
 /// (`docs/decisions.md`, K68).
 const PUBLISHING_PAUSE: Duration = Duration::from_millis(20);
 
+/// The root, held open from the first "not found" that needs it until the next publishing. So one
+/// opening does for all that is not found in between, as when a whole tree is removed.
+#[derive(Default)]
+struct Holder {
+    held: Option<Held>,
+    #[cfg(all(test, target_os = "linux"))]
+    openings: usize,
+    #[cfg(all(test, target_os = "linux"))]
+    at_opening: tests::AtOpening,
+}
+
+impl Holder {
+    /// An error if the root is not there, is another folder, or cannot be reached.
+    fn hold(&mut self, feed: &Feed) -> io::Result<&Held> {
+        let held = match self.held.take() {
+            Some(held) => held,
+            None => {
+                #[cfg(all(test, target_os = "linux"))]
+                self.at_opening.call(false);
+                let held = feed.hold()?;
+                #[cfg(all(test, target_os = "linux"))]
+                {
+                    self.openings += 1;
+                    self.at_opening.call(true);
+                }
+                held
+            }
+        };
+        Ok(self.held.insert(held))
+    }
+
+    /// What has the name `path` now. That nothing has it is said only if the root was there: what
+    /// is looked for while it is away has failed, and rule 7 of `live.rs` does the rest.
+    fn look_for(&mut self, feed: &Feed, root: &Path, path: &Path) -> Look {
+        if self.held.is_none() {
+            let seen = look_at(&root.join(path));
+            if seen != Look::Nothing || !ROOT_CAN_BE_AWAY {
+                return seen;
+            }
+        }
+        match self.hold(feed) {
+            Ok(held) => look_at(&held.at(path)),
+            Err(e) => Look::Failed(e.to_string()),
+        }
+    }
+}
+
 pub(crate) struct Watcher {
     root: Root,
     feed: Feed,
+    holder: Holder,
     pub live: Live,
     listers: Listers,
     latest: Arc<Latest>,
@@ -109,6 +158,7 @@ impl Watcher {
         Ok(Watcher {
             root,
             feed,
+            holder: Holder::default(),
             live,
             listers,
             latest,
@@ -199,6 +249,7 @@ impl Watcher {
     /// Lets questions see the index as it is now. False if the engine is to end, for a reason
     /// that is among the messages.
     fn publish(&mut self) -> Result<bool, Error> {
+        self.holder.held = None;
         let applied = std::mem::take(&mut self.applied);
         let goes_on = self.latest.publish(Snapshot::of(&self.live), applied);
         self.published_at = Instant::now();
@@ -221,8 +272,7 @@ impl Watcher {
                 }
                 // Another folder may have its path by now.
                 let is_about_root = matches!(&event, Event::Name(path, _) if path == Path::new(""));
-                let disk = &self.root.disk;
-                self.live.apply(event, |path| look_for(&disk.join(path)))?;
+                self.apply_one(event)?;
                 if is_about_root {
                     self.check_root()?; // Before its path is watched and listed again.
                 }
@@ -234,6 +284,14 @@ impl Watcher {
         }
     }
 
+    fn apply_one(&mut self, event: Event) -> Result<(), Error> {
+        let (holder, feed, disk) = (&mut self.holder, &self.feed, &self.root.disk);
+        let applied = self
+            .live
+            .apply(event, |path| holder.look_for(feed, disk, path));
+        Ok(applied?)
+    }
+
     fn listed(&mut self, folder: &Path, point: u64, listing: Listing) -> Result<(), Error> {
         self.listers.taken()?;
         // The look that followed news of the root may be the one that failed.
@@ -243,8 +301,28 @@ impl Watcher {
         if fault::WATCHED_LAST {
             self.watch(folder);
         }
+        let listing = match listing {
+            Listing::Gone if ROOT_CAN_BE_AWAY => self.not_found(folder),
+            listing => listing,
+        };
         self.live.listed(folder, point, listing)?;
         self.do_work()
+    }
+
+    /// What it means that `folder` was not found when it was to be listed. If it is there, the root
+    /// was away, or it was made anew. It is listed again then, as after any passing error.
+    fn not_found(&mut self, folder: &Path) -> Listing {
+        let seen = match self.holder.hold(&self.feed) {
+            Ok(held) => look(&held.at(folder)),
+            Err(e) => Look::Failed(e.to_string()),
+        };
+        match seen {
+            Look::Entry(entry) if entry.kind == Kind::Folder => {
+                Listing::Failed("it was not found for a moment".into())
+            }
+            Look::Nothing | Look::Entry(_) => Listing::Gone,
+            Look::Unreadable(why) | Look::Failed(why) => Listing::Failed(why),
+        }
     }
 
     /// Rule 7 of `live.rs`: if something has failed, the cause may be above the root. If a look at
@@ -265,9 +343,17 @@ impl Watcher {
     }
 
     fn watch(&mut self, folder: &Path) {
-        if let Err(e) = self.try_watch(folder)
-            && !is_gone(&e)
-        {
+        let mut tried = self.try_watch(folder);
+        if ROOT_CAN_BE_AWAY && tried.as_ref().is_err_and(is_gone) {
+            tried = match self.holder.hold(&self.feed) {
+                Ok(held) => match self.feed.watch_in(held, folder) {
+                    Err(e) if is_gone(&e) => return, // It is the folder that is gone.
+                    tried => tried,
+                },
+                Err(e) => Err(e),
+            };
+        }
+        if let Err(e) = tried {
             self.not_watched(folder, &e);
         }
     }
@@ -305,8 +391,7 @@ impl Watcher {
 
     fn take_news(&mut self, news: io::Result<Event>) -> Result<(), Error> {
         let event = news.map_err(|e| self.broken("keep watching", e))?;
-        let disk = &self.root.disk;
-        self.live.apply(event, |path| look_for(&disk.join(path)))?;
+        self.apply_one(event)?;
         self.applied += 1;
         Ok(())
     }
@@ -380,7 +465,7 @@ fn all_ended() -> Error {
 
 /// What has the name `path` now. An event can give a name that is no longer the right
 /// one and still leads to something; a listing cannot.
-fn look_for(path: &Path) -> Look {
+fn look_at(path: &Path) -> Look {
     match is_spelled_so(path) {
         Ok(true) => look(path),
         Ok(false) => Look::Nothing,
@@ -1478,38 +1563,42 @@ mod tests {
     type Line = Result<String, Box<dyn Error>>;
 
     /// A whole engine over `root`, as `kojast watch` starts it. Gives its answer to a question, or
-    /// its next line if that is empty: the first is what it says of itself.
+    /// its next line if that is empty: the first is what it says of itself. Once it has ended, the
+    /// error says why.
     #[cfg(target_os = "linux")]
     fn whole_engine(root: &Path) -> Result<impl FnMut(&str) -> Line + use<>, Box<dyn Error>> {
         use std::io::{self, BufRead, Write};
         let (commands, mut ask) = io::pipe()?;
         let (answers, out) = io::pipe()?;
         let watched = root.to_path_buf();
-        start(move || {
-            drop(crate::watch::watch(
-                &watched,
-                None,
-                io::BufReader::new(commands),
-                out,
-            ))
-        })?;
         let (send, lines) = channel();
+        let last = send.clone();
+        start(move || {
+            let commands = io::BufReader::new(commands);
+            let ended = crate::watch::watch(&watched, None, commands, out);
+            let how = ended.err().map_or("no error".into(), |e| e.to_string());
+            drop(last.send(Err(io::Error::other(how)))); // The test may have ended.
+        })?;
         start(move || {
             let mut lines = io::BufReader::new(answers).lines();
             while lines.next().is_some_and(|line| send.send(line).is_ok()) {}
         })?;
         Ok(move |question: &str| {
-            if !question.is_empty() {
-                writeln!(ask, "{question}")?;
+            let asked = match question {
+                "" => Ok(()),
+                question => writeln!(ask, "{question}"),
+            };
+            match lines.recv_timeout(Duration::from_secs(30)) {
+                Ok(line) => Ok(line?),
+                Err(e) => Err(format!("no answer to {question:?}: {e}, {asked:?}").into()),
             }
-            let line = lines.recv_timeout(Duration::from_secs(30));
-            Ok(line.map_err(|e| format!("no answer to {question:?}: {e}"))??)
         })
     }
 
     /// Issue 99, as its reader showed it: the folder above the root is moved away and back while
     /// nobody asks, and a program that is in the root goes on meanwhile. No event tells of such a
-    /// move. Whatever is `complete` after that must have all that is on the disk.
+    /// move. Either the engine has met it and ended, and said that the root was gone, or what it
+    /// says is `complete` has all that is on the disk.
     #[cfg(target_os = "linux")]
     #[test]
     fn nothing_is_lost_while_the_folder_above_the_root_was_moved_away_and_back() -> TestResult {
@@ -1565,7 +1654,10 @@ mod tests {
         told.ok_or("no input")??;
         assert!(changed?.success());
         assert_eq!(before["entries"], 5, "{before}");
-        let after = after?;
+        let after = match after {
+            Err(e) if e.to_string().contains("keep watching") => return Ok(()),
+            after => after?,
+        };
         assert_eq!(after["entries"], 6, "{after}");
         let later = later?;
         assert_eq!(later["entries"], 7, "{later}");
@@ -1613,6 +1705,326 @@ mod tests {
         fs::remove_dir_all(&above)?;
         let is_named = status["unwatched_folders"]["count"] != 0 || status["state"] != "live";
         assert!(batch.is_ok() || is_named, "missed for good: {status}");
+        Ok(())
+    }
+
+    /// Something to do just before the root is opened, and just after that.
+    #[cfg(target_os = "linux")]
+    #[derive(Default)]
+    pub struct AtOpening(Option<Box<dyn FnMut(bool) + Send>>);
+
+    #[cfg(target_os = "linux")]
+    impl AtOpening {
+        pub fn call(&mut self, is_open: bool) {
+            if let Some(what) = &mut self.0 {
+                what(is_open);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    type Listed = (PathBuf, u64, Result<Listing, crate::Error>);
+
+    /// An engine that is stepped by hand, over the root of the same name in the folder `above`. The
+    /// root holds the file `a` and the folder `d`, and was listed and watched. Its listers say of
+    /// every folder that it is gone. With what reads its feed.
+    #[cfg(target_os = "linux")]
+    struct Stepped {
+        above: PathBuf,
+        away: PathBuf,
+        root: PathBuf,
+        watcher: Watcher,
+        questions: Questions,
+        next: Box<dyn FnMut() -> std::io::Result<Vec<u8>>>,
+        listed: Receiver<Listed>,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Stepped {
+        fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+            let name = format!("kojast-{name}-{}", std::process::id());
+            let above = fs::canonicalize(std::env::temp_dir())?.join(name);
+            let root = above.join("root");
+            fs::create_dir_all(root.join("d"))?;
+            fs::write(root.join("a"), "x")?;
+            let (feed, mut reader, place) = Feed::open(&root)?;
+            let (send, listed) = channel();
+            let hand_over =
+                move |folder, point, listing| send.send((folder, point, listing)).is_ok();
+            let listers = Listers::start_with(1, &root, |_| Listing::Gone, hand_over)?;
+            let both = Root {
+                shown: root.clone(),
+                disk: root.clone(),
+            };
+            let (watcher, questions) = watcher_of(both, feed, listers, place, channel().0)?;
+            let mut stepped = Stepped {
+                away: above.with_extension("moved"),
+                above,
+                root,
+                watcher,
+                questions,
+                next: Box::new(move || reader.next()),
+                listed,
+            };
+            stepped.watcher.do_work()?;
+            stepped.list("")?;
+            Ok(stepped)
+        }
+
+        /// The point of the listing that is asked for next, which must be of `folder`.
+        fn point_of(&self, folder: &str) -> Result<u64, Box<dyn Error>> {
+            let (listed, point, _) = self.listed.recv_timeout(Duration::from_secs(30))?;
+            assert_eq!(listed, Path::new(folder));
+            Ok(point)
+        }
+
+        /// Gives the true listing of `folder`.
+        fn list(&mut self, folder: &str) -> TestResult {
+            let point = self.point_of(folder)?;
+            let listing = crate::lister::list(&self.root.join(folder));
+            Ok(self.watcher.listed(Path::new(folder), point, listing)?)
+        }
+
+        /// The root is away until it is next opened, is there for that moment only, and is away
+        /// again until the test puts it back.
+        fn be_back_for_a_moment(&mut self) -> TestResult {
+            fs::rename(&self.above, &self.away)?;
+            let (above, away) = (self.above.clone(), self.away.clone());
+            let mut is_over = false;
+            self.watcher.holder.at_opening = AtOpening(Some(Box::new(move |is_open| {
+                if is_over {
+                    return;
+                }
+                is_over = is_open;
+                let (from, to) = if is_open {
+                    (&above, &away)
+                } else {
+                    (&away, &above)
+                };
+                assert!(fs::rename(from, to).is_ok());
+            })));
+            Ok(())
+        }
+
+        fn status(&mut self) -> Result<Value, Box<dyn Error>> {
+            self.watcher.publish()?;
+            json_of(self.questions.answer("status", usize::MAX))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Stepped {
+        fn drop(&mut self) {
+            for folder in [&self.above, &self.away] {
+                drop(fs::remove_dir_all(folder)); // Often only one is there.
+            }
+        }
+    }
+
+    /// The root is away when a name in it is looked for, and still when that is checked. The
+    /// engine ends and says so, with the words of any look at the root.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_found_because_the_root_is_away_ends_the_engine() -> TestResult {
+        use std::io::Write;
+        let mut it = Stepped::new("ends")?;
+        it.list("d")?;
+        assert_eq!(it.status()?["status"], "complete");
+        let mut a = fs::OpenOptions::new()
+            .append(true)
+            .open(it.root.join("a"))?;
+        fs::rename(&it.above, &it.away)?;
+        a.write_all(b"more")?;
+        let batch = (it.next)()?;
+        let ended = it.watcher.apply(&batch).err().ok_or("it goes on")?;
+        assert!(ended.to_string().contains("keep watching"), "{ended}");
+        // The same for a listing.
+        let mut it = Stepped::new("ends-listing")?;
+        let point = it.point_of("d")?;
+        fs::rename(&it.above, &it.away)?;
+        let ended = it.watcher.listed(Path::new("d"), point, Listing::Gone);
+        let ended = ended.err().ok_or("it goes on")?;
+        assert!(ended.to_string().contains("keep watching"), "{ended}");
+        // And for a watch, when the owner has its next look.
+        let mut it = Stepped::new("ends-watch")?;
+        fs::rename(&it.above, &it.away)?;
+        it.watcher.watch(Path::new("d"));
+        let ended = it.watcher.do_work().err().ok_or("it goes on")?;
+        assert!(ended.to_string().contains("keep watching"), "{ended}");
+        Ok(())
+    }
+
+    /// Another folder has the path of the root, and `a` is not in it. That says nothing of `a`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_found_in_another_folder_ends_the_engine() -> TestResult {
+        use std::io::Write;
+        let mut it = Stepped::new("other")?;
+        it.list("d")?;
+        it.status()?;
+        let mut a = fs::OpenOptions::new()
+            .append(true)
+            .open(it.root.join("a"))?;
+        fs::rename(&it.above, &it.away)?;
+        fs::create_dir_all(&it.root)?;
+        a.write_all(b"more")?;
+        let batch = (it.next)()?;
+        let ended = it.watcher.apply(&batch).err().ok_or("it goes on")?;
+        assert!(ended.to_string().contains("keep watching"), "{ended}");
+        Ok(())
+    }
+
+    /// The root is away when a name is looked for, back when that is checked, and away again
+    /// right after. The name is there all the time.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_is_found_through_a_root_that_is_back_for_a_moment_only() -> TestResult {
+        use std::io::Write;
+        let mut it = Stepped::new("moment")?;
+        it.list("d")?;
+        let before = it.status()?;
+        let mut a = fs::OpenOptions::new()
+            .append(true)
+            .open(it.root.join("a"))?;
+        it.be_back_for_a_moment()?;
+        a.write_all(b"more")?;
+        let batch = (it.next)()?;
+        it.watcher.apply(&batch)?;
+        fs::rename(&it.away, &it.above)?;
+        let after = it.status()?;
+        assert_eq!(after["entries"], 2, "{after}");
+        assert_eq!(
+            (&after["status"], &after["failed_entries"]),
+            (&before["status"], &before["failed_entries"])
+        );
+        let size = it
+            .watcher
+            .live
+            .index()
+            .rows()
+            .find(|row| row.path == Path::new("a"));
+        assert_eq!(size.and_then(|row| row.entry.size), Some(5));
+        assert_eq!(it.watcher.holder.openings, 1);
+        Ok(())
+    }
+
+    /// The same for a folder that is to be listed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_was_not_found_for_a_moment_is_listed_again() -> TestResult {
+        let mut it = Stepped::new("again")?;
+        fs::write(it.root.join("d/f"), "x")?;
+        let point = it.point_of("d")?;
+        it.be_back_for_a_moment()?;
+        let listing = it.watcher.not_found(Path::new("d"));
+        fs::rename(&it.away, &it.above)?;
+        assert!(matches!(listing, Listing::Failed(_)), "{listing:?}");
+        it.watcher.listed(Path::new("d"), point, listing)?;
+        assert_eq!(it.status()?["entries"], 2, "`d` was taken for gone");
+        it.list("d")?;
+        let status = it.status()?;
+        assert_eq!(
+            (&status["entries"], &status["status"]),
+            (&json!(3), &json!("complete")),
+            "{status}"
+        );
+        // One that is gone, or is a file now, is no such case.
+        fs::remove_dir_all(it.root.join("d"))?;
+        assert_eq!(it.watcher.not_found(Path::new("d")), Listing::Gone);
+        fs::write(it.root.join("d"), "x")?;
+        assert_eq!(it.watcher.not_found(Path::new("d")), Listing::Gone);
+        Ok(())
+    }
+
+    /// The same for a folder that is to be watched. What happens in it is seen then.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_is_watched_through_a_root_that_is_back_for_a_moment_only() -> TestResult {
+        let mut it = Stepped::new("watched")?;
+        it.list("d")?;
+        it.watcher.feed.forget(Path::new("d"))?;
+        it.be_back_for_a_moment()?;
+        it.watcher.watch(Path::new("d"));
+        fs::rename(&it.away, &it.above)?;
+        assert_eq!(it.status()?["status"], "complete");
+        fs::write(it.root.join("d/f"), "x")?;
+        fs::write(it.root.join(".kojast-sync-1"), "")?;
+        while it.watcher.live.marker.is_none() {
+            let batch = (it.next)()?;
+            it.watcher.apply(&batch)?;
+        }
+        let status = it.status()?;
+        assert_eq!(status["entries"], 4, "{status}");
+        Ok(())
+    }
+
+    /// Nothing is held for longer than it is needed, and a tree that goes does not have the root
+    /// opened for each folder in it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_root_is_opened_once_for_a_thousand_folders_that_are_gone() -> TestResult {
+        const FOLDERS: usize = 1000;
+        let mut it = Stepped::new("thousand")?;
+        let d = it.root.join("d");
+        (0..FOLDERS).try_for_each(|n| fs::create_dir(d.join(format!("{n}"))))?;
+        it.list("d")?;
+        it.status()?;
+        // Half of them are gone when they are to be listed, the others later.
+        for n in (1..FOLDERS).step_by(2) {
+            fs::remove_dir(d.join(format!("{n}")))?;
+        }
+        for _ in 0..FOLDERS {
+            let (folder, point, _) = it.listed.recv_timeout(Duration::from_secs(30))?;
+            let listing = crate::lister::list(&it.root.join(&folder));
+            it.watcher.listed(&folder, point, listing)?;
+        }
+        assert_eq!(it.watcher.live.index().len(), 2 + FOLDERS / 2);
+        assert_eq!(it.watcher.holder.openings, 1, "for the listings");
+        fs::remove_dir_all(&d)?;
+        it.status()?;
+        assert!(
+            it.watcher.holder.held.is_none(),
+            "held while nothing is done"
+        );
+        fs::write(it.root.join(".kojast-sync-1"), "")?;
+        while it.watcher.live.marker.is_none() {
+            let batch = (it.next)()?;
+            it.watcher.apply(&batch)?;
+        }
+        assert_eq!(it.watcher.holder.openings, 2, "and for the looks");
+        let status = it.status()?;
+        assert_eq!(
+            (&status["entries"], &status["status"]),
+            (&json!(2), &json!("complete")),
+            "{status}"
+        );
+        Ok(())
+    }
+
+    /// X128. No share is made: this one is not there, and the system says so with 53 or 67. The
+    /// folder is known, so what it holds must not be taken for nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_a_share_that_cannot_be_reached_is_named() -> TestResult {
+        let list = |path: &Path| match path.ends_with("d") {
+            true => crate::lister::list(Path::new(r"\\127.0.0.1\no-such-share-of-kojast\d")),
+            false => crate::lister::list(path),
+        };
+        let (folder, questions) = engine_without_events("kojast-share", list, |_, _| {})?;
+        let named = wait_until(&questions, "`d` is named", |status| {
+            status["failed_entries"]["count"] == 1
+        });
+        fs::remove_dir_all(&folder)?;
+        let named = named?;
+        assert_eq!(named["status"], "partial", "{named}");
+        assert_eq!(named["reasons"], json!(["failed"]), "{named}");
+        let first = &named["failed_entries"]["first"][0];
+        assert_eq!(first["path"], "d", "{named}");
+        let error = first["error"].to_string();
+        assert!(
+            error.contains("os error 53") || error.contains("os error 67"),
+            "{error}"
+        );
         Ok(())
     }
 

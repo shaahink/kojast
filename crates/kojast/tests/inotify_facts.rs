@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::mem::MaybeUninit;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use denied::Denied;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
+use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -310,6 +311,37 @@ fn a_folder_whose_parent_was_moved_says_nothing() -> TestResult {
     probe.folder("moved/d/x")?;
     let created = ReadFlags::CREATE | ReadFlags::ISDIR;
     assert_eq!(probe.short()?, [row(wd, created, "x")]);
+    Ok(())
+}
+
+/// So "not found" below a root that is held says nothing about what is above it.
+#[test]
+fn a_folder_that_is_held_is_read_and_watched_wherever_it_is() -> TestResult {
+    let probe = Probe::new()?;
+    probe.folder("above")?;
+    let folder = probe.folder("above/d")?;
+    probe.folder("above/d/sub")?;
+    fs::write(folder.join("f"), "x")?;
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let held = rustix::fs::open(&folder, flags, Mode::empty())?;
+    let way = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd()));
+    let own = probe.watch(&way.join(""))?;
+    let look = || -> TestResult {
+        assert_eq!(fs::read_dir(way.join(""))?.count(), 2);
+        assert_eq!(fs::symlink_metadata(way.join("f"))?.len(), 1);
+        assert!(!fs::exists(way.join("none"))?);
+        // The same numbers as before, so these are the same folders.
+        assert_eq!(probe.watch(&way.join(""))?, own);
+        Ok(())
+    };
+    look()?;
+    let sub = probe.watch(&way.join("sub"))?;
+    fs::rename(probe.at("above"), probe.at("moved"))?;
+    look()?;
+    assert_eq!(probe.watch(&way.join("sub"))?, sub);
+    let denied = Denied::listing(probe.at("moved"))?;
+    look()?;
+    drop(denied);
     Ok(())
 }
 

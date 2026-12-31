@@ -284,12 +284,15 @@ pub fn not_seen(error: &io::Error) -> Look {
 }
 
 /// The path is not there, or something on the way to it is no longer a folder
-/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
+/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`). A network share that cannot be
+/// reached now is not gone, though Rust gives it the same kind
+/// (`a_share_that_cannot_be_reached_has_the_kind_of_a_name_that_is_not_there`): Windows says 53 if
+/// the server does not answer, and 67 if it has no such share. Elsewhere these numbers never have
+/// this kind.
 pub fn is_gone(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
+    let is_unreached = matches!(error.raw_os_error(), Some(53 | 67));
+    let kind = error.kind();
+    !is_unreached && matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
 
 /// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1. Files
@@ -322,20 +325,17 @@ mod tests {
         std::env::temp_dir().join(format!("kojast-walk-{name}-{}", std::process::id()))
     }
 
-    /// The first assertion is a fact about Rust: it gives the same kind for a server that does not
-    /// answer (53) and a share that it does not have now (67) as for a name that is not there.
     /// Neither says anything about the folder.
-    #[cfg(windows)]
     #[test]
     fn a_network_share_that_cannot_be_reached_is_not_gone() {
         for code in [53, 67] {
             let error = io::Error::from_raw_os_error(code);
-            assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
             assert!(!is_gone(&error), "{error}");
         }
-        for code in [2, 3] {
-            assert!(is_gone(&io::Error::from_raw_os_error(code)));
-        }
+        assert!(
+            is_gone(&io::Error::from_raw_os_error(2)),
+            "not found, on every system"
+        );
     }
 
     #[test]
