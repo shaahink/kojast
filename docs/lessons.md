@@ -119,3 +119,5 @@ Saving the compact index is for the next phase (K44).
 
 - A reader who is asked to build a failing sequence finds what green tests do not: two faults stood through 60 churn seeds on two systems and the worker's own argument. Source: `tracker/week-2.md`, W14.
 - A test that changes a tree during a scan needs folders that take long to list. With small ones a build in which listings wrongly win over later events stayed green for 60 seeds; with 12 folders of 300 files, 12 of 30 went red [one series each, `cargo xtask churn`]. Source: `tracker/week-1.md`.
+
+A made-up line for a demonstration that is never merged: C:\Users\nobody-at-all\file.txt
