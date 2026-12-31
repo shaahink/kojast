@@ -35,6 +35,9 @@ FOLDER = r"C:\Code\kojast-phase4\everything15"
 SCRATCH = r"C:\Code\kojast-phase4\e0-scratch"
 PROGRAM = os.path.join(FOLDER, "Everything.exe")
 ROOTS = {"code": "C:\\Code", "whole-drive": "C:\\"}
+# The same for the settings of 1.5. A drive is named without its separator: with it, 1.5 made two roots of the one
+# name and held every entry twice.
+INDEXED = {"code": "C:\\\\Code", "whole-drive": "C:"}
 RUNS = 20
 FRESH = {"code": 3, "whole-drive": 2}
 RESTARTS = 3
@@ -127,6 +130,24 @@ def signed_by_voidtools():
     require(status == "Valid" and "voidtools" in signer.lower(), f"the signature is {status} by {signer[:60]}")
 
 
+kernel = ipc.kernel32
+kernel.CreateFileW.restype = w.HANDLE
+kernel.CreateFileW.argtypes = (w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE)
+kernel.GetFileInformationByHandleEx.argtypes = (w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD)
+
+
+def changed(path):
+    """When the entry itself last changed, which a new name or place does and leaves the time it was made alone.
+    Seconds since 1970, or None."""
+    handle = kernel.CreateFileW(path, 0x80, 7, None, 3, 0x02200000, None)  # its attributes only; a link itself
+    if handle in (None, w.HANDLE(-1).value):
+        return None
+    times = (ctypes.c_int64 * 5)()  # made, read, written, changed, attributes
+    ok = kernel.GetFileInformationByHandleEx(handle, 0, times, ctypes.sizeof(times))
+    kernel.CloseHandle(handle)
+    return times[3] / 1e7 - 11644473600 if ok else None
+
+
 class Portable:
     """The portable 1.5, guarded. As a context it is ended through its own handle, whatever happens."""
 
@@ -138,7 +159,7 @@ class Portable:
                 os.remove(path)
         if not keep_database:
             with open(os.path.join(FOLDER, f"Everything-{self.instance}.ini"), "w", encoding="utf-8") as file:
-                file.write(SETTINGS.format(instance=self.instance, root=ROOTS[tree].replace("\\", "\\\\")))
+                file.write(SETTINGS.format(instance=self.instance, root=INDEXED[tree]))
         self.client = ipc.Client(self.instance)
         require(not self.client.is_there(), "this instance runs already")
         self.stopped = None
@@ -190,6 +211,13 @@ class Portable:
                 last, since = total, time.perf_counter() - self.began
             time.sleep(0.05)
         return first, since, total
+
+    def holds_each_once(self):
+        """One root, and no path twice among the matches of one question. Otherwise no figure of it means anything."""
+        paths = ipc.rows(self.client.query("readme", ipc.ALL)[2])
+        roots = self.client.total("root:")
+        require(roots == 1 and len(set(paths)) == len(paths),
+                f"it holds entries twice: {roots} roots, {len(paths)} rows of {len(set(paths))} paths")
 
     def __enter__(self):
         return self
@@ -339,6 +367,7 @@ def run(options):
     for turn in range(FRESH[tree]):
         with Portable(tree) as new:
             first, ready, total = new.until_searchable(900)
+            new.holds_each_once()
             fresh.append({"searchable_s": round(first, 3), "settled_s": round(ready, 3), "entries": total})
             say(f"  1.5 from nothing: {fresh[-1]}")
             if turn + 1 < FRESH[tree]:
@@ -396,6 +425,7 @@ def trial(options):
                 f"{old.total(scoped(ROOTS[options.tree], search)):>8}  1.5 {new.client.total(search):>8}")
         time.sleep(5)
         new.check()
+        new.holds_each_once()
         say(f"files it made: {len(os.listdir(FOLDER)) - 4}")
     require(everything_pids() == installed and services() == before, "something of Everything is not as before")
     afterwards()
@@ -406,10 +436,21 @@ def difference(options):
     Counts only; nothing is measured."""
     signed_by_voidtools()
     root = ROOTS[options.tree]
+    started = time.time()
     with Portable(options.tree, keep_database=False) as new, Kojast(options.kojast, root) as kojast:
         new.until_searchable(900)
+        listed = time.time()
+        new.holds_each_once()
         kojast.wait_until_scanned()
-        links = {}
+        links, missing = {}, {}
+
+        def made(path):
+            """When the file was made, against the time in which 1.5 made its list."""
+            try:
+                at = os.stat(path, follow_symlinks=False).st_birthtime
+            except OSError:
+                return "gone"
+            return "before it" if at < started else "during it" if at < listed else "after it"
 
         def is_link(folder):
             if folder not in links:
@@ -431,6 +472,29 @@ def difference(options):
             say(f"  {search:<14} 1.5 {len(theirs)}, Kojast {len(ours)}; only in 1.5 {len(more)}, of which below a link "
                 f"{sum(map(leads_through_link, more))}, on the disk now {sum(map(os.path.lexists, more))}; only in "
                 f"Kojast {len(less)}, on the disk now {sum(map(os.path.lexists, less))}")
+            missing[search] = less
+        say(f"  1.5 listed for {listed - started:.0f} s (not a measurement). What only Kojast has, by when it was made; "
+            "and what of it 1.5 has 30 s later:")
+        time.sleep(30)
+        for search, less in missing.items():
+            theirs = set(ipc.rows(new.client.query(search, ipc.ALL)[2]))
+            times = [made(path) for path in less]
+            say(f"  {search:<14} " + ", ".join(f"{when} {times.count(when)}" for when in ("before it", "during it", "after it", "gone"))
+                + f"; now in 1.5 {len(less & theirs)}")
+            tops = set()
+            for path in less - theirs:
+                while True:  # up to the topmost that 1.5 does not have
+                    above = os.path.dirname(path)
+                    if len(above) <= len(root) or above in ipc.rows(new.client.query(f'folder: "{above}"', 10_000)[2]):
+                        break
+                    path = above
+                tops.add(path)
+            moments = [changed(path) for path in tops]
+            when = ["gone" if at is None else "before it" if at < started else "during it" if at < listed else "after it"
+                    for at in moments]
+            say(f"  {'':<14} they are in {len(tops)} entries that 1.5 lacks, of which folders "
+                f"{sum(map(os.path.isdir, tops))}; last changed or moved: "
+                + ", ".join(f"{one} {when.count(one)}" for one in ("before it", "during it", "after it", "gone")))
         new.check()
     afterwards()
 
