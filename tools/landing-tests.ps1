@@ -594,6 +594,21 @@ $tests = [ordered]@{
         Assert ((Test-Path "$($w.task)/target/debug/built") -and -not (Test-Path "$($w.root)/bin/docker.log")) 'the build output of new work is gone'
     }
 
+    'work that is not committed keeps its build output'           = {
+        foreach ($kind in 'a changed file', 'a new file', 'a staged file') {
+            foreach ($second in $false, $true) {
+                $w = New-World
+                if ($second) { Assert-Lands $w | Out-Null; Put "$($w.task)/target/debug/built" 'x'; Remove-Item "$($w.root)/bin/docker.log" }
+                if ($kind -eq 'a new file') { Put "$($w.task)/notes in work/new.txt" 'x' } else { Edit-Line $w.task 20 'in work' }
+                if ($kind -eq 'a staged file') { Git-At $w.task add -A }
+                Git-At $w.main config status.showUntrackedFiles no
+                $r = Invoke-Tool $w land -Task T9
+                Assert ($r.code -eq 3 -and $r.out -match 'left:' -and $r.out -match 'not committed') "$kind, second start ${second}: exit code $($r.code): $($r.out)"
+                Assert ((Test-Path "$($w.task)/target/debug/built") -and -not (Test-Path "$($w.root)/bin/docker.log")) "$kind, second start ${second}: the build output is gone"
+            }
+        }
+    }
+
     # What is deleted.
     'only the build output of the checkout goes'                  = {
         $w = New-World # A link inside target, and a baseline.
@@ -639,12 +654,16 @@ $tests = [ordered]@{
     }
     'a name in disguise is not posted'                            = {
         $w = New-World
-        Put "$($w.root)/names.txt" "ZanzibarPlan`nBlue Heron`nJos$([char]0xE9)Plan`n\bAnn\b`nshare\\samples"
+        Put "$($w.root)/names.txt" "ZanzibarPlan`nBlue Heron`nJos$([char]0xE9)Plan`n(?i)share\\samples\\deep`nGrey[\s]Owl"
         $marks = 0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0x200E, 0xFEFF, 0x2800, 0x3164, 0x115F, 0x1B, 0x34F, 0xFE0F, 0x180E | ForEach-Object { "$([char]$_)" }
         $marks += [char]::ConvertFromUtf32(0xE0020)
         $texts = @($marks | ForEach-Object { "the Zanzi${_}barPlan" }) + @($marks[0, 1, 7] | ForEach-Object { "the Blue${_}Heron"; "the Blue ${_} Heron" })
-        $texts += "Jose$([char]0x301)Plan", "the Zanzibar$([char]0x0B)Plan", "the Zanzibar$([char]0x2028)Plan", 'the Zanzi barPlan', 'Z a n z i b a r P l a n', 'A n n said', 'share\sam ples',
+        $texts += "Jose$([char]0x301)Plan", "the Zanzibar$([char]0x0B)Plan", "the Zanzibar$([char]0x2028)Plan", 'the Zanzi barPlan', 'Z a n z i b a r P l a n', 'SHARE/sam ples/deep', 'the Grey  Owl', 'grey owl',
             "$([char]0xFF3A)anzibarPlan", 'BLUEHERON'
+        # With markup and other signs inside.
+        $texts += '**Blue** Heron', 'Zanzibar**Plan**', "Blue`n> Heron", "Zanzibar-`nPlan", 'Blue-Heron', 'Blue_Heron', 'Blue%20Heron', 'Blue%2520Heron',
+            'Blue<!-- a word -->Heron', "Zanzibar<!--`n-->Plan", 'Blue&nbsp;Heron', 'Zanzi&#98;arPlan', 'Zanzi&shy;barPlan', '<b>Blue</b> <i>Heron</i>', '[Blue](x.md) Heron',
+            "Jos%C3%A9Plan", 'Jos&eacute;Plan', '<a title="Blue-Heron">x</a>', 'B.l.u.e.H.e.r.o.n'
         # Together they are one call of the script for each text; the function is the same.
         $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { [string](Find-NameRule `$t) }"
         Set-Content "$($w.root)/ask.ps1" $script
@@ -653,9 +672,8 @@ $tests = [ordered]@{
         $rules = & $ask $texts
         Assert ($rules.Count -eq $texts.Count) "answers: $($rules -join ' / ')"
         foreach ($i in 0..($texts.Count - 1)) { Assert $rules[$i] "passed: $($texts[$i] | ConvertTo-Json -EscapeHandling EscapeNonAscii)" }
-        # What only looks alike when all spaces are gone is no name.
-        $fine = & $ask @('we can now plan', 'an item, a plan and a heron')
-        Assert (-not ($fine -join '')) "refused without a name: $($fine -join ' / ')"
+        $fine = & $ask @('landed W30a: 0123abc; #37 #38; 12 minutes; 61 GB free', 'a blue bird and a heron, 100% of 5 < 7 & 8 > 6')
+        Assert ($fine.Count -eq 2 -and -not ($fine -join '')) "refused without a name: $($fine -join ' / ')"
         $r = Invoke-Tool $w land -Say $texts[1]
         Assert ($r.code -eq 1 -and $r.out -match 'refused: .*list of names' -and $r.out -notmatch 'Zanz' -and -not (@(Calls $w) -match 'comment')) "it was posted: $($r.out)"
     }
