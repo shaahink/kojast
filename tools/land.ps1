@@ -17,6 +17,10 @@ the checkout of the worker stays as it is, and a dry run too leaves nothing behi
 
 Exit codes: 0 landed; 1 refused, nothing was merged; 3 merged, or it cannot be told, and what the
 last lines name is left. Started again, it sees that the task is merged and does only what is left.
+A dry run ends with 3 if a landing would leave something.
+
+A task that owes no gate lands on the required checks alone. Where another task has changed the lines
+around this one's, the full gate must run for the two together.
 
 red.ps1 and fold.ps1 load this file for its functions; loaded so, it does nothing by itself.
 #>
@@ -306,42 +310,48 @@ function Assert-NamedRun([string]$Checkout, [long]$Id, [string]$Gated) {
     Assert-FullGate $run (Get-FullGateName $Checkout $Gated)
 }
 
-# Whether a difference holds anything but documents. Plain files only, and beside code a
-# document is code, as CI has it: it can be compiled in, or be a test's data.
-function Test-BringsCode([string]$Checkout, [string]$From, [string]$To) {
+# The files of a difference that are no documents. Plain files only, and beside code a document is
+# code, as CI has it: it can be compiled in, or be a test's data.
+function Get-Code([string]$Checkout, [string]$From, [string]$To) {
     foreach ($line in Invoke-Git $Checkout diff --raw --no-renames --ignore-submodules=none $From $To) {
         $about, $path = $line -split "`t", 2
         $isPlain = $about -match '^:(100644 100644|000000 100644|100644 000000) '
         $isDocument = $path -cmatch '^(tracker|reports|docs)/|\.md$' -and $path -cnotmatch '^(crates|xtask|spikes|desktop)/'
-        if (-not ($isPlain -and $isDocument)) { return $true }
+        if (-not ($isPlain -and $isDocument)) { $path }
     }
-    $false
+}
+
+# Refuses a "none owed" for a task that changed what a gate looks at: anything but documents and
+# scripts. Two of the scripts are the gate and the measuring.
+function Assert-NoneOwed([string]$Checkout, [string]$From, [string]$To) {
+    $owing = @(Get-Code $Checkout $From $To | Where-Object { $_ -cnotmatch '^tools/' -or $_ -cmatch '^tools/(gate|measure)\.ps1$' })
+    if ($owing) { Stop-With "the notes say that no gate is owed, but the task owes a gate for $($owing -join ', ')" }
 }
 
 # The patch of a commit, each byte one character, without the ids of the files and the places of
 # the hunks, which a rebase may change. --text: the bytes of every file, whatever .gitattributes says.
-function Get-Patch([string]$Checkout, [string]$Commit) {
+function Get-Patch([string]$Checkout, [string]$Commit, [int]$Around = 3) {
     $file = New-TemporaryPath
     try {
         Invoke-Git $Checkout diff-tree -p --text --no-commit-id --no-renames --no-ext-diff --no-textconv --no-color `
-            --unified=3 --src-prefix=a/ --dst-prefix=b/ "--output=$file" $Commit | Out-Null
+            "--unified=$Around" --src-prefix=a/ --dst-prefix=b/ "--output=$file" $Commit | Out-Null
         [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file)) -replace '(?m)^index .*\n' -replace '(?m)^@@ -\S+ \+\S+ @@.*$', '@@'
     } finally { Remove-Temporary $file }
 }
 
-# Refuses unless the commits of two ranges are the same patches, one for one. range-diff sees
-# another surrounding; it does not see the bytes of a file that has no text difference.
-function Assert-SamePatches([string]$Checkout, [string]$Before, [string]$After, [int]$Count) {
-    $lines = @(Invoke-Git $Checkout range-diff --no-color $Before $After)
-    $same = @($lines -match '^\s*\d+:\s+[0-9a-f]+ = \s*\d+:\s+[0-9a-f]+ ')
-    if ($lines.Count -ne $Count -or $same.Count -ne $Count) {
-        Stop-With "git range-diff $Before $After shows a changed patch, which is not what was gated: gate the task again"
-    }
+# Refuses unless the commits of two ranges are the same patches, one for one, byte for byte. Gives
+# the commits of the first range of which only the lines around the change are others by now.
+function Compare-Patches([string]$Checkout, [string]$Before, [string]$After) {
     $old, $new = $Before, $After | ForEach-Object { , @(Invoke-Git $Checkout rev-list --reverse $_) }
-    foreach ($i in 0..($Count - 1)) {
-        if (-not [string]::Equals((Get-Patch $Checkout $old[$i]), (Get-Patch $Checkout $new[$i]), 'Ordinal')) {
-            Stop-With "$($new[$i]) has other bytes than $($old[$i]), so it is not what was gated: gate the task again"
+    if ($old.Count -ne $new.Count) { Stop-With "$After has $($new.Count) commits and $Before has $($old.Count), so it is not what was gated: gate the task again" }
+    foreach ($i in 0..($old.Count - 1)) {
+        $words = $old[$i], $new[$i] | ForEach-Object { (Invoke-Git $Checkout log -1 --format=%B $_) -join "`n" }
+        if (-not [string]::Equals($words[0], $words[1], 'Ordinal')) { Stop-With "$($new[$i]) has another message than $($old[$i]), so it is not what was gated: gate the task again" }
+        if ([string]::Equals((Get-Patch $Checkout $old[$i]), (Get-Patch $Checkout $new[$i]), 'Ordinal')) { continue }
+        if (-not [string]::Equals((Get-Patch $Checkout $old[$i] 0), (Get-Patch $Checkout $new[$i] 0), 'Ordinal')) {
+            Stop-With "$($new[$i]) adds or removes other lines than $($old[$i]), so it is not what was gated: gate the task again"
         }
+        $old[$i]
     }
 }
 
@@ -353,6 +363,14 @@ function Assert-SameFiles([string]$Checkout, [string]$GatedBase, [string]$Gated,
         $files = @(Invoke-Git $Checkout diff --name-only --no-renames $want $Commit) -join ', '
         Stop-With "$Commit is not what was gated in ${files}: gate the task again"
     }
+}
+
+# Refuses to land a commit that is not titled for this task, "W45: ..." or, for tests, "W45, red: ...".
+# A branch may be cut from another task's: the gate ran over those commits too, so only the title tells
+# whose they are. The other branch is not asked: it may have been rewritten or closed since.
+function Assert-OwnCommits([string]$Checkout, [string]$Onto, [string]$Head) {
+    $others = @(Invoke-Git $Checkout log --reverse '--format=%H %s' "$Onto..$Head" | Where-Object { $_ -cnotmatch "^\w+ $([regex]::Escape($Task))(,? red)?: " })
+    if ($others) { Stop-With "every commit that lands has a title that begins with `"${Task}: `", and these have not: $($others -join '; '). If they are another task's, land that one first and rebase; if not, change the titles and gate the task again" }
 }
 
 # Where the build output of a branch's checkout is, or nothing if there is no such checkout.
@@ -381,6 +399,24 @@ function Remove-Target([string]$Checkout) {
         # PowerShell deletes a link inside as a link, and not what it points to.
         Get-ChildItem -Force -LiteralPath $target | Where-Object Name -NE 'baseline' | Remove-Item -Recurse -Force
         if (-not (Get-ChildItem -Force -LiteralPath $target)) { Remove-Item -Force -LiteralPath $target }
+    }
+}
+# The files below `target` that notes name in backticks: a log can be the evidence of a gate.
+function Get-Evidence([string[]]$Text) {
+    [regex]::Matches($Text -join "`n", '`target/([^`\r\n]+)`') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+}
+# Copies them out of the checkout before its build output goes. What cannot be copied is an error.
+function Copy-Evidence([string]$Checkout) {
+    $target = [IO.Path]::GetFullPath("$Checkout/target")
+    foreach ($name in $script:evidence) {
+        $from = [IO.Path]::GetFullPath("$target/$name")
+        if (-not $from.StartsWith($target + [IO.Path]::DirectorySeparatorChar) -or -not (Test-Path -LiteralPath $from -PathType Leaf)) { continue }
+        Assert-Folder $target
+        $to = "$Main/target/run/kept/$Task/$name"
+        Invoke-Change "keep $name, which the notes name, in target/run/kept/$Task" {
+            $null = New-Item -ItemType Directory -Force (Split-Path $to)
+            Copy-Item -LiteralPath $from -Destination $to -Force
+        }
     }
 }
 function Remove-DockerTarget([string]$Checkout) {
@@ -430,28 +466,36 @@ function Invoke-Landing {
         $onto = Invoke-Git $work rev-parse "refs/remotes/origin/$Phase"
 
         # Step 1. The block, and what came after the gated commit.
-        $block = Read-Block (Invoke-Git $work show "${head}:$notes") $notes
+        $text = Invoke-Git $work show "${head}:$notes"
+        $block = Read-Block $text $notes
+        $script:evidence = Get-Evidence $text
         if ($block.task -cne $Task) { Stop-With "$notes names the task $($block.task)" }
         if ($block.status -cne 'done') { Stop-With "the status in $notes is: $($block.status)" }
-        # Only what says that both are green, in one of the two forms of the template.
+        # Only what says that both are green, or that no gate is owed, in a form of the template.
         $log = '[^\s,;<>]+'
-        if ($block.gate -cnotmatch "^(windows GREEN $log, linux GREEN $log|hosted full gate, run \d+: windows GREEN, linux GREEN)(; before it .+)?$") {
-            Stop-With "the gate in $notes does not say GREEN for both systems in a form of the template: $($block.gate)"
+        $owes = $block.gate -cnotmatch '^none owed: \S'
+        if ($owes -and $block.gate -cnotmatch "^(windows GREEN $log, linux GREEN $log|hosted full gate, run \d+: windows GREEN, linux GREEN)(; before it .+)?$") {
+            Stop-With "the gate in $notes does not say GREEN for both systems, or `"none owed: <why>`", in a form of the template: $($block.gate)"
         }
         if ($block.gated -notmatch '^[0-9a-f]{7,40}\b') { Stop-With "$notes, gated: no commit" }
         $gated = Invoke-Git $work rev-parse --verify "$($Matches[0])^{commit}"
-        if ($block.gate -match '^hosted full gate, run (\d+):') { Assert-NamedRun $work $Matches[1] $gated }
+        if ($owes -and $block.gate -match '^hosted full gate, run (\d+):') {
+            $run = 0L
+            if (-not [long]::TryParse($Matches[1], [ref]$run)) { Stop-With "$($Matches[1]) in the gate of $notes is no number of a run" }
+            Assert-NamedRun $work $run $gated
+        }
         $base = Invoke-Git $work merge-base $onto $head
         if (Invoke-Git $work rev-list --merges "$base..$head") { Stop-With "there is a merge commit in $branch" }
+        Assert-OwnCommits $work $onto $head
         # The branch may have been rebased since its gate, by a landing that then stopped. So
         # its first commits must be the gated ones as patches, and the rest the notes only.
         $gatedBase = Invoke-Git $work merge-base $onto $gated
         $gatedCount = [int](Invoke-Git $work rev-list --count "$gatedBase..$gated")
         $commits = @(Invoke-Git $work rev-list --reverse "$base..$head")
         if ($gatedCount -eq 0 -or $commits.Count -lt $gatedCount) { Stop-With "the gated commit is not in $branch" }
-        if ($gated -ne $commits[$gatedCount - 1]) {
-            Assert-SamePatches $work "$gatedBase..$gated" "$base..$($commits[$gatedCount - 1])" $gatedCount
-        }
+        $moved = @(if ($gated -ne $commits[$gatedCount - 1]) {
+            Compare-Patches $work "$gatedBase..$gated" "$base..$($commits[$gatedCount - 1])"
+        })
         foreach ($commit in $commits | Select-Object -Skip $gatedCount) {
             $files = @(Invoke-Git $work -c core.quotePath=true diff-tree --no-commit-id --name-only --no-renames -r $commit)
             if ($files | Where-Object { $_ -cne $notes }) { Stop-With "$commit comes after the gated commit and changes more than the notes" }
@@ -460,16 +504,20 @@ function Invoke-Landing {
         # Step 2. The rebase.
         Invoke-Git $work rebase -q --no-autosquash $onto | Out-Null
         $new = Invoke-Git $work rev-parse HEAD
-        if ($new -ne $head) { Assert-SamePatches $work "$base..$head" "$onto..$new" $commits.Count }
+        if ($new -ne $head) { $moved += @(Compare-Patches $work "$base..$head" "$onto..$new") }
         $rebased = @(Invoke-Git $work rev-list --reverse "$onto..$new")
         Assert-SameFiles $work $gatedBase $gated $onto $rebased[$gatedCount - 1]
-        $bringsCode = Test-BringsCode $work $gatedBase $onto
-
-        # Step 3. What goes out: each commit by itself, as one can hold what the next takes away.
-        foreach ($range in @("$onto..$new") + @($rebased | ForEach-Object { "$_~1..$_" })) {
-            $found = Test-Range $work $range
-            if ($found.code -ne 0) { Stop-With "outgoing.ps1 ended with $($found.code) for $range" }
+        if (-not $owes) { Assert-NoneOwed $work $onto $new }
+        $needsGate = $owes -and [bool](Get-Code $work $gatedBase $onto)
+        if ($moved) {
+            $said = "only the lines around the task's own are others by now, in $($moved -join ', ')"
+            if (-not $needsGate) { Stop-With "$said, and no full gate runs for the two together: look at it, and gate the task again or land it by hand" }
+            Write-Host "$said; the full gate runs for the two together"
         }
+
+        # Step 3. What goes out. The messages and paths are compared in more ways than outgoing.ps1 has.
+        $found = Test-Range $work "$onto..$new"
+        if ($found.code -ne 0) { Stop-With "outgoing.ps1 ended with $($found.code) for $onto..$new" }
         $words = @($subject) + (Invoke-Git $work log --format=%B "$onto..$new") +
             (Invoke-Git $work -c core.quotePath=false log --name-only --no-renames --format= "$onto..$new")
         Assert-Text ($words -join "`n") 'a message or a path of a commit, or the title'
@@ -484,7 +532,7 @@ function Invoke-Landing {
         } else { Write-Host "nothing to push: $branch is on the head of $Phase$($DryRun ? ' (else it would push)' : '')" }
 
         # Steps 5 and 6. The hosted checks of exactly this head.
-        if ($bringsCode) {
+        if ($needsGate) {
             # One that was started before for this head is the one that counts, also when it is red:
             # landing twice must not try until it is green. `gh run rerun` is a person's choice.
             $jobs = Get-FullGateName $work $new
@@ -580,7 +628,11 @@ function Resume-Landing([int]$Number, [string]$Merged, [string]$Origin, [string]
                 Stop-With "$Task was merged as $Merged, but $Branch has commits since that no pull request holds, up to $head; nothing was done"
             }
         }
-        try { $issues = (Read-Block (Invoke-Git $box show "${Merged}:$Notes") $Notes).issues }
+        try {
+            $text = Invoke-Git $box show "${Merged}:$Notes"
+            $script:evidence = Get-Evidence $text
+            $issues = (Read-Block $text $Notes).issues
+        }
         catch { $script:owed += "the issues, as the notes could not be read: $_" }
     } finally { Remove-Temporary $box }
     Complete-Landing $Number $Merged $issues $Clock $true -Again
@@ -615,7 +667,7 @@ function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clo
         if (Invoke-Git $checkout --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=none) {
             Stop-With 'the checkout has changes that are not committed; nothing was deleted'
         }
-        Step 'the folder target' { Remove-Target $checkout }
+        Step 'the folder target' { Copy-Evidence $checkout; Remove-Target $checkout }
         Step "the folder in Docker's volume" { Remove-DockerTarget $checkout }
     }
     # Step 10. The main checkout and the state.
@@ -627,10 +679,10 @@ function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clo
         $about = $Issues ? ($Issues | ForEach-Object { "#$_" }) -join ' ' : 'no issue'
         $free = [math]::Round((Get-Item -LiteralPath $Main).PSDrive.Free / 1GB)
         $begin = "landed ${Task}: $Merged"
-        Add-StateLine "$begin; $about; $([math]::Round($Clock.Elapsed.TotalMinutes)) minutes; $free GB free" ($Again ? $begin : '')
+        Add-StateLine "$begin; $about; $([math]::Round($Clock.Elapsed.TotalMinutes)) minutes; $free GB free (the gate wants 10)" ($Again ? $begin : '')
     }
     if ($script:owed) {
-        "$Task is merged as $Merged; left:"
+        $DryRun ? "dry run: of $Task this would be left:" : "$Task is merged as $Merged; left:"
         $script:owed -replace 'refused: '
         'start this again to do only what is left'
         exit 3

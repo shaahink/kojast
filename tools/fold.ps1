@@ -45,7 +45,8 @@ function Read-Rows([string]$File) {
         if ($row.line -cnotmatch "^- (L-$id), ($($kinds -join '|')): (\S.*)$" -or $row.line -match '<!--') {
             Stop-With "$($row.where): not of the form `"- L-$task-1, Fixed: text`" on one line"
         }
-        @{ to = 'log'; id = $Matches[1]; kind = $Matches[2]; line = "- $($Matches[3]) <!-- $($Matches[1]) -->"; where = $row.where }
+        $words = $Matches[3].Substring(0, 1).ToUpperInvariant() + $Matches[3].Substring(1)
+        @{ to = 'log'; id = $Matches[1]; kind = $Matches[2]; line = "- $words <!-- $($Matches[1]) -->"; where = $row.where }
     }
     foreach ($table in @('Decisions', 'K', 6), @('Findings', 'X', 4)) {
         foreach ($row in Get-Section $text $table[0] $name) {
@@ -60,15 +61,17 @@ function Read-Rows([string]$File) {
     if ($bugs) { Write-Host "${name}: $bugs lines under `"Bugs for GitHub`", which are filed by hand" }
 }
 
-# The id of a row of a document, or nothing: the first id at the place where the fold writes it,
-# which is the first cell of a table and the mark after a line of the changelog. What a person has
-# put around it since, as emphasis, a link or words, does not matter. An id at another place only
-# cites the row.
+# The ids of a line of a document: the first id at each place where the fold writes one, which is
+# the first cell of a table and every mark in a line of the changelog, as a person may have joined two.
+# What was put around it since, as emphasis, a link or words, does not matter. A second id counts if
+# the two are said to be one, as "K171 = K-T9-1". An id at another place only cites the row.
 function Get-RowId([string]$Line, [string]$To) {
-    $place = if ($To -eq 'log') { $Line -match '<!--((?:(?!-->).)*)-->(?!.*<!--)' ? $Matches[1] : '' }
-    else { $Line -match '^\s*\|((?:\\.|[^|\\])*)' ? $Matches[1] : '' }
-    $place = $place -replace '<[^>]*>|[*_`~\[\]\\]', ' '
-    if ($place -match '(?<![\w-])([KX]\d+|[KXL]-[\w-]*\d)(?![\w-])') { $Matches[1] }
+    $places = if ($To -eq 'log') { [regex]::Matches($Line, '<!--(.*?)-->') | ForEach-Object { $_.Groups[1].Value } }
+    elseif ($Line -match '^\s*\|((?:\\.|[^|\\])*)') { $Matches[1] }
+    $id = '(?<![\w-])([KX]\d+|[KXL]-[\w-]*\d)(?![\w-])'
+    foreach ($place in $places) {
+        if ($place -replace '<[^>]*>|[*_`~\[\]\\]', ' ' -match "$id(?:\s*=\s*$id)?") { $Matches[1]; $Matches[2] }
+    }
 }
 
 # Puts lines after the one at $At, each with its line ending. No byte of an old line changes.
@@ -103,7 +106,13 @@ function Add-LogRow([Collections.Generic.List[string]]$Text, $Row) {
     if ($end -lt 0) { $end = $Text.Count }
     $at = $Text.FindIndex($first, $end - $first, { param($line) $line.TrimEnd() -ceq "### $($Row.kind)" })
     $new = @($Row.line)
-    if ($at -lt 0) { $new = '', "### $($Row.kind)", '', $Row.line } else {
+    if ($at -lt 0) {
+        # Before the first kind that comes later in the order.
+        $later = $kinds | Select-Object -Skip ($kinds.IndexOf($Row.kind) + 1) | ForEach-Object { "### $_" }
+        $before = $Text.FindIndex($first, $end - $first, { param($line) $line.TrimEnd() -cin $later })
+        if ($before -gt 0) { Add-After $Text ($before - 1) "### $($Row.kind)", '', $Row.line, ''; return }
+        $new = '', "### $($Row.kind)", '', $Row.line
+    } else {
         $next = $at + 1
         while ($next -lt $end -and -not $Text[$next].StartsWith('### ')) { $next++ }
         $end = $next

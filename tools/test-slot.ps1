@@ -2,7 +2,7 @@
 The tests of the two build places: tools/slot.ps1, tools/window.ps1, and that tools/gate.ps1 and
 tools/measure.ps1 take their places themselves.
 
-    pwsh tools/test-slot.ps1 [-Times 20] [-Only WORDS]
+    pwsh tools/test-slot.ps1 [-Times 20] [-Only WORDS] [-Part 1 -Of 2]
 
 Each test has its own pair of places and its own folder, named by KOJAST_SLOT_TEST, so it neither
 takes nor waits for the real places, and OneDrive is a stand-in. Nothing here depends on timing:
@@ -11,7 +11,7 @@ Exits with 1 if a test was red.
 
 Before each test it looks whether a real measuring window is open, and waits until it is closed.
 #>
-param([int]$Times = 1, [string]$Only = '')
+param([int]$Times = 1, [string]$Only = '', [int]$Part = 1, [ValidateRange(1, 99)] [int]$Of = 1)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $limit = 120 # seconds, for each wait
@@ -530,6 +530,103 @@ exit $LASTEXITCODE
         Assert-Code $w 0 'the window'
         $null = Assert-Again $before
     }
+    'a command past its running time is ended with all it started' = {
+        $a = Start-Hold a '-RunMinutes', '0.15' -kind parent # it hangs: nobody sends it "go"
+        Wait-Started a $a
+        $command = Get-Started a
+        Assert-Code $a 124 'the wrapper of a command that hangs'
+        Wait-Until { $command.HasExited } 'what the command had started to end'
+        Assert ($a.Err.Result -match 'running') "the error says why: $($a.Err.Result)"
+        Assert ([bool]((Get-Waits) -match "pid $($a.Id) .*ended by its wrapper.*0.15 minutes.*parent\.ps1 a$")) "it is written: $(Get-Waits)"
+        $s = Start-Hold s '-Session' # both places are free again
+        Wait-Started s $s
+        Send-Go s
+        Assert-Code $s 0 s
+        Assert-Code (Start-Script $slot, '-RunMinutes', '0', '--', $pwsh, '-Version') 2 'a running time of nought'
+    }
+    'a command that holds its place is named again and again' = {
+        Set-Content "$folder/says-every" 1 # seconds, in place of ten minutes
+        $a = Start-Hold a
+        $s = $null
+        Wait-Started a $a
+        Wait-Until { @((Get-Waits) -match "pid $($a.Id)  build holds its place for \d+ s, its limit is 45 minutes: .* a$").Count -ge 2 } 'two lines about a'
+        Send-Go a
+        Assert-Code $a 0 a
+        $s = Start-Hold s '-Session', '-RunMinutes', '200'
+        Wait-Started s $s
+        Wait-Until { (Get-Waits) -match "pid $($s.Id)  session holds both places for .*, its limit is 200 minutes: .* s$" } 'a line about s'
+        Send-Go s
+        Assert-Code $s 0 s
+    }
+    'a window ended where OneDrive did not run leaves no mark' = {
+        Set-Drive -Stopped
+        $w = Start-Script $window, "& '$folder/hold.ps1' session"
+        Wait-Started session $w
+        $w.Kill($true)
+        Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be removed'
+        Assert (-not (Test-Path "$folder/events")) 'OneDrive is asked nothing'
+    }
+    'whether a window is open is told without a change' = {
+        $ask = { param($code, $what) $q = Start-Script $window, '-IsOpen'; Assert-Code $q $code $what; $q.Out.Result }
+        $null = & $ask 0 'the question without a mark'
+        $gone = Start-Script $slot
+        Assert-Code $gone 2 'a process that is gone'
+        Set-Mark $gone.Id 1
+        $said = & $ask 0 'the question about a window that is gone'
+        Assert ($said -match 'stale' -and (Test-Path "$folder/measuring")) "it says stale, and leaves the mark: $said"
+        Set-Mark $PID (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+        $null = & $ask 1 'the question while a window is open'
+        # Its window is gone and its guard is at work: the machine is not free yet.
+        $me = @{ id = $gone.Id; started = 1; ran = $true; guard = $PID; guard_started = (Get-Process -Id $PID).StartTime.ToFileTimeUtc() }
+        Set-Content "$folder/measuring" ($me | ConvertTo-Json -Compress)
+        $null = & $ask 1 'the question while a guard is at work'
+        Set-Content "$folder/measuring" 'opened by hand'
+        $null = & $ask 1 'the question about a mark made by hand'
+        $open = [IO.File]::Open("$folder/measuring", 'Open', 'Read', 'None')
+        try { $null = & $ask 2 'the question about a mark that cannot be read' } finally { $open.Dispose() }
+        Assert (-not (Get-Waits)) 'it took no place and waited for none'
+    }
+    'a guard that had ended before the mark was made does not count' = {
+        Set-Drive -Stopped
+        $gone = Start-Script $slot
+        Assert-Code $gone 2 'a process that is gone'
+        # No start could be read of a process that was not there any more, so the mark has 0.
+        $text = @{ id = $gone.Id; started = 1; ran = $false; guard = $gone.Id; guard_started = 0 } | ConvertTo-Json -Compress
+        foreach ($mark in $text, ($text -replace '"started":1', '"started":0')) {
+            Set-Content "$folder/measuring" $mark
+            Assert-Code (Start-Script $window, '-IsOpen') 0 "the question about $mark"
+            Assert-Code (Start-Script $window, 'exit 0') 0 "the window after $mark"
+        }
+    }
+    'each session of a window has a limit, and the window has none' = {
+        $before = Set-Drive
+        Set-Content "$folder/says-every" 1
+        # The two that end by themselves run longer together than one may.
+        $w = Start-Script $window, '-RunMinutes', '0.25', "& '$folder/parent.ps1' one", 'Start-Sleep 8', "Start-Sleep 8; Set-Content '$folder/ran-last' 1"
+        Wait-Started one $w
+        $left = Get-Started one
+        Assert-Code $w 1 'the window with a session that hangs'
+        Assert ($left.HasExited) 'what the session had started has ended'
+        Assert ($w.Out.Result -match '3 of 3 sessions, 1 failed' -and $w.Out.Result -match 'ended with 124') "it says which: $($w.Out.Result)"
+        Assert (Test-Path "$folder/ran-last") 'the last session ran to its end'
+        $waits = Get-Waits
+        Assert (@($waits -match 'session ended by its wrapper.*0.25 minutes.*parent').Count -eq 1) "it is written once: $waits"
+        Assert ([bool]($waits -match 'session holds both places for \d+ s, with no limit: ')) "the window has no limit: $waits"
+        $null = Assert-Again $before
+        # A session that ends early gives no such line, and only a session may go without a limit.
+        Assert-Code (Start-Script $slot, '-RunMinutes', 'none', '--', $pwsh, '-Version') 2 'a build without a limit'
+        Assert-Code (Start-Script $window, '-RunMinutes', '0', 'exit 0') 1 'a window whose sessions may run for nought'
+    }
+    'a window that is asked to stop begins no other session' = {
+        $before = Set-Drive
+        $null = New-Item "$folder/window-stop" # of an earlier day: it is not for this window
+        $w = Start-Script $window, "Set-Content '$folder/ran-one' 1; Set-Content '$folder/window-stop' ''", "Set-Content '$folder/ran-two' 1"
+        Assert-Code $w 4 'the window that was asked to stop'
+        Assert ((Test-Path "$folder/ran-one") -and -not (Test-Path "$folder/ran-two")) 'the first session ran and the second did not'
+        Assert ($w.Out.Result -match '1 of 2 sessions') "it says how many ran: $($w.Out.Result)"
+        Assert (-not (Test-Path "$folder/window-stop")) 'the file is gone, so that it does not stop the next window'
+        $null = Assert-Again $before
+    }
     'Ctrl+C ends a wrapper that waits' = {
         $a = Start-Hold a; $b = Start-Hold b
         Wait-Started a $a; Wait-Started b $b
@@ -554,13 +651,14 @@ exit $LASTEXITCODE
     }
 }
 
-$git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
-if ($LASTEXITCODE) { throw 'git does not say where the main checkout is' }
-$real = Join-Path (Split-Path $git) 'target/run/measuring'
+$chosen = @($tests.Keys | Where-Object { $_ -match $Only })
+$chosen = @(for ($i = $Part - 1; $i -lt $chosen.Count; $i += $Of) { $chosen[$i] })
+if (-not $chosen) { 'no such test'; exit 1 }
 $red = 0
 foreach ($round in 1..$Times) {
-    foreach ($name in $tests.Keys | Where-Object { $_ -match $Only }) {
-        while (Test-Path $real) { Start-Sleep -Seconds 5 }
+    foreach ($name in $chosen) {
+        $env:KOJAST_SLOT_TEST = $null
+        while ($true) { $null = & $pwsh -NoProfile -File $window -IsOpen; if (-not $LASTEXITCODE) { break }; Start-Sleep -Seconds 5 }
         $folder = Join-Path ([IO.Path]::GetTempPath()) "kojast-slot-$PID-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
         $null = New-Item -ItemType Directory $folder
         foreach ($one in $scripts.Keys) { Set-Content "$folder/$one.ps1" $scripts[$one] }
