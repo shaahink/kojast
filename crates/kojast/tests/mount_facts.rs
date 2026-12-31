@@ -18,6 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use answers::{Answers, LIMIT};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
 use rustix::io::Errno;
 use serde_json::Value;
@@ -78,10 +79,24 @@ impl Temp {
     /// `mount` with `args`, and a new folder `name` as the last.
     fn mount(&mut self, args: &[&str], name: &str) -> Result<PathBuf, Box<dyn Error>> {
         let folder = self.folder(name)?;
-        let on = folder.to_str().ok_or("not Unicode")?;
-        run("mount", &[args, &[on]].concat())?;
-        self.mounted.push(folder.clone());
+        self.mount_on(args, &folder)?;
         Ok(folder)
+    }
+
+    /// `mount` with `args` on what is there, a folder or a file.
+    fn mount_on(&mut self, args: &[&str], on: &Path) -> TestResult {
+        run(
+            "mount",
+            &[args, &[on.to_str().ok_or("not Unicode")?]].concat(),
+        )?;
+        self.mounted.push(on.to_path_buf());
+        Ok(())
+    }
+
+    /// The last that was mounted.
+    fn unmount(&mut self) -> TestResult {
+        let on = self.mounted.pop().ok_or("nothing is mounted")?;
+        run("umount", &[on.to_str().ok_or("not Unicode")?])
     }
 }
 
@@ -134,33 +149,76 @@ impl Names {
 }
 
 /// `kojast watch`, ended when dropped.
-struct Watch(Child);
+struct Watch(Child, Option<Answers>);
 
 impl Watch {
     fn on(root: &Path) -> std::io::Result<Self> {
         let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
         program.args(["watch", "--root"]).arg(root);
         program.stdin(Stdio::piped()).stdout(Stdio::piped());
-        Ok(Watch(program.stderr(Stdio::piped()).spawn()?))
+        Ok(Watch(program.stderr(Stdio::piped()).spawn()?, None))
+    }
+
+    /// The answer to `line`.
+    fn ask(&mut self, line: &str) -> Result<Value, Box<dyn Error>> {
+        if self.1.is_none() {
+            let answers = Answers::of(self.0.stdout.take().ok_or("no output")?);
+            let first = answers.json()?;
+            assert!(first["watching"].is_string(), "{first}");
+            self.1 = Some(answers);
+        }
+        writeln!(self.0.stdin.as_mut().ok_or("no input")?, "{line}")?;
+        self.1.as_ref().ok_or("no output")?.json()
+    }
+
+    /// Asks for `line` until the answer `is_so`, which is certain to come if all is well.
+    fn until(
+        &mut self,
+        line: &str,
+        what: &str,
+        is_so: impl Fn(&Value) -> bool,
+    ) -> Result<Value, Box<dyn Error>> {
+        let start = Instant::now();
+        loop {
+            let answer = self.ask(line)?;
+            if is_so(&answer) {
+                return Ok(answer);
+            }
+            if start.elapsed() > LIMIT {
+                return Err(format!("never {what}: {answer}").into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// When it has so many entries, and all of them for sure.
+    fn whole(&mut self, entries: u64, what: &str) -> TestResult {
+        self.until("status", what, |status| {
+            status["status"] == "complete" && status["entries"] == entries
+        })?;
+        Ok(())
+    }
+
+    /// What it said when it had ended by itself.
+    fn ended(&mut self) -> Result<String, Box<dyn Error>> {
+        let start = Instant::now();
+        while self.0.try_wait()?.is_none() {
+            if start.elapsed() > LIMIT {
+                return Err("it does not end".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut said = String::new();
+        let errors = self.0.stderr.as_mut().ok_or("no errors")?;
+        errors.read_to_string(&mut said)?;
+        Ok(said)
     }
 
     /// Its status when nothing is left to be done.
     fn settled(&mut self) -> Result<Value, Box<dyn Error>> {
-        let answers = Answers::of(self.0.stdout.take().ok_or("no output")?);
-        let first = answers.json()?;
-        assert!(first["watching"].is_string(), "{first}");
-        let start = Instant::now();
-        loop {
-            writeln!(self.0.stdin.as_mut().ok_or("no input")?, "status")?;
-            let status = answers.json()?;
-            if status["state"] != "scanning" && status["pending"] == 0 {
-                return Ok(status);
-            }
-            if start.elapsed() > LIMIT {
-                return Err(format!("it does not settle: {status}").into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        self.until("status", "settled", |status| {
+            status["state"] != "scanning" && status["pending"] == 0
+        })
     }
 }
 
@@ -300,19 +358,170 @@ fn a_folder_over_the_limit_of_watches_is_refused_with_no_space() -> TestResult {
     let limit = Limit::of("0")?;
     let refused = Names::of(&temp.root).err();
     let mut watch = Watch::on(&temp.root)?;
-    let start = Instant::now();
-    while watch.0.try_wait()?.is_none() {
-        if start.elapsed() > LIMIT {
-            return Err("it does not end".into());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let said = watch.ended();
     drop(limit);
+    let said = said?;
     assert_eq!(refused, Some(Errno::NOSPC));
-    let mut said = String::new();
-    let errors = watch.0.stderr.as_mut().ok_or("no errors")?;
-    errors.read_to_string(&mut said)?;
     let expected = "the system's limit of watches is reached (fs.inotify.max_user_watches)";
     assert!(said.contains(expected), "{said}");
     Ok(())
+}
+
+/// Whether the table of mounts is marked "with priority" now, which takes the mark away.
+fn has_changed(table: &fs::File) -> Result<bool, Errno> {
+    let mut asked = [PollFd::new(table, PollFlags::PRI)];
+    poll(&mut asked, Some(&Timespec::default()))?;
+    Ok(asked[0].revents().contains(PollFlags::PRI))
+}
+
+/// So the watch of a folder cannot tell of it, and the table of mounts can (issue 34).
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mount_brings_no_event_and_the_table_of_mounts_wakes_who_waits() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("table")?;
+    let folder = temp.folder("d")?;
+    let table = fs::File::open("/proc/self/mountinfo")?;
+    assert!(!has_changed(&table)?, "opened just now");
+
+    let queue = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
+    let all = WatchFlags::ALL_EVENTS - WatchFlags::OPEN - WatchFlags::ACCESS;
+    let all = all - WatchFlags::CLOSE_NOWRITE;
+    inotify::add_watch(&queue, &temp.root, all)?;
+    inotify::add_watch(&queue, &folder, all)?;
+    let events = || -> Result<ReadFlags, Errno> {
+        let mut buffer = [MaybeUninit::uninit(); 4096];
+        let mut reader = Reader::new(&queue, &mut buffer);
+        let mut flags = ReadFlags::empty();
+        loop {
+            match reader.next() {
+                Ok(event) => flags |= event.events(),
+                Err(Errno::AGAIN) => return Ok(flags),
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    temp.mount_on(&["-t", "tmpfs", "tmpfs"], &folder)?;
+    assert_eq!(events()?, ReadFlags::empty(), "after the mount");
+    assert!(has_changed(&table)?);
+    assert!(!has_changed(&table)?, "it is said once");
+    assert!(fs::read_to_string("/proc/self/mountinfo")?.contains(&*folder.to_string_lossy()));
+
+    // The watch of a folder of the mounted file system ends with that.
+    inotify::add_watch(&queue, &folder, all)?;
+    temp.unmount()?;
+    assert!(has_changed(&table)?);
+    assert!(events()?.contains(ReadFlags::UNMOUNT | ReadFlags::IGNORED));
+    Ok(())
+}
+
+/// Issue 34. The two mounts at the end may both be there before the engine looks, or not.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mount_an_unmount_and_a_second_mount_are_followed() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("follow")?;
+    let (root, one, two) = (
+        temp.folder("root")?,
+        temp.folder("one")?,
+        temp.folder("two")?,
+    );
+    let on = root.join("d");
+    fs::create_dir(&on)?;
+    fs::write(on.join("own"), "")?;
+    fs::write(one.join("a"), "")?;
+    for name in ["a", "b", "c"] {
+        fs::write(two.join(name), "")?;
+    }
+    let (one, two) = (one.to_string_lossy(), two.to_string_lossy());
+    let mut watch = Watch::on(&root)?;
+    watch.whole(2, "the folder and its own file")?;
+    temp.mount_on(&["--bind", &two], &on)?;
+    watch.whole(4, "what is mounted there")?;
+    fs::write(on.join("new"), "")?;
+    watch.whole(5, "a new file in it")?;
+    temp.unmount()?;
+    watch.whole(2, "its own file again")?;
+    temp.mount_on(&["--bind", &one], &on)?;
+    temp.unmount()?;
+    temp.mount_on(&["--bind", &two], &on)?;
+    watch.whole(5, "the second mount")?;
+    temp.mount_on(&["-t", "tmpfs", "tmpfs"], &on)?; // Over it.
+    watch.whole(1, "an empty file system")?;
+    Ok(())
+}
+
+/// Issue 112. As containers mount single files. The second is of a kind that does not report.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mounted_file_is_followed_by_both_its_paths() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("file")?;
+    let (root, source) = (temp.folder("root")?, temp.root.join("source"));
+    fs::write(&source, "four")?;
+    fs::write(root.join("f"), "")?;
+    temp.mount_on(&["--bind", &source.to_string_lossy()], &root.join("f"))?;
+    let mut watch = Watch::on(&root)?;
+    watch.whole(1, "the file")?;
+    for (text, size) in [("eighteen of them..", 18), ("two", 3)] {
+        fs::write(&source, text)?;
+        watch.until("search f", "of its new size", |found| {
+            found["status"] == "complete" && found["results"][0]["size"] == size
+        })?;
+    }
+    temp.unmount()?;
+    watch.until("search f", "the file below it", |found| {
+        found["status"] == "complete" && found["results"][0]["size"] == 0
+    })?;
+    temp.mount_on(&["--bind", "/proc/version"], &root.join("f"))?;
+    let named = watch.until("status", "named", |status| status["status"] == "partial")?;
+    let first = &named["unwatched_folders"]["first"][0];
+    assert_eq!(first["path"], "", "{named}");
+    let why = first["error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("a file is mounted in it"), "{named}");
+    temp.unmount()?;
+    watch.whole(1, "healthy again")
+}
+
+/// It is another folder then, and nobody asks anything.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mount_on_the_root_ends_it() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("on-root")?;
+    let root = temp.folder("root")?;
+    fs::write(root.join("own"), "")?;
+    let mut watch = Watch::on(&root)?;
+    watch.whole(1, "its own file")?;
+    temp.mount_on(&["-t", "tmpfs", "tmpfs"], &root)?;
+    let said = watch.ended()?;
+    assert!(said.contains("keep watching"), "{said}");
+    Ok(())
+}
+
+/// Each lands before, while or after its folder is listed: as it comes.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn mounts_during_the_first_scan_are_followed() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("scan")?;
+    let (root, source) = (temp.folder("root")?, temp.folder("source")?);
+    for name in ["a", "b"] {
+        fs::write(source.join(name), "")?;
+    }
+    for n in 0..2000 {
+        fs::create_dir_all(root.join(format!("{:02}/{n}", n % 40)))?;
+    }
+    let source = source.to_string_lossy();
+    let mut watch = Watch::on(&root)?;
+    for n in 0..20 {
+        let on = root.join(format!("{:02}/{}", n % 40, n + 1960));
+        temp.mount_on(&["--bind", &source], &on)?;
+    }
+    watch.whole(40 + 2000 + 2 * 20, "all that is mounted")
 }
