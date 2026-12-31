@@ -815,6 +815,51 @@ mod tests {
         Ok(())
     }
 
+    /// X-W45-2. A record of the file `a\b` cannot be told from one of `b` in the folder `a`. But
+    /// there is no such folder, or no folder of that name, so what is above it is listed.
+    #[test]
+    fn a_name_with_a_backslash_that_comes_by_an_event_is_failed() -> TestResult {
+        for (folder, odd) in [
+            ("", r"a\b"),
+            ("", r"a\b\c"),
+            ("", r"a\b:c"),
+            ("", r"a\B~1"),
+            ("", r"file\b"),
+            ("d", r"a\b"),
+        ] {
+            let mut held = Held::new()?;
+            fs::create_dir(held.root.join("d"))?;
+            fs::write(held.root.join("file"), "")?;
+            held.catch_up()?;
+            let name = match folder {
+                "" => odd.to_string(),
+                folder => format!(r"{folder}\{odd}"),
+            };
+            for action in [FILE_ACTION_ADDED, FILE_ACTION_RENAMED_NEW_NAME] {
+                let bytes = record(0, action, &name);
+                for event in held.feed.next_events(&mut bytes.as_slice(), &|_| false)? {
+                    let root = &held.root;
+                    held.live.apply(event, |path| look_for(&root.join(path)))?;
+                }
+                let mut asked = Vec::new();
+                while let Some(work) = held.live.next_work() {
+                    if let Work::List(of, point) = work {
+                        let Listing::Names(mut names) = list(&held.root.join(&of)) else {
+                            return Err("not listed".into());
+                        };
+                        names.push((odd.into(), look(&held.root.join("file"))));
+                        let listing = Listing::Names(with_stand_ins(names));
+                        held.live.listed(&of, point, listing)?;
+                        asked.push(of);
+                    }
+                }
+                assert_eq!(asked, [Path::new(folder)], "{name}, {action}");
+                assert_eq!(held.live.failed.keys().count(), 1, "{name}, {action}");
+            }
+        }
+        Ok(())
+    }
+
     /// The other form of a loss. No drive at hand reports it, so the reader is given the error
     /// in place of what a read gave. The first read may be the one that has it: whoever waits
     /// for the feed to begin goes on waiting for the next.
