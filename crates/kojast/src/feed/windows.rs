@@ -1214,7 +1214,7 @@ mod tests {
             let mut held = Held::new()?;
             let long = held.root.join("a long name");
             fs::write(&long, "")?;
-            fs::write(held.root.join("other"), "")?;
+            fs::write(held.root.join("something"), "")?;
             fs::write(&long, "12345")?;
             held.catch_up()?;
             assert!(held.wrong()?.is_empty());
@@ -1225,7 +1225,7 @@ mod tests {
                 let length = u32::try_from(record(0, 0, name).len())?;
                 records.extend(record(length, *action, name));
             }
-            records.extend(record(0, FILE_ACTION_MODIFIED, "other"));
+            records.extend(record(0, FILE_ACTION_MODIFIED, "something"));
             let mut batch = records.as_slice();
             let mut listings = Vec::new();
             while !batch.is_empty() {
