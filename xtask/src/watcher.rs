@@ -107,9 +107,6 @@ impl Held {
             lines,
         } = self;
         take_lines(output, lines);
-        if let Some(filler) = watcher.filler.take() {
-            filler.join().map_err(|_| "the filler panicked")??; // Too early.
-        }
         let hello = watcher.answer()?;
         if !hello.starts_with(r#"{"watching":"#) {
             return Err(format!("kojast watch began with {hello:?}").into());

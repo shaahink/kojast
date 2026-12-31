@@ -450,10 +450,10 @@ mod windows {
     }
 
     /// Where the listing of the folder can be old: a file held open, and one that was
-    /// written through its other name. The size there is the old or the new one, and stays old
-    /// until something opens the file, as a scanner of viruses may at any moment. Then the
-    /// listing is put right. It is right at once here; twenty rounds are for a loaded machine,
-    /// and each opens the files again and lists the folder with a program of its own.
+    /// written through its other name. The size there is the old or the new one, as anything
+    /// that opens the file, a scanner of viruses too, puts the listing right. To ask for the
+    /// file by its path does that as well, and it is what ends it here: the listing is right
+    /// after the first time, and twenty rounds are for a loaded machine.
     #[test]
     fn dot_net_gives_the_size_a_file_has_now_when_asked_by_path() -> TestResult {
         let temp = Temp::new()?;
@@ -462,34 +462,19 @@ mod windows {
         fs::write(temp.at("a"), "12345")?;
         let mut open = fs::File::create_new(temp.at("open"))?;
         open.write_all(b"123")?;
-        // As the listing has them, and asked by path.
-        let sizes = || -> Result<Vec<String>, Box<dyn Error>> {
-            let script = r#"[IO.DirectoryInfo]::new($R).GetFileSystemInfos().ForEach('Length') -join ' '
-                ('a', 'b', 'open' | % { [IO.FileInfo]::new("$R\$_").Length }) -join ' '"#;
-            let said = dot_net(&temp.0, script)?;
-            let (listed, asked) = said.split_once('\n').ok_or("one line only")?;
-            assert_eq!(asked, "5 5 3");
-            let sizes: Vec<_> = listed.split(' ').map(String::from).collect();
-            let known = [&["5"][..], &["1", "5"], &["0", "3"]];
-            let is_old_or_new = sizes.len() == known.len()
-                && sizes
-                    .iter()
-                    .zip(known)
-                    .all(|(size, known)| known.contains(&&size[..]));
-            assert!(is_old_or_new, "listed: {listed}");
-            Ok(sizes)
-        };
-        sizes()?;
+        let list = "[IO.DirectoryInfo]::new($R).GetFileSystemInfos().ForEach('Length') -join ' '";
+        let ask = r#"('a', 'b', 'open' | % { [IO.FileInfo]::new("$R\$_").Length }) -join ' '"#;
+        let listed = dot_net(&temp.0, list)?;
+        let known = ["5 1 0", "5 1 3", "5 5 0", "5 5 3"];
+        assert!(known.contains(&&listed[..]), "listed: {listed}");
         for _ in 0..20 {
-            for name in ["b", "open"] {
-                let _ = name; // Nothing opens it yet.
-            }
-            if sizes()? == ["5", "5", "3"] {
+            assert_eq!(dot_net(&temp.0, ask)?, "5 5 3");
+            if dot_net(&temp.0, list)? == "5 5 3" {
                 drop(open);
                 return Ok(());
             }
         }
-        Err("the listing stays old, however often the files are opened".into())
+        Err("the listing stays old, however often the files are asked for".into())
     }
 
     #[test]

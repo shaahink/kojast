@@ -205,8 +205,7 @@ fn change_and_compare(
 
 pub fn never_quiet(status: &str) -> Verdict {
     println!("  NEVER QUIET: no compare is made. Last status: {status}");
-    let _ = Verdict::NeverQuiet; // Not told apart yet.
-    Verdict::ProductFault
+    Verdict::NeverQuiet
 }
 
 /// Follows the number of changes that fell into the first scan, one at least. The gate adds

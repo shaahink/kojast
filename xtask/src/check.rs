@@ -247,7 +247,7 @@ fn passed(wanted: Wanted, exits: &[Exit]) -> bool {
             Wanted::Clean => clean == exits.len(),
             Wanted::EventsMissed => {
                 let (fault, unquiet) = (ended_with(1), ended_with(NEVER_QUIET.into()));
-                clean + fault + unquiet == exits.len()
+                fault >= 1 && clean + fault + unquiet == exits.len()
             }
             Wanted::FaultFound { at_least, exit } => {
                 let fault = ended_with(exit);
