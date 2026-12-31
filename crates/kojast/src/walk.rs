@@ -455,6 +455,17 @@ mod tests {
         assert_eq!(found.failed.len(), 1);
     }
 
+    /// As for the engine (`only_a_refusal_by_access_is_a_refusal`). No system takes a path with
+    /// a NUL in it, and that is neither a refusal nor a folder that has gone.
+    #[test]
+    fn a_folder_with_an_error_that_is_no_refusal_is_failed() -> TestResult {
+        let found = list_level(&nowhere("error"), &["a\0b".into()])?;
+        assert!(found.refused.is_empty(), "{:?}", found.refused);
+        assert!(found.gone.is_empty(), "{:?}", found.gone);
+        assert_eq!(found.failed.len(), 1);
+        Ok(())
+    }
+
     /// Also when it went later: then every folder still to be listed is gone with it, and
     /// an index without them must not look complete.
     #[test]
