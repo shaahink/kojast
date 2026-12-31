@@ -47,14 +47,41 @@ mod tests {
 
     #[test]
     fn the_notes_are_the_section_of_this_version_alone() -> Result<()> {
-        let text = "# C\n\n## 0.2.0-dev\n\nnew\n\n## 0.1.1, d\n\n## 0.1.0, d\n\n### Added\n\n- a\n\n## Phase two\n\nold\n";
+        let text = "# C\n\n## 0.2.0-dev\n\nnew\n\n## 0.1.0, 2026-12-31\n\n### Added\n\n- a\n\n\
+                    ## Phase two\n\nold\n";
+        assert_eq!(section(text, "0.2.0-dev")?, "new");
         assert_eq!(section(text, "0.1.0")?, "### Added\n\n- a");
-        for none in ["0.1.1", "0.2.0", "0.2.0-dev", "0.1", ""] {
+        for none in ["0.1.1", "0.2.0", "0.1", ""] {
             assert!(section(text, none).is_err(), "{none}");
         }
         let first = section(CHANGELOG, "0.1.0")?;
-        assert!(first.starts_with("### Added"), "{first}");
+        assert!(first.contains("### Added"), "{first}");
         assert!(!first.contains("\n## "), "{first}");
         Ok(())
+    }
+
+    /// Also where the next heading stands on the very next line, and at the end of the file.
+    #[test]
+    fn an_empty_section_has_no_notes() {
+        for text in [
+            "## 0.1.1\n## 0.1.0\n\nold\n",
+            "## 0.1.1, 2027-01-02\n## 0.1.0, 2026-12-31\n\nold\n",
+            "## 0.1.1\n\n## 0.1.0\n\nold\n",
+            "## 0.1.1\n\n",
+            "## 0.1.1",
+        ] {
+            let why = section(text, "0.1.1").map_err(|why| why.to_string());
+            assert_eq!(why, Err("CHANGELOG.md says nothing about 0.1.1".into()));
+        }
+    }
+
+    #[test]
+    fn only_a_date_can_follow_the_version_in_a_heading() {
+        let notes = |heading: &str| section(&format!("## {heading}\n\na\n"), "0.1.1").is_ok();
+        assert!(notes("0.1.1") && notes("0.1.1, 2027-01-02"));
+        for wrong in ["DATE", "", "2027-1-2", "2027-01", "2027-01-02 or so", "d", "20x7-01-02"] {
+            assert!(!notes(&format!("0.1.1, {wrong}")), "{wrong}");
+        }
+        assert!(!notes("0.1.1 2027-01-02"));
     }
 }

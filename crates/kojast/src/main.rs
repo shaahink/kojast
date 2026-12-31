@@ -69,7 +69,10 @@ watch   indexes DIR in memory and keeps up with its changes until its input ends
     )
 }
 
-fn version() -> String {
+/// The features of `Cargo.toml`, each with whether this program was built with it.
+const FEATURES: &[(&str, bool)] = &[];
+
+fn version(_features: &[(&str, bool)]) -> String {
     let version = env!("CARGO_PKG_VERSION");
     format!("kojast {version} (protocol {PROTOCOL})")
 }
@@ -260,7 +263,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
 fn run(command: Command) -> Result<(), Box<dyn Error>> {
     let mut out = io::stdout().lock();
     match command {
-        Command::Version => writeln!(out, "{}", version())?,
+        Command::Version => writeln!(out, "{}", version(FEATURES))?,
         Command::Index { root, file } => {
             let index = walk(&root)?;
             let file = match file {
@@ -412,10 +415,28 @@ mod tests {
     fn the_version_can_be_asked_for() {
         let command = parse(["--version".into()].into_iter());
         assert!(command.is_ok(), "{:?}", command.err());
-        let expected = concat!("kojast ", env!("CARGO_PKG_VERSION"), " (protocol 1)");
-        assert_eq!(version(), expected);
+        let product = concat!("kojast ", env!("CARGO_PKG_VERSION"), " (protocol 1)");
+        assert_eq!(version(&[]), product);
+        let other = version(&[("a", false), ("shadow-mode", true), ("b", true)]);
+        assert_eq!(other, format!("{product} [shadow-mode, b]"));
         let more = parse(["--version".into(), "more".into()].into_iter());
         assert!(more.is_err());
+    }
+
+    /// So that a new one cannot be left out of `--version`.
+    #[test]
+    fn every_feature_is_told_by_the_version() {
+        let manifest = include_str!("../Cargo.toml").lines();
+        let features = manifest
+            .skip_while(|line| *line != "[features]")
+            .skip(1)
+            .take_while(|line| !line.starts_with('['))
+            .filter_map(|line| line.split_once(" = "))
+            .filter(|(name, _)| !name.starts_with('#'));
+        let features: Vec<&str> = features.map(|(name, _)| name).collect();
+        assert!(features.len() > 10, "{features:?}");
+        let told: Vec<&str> = FEATURES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(told, features);
     }
 
     /// The key alone makes it an error, whatever its value is.
