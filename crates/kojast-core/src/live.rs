@@ -58,8 +58,9 @@
 //!    full, or its file system does not report every change. It stays named, and for a name that
 //!    fails in it, it is listed by itself as well. A folder that is not open, or that was touched
 //!    and has no watch itself, is read again by rule 5 instead: there is nothing to keep, or it
-//!    can have changed without a word. After a reading by rule 5 the children are not open, so a
-//!    listing by this rule does not make that reading less deep.
+//!    can have changed without a word. If a listing of it is awaited, that is done after it.
+//!    After a reading by rule 5 the children are not open, so a listing by this rule does not
+//!    make that reading less deep.
 //! 7. **What has failed is asked for again when a look above it succeeds, once for each
 //!    failure.** The cause may be above it, even above the root, and no event says that it has
 //!    passed. This is so for a name, a listing and a watch, whether refused or not, and whoever
@@ -282,8 +283,8 @@ pub struct Live {
     /// Folders that were given up. Each is in `unwatched`, or in `failed` if nothing is
     /// known below it. None is in `open`. With [`Tries::is_last_round`].
     given_up: BTreeMap<PathBuf, bool>,
-    /// Those of `unwatched` whose watch failed for a reason that may pass. The others were given
-    /// up, or have no watch for good.
+    /// Those of `unwatched` whose watch failed for a reason that may pass, or that were touched
+    /// since. The others were given up, or have no watch for good.
     watch_failed: Failures,
     /// Those that are asked for once more when a listing succeeds, and perhaps some that
     /// are no longer given up.
@@ -435,11 +436,16 @@ impl Live {
         // What waited for a look is asked for now: all that is named, and `folder` itself.
         self.to_ask.forget_below(folder);
         let is_awaited = |open: &Open| open.waiting.is_some();
-        match self.unwatched.contains_key(folder) && !self.open.get(folder).is_some_and(is_awaited)
-        {
-            true => self.read_again(folder), // Names in it can have changed without an event.
-            false => self.list_again(folder),
+        let is_unwatched = self.unwatched.contains_key(folder);
+        if is_unwatched && !self.open.get(folder).is_some_and(is_awaited) {
+            self.read_again(folder); // Names in it can have changed without an event.
+            return;
         }
+        if is_unwatched {
+            // The same once the listing has come: the watch was refused before this touch.
+            self.watch_failed.add(folder, Part::Watch);
+        }
+        self.list_again(folder);
     }
 
     /// The reason may have been `folder`, which has changed, or can be seen again.

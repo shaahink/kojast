@@ -493,6 +493,20 @@ fn equal_events_in_a_row_are_joined_until_they_are_read() -> TestResult {
     Ok(())
 }
 
+/// Any program can write to it at any moment, so there can be more than was made here.
+#[test]
+fn each_write_to_a_device_is_reported_to_a_watch_of_it() -> TestResult {
+    let probe = Probe::new()?;
+    let null = Path::new("/dev/null");
+    let wd = inotify::add_watch(&probe.fd, null, MASK.difference(WatchFlags::ONLYDIR))?;
+    let mut device = OpenOptions::new().write(true).open(null)?;
+    for _ in 0..3 {
+        device.write_all(b"x")?;
+        assert!(probe.short()?.contains(&row(wd, ReadFlags::MODIFY, "")));
+    }
+    Ok(())
+}
+
 /// What F1 needs, with eight threads that change the same folders at once: the changes
 /// of each are in their order, none is missing, and all come before a later marker.
 #[test]

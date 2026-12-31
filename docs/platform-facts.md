@@ -31,6 +31,7 @@ All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`, thos
 - More about maps, not tested, each seen once by a script on 2026-12-30: `msync` is not reported and moves no time; a second write to a page that is not yet on the disk moves no time either; the end of a program that did not unmap counts as unmapping; with two programs or two halves of a map, the last one counts; tmpfs reports as ext4 does (`tracker/phase-3/x61.md`).
 - A program that is started has, for a moment, a copy of every descriptor of the one that starts it, so a file closed at that moment reports its `CLOSE_WRITE` late. Not tested: it is a matter of chance, 6 of 300 runs with two such tests side by side and none of 300 one after the other.
 - Equal events in a row are joined only while they are unread: two writes are one `MODIFY`, a write after a read is a new one. `equal_events_in_a_row_are_joined_until_they_are_read`
+- A device reports each write to a watch of it as a file does: that of `/dev/null` hears every program that writes there. `each_write_to_a_device_is_reported_to_a_watch_of_it`
 - A read gives whole events or none; a buffer that is too small is an error. `a_read_gives_whole_events_or_none`
 - Looking at files and folders is not reported. `looking_at_files_and_folders_is_not_reported`
 - Names that are not Unicode, have a line break or are 255 bytes long are reported unchanged. `odd_names_are_reported_unchanged`

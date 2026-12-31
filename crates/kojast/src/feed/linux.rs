@@ -508,12 +508,14 @@ impl Feed {
     }
 
     /// If a file is mounted at `path`, watches that: the watch of the folder it is in reports no
-    /// change of it, by whatever path it is made (issue 112). Whether it is one.
+    /// change of it, by whatever path it is made (issue 112). Whether it is one. Not so a device or
+    /// a pipe: what is written to it is not in the index, and each write would be an event
+    /// (`each_write_to_a_device_is_reported_to_a_watch_of_it`, issue 132).
     fn watch_if_file(&mut self, path: &Path) -> bool {
         let on = self.root.join(path);
         // Dropped: why nothing can be said of it. Then its name in the folder says that, or
         // there is none, as something else is mounted above it.
-        let is_file = std::fs::symlink_metadata(&on).is_ok_and(|it| !it.is_dir());
+        let is_file = std::fs::symlink_metadata(&on).is_ok_and(|it| it.is_file());
         if !is_file {
             self.is_unreported(path, None);
             return false;
