@@ -91,6 +91,7 @@ It can do what the engine can, and says where the engine cannot: the list under 
 | [docs/platform-facts.md](docs/platform-facts.md) | What Linux, Windows and their tools really do, each fact with its test |
 | [docs/lessons.md](docs/lessons.md) | What was learned, each lesson with its source |
 | [reports/](reports/README.md) | The research, the reviews and the earlier design |
+| [tracker/found-not-built.md](tracker/found-not-built.md) | What is found and measured, and not yet built |
 | [CHANGELOG.md](CHANGELOG.md) | What changed for a user |
 | [docs/versions.md](docs/versions.md) | What the version and the protocol's number mean, and how a release is made; `kojast --version` prints both |
 | [SECURITY.md](SECURITY.md) | Who can connect to an engine, and how to report a problem |

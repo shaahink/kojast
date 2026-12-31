@@ -1,0 +1,141 @@
+# Found and measured, and not yet built
+
+A ledger for planning, as of 2026-12-31 (`312d088`). **Nothing in it is in the product unless its row says "built".** It outlives the phase that began it.
+
+- **A row is added** by a fold, from a task's notes, with the next free number. A number is never used again.
+- **A row leaves** when a task builds it: it then moves to "Built since", at the end, and names the commit.
+- **Marks:** [measured], [code] is read in the source, [claimed] is somebody's word not tested here, [estimate].
+- **Everything's syntax is [claimed],** from what is known of its documentation, unless a row says "asked". What was asked of 1.5 are twelve plain searches (E0); filters and orders were asked of 1.4 (E1).
+- **Figures** are medians in milliseconds, `C:\Code` / whole drive, 655,755 and 2,750,501 entries, first 100 rows, inside the experiment's own process, all [measured] in `spikes/query/README.md` (E1) unless a row names another file. Limits are those of Gate S (`tracker/phase-4/plan.md`, section 9).
+- **Before any row on what a question can say is built:** the note N1 (R16 in the plan) settles its form, the protocol's number rises (`docs/versions.md`), and the checks that compare answers learn it. The last column names only what comes on top.
+
+## 1. Capabilities
+
+### Built
+
+| Id | What a user can do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
+|---|---|---|---|---|---|---|---|
+| F1 | Find a part of a name, in any case | `readme`, asked | `kojast search readme`; accents count (F29) | built | `readme` 0.51 / 2.26; limit 10 / 20 | `crates/kojast-core/src/search.rs` | |
+| F2 | Several words, all must match | `package json`, asked | The same, in any order; 64 words at most | built | 0.70 / 2.42; limit 10 / 20 | `crates/kojast-core/src/words.rs` | |
+| F3 | Words in quotes as one | `"tax 2026"` | The same | built | not timed | `crates/kojast-core/src/words.rs` | |
+| F4 | A limit on the rows, with the count of all | `count:20` | `--limit N`, 0 for all; `total` counts all | built | those of F1 | `crates/kojast/src/main.rs` | |
+| F5 | First rows by path, or by size with the largest first | `sort:path`, `sort:size` | `--sort path`, `--sort size`; no other order or direction (F21, F37) | built | `e` by size 2.57 / 8.68; limit 10 / 20 | `Sort` in `crates/kojast-core/src/search.rs` | |
+| F6 | Answers as JSON, for programs | `es.exe -json` | `--json`; the engine always answers in JSON | built | not timed | `crates/kojast/src/protocol.rs` | |
+| F7 | Live changes without administrator rights | Yes, on Windows, without its service [measured] | Windows and Linux | built | part 2 | `spikes/everything15/README.md` | |
+| F8 | Other programs can ask a running engine | Window messages, asked; a pipe in 1.5 | A pipe or a socket, for the same user only; version and protocol's number named | built | not timed | `docs/architecture.md`, section 7; `docs/versions.md` | |
+| F9 | Search a saved index as it was | File lists | `kojast index`, then `--saved` | built | not timed | `crates/kojast/src/store.rs` | |
+| F10 | Leave out what tools make | None known; exclusion lists by hand | `--view tidy`, which counts what it hid | built | not in E1 | `crates/kojast-core/src/view.rs`; issue 40 | |
+| F11 | Be told how far to trust the answer | Not said when its index is old [measured, X131] | `complete` or `partial`; `live`, `behind`, `degraded`, `scanning`, or `saved` | built | | `crates/kojast/src/protocol.rs`; the known faults are in `CHANGELOG.md`, "Known" | |
+
+### Measured in E1, "build it", no byte added to an entry (X-EX1-1)
+
+| Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
+|---|---|---|---|---|---|---|---|
+| F12 | Search below one folder | `"C:\dir\" e` | No | measured, build it | 0.02 to 0.65 / 0.03 to 3.06, by the share it holds; limit 10 / 20 | `spikes/query/README.md`, "below" | What `complete` means for one folder (N1) |
+| F13 | Below several folders | `<"C:\a\" \| "C:\b\"> e` | No | measured, build it | five folders, `e`: 0.43 / 0.65; limit 10 / 20 | the same | With F12 |
+| F14 | Type that folder in another case | Yes | No | measured, build it | up to 0.1 more | the same | With F12; two folders that differ only in case are both searched |
+| F15 | One ending | `ext:rs`; asked of 1.4 | No: `.rs` is found anywhere in a name | measured, build it | looked for as a word first 0.88 / 2.62; the plain way 1.62 / 6.46; limit 10 / 20 | the same, "filter" | Look for the word, then check that it ends the name |
+| F16 | Several endings | `ext:mp3;flac`; asked of 1.4 | No | measured, build it | 2.27 / 9.30, the plain way only; limit 10 / 20 | the same | The faster way of F15 was not tried for several |
+| F17 | Only folders, or only files | `folder:`, `file:`; the first asked of 1.4 | No | measured, build it | only folders 0.48 / 1.36; only files not timed, the same look; limit 10 / 20 | the same | A look at a column |
+| F18 | By size | `size:>100mb`; asked of 1.4 | No | measured, build it | 0.68 / 2.26; limit 10 / 20 | the same | "Larger than" was tried, a range not |
+| F19 | By time of change | `dm:today`, `dm:last7days`; the first asked of 1.4 | No | measured, build it | today 0.64 / 1.79; 7 days 0.61 / 1.78; limit 10 / 20 | the same | Whose midnight "today" is: E1 took UTC |
+| F20 | A filter on top of a word | `e size:>100mb`; asked of 1.4 | No | measured, build it | 0.2 to 0.4 / 0.6 to 1.6 more than `e` alone; limit 10 / 20 for the whole | the same | With F17 to F19 |
+| F21 | First 100 rows by name or by time | `sort:name`, `sort:dm`; asked of 1.4 | No; by size is F5 | measured, build it | `e` by name 4.30 / 11.82, by time 2.31 / 8.78; limit 10 / 20 | the same, "order" | A pass that keeps the best 100 |
+| F22 | Nothing new to see: where a folder ends, found by binary search | not known | `Blocks::end_of` walks the depths | measured, build it | under 0.001 against 0.65, for 1.4 million entries | X-EX1-2, **whose home is this row: no task has it** | With F12, one function |
+
+### Measured, and dropped as designed
+
+| Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
+|---|---|---|---|---|---|---|---|
+| F23 | Every match in order, and so rows from a place far down an ordered list | Its window does | Only with `--limit 0`, by path or size; no "from row N" | measured, dropped as designed | `e` by name 165 / 804, by size 52 / 219, by time 51 / 177; limit 25. On `C:\Code` by size and time: over the limit, no verdict | `spikes/query/README.md`, "order of every match" | **Another design.** Everything's times for an order without a word do not grow with what it holds [measured, 1.4]; that it keeps such lists sorted is [claimed] |
+
+### Experiment planned, not run
+
+| Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
+|---|---|---|---|---|---|---|---|
+| F24 | "Or", "not", groups | `a \| b`, `!a`, `< >` | No | experiment planned: EX2 (E2) | none; limit 20 / 40 | plan, section 9 | |
+| F25 | Match the whole path | `path:`, or a word with `\` | No: names only | experiment planned: EX2 (E2) | none; limit 20 / 40 | plan, section 9 | |
+| F26 | Start from a saved index, without a scan | Yes: 0.23 to 0.28 s / 0.69 to 0.77 s [measured] | No: a full scan at each start | experiment planned: EX2 (E4) | wanted under 1 s (K108) | X131; plan, section 9; note N2 | **On one condition (X-EX1-3): it says that the file is old until it has caught up.** 1.5 does not |
+| F27 | Wildcards beyond an ending | `*`, `?` | No | experiment planned: EX3 (E3) | none; limit 10 / 20 | plan, section 9 | |
+| F28 | A smaller index | | 90 bytes an entry on Windows (part 3) | experiment planned: EX3 (E5) | none | plan, section 9 | |
+| F29 | `e` also finds `é` | Yes | No (K105 wants it) | experiment planned: E6 | none | K105; plan, section 9 | Costs memory or time, not known which |
+
+### The data is in the index, not measured
+
+| Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence that it is held | To build |
+|---|---|---|---|---|---|---|---|
+| F30 | A name that begins with a text | `startwith:` | No | data is in the index, not measured | none | names and where each ends [code: `blocks/block.rs`] | As F15, at the other end |
+| F31 | By the length of a name | `len:` | No | the same | none | the same | Bytes are held; characters have to be counted |
+| F32 | By depth | `depth:` | No | the same | none | the column `depths` [code] | |
+| F33 | Empty folders | `empty:` | No | the same | none | the next entry is no deeper [code] | A folder that could not be listed looks empty: leave out what is named as a problem |
+| F34 | Match case | `case:` | No | the same | none | a bit for each ASCII capital; other names are kept exactly [code] | Search as now, then compare |
+| F35 | Whole words | `ww:` | No | the same | none | names [code] | What ends a word |
+| F36 | How much one folder holds | Yes | No (K8 wants totals first of all additions) | the same | none | sizes, and all below a folder is one stretch [code] | A sum over F12's stretch; hard links count twice |
+| F37 | The other direction: smallest, oldest or last name first | `sort:size-ascending` | No | the same | none | those of F5 and F21 [code] | |
+
+### Needs more held for each entry, or another structure
+
+An entry on Windows takes 90 bytes and the must is 80, so whatever adds bytes starts from a must that is missed.
+
+| Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
+|---|---|---|---|---|---|---|---|
+| F38 | By time of making or of last use | `dc:`, `da:` | No: the time of change alone | needs more held for each entry | none | `Entry` in `crates/kojast-core/src/entry.rs` | 4 bytes each [estimate] |
+| F39 | By attributes, as hidden or read-only | `attrib:` | No: file, folder, link or other | needs more held for each entry | none | the same | |
+| F40 | Order folders by what they hold | `sort:size` with folder sizes indexed | No | needs another structure | none | `IDEAS.md`, folder totals | A total for each folder, kept right at every change |
+| F41 | Files of equal name or size | `dupe:`, `sizedupe:` | No | needs another structure | none | | The data is held; all matches must be put in groups, as in F23 |
+| F42 | Properties: length of a song, size of a picture | Indexed on request | No | needs more held for each entry | none | | Files must be opened |
+| F43 | Regular expressions | `regex:` | No | needs a matcher. **Waits by the owner's word (O4, K173): no experiment** | none; 50 / 100 proposed | issue 70, with three ways to do it | One of the three: a crate more, or 300 to 400 lines [estimate] |
+| F44 | Several roots or drives in one engine | Yes | No: one engine, one root | needs another structure | none | `tracker/phase-4/carried.md`, table 4 | |
+| F45 | Keep the entries of a drive that is unplugged | Offline volumes are kept | No: the engine ends when its root goes | needs another structure | none | `README.md`, "What it cannot do yet" | With F26 |
+| F46 | A first listing from the file system's own table | Yes, with rights or its service | No: folders are listed one by one | needs another structure, and administrator rights | none for Kojast | `docs/lessons.md` | An optional helper; the owner leans to no service |
+
+### Outside this ledger
+
+| Id | What | State |
+|---|---|---|
+| F47 | The contents of files (1.5 indexes them on request [claimed]); the window's own features: tabs, preview, bookmarks, renaming many files, servers over HTTP and FTP | not the engine's job |
+
+## 2. Beside Everything 1.5
+
+All [measured] on 2026-12-31. Reference is 1.4.1 with its service, over all it holds (about 1.2 million entries: it has an exclusion list); 1.5 is build 1427, portable, without service or rights; Kojast is `e3a3da4`. Files: `spikes/everything15/README.md` and `results/` beside it, X131.
+
+| | 1.4 with its service | 1.5 without | Kojast |
+|---|---|---|---|
+| **`C:\Code`, 730,000 entries** | | | |
+| From nothing until searchable | not asked | 8.6 and 8.7 s | 4.4 s, once |
+| Private memory at rest | 164.7 MiB | 59.1 MiB | 61.5 MiB |
+| `e`, first 100 rows | 12.7 ms | 6.8 ms | 2.1 ms |
+| No match | 15.4 ms | 3.8 ms | 0.9 ms |
+| A change is seen (median by kind) | 0.52 to 1.03 s | 0.37 to 0.91 s | 0.02 to 0.03 s |
+| Ready after a restart | 1.2 to 1.5 s (`docs/lessons.md`) | 0.23 to 0.28 s, with an old index | has no file: scans again |
+| **Whole drive, 2.76 million entries** | | | |
+| From nothing until searchable | not asked | 34.2 and 34.3 s | 18.4 s, once |
+| Private memory at rest | 139.9 MiB | 225.8 MiB | 241.7 MiB |
+| `e`, first 100 rows | 12.6 ms | 17.5 ms | 6.4 ms |
+| No match | 15.2 ms | 14.8 ms | 2.7 ms |
+| Everything it holds, first 100 rows | 2.2 ms | 0.42 ms | 0.79 ms |
+| A change is seen (median by kind) | 0.50 to 1.01 s | 0.39 to 0.91 s | 0.04 to 0.05 s |
+| Ready after a restart | not asked | 0.69 to 0.77 s, with an old index | has no file: scans again |
+
+Two things found about 1.5:
+
+- **After a restart its index is old and it does not say so.** A file made while it was off was not shown in any start; on `C:\Code` it was waited for up to 10 minutes (X-EX1-3, X131).
+- **It leaves out one folder that is on the disk,** with 37 matches for `index`, also on a quiet machine. Why is not known (X-EX1-4, X132).
+
+## 3. Findings that are no capability
+
+- **On Windows the process shows about three times what the program holds,** as the system's heap keeps what was given back [measured, hosted; pull request 124, W40s-2, not landed yet, notes on its branch].
+  - Our own bytes: 36 to 37 an entry over four million changes, the second million x 1.007 to x 1.010 of the first, all of it explained by longer names in the test (runs 53031243665 and 53031248539). No leak of ours was seen; one below about 0.3 bytes a change would not be.
+  - The heap keeps 78 to 89 bytes an entry that nobody uses (run 53038678813).
+  - Reading the feed into one buffer that is used again cut what is asked for in a million changes from 173 to 42 GiB, and the process did not shrink (run 53038970353).
+  - **Not tried, and the first thing to try:** fewer copies of changed blocks for each published state (X-W40s-2-3, for W40).
+- **Three musts are missed** [measured, `TRACKER.md`, Mark 1], each with its task: 90 to 92 bytes an entry on Windows against 80 (W27b); right after a burst of 20,000 files in 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent 2.63 times what is held against 1.25 (W26d2).
+  - `cargo xtask bench-compare` names the missed ones itself since T5 (`312d088`), and apart from them the musts without a figure: `memory_after_2m_changes` and `memory_per_entry_after_500k_changes` on the code tree, which nobody saw before, and `start_from_saved_index` (F26) on both Windows trees.
+- **Issue 128, Windows:** a file saved through a short path can be missing for good under `complete` and `live` [measured]. The next task on the Windows feed after W45-2.
+- **Issue 122, Linux:** a new mount with the same line in the table of mounts can be missed [code, not reproduced]. No task.
+- **`kojast --help` and `kojast search --help` are refused** as an unknown option, with exit code 2 and the usage text [measured, the build of `e0f25ad`]. No task.
+- **What agents do with files** is being studied for the owner outside the repository. It is not in this ledger until he says so.
+
+## Built since
+
+None yet.
