@@ -44,8 +44,9 @@ const WHAT: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
 /// A folder whose changes can be read, with those of everything below it.
 ///
 /// The handle is private and used for nothing but [`Changes::read`], which takes
-/// `&mut self`: so there is never more than one operation on it.
-pub struct Changes(File);
+/// `&mut self`: so there is never more than one operation on it. Beside it is the buffer of the
+/// last read that ended, for the next one.
+pub struct Changes(File, Vec<u32>);
 
 /// What the system writes to while a read is pending.
 struct Request {
@@ -62,7 +63,7 @@ impl Changes {
             .access_mode(FILE_LIST_DIRECTORY)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
             .open(folder)?;
-        Ok(Changes(folder))
+        Ok(Changes(folder, Vec::new()))
     }
 
     /// Waits for changes and returns their records, `room` bytes at the most, exactly
@@ -77,9 +78,11 @@ impl Changes {
         issued: Option<Sender<io::Result<()>>>,
     ) -> io::Result<Vec<u8>> {
         let folder = self.0.as_raw_handle();
+        let mut buffer = std::mem::take(&mut self.1);
+        buffer.resize(room.div_ceil(4) as usize, 0);
         let mut request = Box::new(Request {
             state: OVERLAPPED::default(),
-            buffer: vec![0; room.div_ceil(4) as usize],
+            buffer,
         });
         let state = &raw mut request.state;
         let buffer = request.buffer.as_mut_ptr();
@@ -128,7 +131,9 @@ impl Changes {
             return Err(error);
         }
         let bytes = request.buffer.iter().flat_map(|part| part.to_ne_bytes());
-        Ok(bytes.take(length as usize).collect())
+        let bytes = bytes.take(length as usize).collect();
+        self.1 = request.buffer;
+        Ok(bytes)
     }
 }
 
