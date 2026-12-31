@@ -847,6 +847,8 @@ mod tests {
         let answer = |total: usize, rows: &[&Value]| json!({"total": total, "truncated": false, "hidden": 0, "results": rows});
         assert_eq!(question.differs(&answer(3, &[&a, &b, &c])), None);
         let other = row("b/still-2", 6);
+        let mut touched = b.clone();
+        touched["modified"] = json!(6);
         for (what, wrong) in [
             ("the last is missing", answer(3, &[&a, &b])),
             ("one is missing, and not counted", answer(2, &[&a, &b])),
@@ -854,6 +856,7 @@ mod tests {
             ("one too many", answer(4, &[&a, &b, &c, &c])),
             ("another order", answer(3, &[&a, &c, &b])),
             ("an old size", answer(3, &[&a, &other, &c])),
+            ("an old time alone", answer(3, &[&a, &touched, &c])),
             ("a wrong count", answer(4, &[&a, &b, &c])),
             ("an error", json!({"error": "no"})),
         ] {
