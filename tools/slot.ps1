@@ -15,7 +15,7 @@ command has run, the exit code is 2 and the reason is on the error stream. Who w
 place after how long, and who gave it back is in target/run/waits.txt of the main checkout.
 
 The places are never given back by hand: the system does it when this process ends, however it ends.
-Then it also ends every program the command has started and left, so no build goes on without a
+Ctrl+C gives 130. Then it also ends every program the command has started and left, so no build goes on without a
 place. A container of Docker is not such a program and goes on when its wrapper is ended, so a session
 that has both places is refused while a container of the builds' image runs: nobody holds a place for it.
 
@@ -25,22 +25,27 @@ KOJAST_SLOT_TEST is for tools/test-slot.ps1: a folder in place of target/run, an
 $ErrorActionPreference = 'Stop'
 trap { [Console]::Error.WriteLine("slot: $_"); exit 2 }
 
-$session, $minutes, $at = $false, $null, 0
-while ($at -lt $args.Count -and $args[$at] -cne '--') {
-    switch ($args[$at]) {
+# In the caller's own shell the places would be held until that shell is closed.
+if ((Get-PSCallStack).Count -gt 1) { throw 'start it as a program: pwsh tools/slot.ps1 ...' }
+# As this process was given them: in $args, "--target-dir=C:\x" has become two and lost its colon.
+$given = [Environment]::GetCommandLineArgs()
+$at = 1
+while ($at -lt $given.Count -and $given[$at] -notmatch '(^|[\\/])slot\.ps1$') { $at++ }
+$session, $minutes = $false, $null
+$at++
+while ($at -lt $given.Count -and $given[$at] -cne '--') {
+    switch ($given[$at]) {
         '-Session' { $session = $true }
-        '-Minutes' { $at++; $minutes = [double]$args[$at] }
+        '-Minutes' { $at++; $minutes = [double]$given[$at] }
         default { throw "$_ is not known here; usage: slot.ps1 [-Session] [-Minutes N] -- COMMAND" }
     }
     $at++
 }
-$words = @($args | Select-Object -Skip ($at + 1))
+$words = @($given | Select-Object -Skip ($at + 1))
 $command, $rest = $words[0], @($words | Select-Object -Skip 1)
 if (-not $command) { throw 'no command; usage: slot.ps1 [-Session] [-Minutes N] -- COMMAND' }
 $minutes ??= $session ? 90 : 60
 if (-not ($minutes -ge 0 -and $minutes -le 1440)) { throw "a limit of $minutes minutes; it is 0 to 1440" }
-# In the caller's own shell the places would be held until that shell is closed.
-if ((Get-PSCallStack).Count -gt 1) { throw 'start it as a program: pwsh tools/slot.ps1 ...' }
 if ($command -like '*.ps1') { $command, $rest = [Environment]::ProcessPath, (@('-NoProfile', '-File', $command) + $rest) }
 $program = (Get-Command -Name $command -CommandType Application -TotalCount 1).Source
 
@@ -98,23 +103,25 @@ function Get-Container {
 
 $kind = $session ? 'session' : 'build'
 $inside = $env:KOJAST_SLOT
-if ($inside) {
-    if ($session -and $inside -ne 'session') { throw 'a session inside a build place would wait for its own caller; use slot.ps1 -Session outside' }
-} else {
-    $name = $env:KOJAST_SLOT_TEST ? (Split-Path -Leaf $env:KOJAST_SLOT_TEST) : 'kojast'
-    $first, $second = 1, 2 | ForEach-Object { [Threading.Mutex]::new($false, "Global\$name-build-place-$_") }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    if ($session) { Get-Place $first; Get-Place $second } else { Get-Place $first, $second }
-    if ($session -and ($left = @(Get-Container))) {
-        throw "a container runs for which nobody holds a place: $left. When its work is not wanted: docker stop $left"
+$over = $false
+try {
+    if ($inside) {
+        if ($session -and $inside -ne 'session') { throw 'a session inside a build place would wait for its own caller; use slot.ps1 -Session outside' }
+    } else {
+        $name = $env:KOJAST_SLOT_TEST ? (Split-Path -Leaf $env:KOJAST_SLOT_TEST) : 'kojast'
+        $first, $second = 1, 2 | ForEach-Object { [Threading.Mutex]::new($false, "Global\$name-build-place-$_") }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        if ($session) { Get-Place $first; Get-Place $second } else { Get-Place $first, $second }
+        if ($session -and ($left = @(Get-Container))) {
+            throw "a container runs for which nobody holds a place: $left. When its work is not wanted: docker stop $left"
+        }
+        Write-Wait ('took {0} after {1:N0} s' -f ($session ? 'both places' : 'a place'), $clock.Elapsed.TotalSeconds)
+        $env:KOJAST_SLOT = $kind
     }
-    Write-Wait ('took {0} after {1:N0} s' -f ($session ? 'both places' : 'a place'), $clock.Elapsed.TotalSeconds)
-    $env:KOJAST_SLOT = $kind
-}
 
-# This process joins a job that ends all its members when the last handle to it is closed, and this
-# process holds the only one. What it starts is in the job from its first instruction on.
-Add-Type -Namespace Kojast -Name Job -MemberDefinition @'
+    # This process joins a job that ends all its members when the last handle to it is closed, and this
+    # process holds the only one. What it starts is in the job from its first instruction on.
+    Add-Type -Namespace Kojast -Name Job -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, IntPtr name);
 [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] limits, int length);
 [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
@@ -128,13 +135,22 @@ public static void Join() {
         throw new System.ComponentModel.Win32Exception();
 }
 '@
-[Kojast.Job]::Join()
+    [Kojast.Job]::Join()
 
-$start = [Diagnostics.ProcessStartInfo]::new($program)
-$start.UseShellExecute = $false
-$start.WorkingDirectory = $PWD.ProviderPath
-foreach ($one in $rest) { $start.ArgumentList.Add($one) }
-$process = [Diagnostics.Process]::Start($start)
-$process.WaitForExit()
-if (-not $inside) { Write-Wait "ended with $($process.ExitCode), its place is free" }
-exit $process.ExitCode
+    $start = [Diagnostics.ProcessStartInfo]::new($program)
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $PWD.ProviderPath
+    foreach ($one in $rest) { $start.ArgumentList.Add($one) }
+    $process = [Diagnostics.Process]::Start($start)
+    $process.WaitForExit()
+    if (-not $inside) { Write-Wait "ended with $($process.ExitCode), its place is free" }
+    $over = $true
+    exit $process.ExitCode
+} catch {
+    $over = $true
+    [Console]::Error.WriteLine("slot: $_")
+    exit 2
+} finally {
+    # Ctrl+C comes only here, and pwsh by itself would end with 0.
+    if (-not $over) { [Environment]::Exit(130) }
+}

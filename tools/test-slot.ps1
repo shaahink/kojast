@@ -44,13 +44,12 @@ exit $LASTEXITCODE
 @{ raw = [Environment]::GetCommandLineArgs(); args = @($args); folder = $PWD.Path } | ConvertTo-Json | Set-Content "$env:KOJAST_SLOT_TEST/said"
 exit 7
 '@
-    # Runs a window in a console of its own and sends Ctrl+C to all of it when the session runs.
+    # Runs a script in a console of its own and sends Ctrl+C to all of it when the session runs.
     ctrlc  = @'
-param($window)
 Add-Type -Namespace Win -Name Console -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool ignore); [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint group);'
 $null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) # what is started now hears it
 $start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
-foreach ($one in '-NoProfile', '-File', $window, "& '$PSScriptRoot/hold.ps1' session", 'exit 0') { $start.ArgumentList.Add($one) }
+foreach ($one in @('-NoProfile', '-File') + $args) { $start.ArgumentList.Add($one) }
 $start.UseShellExecute = $false
 $process = [Diagnostics.Process]::Start($start)
 while (-not (Test-Path "$PSScriptRoot/started-session") -and -not $process.HasExited) { Start-Sleep -Milliseconds 50 }
@@ -334,12 +333,17 @@ $tests = [ordered]@{
         Wait-Until { Test-Started drive } 'OneDrive to be started'
         Assert (-not (Get-Started drive).HasExited) 'OneDrive runs after the window'
     }
-    'a window ended with Ctrl+C does not exit with 0' = {
+    'nothing ended with Ctrl+C exits with 0' = {
         $before = Set-Drive
-        $c = Start-Script "$folder/ctrlc.ps1", $window
+        $c = Start-Script "$folder/ctrlc.ps1", $window, "& '$folder/hold.ps1' session", 'exit 0'
         Wait-Until { $c.HasExited } 'the window to end'
-        Assert ($c.ExitCode -ne 0) 'the exit code is not 0'
+        Assert ($c.ExitCode -ne 0) 'the exit code of the window is not 0'
         $null = Assert-Again $before
+        Remove-Item "$folder/started-session"
+        $c = Start-Script "$folder/ctrlc.ps1", $slot, '--', "$folder/hold.ps1", 'session'
+        Wait-Until { $c.HasExited } 'the wrapper to end'
+        Assert (Test-Started session) 'the command had started'
+        Assert ($c.ExitCode -ne 0) 'the exit code of the wrapper is not 0'
     }
 }
 
