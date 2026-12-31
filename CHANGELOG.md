@@ -28,6 +28,17 @@ Protocol 1, saved file format 1.
 - The indexed folder stays named as a problem while it is tried again (#57). <!-- L-W30b-2 -->
 - If the thread that reads the changes fails, the engine ends with an error that says so. Before, answers stayed `complete` (#42). <!-- L-W30b-3 -->
 - A question whose answer is far over the 32 MB limit is refused at once, before its rows are gathered (#51). <!-- L-W26d1-1 -->
+- A large answer that waited for others could say `live` and lack a change that the engine knew by then (#102). <!-- L-W26d1-2-1 -->
+- What could not be read or watched while a folder above the indexed one was shut, or a disk failed for a moment, is asked for again also if that had passed before anybody noticed. Before, it could stay named and the answers `partial` (#45). <!-- L-W30b-2-1 -->
+
+### Known
+
+Faults that a user can meet on this branch today. A number with # is the issue's on GitHub; one with X is a row of `tracker/phase-4/findings.md`.
+
+- If the folder above the indexed one is renamed away and back while the engine runs, entries can be missing, up to all of them, and the answer still says `complete` (#99). The repair is in work.
+- On Linux, after the same, a folder can be left without a watch and without being named: its later changes are missed, and the answer still says `complete` (#103). The repair is in work.
+- On Linux, a single file mounted into a watched folder keeps its old size in the index, and the answer still says `complete` and `live` (X141).
+- On Linux, the first `status` after events were lost can say `live` once, before the engine has read of the loss (X133).
 
 ## 0.1.0, 2026-12-31
 

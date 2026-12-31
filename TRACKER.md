@@ -127,21 +127,21 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 3 | T2 landing and folding | | T | its reader | done: `6fdb13e`, pull request 78 |
 | 3-2 | T2-2 what the reader's third look left | | T | T2 | todo |
 | 4 | V1 versions | O5 | P3 | T1, to build | done: `8784225`, pull request 85 |
-| 4-2 | V1-2 the version of both sides in `status` and in the message of a mismatch | | | W30b | todo |
+| 4-2 | V1-2 the version of both sides in `status` and in the message of a mismatch | | P3 | W30b | doing |
 | 5 | T3 the gate | X55, X45, X65 | T | T1, to build | done: `06986a7`, pull request 86 |
 | 6 | W30a a name the system cannot hold | #37: repaired on the phase branch, closes at the merge into `main` | P1 | W26c; T1 | done: `98f9212`, pull request 89 |
-| 7 | W30b the root and the reading thread | #57 and #42: repaired on the phase branch, close at the merge into `main`; #45 stays open, with W30b-2 | P2 | W26c; T1 | done: `5fd5b5e`, pull request 91; the rest is W30b-2 |
-| 7-2 | W30b-2 the rest of issue 45 | #45 | P2 | W30b | doing: pull request 96 |
-| 7-3 | W30b-3 a false `complete` after the folder above the root is moved away and back; next for its seat | #99 and #103, new | P2 | W30b-2 | todo |
+| 7 | W30b the root and the reading thread | #57 and #42: repaired on the phase branch, close at the merge into `main`; #45 with W30b-2 | P2 | W26c; T1 | done: `5fd5b5e`, pull request 91; the rest is W30b-2 |
+| 7-2 | W30b-2 the rest of issue 45 | #45: repaired on the phase branch, closes at the merge into `main` | P2 | W30b | done: `9118daf`, pull request 96 |
+| 7-3 | W30b-3 a false `complete` after the folder above the root is moved away and back | #99 and #103 | P2 | W30b-2 | doing: pull request 108 |
 | 8 | W26d1 a huge answer is refused early | #51: repaired on the phase branch, closes at the merge into `main`. Memory is bounded while answers are made; finished ones are held until read, up to 10 s and 32 MB each (X-W26d1-1); most of X69, X72 | P3 | V1 | done: `aa30303`, pull request 94 |
-| 8-2 | W26d1-2 an answer that waited for its turn says how old it is; what else the cold reader found there (X122, X125 to X127, X129) | #102 | P3 | W26d1 | doing |
+| 8-2 | W26d1-2 an answer that waited for its turn says how old it is; what else the cold reader found there (X122, X125 to X127, X129) | #102: repaired on the phase branch, closes at the merge into `main` | P3 | W26d1 | done: `fd102a9`, pull request 105 |
 | 9 | EX1 Everything 1.5 (E0) and search below a folder, with filters (E1) | O7 | E | T1, for its measuring | done: `88e9e55`, pull request 92 |
-| 9-2 | EX1-2 Everything 1.5 on the whole drive, at Mark 1's window | O7 | E | EX1; Mark 1's window | todo |
-| | **Mark 1: the first measuring window, cold read, report** | | | | todo |
-| 10 | W30c folders on another file system say so | #65; #35 on Linux | P1 | W30a; T4 for `mounts` | todo |
-| 11 | W45 the Windows feed | #36, #46, #37 for events | the next free seat | its third point: W30a | todo |
+| 9-2 | EX1-2 Everything 1.5 on the whole drive, at Mark 1's window | O7 | E | EX1; Mark 1's window | done: in Mark 1's window, pull request 106 (X131, X132) |
+| | **Mark 1: the first measuring window, cold read, report** | | | | done: 2026-12-31, on `aa30303` |
+| 10 | W30c folders on another file system say so | #65; #35 on Linux | P1 | W30a; T4 for `mounts` | doing: pull request 107 |
+| 11 | W45 the Windows feed | #36, #46, #37 for events | the next free seat | its third point: W30a | doing: pull request 110 |
 | 12 | W30d the live rules, two points | #49, #50 | P2 | W30b | todo |
-| 13 | W40s a small soak on the hosted machines | X15; X73 | T | T4 | todo |
+| 13 | W40s a small soak on the hosted machines | X15; X73 | T | T4 | doing: pull request 109 |
 | 14 | EX2 a start from a saved index (E4), the whole path, "or" and "not" (E2), the notes N1 and N2 | | E | | todo |
 | | **Mark 2** | | | | todo |
 | 15 | W30m the table of mounts is watched | #34 | P1 | W30c | todo |
@@ -197,7 +197,7 @@ Ten landings. Three sessions in one window, none in use, disturbed or failed; `b
 
 **Musts that are missed,** each with its task: held for each entry on Windows, 90 to 92 bytes against 80 (W27b); right after a burst, 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent, 2.63 times against 1.25 (W26d2). Not measured: memory after 500,000 changes and after two million (W40s).
 
-1. **Three faults are open in which an answer can be wrong and say that it is right,** all found by readers and none by a user: issues 99 and 103 (the folder above the root renamed away and back; both older than this phase; task W30b-3, next) and issue 102 (an answer that waited for its turn says `live`; new with W26d1, shown by a red test the same day, task W26d1-2 in work).
+1. **Three faults were found at this mark in which an answer can be wrong and say that it is right,** all by readers and none by a user. Two are open: issues 99 and 103 (the folder above the root renamed away and back; both older than this phase; shown by red tests, task W30b-3 in work). The third, issue 102 (an answer that waited for its turn said `live`; new with W26d1), is repaired on the phase branch since `fd102a9`.
 2. **Ten landings cost nothing in speed or memory that a limit judges:** every such row is within its limit, and the peak while all rows are sent fell by a quarter on Windows. It did not fall on Linux (X135). One figure without a limit got worse, on two samples: the first answer while a scan runs, 0.64 ms against 0.44 on the code tree (X134).
 3. **Two rules were bent by the run and are yours to confirm or reverse:** mend rounds take the hosted full gate in place of the local one (K207, against R7), and this mark was taken after the tenth landing and not the ninth (K220, K226).
 4. **On Linux the first status after a loss says `live` once,** before the engine has read that events were lost, in every round and in both builds (X133). The bench counts it apart; it is not new.
