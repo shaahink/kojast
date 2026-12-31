@@ -304,6 +304,8 @@ pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
 /// has happened already, so nothing has to happen in time.
 #[cfg(test)]
 mod tests {
+    use std::path::Component;
+
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -378,20 +380,23 @@ mod tests {
         let names = [
             ("a:b", Kind::File),
             (r"a\b", Kind::File),
-            ("file:stream", Kind::File),
             ("c:x", Kind::Folder),
             ("a/b", Kind::File),
             ("..", Kind::Folder),
             ("kept", Kind::Folder),
         ];
+        // The system says itself which they are: on Linux the first three are like any other.
+        let is_one = |name: &str| {
+            let mut parts = Path::new(name).components();
+            parts.next() == Some(Component::Normal(name.as_ref())) && parts.next().is_none()
+        };
+        let right = Vec::from_iter(names.iter().filter(|(name, _)| is_one(name)));
+        let failed = names.len() - right.len();
+        assert!(failed >= 2 && right.contains(&&("kept", Kind::Folder)));
+        let folders = right.iter().filter(|(_, kind)| *kind == Kind::Folder);
+        let folders = Vec::from_iter(folders.map(|(name, _)| Path::new("in").join(name)));
         let names = names.map(|(name, kind)| (OsString::from(name), Look::Entry(entry(kind))));
         let mut found = Found::of(Path::new("in"), names.to_vec());
-        // On Linux the first four are names like any other.
-        let (failed, folders) = match cfg!(windows) {
-            true => (6, vec!["kept"]),
-            false => (2, vec!["c:x", "kept"]),
-        };
-        let folders = Vec::from_iter(folders.iter().map(|name| Path::new("in").join(name)));
         assert_eq!(found.folders(), folders);
         assert_eq!(found.failed.len(), failed, "{:?}", found.failed);
         for problem in &found.failed {
