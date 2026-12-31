@@ -300,31 +300,94 @@ fn too_little(
     all_by_one: usize,
     admitted: usize,
 ) -> Option<&'static str> {
-    let _ = (answers, admitted); // As it was: nothing is asked of a run without a change.
-    (done > 0 && (all_by_one == 0 || behind == all_by_one)).then_some("it was never behind")
+    [
+        (done, "no change was made"),
+        (answers, "nothing was asked during changes"),
+        (
+            behind.saturating_sub(all_by_one),
+            "it was never behind during changes",
+        ),
+        (all_by_one, "it was never behind when asked for all files"),
+        (
+            admitted,
+            "no answer came while a moved folder was not all in",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(count, what)| (count == 0).then_some(what))
 }
 
 /// The second million of changes against the first, by the means of all readings at rest: one
 /// reading goes up and down by a third. The last figure is that of two single readings.
 fn growth(curve: &[(usize, f64)]) -> Option<String> {
-    // As it was: two single readings.
-    let after = |changes| curve.iter().find(|(done, _)| *done == changes);
-    let growth = after(2_000_000)?.1 / after(1_000_000)?.1;
-    Some(format!("the second million: x {growth:.3}"))
+    const MILLION: usize = 1_000_000;
+    let of = |from: usize| {
+        let to = from + MILLION;
+        let in_it = curve
+            .iter()
+            .filter(|(done, _)| (from + 1..=to).contains(done));
+        let all: Vec<f64> = in_it.map(|(_, bytes)| *bytes).collect();
+        let last = curve.iter().find(|(done, _)| *done == to)?.1;
+        let mean = all.iter().sum::<f64>() / all.len() as f64;
+        let lowest = all.iter().copied().fold(f64::INFINITY, f64::min);
+        let highest = all.iter().copied().fold(0.0, f64::max);
+        Some((mean, lowest, highest, last))
+    };
+    let (one, two) = (of(0)?, of(MILLION)?);
+    let base = curve.first()?.1;
+    Some(format!(
+        "bytes an entry: {base:.1} at first; {:.1} in the first million ({:.1} to {:.1}), {:.1} in \
+         the second ({:.1} to {:.1}): x {:.3}, and memory_after_2m_changes wants 1.05 at most; \
+         by the two single readings x {:.3}",
+        one.0,
+        one.1,
+        one.2,
+        two.0,
+        two.1,
+        two.2,
+        two.0 / one.0,
+        two.3 / one.3,
+    ))
 }
 
 /// What is wrong with what an answer says of itself, whatever it found.
 fn dishonest(answer: &Value, at_rest: bool) -> Option<String> {
-    let _ = (answer, at_rest); // Not judged yet.
-    None
+    let is_live = answer["state"] == "live";
+    let is_complete = answer["status"] == "complete";
+    let nothing_waits = answer["pending"] == 0;
+    let has_no = |name: &str| answer[name]["count"] == 0;
+    let has_all = answer["reasons"] == json!([])
+        && nothing_waits
+        && ["unwatched_folders", "refused_folders", "failed_entries"]
+            .into_iter()
+            .all(has_no);
+    // During changes an entry can fail for a moment: then it is live, and not complete.
+    let is_honest = if at_rest || is_complete {
+        is_live && is_complete && has_all
+    } else {
+        !is_live || nothing_waits && answer["reasons"] != json!([])
+    };
+    (!is_honest).then(|| {
+        let mut said = answer.clone();
+        said["results"].take();
+        format!("it says of itself {said}")
+    })
 }
 
 /// Whether an answer calls itself live or complete with neither all nor nothing of a folder
 /// that was moved, by an engine that `was_told` of the move: then it has said so in an answer
 /// before, or has shown a part.
 fn knew_better(was_told: &mut bool, answer: &Value, before: u64, wanted: u64) -> Option<String> {
-    let _ = (was_told, answer, before, wanted); // Not judged yet.
-    None
+    if let Some(why) = dishonest(answer, false) {
+        return Some(why);
+    }
+    let found = &answer["total"];
+    if *found == wanted {
+        return None;
+    }
+    let is_sure = answer["state"] == "live" || answer["status"] == "complete";
+    *was_told |= !is_sure || *found != before;
+    (is_sure && *was_told).then(|| format!("live or complete with {found} of {wanted} files"))
 }
 
 struct Client {

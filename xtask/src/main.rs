@@ -332,6 +332,9 @@ fn parse_soak(mut args: impl Iterator<Item = OsString>) -> std::result::Result<C
             _ => return Err(format!("unexpected argument {arg:?}")),
         }
     }
+    if changes == 0 || minutes == 0 {
+        return Err("a soak without a change would say nothing".into());
+    }
     Ok(Command::Soak(soak::Options {
         seed: seed.into(),
         changes: changes as usize,
