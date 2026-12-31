@@ -47,33 +47,28 @@ pub(crate) fn blocks_drop(name: &[u8]) -> bool {
 /// See [`blocks_drop`].
 pub(crate) const BLOCKS_DROP_NEW: bool = cfg!(feature = "deliberate-fault-blocks-drop-new-files");
 
+/// Features of the crate that calls it, each with whether that crate was built with it. The
+/// name stands once, so it cannot be given the state of another.
+#[macro_export]
+macro_rules! features {
+    ($($name:literal,)*) => { &[$(($name, cfg!(feature = $name)),)*] };
+}
+
 /// Every feature of this crate, and whether it was built with it: the faults and shadow mode.
 /// A program names those that are on beside its version, also when only this crate has them.
-pub const FEATURES: &[(&str, bool)] = &[
-    ("deliberate-fault-watches-after-listing", WATCHED_LAST),
-    ("deliberate-fault-listing-wins-over-events", LISTING_WINS),
-    ("deliberate-fault-new-folder-is-not-read", NOT_READ_AGAIN),
-    ("deliberate-fault-void-listing-counts", VOID_COUNTS),
-    (
-        "deliberate-fault-touched-folder-is-not-listed",
-        TOUCH_IS_NOTHING,
-    ),
-    (
-        "deliberate-fault-refusal-below-stands",
-        REFUSAL_BELOW_STANDS,
-    ),
-    ("deliberate-fault-every-folder-is-the-same", ALWAYS_THE_SAME),
-    (
-        "deliberate-fault-passing-error-is-a-refusal",
-        PASSING_IS_REFUSAL,
-    ),
-    (
-        "deliberate-fault-blocks-keep-old-details",
-        BLOCKS_KEEP_DETAILS,
-    ),
-    ("deliberate-fault-blocks-hide-nothing", BLOCKS_HIDE_NOTHING),
-    ("deliberate-fault-blocks-drop-new-files", BLOCKS_DROP_NEW),
-    ("shadow-mode", cfg!(feature = "shadow-mode")),
+pub const FEATURES: &[(&str, bool)] = features![
+    "deliberate-fault-watches-after-listing",
+    "deliberate-fault-listing-wins-over-events",
+    "deliberate-fault-new-folder-is-not-read",
+    "deliberate-fault-void-listing-counts",
+    "deliberate-fault-touched-folder-is-not-listed",
+    "deliberate-fault-refusal-below-stands",
+    "deliberate-fault-every-folder-is-the-same",
+    "deliberate-fault-passing-error-is-a-refusal",
+    "deliberate-fault-blocks-keep-old-details",
+    "deliberate-fault-blocks-hide-nothing",
+    "deliberate-fault-blocks-drop-new-files",
+    "shadow-mode",
 ];
 
 /// Whether any of the faults is on. A program built this way says so each time it runs.

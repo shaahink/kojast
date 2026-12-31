@@ -124,6 +124,14 @@ const RULE_FAULTS_ON_LINUX: [RuleFault; 2] = [
     },
 ];
 
+/// In the core alone, not through the feature of `kojast` with this name: the program must name
+/// it beside its version all the same.
+const VERSION_FAULT: RuleFault = RuleFault {
+    package: "kojast",
+    feature: "kojast-core/deliberate-fault-blocks-hide-nothing",
+    test: "the_product_names_no_feature_beside_its_version",
+};
+
 /// One line of the summary.
 struct Step {
     name: &'static str,
@@ -227,6 +235,7 @@ fn steps(quick: bool) -> Vec<Step> {
         if std::env::consts::OS == "linux" {
             rules.extend(RULE_FAULTS_ON_LINUX);
         }
+        rules.push(VERSION_FAULT);
         let rules: Vec<_> = rules.into_iter().map(Run::Rule).collect();
         steps.push(step("rules, faulted", fault_found(rules.len()), rules));
     }
@@ -501,9 +510,15 @@ impl Run {
                 test,
             }) => {
                 let beside = this.parent().ok_or("this program is in no folder")?;
+                // A unit test is named with its module.
+                let target: &[&str] = match test.contains("::") {
+                    true => &["--lib"],
+                    false => &["--test", "acceptance"],
+                };
                 let run = |more: &[&str]| {
                     let mut cargo = cargo();
-                    cargo.args(["test", "--locked", "--quiet", "-p", package, "--lib"]);
+                    cargo.args(["test", "--locked", "--quiet", "-p", package]);
+                    cargo.args(target);
                     cargo.args(["--features", feature]).env(FAULT_ALLOWED, "1");
                     cargo.arg("--target-dir").arg(beside.join("gate-rules"));
                     exit_of(cargo.args(more))
@@ -720,7 +735,8 @@ mod tests {
         let rules = &full[10];
         let at_least = rules.runs.len();
         assert_eq!(rules.wanted, Wanted::FaultFound { at_least, exit: 1 });
-        assert!(at_least >= RULE_FAULTS.len());
+        assert!(at_least > RULE_FAULTS.len());
+        assert!(rules.runs.contains(&Run::Rule(VERSION_FAULT)));
 
         // The core has the faults in the rules and three in the blocks, of which shadow mode
         // finds two and churn one, and `kojast` those and two of its own.

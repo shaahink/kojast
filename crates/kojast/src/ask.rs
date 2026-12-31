@@ -11,7 +11,7 @@ use kojast_core::exact_path;
 use serde::{Deserialize, Serialize};
 
 use crate::channel::system;
-use crate::protocol::{Hello, PROTOCOL};
+use crate::protocol::{Hello, PROTOCOL, VERSION};
 use crate::threads::start;
 use crate::walk::folder_on_disk;
 
@@ -52,6 +52,8 @@ impl std::error::Error for NotAnswered {}
 pub(crate) struct EngineFile {
     /// First in every version, and looked at before the rest.
     pub protocol: u32,
+    /// Of the engine's program; see [`Hello`].
+    pub version: Option<String>,
     #[serde(with = "exact_path")]
     pub watching: PathBuf,
     #[serde(with = "exact_path")]
@@ -64,6 +66,28 @@ pub(crate) struct EngineFile {
 #[derive(Deserialize)]
 struct Version {
     protocol: u32,
+    /// Of the program. Not in those before 0.2.0, and another protocol may give it any form.
+    #[serde(default)]
+    version: serde_json::Value,
+}
+
+impl Version {
+    /// Why this program does not ask `engine`, if the two speak different protocols. It names
+    /// both sides.
+    fn refused(&self, engine: &str) -> Option<String> {
+        let Version { protocol, version } = self;
+        let program = match version.as_str() {
+            Some(version) => format!("is kojast {}", version.escape_debug()),
+            None => "does not name its version".into(),
+        };
+        (*protocol != PROTOCOL).then(|| {
+            format!(
+                "{engine} speaks version {protocol} of the protocol and {program}; this program \
+                 speaks version {PROTOCOL} and is kojast {VERSION}; restart that engine with \
+                 this program"
+            )
+        })
+    }
 }
 
 const EXTENSION: &str = "engine";
@@ -89,16 +113,12 @@ pub(crate) fn read_engine_file(path: &Path) -> Result<Option<EngineFile>, String
         text => text.map_err(|e| format!("{path:?} cannot be read: {e}"))?,
     };
     let strange = |e| format!("{path:?} is held by an engine and is not understood: {e}");
-    let protocol = match serde_json::from_slice(&text) {
+    let version: Version = match serde_json::from_slice(&text) {
         Err(e) if e.is_eof() => return Ok(None),
-        version => version.map(|Version { protocol }| protocol),
+        version => version.map_err(strange)?,
     };
-    let protocol = protocol.map_err(strange)?;
-    if protocol != PROTOCOL {
-        return Err(format!(
-            "{path:?} is of an engine that speaks version {protocol} of the protocol and this \
-             program version {PROTOCOL}; restart that engine with this program"
-        ));
+    if let Some(why) = version.refused(&format!("the engine that holds {path:?}")) {
+        return Err(why);
     }
     serde_json::from_slice(&text).map(Some).map_err(strange)
 }
@@ -356,12 +376,9 @@ pub(crate) fn greet(
     let mut client = BufReader::new(client);
     let line = whole_line(&mut client)?;
     let strange = |e: serde_json::Error| failed(format!("the engine's first line is strange: {e}"));
-    let Version { protocol } = serde_json::from_slice(&line).map_err(strange)?;
-    if protocol != PROTOCOL {
-        return Err(failed(format!(
-            "the engine of {root:?} speaks version {protocol} of the protocol and this program \
-             version {PROTOCOL}; restart the engine with this program"
-        )));
+    let version: Version = serde_json::from_slice(&line).map_err(strange)?;
+    if let Some(why) = version.refused(&format!("the engine of {root:?}")) {
+        return Err(failed(why));
     }
     let hello: Hello = serde_json::from_slice(&line).map_err(strange)?;
     if hello.resolved != engine.resolved {

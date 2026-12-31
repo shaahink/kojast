@@ -72,15 +72,9 @@ watch   indexes DIR in memory and keeps up with its changes until its input ends
 
 /// The features that this crate has and the core has not, and whether it was built with them.
 /// Every other one switches on that of the core with the same name, which tells of it.
-const FEATURES: &[(&str, bool)] = &[
-    (
-        "deliberate-fault-drops-every-hundredth-entry",
-        cfg!(feature = "deliberate-fault-drops-every-hundredth-entry"),
-    ),
-    (
-        "deliberate-fault-ignores-every-fiftieth-event",
-        cfg!(feature = "deliberate-fault-ignores-every-fiftieth-event"),
-    ),
+const FEATURES: &[(&str, bool)] = kojast_core::features![
+    "deliberate-fault-drops-every-hundredth-entry",
+    "deliberate-fault-ignores-every-fiftieth-event",
 ];
 
 /// A program with a feature is not the product: each only breaks it or slows it down for a
@@ -445,22 +439,13 @@ mod tests {
         assert!(more.is_err());
     }
 
-    /// To see it fail, build the core alone with a fault: `cargo test -p kojast --bin kojast
-    /// --features kojast-core/deliberate-fault-blocks-hide-nothing`, with
-    /// `KOJAST_ALLOW_DELIBERATE_FAULT` set.
-    #[test]
-    fn a_fault_of_the_core_alone_is_told_by_the_version() {
-        let version = version(&[], fault::FEATURES);
-        let is_told = version.contains(" [") && version.contains("deliberate-fault-");
-        assert_eq!(is_told, fault::ANY, "{version}");
-    }
-
-    /// The lines of the section `[features]` of a manifest.
+    /// The lines of the section `[features]` of a manifest, without their spaces.
     fn features_in(manifest: &str) -> Vec<String> {
         let lines = manifest.lines().skip_while(|line| *line != "[features]");
         let lines = lines.skip(1).take_while(|line| !line.starts_with('['));
-        let lines = lines.filter(|line| !line.starts_with('#') && line.contains(" = "));
-        lines.map(String::from).collect()
+        let lines = lines.map(|line| line.split_whitespace().collect::<String>());
+        let is_told = |line: &String| !line.is_empty() && !line.starts_with('#');
+        lines.filter(is_told).collect()
     }
 
     #[test]
@@ -473,14 +458,14 @@ mod tests {
     /// So that a new one cannot be left out of `--version`.
     #[test]
     fn every_feature_is_told_by_the_version() {
-        let none = |(name, _): &(&str, bool)| format!("{name} = []");
+        let none = |(name, _): &(&str, bool)| format!("{name}=[]");
         let of_core: Vec<String> = fault::FEATURES.iter().map(none).collect();
         assert_eq!(
             of_core,
             features_in(include_str!("../../kojast-core/Cargo.toml"))
         );
 
-        let switch = |(name, _): &(&str, bool)| format!("{name} = [\"kojast-core/{name}\"]");
+        let switch = |(name, _): &(&str, bool)| format!("{name}=[\"kojast-core/{name}\"]");
         let own = FEATURES.iter().map(none);
         let all: Vec<String> = own.chain(fault::FEATURES.iter().map(switch)).collect();
         assert_eq!(all, features_in(include_str!("../Cargo.toml")));

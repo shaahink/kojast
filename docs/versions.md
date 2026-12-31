@@ -6,8 +6,8 @@
 
 | Number | Now | Where it stands | Who sees it |
 |---|---|---|---|
-| The version of the repository | 0.2.0-dev | `[workspace.package]` in `Cargo.toml` | `kojast --version`, the first line of an engine |
-| The protocol | 1 | `PROTOCOL` in `protocol.rs`, repeated in `desktop/src/answers.rs`; the test `the_desktop_speaks_the_protocol_of_the_engine` compares them | the same two, and the message when two sides do not fit |
+| The version of the repository | 0.2.0-dev | `[workspace.package]` in `Cargo.toml` | `kojast --version`; an engine's first line, its file and its answer to `status`; the message when two sides do not fit |
+| The protocol | 1 | `PROTOCOL` in `protocol.rs`, repeated in `desktop/src/answers.rs`; the test `the_desktop_speaks_the_protocol_of_the_engine` compares them | the same |
 | The saved file's format | 1 | `FORMAT` in `store.rs` | the message when a file does not fit |
 
 - **One version for the repository.** `kojast`, `kojast-core` and `xtask` take it from the root manifest. `desktop/` is a workspace of its own and repeats it; the test `the_repository_has_one_version` is red when the two differ.
@@ -35,14 +35,19 @@ It rises by one when one side is from before the change, the other from after it
 | The same, but the old fields are misread without it, such as a unit or a mark that an answer is cut | Yes |
 | The same, but at the top of an answer and named `error` | Yes: a client takes the answer for an error |
 | A new word in a field that is there, such as another `state`, `reasons` or `kind` | Yes: `kojast search` refuses the answer |
-| Other words in an error | No: they are for people. A program reads the field `code`, which two errors have: `too_large` and `busy` (`docs/architecture.md`, section 7). A known debt: until task W39 the desktop window still reads the words "the answer would be larger than" (`is_too_large` in `desktop/src/answers.rs`), so who changes those changes the window too |
+| Other words in an error | No: they are for people, and a program reads `code` (below). A known debt: until task W39 the desktop window still reads the words "the answer would be larger than" (`is_too_large` in `desktop/src/answers.rs`), so who changes those changes the window too |
+| A new `code`, or a `code` for an error that had none | No: see below |
+| A `code` taken away, renamed or given another meaning | Yes |
 
-Tests in `protocol.rs`: `a_first_line_with_or_without_the_version_is_read_by_both_sides`, `a_new_field_in_an_answer_is_passed_over_and_a_new_word_is_not`. The file in which an engine is found carries the same number. `FORMAT` follows the same rule.
+**What a client of protocol 1 may rely on for `code`.** An answer is an error if it has the field `error`, whatever else it has. `code` may stand beside it: `too_large` means that the same request gets the same error, `busy` that it may be answered when it is asked again (`docs/architecture.md`, section 7). These two words keep their meaning as long as the number is 1. No `code` says only that there is none for this error, or that the engine is older than the field: 0.1.0 and the first builds of 0.2.0-dev send none. A client takes a `code` that it does not know as if there were none.
+
+Tests in `protocol.rs`: `a_first_line_with_or_without_the_version_is_read_by_both_sides`, `a_status_that_names_the_version_is_read_by_an_older_client`, `a_new_field_in_an_answer_is_passed_over_and_a_new_word_is_not`. The file in which an engine is found carries the same number, and a client reads it before the first line. `FORMAT` follows the same rule.
 
 ## Who shows what
 
-- **Built:** `kojast --version`; the version beside the protocol's number in an engine's first line. The message of a mismatch names the protocol's number of both sides.
-- **Not built:** the program's version of both sides in that message, and in the answer to `status`.
+- **An engine** names its version and the protocol's number in its file, in its first line and in the answer to `status`. It names no features there: a build for a check says on the error stream what it is.
+- **A client that finds another protocol** asks nothing and names the version and the protocol's number of both sides. An engine that does not name its version, 0.1.0 or a first build of 0.2.0-dev, is named as such.
+- **With the same protocol nothing is said,** also if the versions differ: the two understand each other. `status` tells who wants to know. So a client asks an engine that does not name its version, and an older client asks one that does.
 - **Not built, the desktop window:** it shows its own version and, once connected, the engine's version and protocol. It already refuses an engine of another protocol and names both numbers.
 
 ## Making a release
