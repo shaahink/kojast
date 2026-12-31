@@ -88,10 +88,12 @@ jobs:
         run: |
           documents=false
           changed="$RUNNER_TEMP/changed"
+          own=':!no-such-file'
+          if [[ $BASE == phase-* ]]; then own=':!.github/workflows/ci.yml'; fi
           if [[ $GITHUB_EVENT_NAME == pull_request && ( $BASE == main || ( $BASE == phase-* && $BASE != */* ) ) ]] &&
             git rev-parse --quiet --verify 'HEAD^2' &&
             [[ $(git ls-remote origin "refs/heads/$BASE" | cut -f1) == "$(git rev-parse 'HEAD^1')" ]] &&
-            git diff --raw -z --no-renames --ignore-submodules=none 'HEAD^1' HEAD > "$changed" &&
+            git diff --raw -z --no-renames --ignore-submodules=none 'HEAD^1' HEAD -- . "$own" > "$changed" &&
             [[ -s $changed ]]
           then
             documents=true
