@@ -53,7 +53,11 @@ struct InLine {
 
 /// Given back when this is dropped, so also after an error, a panic or for a client that
 /// has left meanwhile.
-struct Turn<'a>(&'a Turns);
+struct Turn<'a> {
+    of: &'a Turns,
+    /// Somebody was before it, so it had less than the patience for itself.
+    has_waited: bool,
+}
 
 impl Turns {
     /// Waits for it so long at the most.
@@ -62,6 +66,7 @@ impl Turns {
         let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
         let number = line.next;
         line.next += 1;
+        let has_waited = !line.numbers.is_empty();
         line.numbers.push_back(number);
         let is_not_first = |line: &mut InLine| line.numbers.front() != Some(&number);
         let waited = self.moved.wait_timeout_while(line, patience, is_not_first);
@@ -70,17 +75,20 @@ impl Turns {
             line.numbers.retain(|other| *other != number);
             return None;
         }
-        Some(Turn(self))
+        Some(Turn {
+            of: self,
+            has_waited,
+        })
     }
 }
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        let line = self.0.line.lock();
+        let line = self.of.line.lock();
         line.unwrap_or_else(PoisonError::into_inner)
             .numbers
             .pop_front();
-        self.0.moved.notify_all();
+        self.of.moved.notify_all();
     }
 }
 
@@ -248,8 +256,9 @@ impl Questions {
         stop: &AskToStop,
     ) -> Result<Vec<u8>, Error> {
         let patience = self.patience.saturating_sub(begin.elapsed());
-        let Some(_turn) = self.turns.take(patience) else {
-            return Ok(Refusal::Busy(self.patience.as_secs()).line());
+        let busy = || Refusal::Busy(self.patience.as_secs()).line();
+        let Some(turn) = self.turns.take(patience) else {
+            return Ok(busy());
         };
         let mut answer = Some(answer);
         let mut make = || -> Result<_, Error> {
@@ -273,7 +282,11 @@ impl Questions {
             Some(Err(panic)) => resume_unwind(panic),
             None => make(),
         };
-        Ok(self.or_error(line?, bound))
+        Ok(match line? {
+            // The wait took of its time, so asked again it may well be made.
+            Written::Stopped if turn.has_waited => busy(),
+            line => self.or_error(line, bound),
+        })
     }
 
     fn or_error(&self, line: Written<Vec<u8>>, bound: usize) -> Vec<u8> {

@@ -707,7 +707,8 @@ pub(crate) enum Refusal {
         /// How else to get all of it; see `Service`.
         or_else: String,
     },
-    /// Others had their large answers made for so many seconds.
+    /// It waited for the large answers of others, and its so many seconds ran out, in the line
+    /// or after it.
     Busy(u64),
 }
 
@@ -729,8 +730,8 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::Busy(after) => write!(
                 f,
-                "other large answers were being made for {after} seconds; ask again, or for \
-                 less, with limit and problems"
+                "other large answers came first, and the {after} seconds for this one ran out; \
+                 ask again, or for less, with limit and problems"
             ),
         }
     }

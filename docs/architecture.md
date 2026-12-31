@@ -173,7 +173,7 @@ Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of 
 | `code` | Means |
 |---|---|
 | `too_large` | The answer is over the bound, 32 MB over the channel. Asked again it is the same: ask for less |
-| `busy` | Other large answers were being made for the 5 seconds a search may take. Asking again can help |
+| `busy` | The answer waited for other large ones, and the 5 seconds a search may take ran out, before its turn came or after. Asking again can help |
 
 **A large answer,** over 256 KB, is counted before it is made. Every row takes at least 48 bytes, so for a very large one the count of the matches is enough and not one row is made; otherwise the bytes are counted without being kept. Large answers are made one at a time, for all clients and the engine's own input together, and the wait counts into the 5 seconds; who asks first is served first. Each is made on a thread that lives for it alone, because on Linux the memory a thread has used stays with it. What is made is held until its client has read it, so clients that read slowly can still hold several (`questions.rs`, `Turns`).
 
