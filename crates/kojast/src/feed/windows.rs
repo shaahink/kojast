@@ -441,6 +441,7 @@ mod tests {
 
     use kojast_core::live::{Listing, Live, Work};
 
+    use super::calls::begin_to_strip;
     use super::*;
     use crate::denied::Denied;
     use crate::lister::list;
@@ -857,6 +858,57 @@ mod tests {
                 held.catch_up()?;
                 let wrong = held.wrong()?;
                 assert!(wrong.is_empty(), "{steps}: {wrong:?}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The change is reported under the short name, which is a long one when it is looked at.
+    #[test]
+    fn a_short_name_that_is_a_long_one_now_hides_no_change_below() -> TestResult {
+        for last in ["folder ALONGF~1", "write ALONGF~1 7"] {
+            let mut held = Held::new()?;
+            let steps = "write ALONGF~1/new 5, short a_long_folder ";
+            for step in BEFORE.split(", ").chain(steps.split(", ")).chain([last]) {
+                assert!(held.step(step.trim_start())?, "{step:?}");
+            }
+            held.catch_up()?;
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{last}: {wrong:?}");
+        }
+        Ok(())
+    }
+
+    /// The name is still being taken away when the folder is listed, which then has an old size
+    /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`), and nothing is
+    /// reported when that is over.
+    #[test]
+    fn a_file_keeps_its_size_while_its_short_name_is_taken_away() -> TestResult {
+        for (folder, short) in [("", "OTHER"), ("", "ALONGN~1"), (r"d", "OTHER")] {
+            for by in ["a long name", short] {
+                for is_looked_at_before in [false, true] {
+                    let mut held = Held::new()?;
+                    fs::create_dir(held.root.join("d"))?;
+                    let name = format!("{folder}a long name");
+                    let long = held.root.join(&name);
+                    fs::write(&long, "")?;
+                    if short == "OTHER" {
+                        let step = format!("short {} OTHER", name.replace(' ', "_"));
+                        assert!(held.step(&step)?);
+                    }
+                    held.catch_up()?;
+                    fs::write(held.root.join(format!("{folder}{by}")), "12345")?;
+                    if is_looked_at_before {
+                        held.catch_up()?;
+                    }
+                    let stripping = begin_to_strip(&long)?;
+                    held.catch_up()?;
+                    drop(stripping);
+                    held.catch_up()?;
+                    let wrong = held.wrong()?;
+                    let case = format!("{name}, {short}, by {by}, {is_looked_at_before}");
+                    assert!(wrong.is_empty(), "{case}: {wrong:?}");
+                }
             }
         }
         Ok(())
