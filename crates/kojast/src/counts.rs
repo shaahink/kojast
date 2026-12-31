@@ -97,8 +97,8 @@ pub(crate) fn report(latest: Arc<Latest>) -> Result<(), Error> {
             let line = format!(
                 r#"{{"beat":{beat},"held":{held},"pieces":{pieces},"asked":{asked},"calls":{calls},"blocks":{blocks},"index":{index}}}"#
             );
-            // Dropped: while somebody reads the file it cannot be replaced, and the next beat is
-            // near. If it never can, the reader sees no new beat.
+            // While somebody reads the file it cannot be replaced, and the next beat is near.
+            // Dropped: if it never can be, the reader misses the beat and says so.
             let _ = std::fs::write(&new, line).and_then(|()| std::fs::rename(&new, &file));
             std::thread::sleep(Duration::from_millis(500));
         }
