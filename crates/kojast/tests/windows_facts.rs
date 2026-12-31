@@ -331,7 +331,8 @@ fn a_move_to_another_folder_is_removed_and_added() -> TestResult {
 }
 
 /// A name is reported as the program that made the change spelled it, if that was the
-/// short one, and this holds for every folder on the way too. Any case of it.
+/// short one, and this holds for every folder on the way too. In capitals, whatever case the
+/// program used.
 #[test]
 fn a_change_through_a_short_name_is_reported_under_the_short_name() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| {
@@ -350,6 +351,11 @@ fn a_change_through_a_short_name_is_reported_under_the_short_name() -> TestResul
     fs::remove_file(probe.at(r"ALONGF~1\ALONGF~1.TEX"))?;
     let seen = probe.all()?;
     assert!(has(&seen, Added, r"ALONGF~1\new"));
+    assert!(
+        !seen
+            .iter()
+            .any(|(_, name)| name.to_string_lossy().contains("alongf"))
+    );
     assert!(has(&seen, Modified, r"ALONGF~1\ALONGF~1.TEX"));
     assert!(has(&seen, Removed, r"ALONGF~1\ALONGF~1.TEX"));
     assert!(
@@ -1039,8 +1045,9 @@ fn set_short_name(path: &Path, short: &str) -> TestResult {
     }
 }
 
-/// R15 of phase three. It need not look like one the system makes, so `feed/windows.rs` does
-/// not know it for one. Setting or stripping it is a record of its own, under the short names.
+/// R15 of phase three. It need not look like one the system makes. Setting or stripping it is
+/// a record of its own, under the short names. That is how `feed/windows.rs` knows it: a new
+/// name in capitals after the old short one, or after none.
 #[test]
 fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| {
@@ -1057,8 +1064,8 @@ fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestR
         assert!(has(&seen, NewName, short), "{seen:?}");
     }
     // Changes made through it come under it, as with the others.
-    fs::write(probe.at("OTHER.TXT"), "xyz")?;
-    fs::write(probe.at(r"FOLDER\b\new"), "xyz")?;
+    fs::write(probe.at("other.txt"), "xyz")?;
+    fs::write(probe.at(r"Folder\b\new"), "xyz")?;
     let seen = probe.all()?;
     assert!(has(&seen, Modified, "OTHER.TXT"), "{seen:?}");
     assert!(has(&seen, Added, r"FOLDER\b\new"), "{seen:?}");
@@ -1069,6 +1076,34 @@ fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestR
     let seen = probe.all()?;
     assert!(has(&seen, Removed, "FOLDER"), "{seen:?}");
     assert!(fs::exists(probe.at("a long folder name"))?);
+
+    set_short_name(&probe.at("a long folder name"), "small.d")?;
+    assert_eq!(probe.all()?, [(NewName, "SMALL.D".into())]);
+    Ok(())
+}
+
+/// So a name that was set by hand once can be that of a file nobody set it for, and a record
+/// under it is never of a change made after it was taken away.
+#[test]
+fn a_short_name_passes_to_the_next_file_and_leaves_an_open_one() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| fs::write(root.join("a long name"), "x"))?;
+    let long = probe.at("a long name");
+    set_short_name(&long, "OTHER")?;
+    fs::remove_file(&long)?;
+    fs::write(&long, "x")?;
+    assert_eq!(path_of(&open_to_ask(&probe.at("OTHER"))?)?, long);
+    let seen = probe.all()?;
+    let times = seen.iter().filter(|(_, name)| name == "OTHER").count();
+    assert_eq!(times, 1, "{seen:?}");
+
+    let mut open = OpenOptions::new().write(true).open(probe.at("OTHER"))?;
+    set_short_name(&long, "")?;
+    assert!(has(&probe.all()?, Removed, "OTHER"));
+    open.write_all(b"12345")?;
+    drop(open);
+    let seen = probe.all()?;
+    assert!(has(&seen, Modified, "a long name"), "{seen:?}");
+    assert!(!seen.iter().any(|(_, name)| name == "OTHER"), "{seen:?}");
     Ok(())
 }
 
