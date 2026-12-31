@@ -31,6 +31,11 @@ function Get-Section([string[]]$Text, [string]$Heading, [string]$Name) {
     }
 }
 
+function Get-Notes {
+    $folder = "$Repo/tracker/$Phase/notes"
+    if (Test-Path -LiteralPath $folder) { Get-ChildItem -LiteralPath $folder -Filter *.md | Sort-Object Name }
+}
+
 function Read-Rows([string]$File) {
     $task = [IO.Path]::GetFileNameWithoutExtension($File)
     $name = Split-Path $File -Leaf
@@ -103,7 +108,7 @@ function Invoke-Fold {
         $known[$to] = @(Get-Ids $texts[$to])
     }
     $seen = @{}; $added = @()
-    foreach ($row in Get-ChildItem "$Repo/tracker/$Phase/notes/*.md" | Sort-Object Name | ForEach-Object { Read-Rows $_.FullName }) {
+    foreach ($row in Get-Notes | ForEach-Object { Read-Rows $_.FullName }) {
         if ($seen[$row.id]) { Stop-With "$($row.where): the id $($row.id) is used twice" }
         $seen[$row.id] = $true
         if ($row.id -in $known[$row.to]) { continue }
@@ -130,7 +135,7 @@ function Write-FirstLines {
     }
     $points = @($said.owner -split ' \| ')
     if ($points.Count -gt 5) { Stop-With 'more than five points for the owner' }
-    $landed = @(foreach ($file in Get-ChildItem "$Repo/tracker/$Phase/notes/*.md" | Sort-Object Name) {
+    $landed = @(foreach ($file in Get-Notes) {
             Read-Block (Get-Content -LiteralPath $file.FullName) $file.Name
         })
     $issues = @($landed.issues | Where-Object { $_ } | Sort-Object { [int]$_ } -Unique)

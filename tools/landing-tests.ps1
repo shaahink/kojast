@@ -451,9 +451,11 @@ $tests = [ordered]@{
 
 $script:count = 0
 $red = 0
+$chosen = @($tests.Keys | Where-Object { $_ -like "*$Only*" })
+if (-not $chosen) { "no test has `"$Only`" in its name"; exit 1 }
 $old = $env:KOJAST_PRIVATE_NAMES
 try {
-    foreach ($name in $tests.Keys | Where-Object { $_ -like "*$Only*" }) {
+    foreach ($name in $chosen) {
         try { & $tests[$name]; "ok    $name" } catch { $red++; "RED   $name`n      $_" }
     }
 } finally {
