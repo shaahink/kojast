@@ -141,6 +141,6 @@ Most of the code will be written by agents working through a plan. What that req
 - **Every task states a command that passes or fails.** "Looks right" is not a result.
 - **`cargo xtask check` passes before a task is reported done**, and the report shows the last lines.
 - **Agents start from `TRACKER.md`**, which says what to read for a task, and afterwards add what they learned to `docs/lessons.md` or `docs/platform-facts.md`.
-- **GPL sources are for reading, never copying.** `anything`, `Anything`, `FSearch` and `Kerything` are GPL. In phase three they are not opened at all (`TRACKER.md`). MIT code taken from Cardinal, Lokii or goz keeps its copyright notice in `THIRD_PARTY.md`.
+- **GPL sources are for reading, never copying.** `anything`, `Anything`, `FSearch` and `Kerything` are GPL. Since phase three they are not opened at all (`TRACKER.md`). MIT code taken from Cardinal, Lokii or goz keeps its copyright notice in `THIRD_PARTY.md`.
 - **A task changes one crate where it can.** A change to the live rules, the threads, the protocol or the index gets a second reader (`TRACKER.md`).
 - **Elevated steps are batched into one script** and announced before the prompt appears; `sudo` is disabled on the development machine.
