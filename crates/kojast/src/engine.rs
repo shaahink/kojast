@@ -326,8 +326,18 @@ impl Watcher {
         *since = now;
         // Names in it may have changed unseen, so once it is watched, all of it is read in
         // depth. That is too much for each second, so the watch is tried by itself first.
-        if self.live.root_is_open() && self.try_watch(Path::new("")).is_err() {
-            return Ok(()); // Named already.
+        let root = Path::new("");
+        if self.live.root_is_open()
+            && let Err(e) = self.try_watch(root)
+        {
+            let why = e.to_string();
+            // Watched, as far as that goes there, and named for something else: that has passed.
+            let is_back = e.kind() == io::ErrorKind::Unsupported
+                && self.live.unwatched.get(root) != Some(&why);
+            if !is_back {
+                self.live.not_watched(root, why); // So that the next try can tell.
+                return Ok(());
+            }
         }
         self.live.ask_for_root();
         self.do_work()

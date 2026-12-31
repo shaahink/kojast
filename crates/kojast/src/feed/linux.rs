@@ -51,9 +51,13 @@ const NOT_ALL_REPORTED: &[(u32, &str)] = &[
     (0x7375_7245, "coda"),
     (0x00C3_6400, "ceph"),
     (0x564C, "ncp"),
+    (0x2003_0528, "orangefs"), // From the system's `fs/orangefs/protocol.h`.
     // Shared with other computers as a disk, or with the host of a virtual machine.
     (0x7461_636F, "ocfs2"),
+    (0x0116_1970, "gfs2"), // From the system's `linux/gfs2_ondisk.h`.
     (0x0102_1997, "9p"),
+    (0x786F_4256, "vboxsf"), // From the system's `fs/vboxsf/super.c`.
+    (0x00C0_FFEE, "hostfs"),
     (FUSE, "fuse"),
     (0x9FA0, "proc"),
     (0x6265_6572, "sysfs"),
