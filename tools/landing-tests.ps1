@@ -314,7 +314,7 @@ $tests = [ordered]@{
                 Git-At "$($w.root)/t8" push -q -f origin HEAD:refs/heads/task/t8
             }
             $w.state.others = @(@{ number = 6; headRefName = 'task/t8'; isCrossRepository = $false })
-            Assert-Refused $w "$theirs.*pull request 6"
+            Assert-Refused $w "pull request 6, task/t8.*$theirs"
         }
         $w = New-World # The other way round: T8 is cut from this one, which lands first.
         Git-At $w.task push -q origin "$($w.gated):refs/heads/task/t8"
