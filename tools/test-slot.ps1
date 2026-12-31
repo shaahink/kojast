@@ -77,15 +77,20 @@ static class Drive {
     static void Note(string what) {
         for (int n = 0; n < 200; n++) { try { File.AppendAllText(At("events"), "drive " + what + "\r\n"); return; } catch (IOException) { Thread.Sleep(20); } }
     }
+    // A test or a virus scanner may be reading the file at this moment.
+    static void Insist(Action what) {
+        for (int n = 0; ; n++) { try { what(); return; } catch (Exception) { if (n == 500) throw; Thread.Sleep(20); } }
+    }
     static void Main(string[] args) {
         Note(args[0]);
-        if (args[0] == "/shutdown") { File.WriteAllText(At("shut"), ""); return; }
-        if (File.Exists(At("refuse"))) { if (File.ReadAllText(At("refuse")).Trim() == "once") File.Delete(At("refuse")); return; }
+        if (args[0] == "/shutdown") { Insist(() => File.WriteAllText(At("shut"), "")); return; }
+        if (File.Exists(At("refuse"))) { Insist(() => { if (File.ReadAllText(At("refuse")).Trim() == "once") File.Delete(At("refuse")); }); return; }
         FileStream one;
         try { one = new FileStream(At("instance"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); } catch (IOException) { Note("second"); return; }
-        File.Delete(At("shut"));
-        File.WriteAllText(At("new-drive"), Process.GetCurrentProcess().Id.ToString());
-        File.Delete(At("started-drive")); File.Move(At("new-drive"), At("started-drive"));
+        Insist(() => File.Delete(At("shut")));
+        Insist(() => File.WriteAllText(At("new-drive"), Process.GetCurrentProcess().Id.ToString()));
+        Insist(() => File.Delete(At("started-drive")));
+        Insist(() => File.Move(At("new-drive"), At("started-drive")));
         var clock = Stopwatch.StartNew();
         while (!File.Exists(At("shut")) && !File.Exists(At("go-drive")) && clock.Elapsed.TotalSeconds < 300) Thread.Sleep(20);
         if (File.Exists(At("slow"))) Thread.Sleep(1000 * int.Parse(File.ReadAllText(At("slow")).Trim()));
