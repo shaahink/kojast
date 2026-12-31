@@ -11,17 +11,18 @@ differs:  1.5's whole-drive figures of the second window are void (it held every
 E0 and E1 of section 9. Tables: `spikes/everything15/README.md`, `spikes/query/README.md`; figures: `results/` beside them.
 
 ## Changelog
-
+none
 ## Decisions
-- K-EX1-1: 1.5 is measured with `follow_reparse_points=0`. By default it follows folder links and holds what is behind them again; Kojast does not. Rule: like is compared with like.
+| K-EX1-1 | 2026-12-31, by the run; rule: like is compared with like | 1.5 is measured with `follow_reparse_points=0` | By default it follows folder links and holds what is behind them again; Kojast does not | The default | `spikes/everything15/README.md` |
 
 ## Findings
-- X-EX1-1: a search below one or five folders, an ending, a kind, a size, a time, and the first 100 rows by name, size or time are "build it" by Gate S on both trees, with no byte added [measured]. Putting every match in order is "drop it as designed": 804 ms by name for `e` on the whole drive. For N1: rows from a place far down need another way.
-- X-EX1-2: `Blocks::end_of` walks the depths below a folder, 0.65 ms for 1.4 million entries; a binary search over the first path of each block gives the same place in under 0.001 ms, checked for every folder of both trees [measured].
-- X-EX1-3: 1.5 without its service starts from its file and does not say that the file is old: a file made while it was off was not shown within 10 minutes, and it called itself loaded and not busy [measured]. For N2: Kojast's answer after such a start has to say it.
-- X-EX1-4: given the whole drive, on a busy machine, 1.5 lacked 38 and then 37 paths for `index` that Kojast had; they were on the disk, made before 1.5's listing began, and the 37 are below one folder that was not moved either. Four other questions: the same paths. Cause not known; guess: a folder with a reparse mark that is no link, passed over with `follow_reparse_points=0`.
+| X-EX1-1 | EX1 | A search below one or five folders, an ending, a kind, a size, a time, and the first 100 rows by name, size or time are "build it" by Gate S on both trees, with no byte added [measured]. Putting every match in order is "drop it as designed": 804 ms by name for `e` on the whole drive. Rows from a place far down need another way | EX2, for the note N1 |
+| X-EX1-2 | EX1 | `Blocks::end_of` walks the depths below a folder, 0.65 ms for 1.4 million entries; a binary search over the first path of each block gives the same place in under 0.001 ms, checked for every folder of both trees [measured] | open: the notes name no task |
+| X-EX1-3 | EX1 | 1.5 without its service starts from its file and does not say that the file is old: a file made while it was off was not shown within 10 minutes, and it called itself loaded and not busy [measured]. Kojast's answer after such a start has to say it | EX2, for the note N2 |
+| X-EX1-4 | EX1 | Given the whole drive, on a busy machine, 1.5 lacked 38 and then 37 paths for `index` that Kojast had; they were on the disk, made before 1.5's listing began, and the 37 are below one folder that was not moved either. Four other questions: the same paths. Cause not known; guess: a folder with a reparse mark that is no link, passed over with `follow_reparse_points=0` | EX1-2, at Mark 1 |
 
 ## Bugs for GitHub
+none
 
 ## For the owner, in plain words (E0)
 Reference is Everything 1.4 with its service / 1.5 without / Kojast.

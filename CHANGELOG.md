@@ -9,6 +9,12 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 - Two builds at a time on the build machine and none during a session: `tools/slot.ps1`, `tools/window.ps1`. No change to the product. <!-- L-T1-1 -->
 - The gate: a fault in churn that no seed can miss, a floor for the changes that race the first scan, one build for each form in a step, its whole output and the step times kept, and a count of the tests that did not run. <!-- L-T3-1 -->
 - CI: a push to `main` or a phase branch runs the full gate and is never cancelled; a pull request of documents alone takes under a minute; long runs are started by hand, each alone. <!-- L-T4-1 -->
+- `kojast index` names a folder that could not be listed for another reason than a refusal under the failed entries, no longer under the refused folders. <!-- L-W30a-2 -->
+- On Windows a listed file whose name holds a colon, such as `12:30.log`, was an entry that a search found and is now a failed name: a search does not find it, and the answer is `partial`. <!-- L-W30a-3 -->
+
+### Fixed
+
+- On Windows one name with a colon or a backslash, as a disk written by Linux can hold, no longer ends `kojast index` and `kojast watch`. It is named under the failed entries and the rest is indexed (#37). Not tried on such a disk. <!-- L-W30a-1 -->
 
 ## Unreleased: phase three
 
