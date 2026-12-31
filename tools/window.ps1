@@ -4,12 +4,21 @@ OneDrive again if it ran before. Each session is one line of PowerShell, run in 
 
     pwsh tools/window.ps1 "pwsh tools/measure.ps1 -Scenario code -Bursts 6 ..." "pwsh tools/measure.ps1 ..."
 
+Whether a window is open now, asked before a test is started; it takes no place and changes nothing:
+
+    pwsh tools/window.ps1 -IsOpen    # 0 no; 1 yes; 2 it could not be told
+    until pwsh tools/window.ps1 -IsOpen; do sleep 15; done
+
+To end a window between two sessions, make the file target/run/window-stop: the window looks for it
+before each session, removes it, begins no other one and puts all right.
+
 A session that fails does not stop the next one. Exit codes:
 
     0    every session ran and ended with 0, and OneDrive is as it was
     1    a session failed, or the window was refused or broke off
     2    there was no place (tools/slot.ps1)
     3    OneDrive ran before and could not be started again
+    4    it was asked to stop, and what ran until then ended with 0
     130  ended with Ctrl+C
 
 While the window is open the file target/run/measuring of the main checkout is there: checkouts older
@@ -22,8 +31,8 @@ measuring-owed-ID is there from just before window ID asks OneDrive to end until
 OneDrive's program is in target/run/onedrive-path.txt; if that file is missing it is taken from the
 running process and written there. It allows one instance, so it is started again only when the old
 one is gone, looked at, and tried again. That is done in a `finally`. No `finally` runs in a process
-that is ended from outside, so before OneDrive is stopped a guard is started, which waits for the end
-of this process, does what is still to be done, and writes into waits.txt how it went. Both are
+that is ended from outside, so before all else a guard is started, which waits for the end of this
+process, does what is still to be done, and writes into waits.txt how it went. Both are
 started by the system's management service: what a window starts itself is ended with its place.
 If the guard is ended and then the window, OneDrive stays stopped and the mark stays: no script
 prevents that. The next window puts both right, or somebody starts OneDrive by hand.
@@ -35,6 +44,7 @@ long to end before the window is given up, and nine times as long before it is s
 param(
     [Parameter(ValueFromRemainingArguments)] [string[]]$Sessions,
     [ValidateRange(1, 600)] [int]$Seconds = 20,
+    [switch]$IsOpen,
     # For this script only: be the guard of this process, with the files in -Run, for this program.
     [int]$Guard,
     [string]$Drive,
@@ -44,9 +54,10 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $pwsh = [Environment]::ProcessPath
 
+if ($IsOpen) { trap { [Console]::Error.WriteLine("window: $_"); exit 2 }; $Seconds = 1 }
 if (-not $Guard) {
-    if (-not $Sessions) { throw 'no session is given' }
-    if ($env:KOJAST_SLOT -ne 'session') {
+    if (-not $Sessions -and -not $IsOpen) { throw 'no session is given' }
+    if ($env:KOJAST_SLOT -ne 'session' -and -not $IsOpen) {
         $over = $false
         try {
             & $pwsh -NoProfile -File "$PSScriptRoot/slot.ps1" -Session -- $pwsh -NoProfile -File $PSCommandPath -Seconds $Seconds @Sessions
@@ -63,7 +74,7 @@ if (-not $Guard) {
         $Run = Join-Path (Split-Path $git) 'target/run'
     }
 }
-$mark, $noted = "$Run/measuring", "$Run/onedrive-path.txt"
+$mark, $noted, $stop = "$Run/measuring", "$Run/onedrive-path.txt", "$Run/window-stop"
 $debt = "$mark-owed-$($Guard ? $Guard : $PID)"
 
 # A number is given out again, so a process is its number and its start.
@@ -93,6 +104,15 @@ function Remove-Mark([int]$of) {
     $lock = Lock-Mark
     try { if ((Read-Mark).id -eq $of) { Repeat { [IO.File]::Delete($mark) } } } finally { $lock.Dispose() }
 }
+if ($IsOpen) {
+    $now = Read-Mark
+    if (-not $now) { 'no window is open'; exit 0 }
+    if ($null -eq $now.id) { "a window is marked as open by hand: $mark"; exit 1 }
+    if ((Test-Alive $now.id $now.started) -or (Test-Alive $now.guard $now.guard_started)) { "a window is open: $mark"; exit 1 }
+    'no window is open: the mark is stale, its window is gone'
+    exit 0
+}
+
 function Start-Outside([string]$line) {
     $hidden = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
     $made = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $line; ProcessStartupInformation = $hidden }
@@ -185,18 +205,23 @@ try {
     $ran = $owed -or $runs # its helper goes on after OneDrive is switched off, and says nothing
     if (-not $ran) { 'window: OneDrive does not run, so it is neither stopped nor started' }
     # The guard first, so that the mark is written once and whole. Without a mark of ours it leaves.
-    $watch = $ran ? (Start-Outside "`"$pwsh`" -NoProfile -File `"$PSCommandPath`" -Guard $PID -Run `"$Run`" -Drive `"$drive`" -Seconds $Seconds") : 0
+    # OneDrive or not: a mark that stays keeps every worker waiting.
+    $with = if ($drive) { " -Drive `"$drive`"" }
+    $watch = Start-Outside "`"$pwsh`" -NoProfile -File `"$PSCommandPath`" -Guard $PID -Run `"$Run`"$with -Seconds $Seconds"
+    [IO.File]::Delete($stop) # it was meant for a window before this one
     $marked = [DateTime]::UtcNow.ToFileTimeUtc()
-    [ordered]@{ id = $PID; started = Get-Start $PID; ran = [bool]$ran; guard = $watch; guard_started = $watch ? (Get-Start $watch) : 0 } |
+    [ordered]@{ id = $PID; started = Get-Start $PID; ran = [bool]$ran; guard = $watch; guard_started = Get-Start $watch } |
         ConvertTo-Json -Compress | Set-Content "$mark-$PID"
     # One step: a stale mark is replaced, and where there was none it fails if there is one now.
     try { Repeat { [IO.File]::Move("$mark-$PID", $mark, [bool]$old) } } catch { Remove-Item "$mark-$PID"; throw }
 } finally { $lock.Dispose() }
 
-$red, $over, $runs = 0, $false, $true
+$red, $begun, $stopped, $over, $runs = 0, 0, $false, $false, $true
 try {
     if ($ran) { Stop-OneDrive }
     foreach ($one in $Sessions) {
+        if ([IO.File]::Exists($stop)) { $stopped = $true; 'window: asked to stop, so no other session begins'; [IO.File]::Delete($stop); break }
+        $begun++
         "window: $one"
         & $pwsh -NoProfile -Command "`$ErrorActionPreference = 'Stop'; $one`nexit `$LASTEXITCODE"
         "window: ended with $LASTEXITCODE"
@@ -215,5 +240,5 @@ try {
     } else { [Console]::Error.WriteLine("window: $failed") }
     if (-not $over) { [Environment]::Exit(130) }
 }
-"window: $($Sessions.Count) sessions, $red failed"
-exit ($runs ? [int]($red -gt 0) : 3)
+"window: $begun of $($Sessions.Count) sessions, $red failed"
+exit ($runs ? ($red ? 1 : $stopped ? 4 : 0) : 3)

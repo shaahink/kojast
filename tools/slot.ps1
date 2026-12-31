@@ -2,8 +2,8 @@
 Two builds at a time on this machine, and none while something is measured. Runs a command when a
 place is free, in the caller's folder, and ends with the command's exit code:
 
-    pwsh C:\Code\kojast\tools\slot.ps1 [-Minutes 60] -- cargo test --locked
-    pwsh C:\Code\kojast\tools\slot.ps1 -Session [-Minutes 90] -- pwsh tools/quick-look.ps1 ...
+    pwsh C:\Code\kojast\tools\slot.ps1 [-Minutes 60] [-RunMinutes 45] -- cargo test --locked
+    pwsh C:\Code\kojast\tools\slot.ps1 -Session [-Minutes 90] [-RunMinutes 180] -- pwsh tools/quick-look.ps1 ...
 
 There are two places, each a named mutex of the system. A build takes whichever is free. A session
 takes both, always the first one first, so two sessions cannot each hold one and wait for the other.
@@ -13,6 +13,11 @@ again. A session inside a build place is refused, as it would wait for its own c
 Every wait has a limit, -Minutes. Past it, and for whatever else stops this script before the
 command has run, the exit code is 2 and the reason is on the error stream. Who waits, who took a
 place after how long, and who gave it back is in target/run/waits.txt of the main checkout.
+
+-RunMinutes is how long the command may run once it has its place. Past it the wrapper ends the
+command and all it has started, and gives 124: a command that hangs would keep the place for ever.
+Every ten minutes a line in waits.txt says who still holds a place, and the limit. Nobody but the
+wrapper ends its command.
 
 Who came first goes first, and a session goes before every build: while one waits, no build takes a
 place. Whoever waits has a ticket, a file in target/run/tickets with the time it came, its kind and its
@@ -41,22 +46,26 @@ if ((Get-PSCallStack).Count -gt 1) { throw 'start it as a program: pwsh tools/sl
 # As this process was given them: in $args, "--target-dir=C:\x" has become two and lost its colon.
 $given = [Environment]::GetCommandLineArgs()
 $at = 1
+$usage = 'usage: slot.ps1 [-Session] [-Minutes N] [-RunMinutes N] -- COMMAND'
 while ($at -lt $given.Count -and $given[$at] -notmatch '(^|[\\/])slot\.ps1$') { $at++ }
-$session, $minutes = $false, $null
+$session, $minutes, $runMinutes = $false, $null, $null
 $at++
 while ($at -lt $given.Count -and $given[$at] -cne '--') {
     switch ($given[$at]) {
         '-Session' { $session = $true }
         '-Minutes' { $at++; $minutes = [double]$given[$at] }
-        default { throw "$_ is not known here; usage: slot.ps1 [-Session] [-Minutes N] -- COMMAND" }
+        '-RunMinutes' { $at++; $runMinutes = [double]$given[$at] }
+        default { throw "$_ is not known here; $usage" }
     }
     $at++
 }
 $words = @($given | Select-Object -Skip ($at + 1))
 $command, $rest = $words[0], @($words | Select-Object -Skip 1)
-if (-not $command) { throw 'no command; usage: slot.ps1 [-Session] [-Minutes N] -- COMMAND' }
+if (-not $command) { throw "no command; $usage" }
 $minutes ??= $session ? 90 : 60
+$runMinutes ??= $session ? 180 : 45
 if (-not ($minutes -ge 0 -and $minutes -le 1440)) { throw "a limit of $minutes minutes; it is 0 to 1440" }
+if (-not ($runMinutes -gt 0 -and $runMinutes -le 1440)) { throw "a running time of $runMinutes minutes; it is above 0, to 1440" }
 if ($command -like '*.ps1') { $command, $rest = [Environment]::ProcessPath, (@('-NoProfile', '-File', $command) + $rest) }
 $program = (Get-Command -Name $command -CommandType Application -TotalCount 1).Source
 
@@ -131,7 +140,7 @@ function Get-Container {
 
 $kind = $session ? 'session' : 'build'
 $inside = $env:KOJAST_SLOT
-$over = $false
+$over, $process = $false, $null
 try {
     if ($inside) {
         if ($session -and $inside -ne 'session') { throw 'a session inside a build place would wait for its own caller; use slot.ps1 -Session outside' }
@@ -174,7 +183,25 @@ public static void Join() {
     $start.WorkingDirectory = $PWD.ProviderPath
     foreach ($one in $rest) { $start.ArgumentList.Add($one) }
     $process = [Diagnostics.Process]::Start($start)
-    $process.WaitForExit()
+    $ran = [Diagnostics.Stopwatch]::StartNew()
+    # In a test, the seconds between two lines.
+    $every = $said = (Test-Path "$run/says-every") ? [double](Get-Content "$run/says-every") : 600
+    while (-not $process.WaitForExit(500)) {
+        if ($inside) { continue } # the wrapper outside counts
+        $seconds = $ran.Elapsed.TotalSeconds
+        if ($seconds -ge 60 * $runMinutes) {
+            Write-Wait ('ended by its wrapper after {0:0} s of running, its limit is {1} minutes' -f $seconds, $runMinutes)
+            # What is no child of a child any more ends with this process, by the job.
+            $process.Kill($true)
+            $over = $true
+            [Console]::Error.WriteLine("slot: the command was still running after $runMinutes minutes and was ended; more: -RunMinutes N")
+            exit 124
+        }
+        if ($seconds -ge $said) {
+            Write-Wait ('holds {0} for {1:0} s, its limit is {2} minutes' -f ($session ? 'both places' : 'its place'), $seconds, $runMinutes)
+            $said += $every
+        }
+    }
     if (-not $inside) { Write-Wait "ended with $($process.ExitCode), its place is free" }
     $over = $true
     exit $process.ExitCode
@@ -183,6 +210,10 @@ public static void Join() {
     [Console]::Error.WriteLine("slot: $_")
     exit 2
 } finally {
-    # Ctrl+C comes only here; without this the code would be left to pwsh.
-    if (-not $over) { [Environment]::Exit(130) }
+    # Ctrl+C comes only here; without this the code would be left to pwsh. The command has heard it
+    # too and may have something to put right first, as a window has.
+    if (-not $over) {
+        if ($process) { $null = $process.WaitForExit([int](1000 * [math]::Max(0, 60 * $runMinutes - $ran.Elapsed.TotalSeconds))) }
+        [Environment]::Exit(130)
+    }
 }

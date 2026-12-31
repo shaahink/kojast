@@ -620,16 +620,14 @@ exit $LASTEXITCODE
     }
 }
 
-$git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
-if ($LASTEXITCODE) { throw 'git does not say where the main checkout is' }
-$real = Join-Path (Split-Path $git) 'target/run/measuring'
 $chosen = @($tests.Keys | Where-Object { $_ -match $Only })
 $chosen = @(for ($i = $Part - 1; $i -lt $chosen.Count; $i += $Of) { $chosen[$i] })
 if (-not $chosen) { 'no such test'; exit 1 }
 $red = 0
 foreach ($round in 1..$Times) {
     foreach ($name in $chosen) {
-        while (Test-Path $real) { Start-Sleep -Seconds 5 }
+        $env:KOJAST_SLOT_TEST = $null
+        while ($true) { $null = & $pwsh -NoProfile -File $window -IsOpen; if (-not $LASTEXITCODE) { break }; Start-Sleep -Seconds 5 }
         $folder = Join-Path ([IO.Path]::GetTempPath()) "kojast-slot-$PID-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
         $null = New-Item -ItemType Directory $folder
         foreach ($one in $scripts.Keys) { Set-Content "$folder/$one.ps1" $scripts[$one] }
