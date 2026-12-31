@@ -654,7 +654,7 @@ $tests = [ordered]@{
     }
     'a name in disguise is not posted'                            = {
         $w = New-World
-        Put "$($w.root)/names.txt" "ZanzibarPlan`nBlue Heron`nJos$([char]0xE9)Plan`n(?i)share\\samples\\deep`nGrey[\s]Owl"
+        Put "$($w.root)/names.txt" "ZanzibarPlan`nBlue Heron`nJos$([char]0xE9)Plan`n(?i)share\\samples\\deep`nGrey[\s]Owl`n(?i)(?:Dark|Pale) Falcon`nColou?r Marrow`nQuill\w* Fen`n\bEd\b"
         $marks = 0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0x200E, 0xFEFF, 0x2800, 0x3164, 0x115F, 0x1B, 0x34F, 0xFE0F, 0x180E | ForEach-Object { "$([char]$_)" }
         $marks += [char]::ConvertFromUtf32(0xE0020)
         $texts = @($marks | ForEach-Object { "the Zanzi${_}barPlan" }) + @($marks[0, 1, 7] | ForEach-Object { "the Blue${_}Heron"; "the Blue ${_} Heron" })
@@ -664,6 +664,13 @@ $tests = [ordered]@{
         $texts += '**Blue** Heron', 'Zanzibar**Plan**', "Blue`n> Heron", "Zanzibar-`nPlan", 'Blue-Heron', 'Blue_Heron', 'Blue%20Heron', 'Blue%2520Heron',
             'Blue<!-- a word -->Heron', "Zanzibar<!--`n-->Plan", 'Blue&nbsp;Heron', 'Zanzi&#98;arPlan', 'Zanzi&shy;barPlan', '<b>Blue</b> <i>Heron</i>', '[Blue](x.md) Heron',
             "Jos%C3%A9Plan", 'Jos&eacute;Plan', '<a title="Blue-Heron">x</a>', 'B.l.u.e.H.e.r.o.n'
+        # The same for lines of the list that are patterns.
+        foreach ($two in ('Pale', 'Falcon'), ('Color', 'Marrow'), ('Quillon', 'Fen')) {
+            $a, $b = $two
+            $texts += "$a$b", "$a`n  $b", "$($a.Insert(3, [string][char]0x200B)) $b", "$($a.Insert(2, [string][char]0xAD))$b", "$($a.Insert(2, ' ')) $b", "**$a** $b", "__$($a)__ ``$b``",
+                "$a%20$b", "$a&nbsp;$b", "$a<!-- a word --> $b", "[$a](x.md) $b", "$a`n> $b", "<b>$a</b> $b"
+        }
+        $texts += "E$([char]0x200B)d said", '**Ed** said'
         # Together they are one call of the script for each text; the function is the same.
         $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { `"rule:`$(Find-NameRule `$t)`" }"
         Set-Content "$($w.root)/ask.ps1" $script
