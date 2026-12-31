@@ -24,7 +24,7 @@ Protocol 1, saved file format 1.
 ### Fixed
 
 - On Windows one name with a colon or a backslash, as a disk written by Linux can hold, no longer ends `kojast index` and `kojast watch`. It is named under the failed entries and the rest is indexed (#37). Not tried on such a disk. <!-- L-W30a-1 -->
-- A look at the indexed folder that fails for a passing error of the disk no longer ends a running engine. Such an error still ends it when the changes are read, and at the first look, when it starts. The folder is named in `unwatched_folders` with the reason until a look at it succeeds, and in most cases what failed below it meanwhile is then asked for again. Where it is not, it stays named and the answer `partial` (#45, still open). <!-- L-W30b-1 -->
+- A look at the indexed folder that fails for a passing error of the disk no longer ends a running engine. Such an error still ends it when the changes are read, and at the first look, when it starts. The folder is named in `unwatched_folders` with the reason until a look at it succeeds, and in most cases what failed below it meanwhile is then asked for again. Where it is not, it stays named and the answer `partial` (#45). <!-- L-W30b-1 -->
 - The indexed folder stays named as a problem while it is tried again (#57). <!-- L-W30b-2 -->
 - If the thread that reads the changes fails, the engine ends with an error that says so. Before, answers stayed `complete` (#42). <!-- L-W30b-3 -->
 - A question whose answer is far over the 32 MB limit is refused at once, before its rows are gathered (#51). <!-- L-W26d1-1 -->
@@ -69,9 +69,9 @@ The open bugs, these among them, are the issues of the repository on GitHub (lab
 
 - On Linux, a file that is changed through a shared memory map keeps its old time of change in the index while it is mapped, and the answer still says `complete`: the system reports the change only when the map is gone. On overlayfs, the file system inside containers, it never does if the descriptor was closed before the change: the old time stays until something else happens to the file, or its folder is listed again (`docs/matches.md`, decisions 6 and 11). So it was before this phase.
 - On Linux, a file system mounted over a folder that is watched brings no event: what it holds is not in the index until the folder is listed again, and the answer still says `complete` (#34). The same holds for a network drive below the folder (#35).
-- On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (#37; `tracker/phase-3/findings.md`, X25).
+- On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (#37; `tracker/phase-3/findings.md`, X25). Repaired since for a name met in a listing, see phase four above; one that comes only by an event is still missed.
 - On Windows, a change made through a short name that was set by hand (`fsutil file setshortname`) is missed, and the answer still says `complete` (#36; `tracker/phase-3/findings.md`, X29).
-- Programs that ask `kojast watch --serve` for every row of a very large tree at the same time make it hold all those answers at once: eight took 1.3 GB over 2.8 million entries, where one took 0.3 (#51; `tracker/phase-3/findings.md`, X72).
+- Programs that ask `kojast watch --serve` for every row of a very large tree at the same time make it hold all those answers at once: eight took 1.3 GB over 2.8 million entries, where one took 0.3 (#51; `tracker/phase-3/findings.md`, X72). Repaired since for the making of answers, see phase four above; those that are made are still held until they are read, up to 10 seconds.
 - A folder below the root that was given up after such an error, and that gets no event afterwards, stays named until the engine is started again (#48).
 
 ## Phase two, 2026-12-29 (`tracker/week-2.md`)

@@ -167,7 +167,41 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 
 Nothing here stops the run. What waits for you now is the list "Only the owner" above. What phase three left for you, with the answers you gave, is in `tracker/phase-3.md`, "For the owner".
 
-Figures come at marks, in one table: reference / before / now. The first mark is taken after the tenth landing, on 2026-12-31 (K220, K226).
+### Mark 1, 2026-12-31: `aa30303` against the start of the phase, `e3a3da4`
+
+Ten landings. Three sessions in one window, none in use, disturbed or failed; `bench-compare` says "within the limits" for all three. Reference is Everything 1.4.1 in the same session, over all it holds (it holds other entries: its exclusion list). Middle values.
+
+| | Reference | Before | Now |
+|---|---|---|---|
+| **Code tree, 659,689 entries** | | | |
+| First scan | | 3.74 s | 3.69 s |
+| Held for each entry (must 80) | | 90 bytes | 90 bytes |
+| Search `e`, first 100 rows | 16.0 ms | 1.80 ms | 1.74 ms |
+| Search with no match | 18.1 ms | 0.79 ms | 0.79 ms |
+| Search `e` by size | 25.2 ms | 2.83 ms | 2.69 ms |
+| One whole command | 163 ms | 11.6 ms | 11.5 ms |
+| A new file is found after | 267 ms | 6.69 ms | 6.38 ms |
+| Right after 20,000 files made (must 3.3 s) | 1.05 s | 5.84 s | 5.71 s |
+| Right after a loss of events | | 3.22 s | 3.22 s |
+| Peak while all rows are sent (must 1.25 times what is held) | | 204.7 MiB | 156.8 MiB, 2.63 times |
+| **Whole drive, 2,767,758 entries** | | | |
+| First scan | | 18.82 s | 18.52 s |
+| Held | | 242.3 MiB | 243.5 MiB |
+| Search `e`, first 100 rows | 16.9 ms | 6.28 ms | 6.15 ms |
+| One whole command | 154 ms | 13.1 ms | 12.9 ms |
+| **Linux, 1,146,501 entries** | | | |
+| First scan | | 7.33 s | 7.38 s |
+| Held for each entry (stretch 90) | | 159 bytes | 159 bytes |
+| Search `e`, first 100 rows | | 2.94 ms | 2.78 ms |
+| Right after a loss of events | | 7.02 s | 7.03 s |
+
+**Musts that are missed,** each with its task: held for each entry on Windows, 90 to 92 bytes against 80 (W27b); right after a burst, 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent, 2.63 times against 1.25 (W26d2). Not measured: memory after 500,000 changes and after two million (W40s).
+
+1. **Three faults are open in which an answer can be wrong and say that it is right,** all found by readers and none by a user: issues 99 and 103 (the folder above the root renamed away and back; both older than this phase; task W30b-3, next) and issue 102 (an answer that waited for its turn says `live`; new with W26d1, shown by a red test the same day, task W26d1-2 in work).
+2. **Ten landings cost nothing in speed or memory that a limit judges:** every such row is within its limit, and the peak while all rows are sent fell by a quarter on Windows. It did not fall on Linux (X135). One figure without a limit got worse, on two samples: the first answer while a scan runs, 0.64 ms against 0.44 on the code tree (X134).
+3. **Two rules were bent by the run and are yours to confirm or reverse:** mend rounds take the hosted full gate in place of the local one (K207, against R7), and this mark was taken after the tenth landing and not the ninth (K220, K226).
+4. **On Linux the first status after a loss says `live` once,** before the engine has read that events were lost, in every round and in both builds (X133). The bench counts it apart; it is not new.
+5. **Everything 1.5 on the whole drive** (X131, against our build `e3a3da4`): 34 s from nothing against 18 s, searches for a text 15 to 25 ms against 3 to 6 ms, memory at rest 226 against 242 MiB. It leaves out one folder that is on the disk (X132), and after a restart it shows a stale index without saying so.
 
 ## Notes and handoff
 

@@ -4,7 +4,7 @@ An experiment of phase four (`tracker/phase-4/plan.md`, section 9). Everything 1
 
 **Answer.** Without its service and without rights 1.5 lists folders, answers and follows changes, on `C:\Code` and on the whole drive. What it cannot do is notice what changed while it did not run: it starts from its file in under a second (`C:\Code`), says that it is loaded and not busy, and shows the state of the day it was saved [measured].
 
-**1.5's figures for the whole drive are void and owed at Mark 1**, see below.
+**1.5's figures for the whole drive in the table below are void.** They were measured again in Mark 1's window: `results/e0-whole-drive.json`, and in words X131 and X132 in `tracker/phase-4/findings.md`.
 
 ## The table, `C:\Code`
 

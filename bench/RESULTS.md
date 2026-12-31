@@ -10,116 +10,116 @@ changed scripts, a section that failed) are left out.
 
 ### code, windows
 
-- Everything: `2026-12-30-1443-7eae5e1-code-windows`, 1210179 entries, 118282 entries in the root
+- Everything: `2026-12-31-1246-aa30303-code-windows`, 1206277 entries, 108083 entries in the root
 - Phase's start: `2026-12-30-0607-7c4512b-code-windows`, 681761 entries
-- Now: `2026-12-30-1443-7eae5e1-code-windows`, 684811 entries
+- Now: `2026-12-31-1246-aa30303-code-windows`, 659689 entries
 
 | Median | Everything | Phase's start | Now |
 |---|---|---|---|
-| first_scan, s | – | 7.96 | 5.77 |
-| memory_after_scan, MiB | – | 174.1 | 175.3 |
-| memory_per_entry, bytes per entry | – | 268 | 268 |
-| resident_after_scan, MiB | – | 175.8 | 176.9 |
-| burst_made_asked_after, s | 0.96 | 6.76 | 7.73 |
-| burst_removed_asked_after, s | 0.79 | 0.14 | 0.14 |
-| burst_made_asked_throughout, s | 0.87 | 11.58 | 13.20 |
-| burst_removed_asked_throughout, s | 0.69 | 0.14 | 0.12 |
-| question_during_burst, ms | 14.1 | 183.2 | 162.0 |
-| memory_after_burst, MiB | – | 186.0 | 188.7 |
-| recovery, s | – | 9.89 | 9.14 |
-| peak_resident_all_rows, MiB | – | 337.2 | 332.4 |
-| search_cargo_toml, ms | 16.8 (10.4) | 75.7 | 75.4 |
-| search_readme, ms | 19.6 (11.5) | 79.9 | 75.9 |
-| search_readme_upper, ms | 18.9 (10.9) | 80.5 | 76.3 |
-| search_test, ms | 21.5 (11.5) | 83.3 | 77.1 |
-| search_index, ms | 21.9 (11.8) | 80.9 | 82.9 |
-| search_rs, ms | 21.2 (11.0) | 83.5 | 76.8 |
-| search_json, ms | 19.0 (10.7) | 77.3 | 74.3 |
-| search_co, ms | 19.0 (10.9) | 81.6 | 78.3 |
-| search_e, ms | 13.4 (10.2) | 76.0 | 73.0 |
-| search_package_json, ms | 19.3 (10.3) | 77.2 | 69.6 |
-| search_no_match, ms | 16.0 (9.97) | 69.9 | 66.3 |
-| search_everything, ms | 4.78 (8.24) | 63.4 | 56.4 |
-| search_e_by_size, ms | 20.3 | 244.3 | 160.7 |
-| status, ms | – | 0.13 | 0.13 |
-| one_command, ms | 138.9 | 87.8 | 84.0 |
-| memory_after_questions, MiB | – | 176.3 | 176.7 |
-| file_made_seen, ms | 452.7 | 125.6 | 121.0 |
-| file_removed_seen, ms | 103.6 | 75.4 | 57.6 |
-| first_answer_during_scan, ms | – | 0.50 | 0.75 |
-| memory_now, MiB | 146.0 | – | – |
-| memory_now_per_entry, bytes per entry | 127 | – | – |
+| first_scan, s | – | 7.96 | 3.69 |
+| memory_after_scan, MiB | – | 174.1 | 56.7 |
+| memory_per_entry, bytes per entry | – | 268 | 90 |
+| resident_after_scan, MiB | – | 175.8 | 59.6 |
+| burst_made_asked_after, s | 1.05 | 6.76 | 5.71 |
+| burst_removed_asked_after, s | 0.63 | 0.14 | 0.00 |
+| burst_made_asked_throughout, s | 1.03 | 11.58 | 5.80 |
+| burst_removed_asked_throughout, s | 0.54 | 0.14 | 0.00 |
+| question_during_burst, ms | 12.3 | 183.2 | 1.99 |
+| memory_after_burst, MiB | – | 186.0 | 59.9 |
+| recovery, s | – | 9.89 | 3.22 |
+| peak_resident_all_rows, MiB | – | 337.2 | 156.8 |
+| search_cargo_toml, ms | 19.0 (11.8) | 75.7 | 0.95 |
+| search_readme, ms | 22.4 (12.1) | 79.9 | 1.05 |
+| search_readme_upper, ms | 22.1 (12.1) | 80.5 | 1.03 |
+| search_test, ms | 23.7 (12.4) | 83.3 | 1.07 |
+| search_index, ms | 23.2 (12.1) | 80.9 | 1.13 |
+| search_rs, ms | 24.5 (12.7) | 83.5 | 1.14 |
+| search_json, ms | 23.0 (12.5) | 77.3 | 1.25 |
+| search_co, ms | 22.1 (12.7) | 81.6 | 1.14 |
+| search_e, ms | 16.0 (12.5) | 76.0 | 1.74 |
+| search_package_json, ms | 22.4 (11.9) | 77.2 | 1.09 |
+| search_no_match, ms | 18.1 (11.7) | 69.9 | 0.79 |
+| search_everything, ms | 5.18 (9.16) | 63.4 | 0.52 |
+| search_e_by_size, ms | 25.2 | 244.3 | 2.69 |
+| status, ms | – | 0.13 | 0.16 |
+| one_command, ms | 162.8 | 87.8 | 11.5 |
+| memory_after_questions, MiB | – | 176.3 | 57.3 |
+| file_made_seen, ms | 267.1 | 125.6 | 6.38 |
+| file_removed_seen, ms | 423.8 | 75.4 | 2.40 |
+| first_answer_during_scan, ms | – | 0.50 | 0.64 |
+| memory_now, MiB | 156.6 | – | – |
+| memory_now_per_entry, bytes per entry | 136 | – | – |
 | peak_resident_lifetime, MiB | 419.3 | – | – |
 
 ### linux, linux
 
 - Everything: not asked in the session of "Now"
-- Now: `2026-12-31-0114-e3a3da4-linux-linux`, 1146501 entries
+- Now: `2026-12-31-1322-aa30303-linux-linux`, 1146501 entries
 
 | Median | Everything | Phase's start | Now |
 |---|---|---|---|
-| first_scan, s | – | – | 7.28 |
-| memory_after_scan, MiB | – | – | 174.5 |
-| memory_per_entry, bytes per entry | – | – | 160 |
-| resident_after_scan, MiB | – | – | 177.6 |
+| first_scan, s | – | – | 7.38 |
+| memory_after_scan, MiB | – | – | 174.2 |
+| memory_per_entry, bytes per entry | – | – | 159 |
+| resident_after_scan, MiB | – | – | 177.3 |
 | burst_made_asked_after, s | – | – | 0.00 |
 | burst_removed_asked_after, s | – | – | 0.00 |
 | burst_made_asked_throughout, s | – | – | 0.00 |
 | burst_removed_asked_throughout, s | – | – | 0.00 |
-| question_during_burst, ms | – | – | 2.91 |
-| memory_after_burst, MiB | – | – | 175.4 |
-| recovery, s | – | – | 7.02 |
-| peak_resident_all_rows, MiB | – | – | 368.6 |
-| search_cargo_toml, ms | – | – | 1.14 |
-| search_readme, ms | – | – | 1.27 |
+| question_during_burst, ms | – | – | 2.89 |
+| memory_after_burst, MiB | – | – | 174.9 |
+| recovery, s | – | – | 7.03 |
+| peak_resident_all_rows, MiB | – | – | 369.8 |
+| search_cargo_toml, ms | – | – | 1.13 |
+| search_readme, ms | – | – | 1.26 |
 | search_readme_upper, ms | – | – | 1.24 |
-| search_test, ms | – | – | 1.34 |
-| search_index, ms | – | – | 1.28 |
-| search_rs, ms | – | – | 1.24 |
+| search_test, ms | – | – | 1.35 |
+| search_index, ms | – | – | 1.34 |
+| search_rs, ms | – | – | 1.22 |
 | search_json, ms | – | – | 1.36 |
-| search_co, ms | – | – | 1.94 |
-| search_e, ms | – | – | 3.31 |
-| search_package_json, ms | – | – | 1.56 |
-| search_no_match, ms | – | – | 1.14 |
-| search_everything, ms | – | – | 0.45 |
-| search_e_by_size, ms | – | – | 5.00 |
+| search_co, ms | – | – | 1.80 |
+| search_e, ms | – | – | 2.78 |
+| search_package_json, ms | – | – | 1.40 |
+| search_no_match, ms | – | – | 1.07 |
+| search_everything, ms | – | – | 0.37 |
+| search_e_by_size, ms | – | – | 4.30 |
 | status, ms | – | – | 0.19 |
-| one_command, ms | – | – | 3.37 |
-| memory_after_questions, MiB | – | – | 175.7 |
-| file_made_seen, ms | – | – | 6.35 |
-| file_removed_seen, ms | – | – | 6.60 |
-| first_answer_during_scan, ms | – | – | 0.26 |
+| one_command, ms | – | – | 2.78 |
+| memory_after_questions, MiB | – | – | 175.8 |
+| file_made_seen, ms | – | – | 7.18 |
+| file_removed_seen, ms | – | – | 6.42 |
+| first_answer_during_scan, ms | – | – | 0.31 |
 
 ### whole-drive, windows
 
-- Everything: `2026-12-30-1935-b02d64e-whole-drive-windows`, 1210815 entries, 1210814 entries in the root
-- Now: `2026-12-30-1935-b02d64e-whole-drive-windows`, 2787293 entries
+- Everything: `2026-12-31-1312-aa30303-whole-drive-windows`, 1207150 entries, 1207149 entries in the root
+- Now: `2026-12-31-1312-aa30303-whole-drive-windows`, 2767758 entries
 
 | Median | Everything | Phase's start | Now |
 |---|---|---|---|
-| first_scan, s | – | – | 18.17 |
-| memory_after_scan, MiB | – | – | 240.9 |
-| memory_per_entry, bytes per entry | – | – | 91 |
-| resident_after_scan, MiB | – | – | 242.6 |
-| search_cargo_toml, ms | 15.5 (21.1) | – | 2.76 |
-| search_readme, ms | 17.9 (24.2) | – | 2.90 |
-| search_readme_upper, ms | 19.1 (25.6) | – | 3.00 |
-| search_test, ms | 22.8 (31.8) | – | 3.26 |
-| search_index, ms | 22.7 (31.2) | – | 3.31 |
-| search_rs, ms | 20.0 (27.1) | – | 2.98 |
-| search_json, ms | 18.8 (25.3) | – | 3.14 |
-| search_co, ms | 17.7 (24.5) | – | 3.62 |
-| search_e, ms | 13.0 (19.1) | – | 5.27 |
-| search_package_json, ms | 19.1 (24.6) | – | 3.04 |
-| search_no_match, ms | 14.3 (19.3) | – | 2.50 |
-| search_everything, ms | 4.94 (9.64) | – | 0.85 |
-| search_e_by_size, ms | 21.9 | – | 7.34 |
-| status, ms | – | – | 0.23 |
-| one_command, ms | 143.8 | – | 12.5 |
-| memory_after_questions, MiB | – | – | 242.0 |
-| first_answer_during_scan, ms | – | – | 0.49 |
-| memory_now, MiB | 148.4 | – | – |
-| memory_now_per_entry, bytes per entry | 129 | – | – |
+| first_scan, s | – | – | 18.52 |
+| memory_after_scan, MiB | – | – | 243.5 |
+| memory_per_entry, bytes per entry | – | – | 92 |
+| resident_after_scan, MiB | – | – | 244.0 |
+| search_cargo_toml, ms | 21.1 (26.6) | – | 2.85 |
+| search_readme, ms | 22.8 (29.9) | – | 2.94 |
+| search_readme_upper, ms | 23.6 (30.6) | – | 3.00 |
+| search_test, ms | 26.9 (34.8) | – | 3.49 |
+| search_index, ms | 26.4 (35.6) | – | 3.45 |
+| search_rs, ms | 25.4 (33.2) | – | 3.10 |
+| search_json, ms | 23.8 (30.7) | – | 3.43 |
+| search_co, ms | 23.6 (30.8) | – | 4.09 |
+| search_e, ms | 16.9 (24.2) | – | 6.15 |
+| search_package_json, ms | 22.6 (29.1) | – | 3.06 |
+| search_no_match, ms | 18.5 (24.7) | – | 2.53 |
+| search_everything, ms | 5.10 (10.6) | – | 0.77 |
+| search_e_by_size, ms | 26.7 | – | 8.63 |
+| status, ms | – | – | 0.20 |
+| one_command, ms | 153.9 | – | 12.9 |
+| memory_after_questions, MiB | – | – | 243.8 |
+| first_answer_during_scan, ms | – | – | 0.57 |
+| memory_now, MiB | 157.6 | – | – |
+| memory_now_per_entry, bytes per entry | 137 | – | – |
 | peak_resident_lifetime, MiB | 419.3 | – | – |
 
 23 records of a prototype are in `results/raw/` too and have no row here: see `reports/Compact index experiment 2.md`.
