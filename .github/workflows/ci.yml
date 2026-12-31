@@ -233,6 +233,11 @@ jobs:
           OPTIONS: ${{ inputs.soak }}
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          # Anybody who may start a run writes this text, so only what the soak knows goes on.
+          if ($env:OPTIONS -cnotmatch '\A\s*((--(seed|changes|minutes)\s+[0-9]+|--with-kept-names)(\s+|\z))*\z') {
+            "these are not options of the soak"
+            exit 2
+          }
           $options = @(-split $env:OPTIONS | Where-Object { $_ })
           Get-PSDrive -PSProvider FileSystem | Format-Table Root, Used, Free
           cargo run --locked --release --package xtask -- soak --minutes 70 @options
