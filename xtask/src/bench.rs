@@ -1105,6 +1105,36 @@ ratio = 1.1
         Ok(())
     }
 
+    /// 5 s is over a must of 1000 ms, and 5 is not over 1000.
+    #[test]
+    fn a_must_is_not_met_by_a_figure_in_another_unit() -> Result<()> {
+        let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
+        let in_seconds = [
+            ("file_made_seen", "new", "s", 5.0),
+            ("search_e", "new", "s", 5.0),
+            ("search_e", "everything", "ms", 13.0),
+            ("search_e", "everything_root", "ms", 9.5),
+        ];
+        let record = parse_record(&record("a", &in_seconds))?;
+        let judged = judge(&targets, (&record, "new"), &record);
+        for name in ["file_made_seen", "search_e"] {
+            let (missed, unknown) = (&judged.missed, &judged.unknown);
+            assert!(!missed.iter().any(|m| m == name), "{name}: {missed:?}");
+            assert!(unknown.iter().any(|m| m == name), "{name}: {unknown:?}");
+        }
+        let units = "must 1000 is in ms and the figure in s: not measured";
+        assert!(judged.said.contains(units), "{}", judged.said);
+        Ok(())
+    }
+
+    #[test]
+    fn a_must_without_its_unit_is_an_error() {
+        for must in ["must = 1", "must_p99 = 1"] {
+            let text = format!("phase_start = \"a\"\n[code.x]\n{must}\n");
+            assert!(parse_targets(&text).is_err(), "accepted: {must}");
+        }
+    }
+
     #[test]
     fn the_line_for_a_program_says_the_same() -> Result<()> {
         let targets = parse_targets(TARGETS)?;
