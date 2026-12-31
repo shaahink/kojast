@@ -20,7 +20,7 @@ use kojast_core::fault;
 use kojast_core::live::{Change, Event};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, StatxAttributes, StatxFlags};
 use rustix::io::Errno;
 
 use crate::Error;
@@ -136,7 +136,8 @@ pub struct Feed {
     is_told: Arc<AtomicBool>,
     mounts: Table,
     /// Whether what is mounted can have another path since the table was read. The rename of a
-    /// folder above it does not mark the table, and nobody hears one in a folder without a watch.
+    /// folder above it does not mark the table, nor does that of a file on which it is mounted, in
+    /// another namespace; and nobody hears one in a folder without a watch.
     is_old: bool,
     /// Whether the table was read while the root was away, so that it was not compared.
     is_behind: bool,
@@ -424,6 +425,10 @@ impl Feed {
         let mut events = Vec::new();
         for folder in folders {
             let path = folder.join(record.name);
+            // Files are renamed all the time, so of one it is asked whether it is mounted on.
+            self.is_old |= is_moved
+                && (self.mounts.contains_key(&path)
+                    || has(ReadFlags::MOVED_TO) && may_be_mounted_on(&self.root.join(&path)));
             let change = match change {
                 Change::Touched => self.touched(&path),
                 change => change,
@@ -562,6 +567,18 @@ impl Place {
         }
         Ok(None)
     }
+}
+
+/// Whether something is mounted on `path`. Also if nobody can tell: it is not there by now, or the
+/// system is older than Linux 5.8.
+fn may_be_mounted_on(path: &Path) -> bool {
+    let flags = AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT | AtFlags::STATX_DONT_SYNC;
+    let seen = rustix::fs::statx(CWD, path, flags, StatxFlags::empty());
+    let mount = StatxAttributes::MOUNT_ROOT;
+    // Dropped: why it cannot be seen. The table is read then, which is only slower.
+    !seen.is_ok_and(|it| {
+        it.stx_attributes_mask.contains(mount) && !it.stx_attributes.contains(mount)
+    })
 }
 
 /// The kind of the file system at `path`, if it does not report every change, and its number.
@@ -1237,6 +1254,28 @@ mod tests {
             "d/g",
             ""
         )?);
+        Ok(())
+    }
+
+    /// An editor renames one with each save.
+    #[test]
+    fn the_rename_of_an_ordinary_file_has_no_table_read() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mounts = Mounts::new()?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        assert_eq!(feed.look_again()?, []);
+        mounts.table_is(b"cut short")?;
+        std::fs::write(mounts.root.join("new"), "")?;
+        std::fs::rename(mounts.root.join("new"), mounts.root.join("f"))?;
+        mounts.events(&mut feed, &mut reader, "")?;
+        assert!(may_be_mounted_on(Path::new("/proc")));
+        assert!(!may_be_mounted_on(&mounts.root.join("f")));
+        assert!(may_be_mounted_on(&mounts.root.join("new")), "it has gone");
+        // Nobody can tell what this one was.
+        std::fs::rename(mounts.root.join("f"), mounts.root.join("short"))?;
+        std::fs::remove_file(mounts.root.join("short"))?;
+        assert!(mounts.events(&mut feed, &mut reader, "").is_err());
         Ok(())
     }
 
