@@ -214,7 +214,11 @@ impl Feed {
             self.note_if_set_by_hand(&record.name);
         }
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
-        let events = Vec::from_iter(self.event(&record.name, change, is_settled));
+        let mut events = Vec::from_iter(self.event(&record.name, change, is_settled));
+        if change == Change::Appeared {
+            let event = events.pop();
+            events.extend(event.map(|event| self.where_there_is_a_folder(event)));
+        }
         self.renamed = is_old.then_some(record.name);
         if change == Change::Vanished {
             self.forget_what_led_to(&events);
@@ -374,6 +378,35 @@ impl Feed {
             return Some(Event::Name(path, Change::Unsure));
         }
         Some(Event::Name(path, change))
+    }
+
+    /// The same event, about something new, or a touch of the nearest folder there is above it
+    /// if the disk has none where it should be. Then that folder has gone since, which has an
+    /// event of its own; or it never was one, and the name has a backslash in it, which only
+    /// the listing of the folder it is in can tell. Of what is gone nothing is said here: at the
+    /// worst its name stays failed, and a deleted tree would have a listing for all in it.
+    fn where_there_is_a_folder(&self, event: Event) -> Event {
+        let Event::Name(path, change) = &event else {
+            return event;
+        };
+        let is_new = *change == Change::Appeared;
+        // Any other is about names in the folder itself.
+        let folder = if is_new {
+            path.parent()
+        } else {
+            Some(path.as_path())
+        };
+        let folder = folder.unwrap_or(Path::new(""));
+        let is_folder = |path: &&Path| {
+            let there = fs::symlink_metadata(self.root.join(path));
+            // An error that does not say "gone" says nothing.
+            there.map_or_else(|e| !is_gone(&e), |there| there.is_dir())
+        };
+        let mut above = folder.ancestors();
+        match above.find(|path| path.as_os_str().is_empty() || is_folder(path)) {
+            Some(there) if there != folder => Event::Name(there.into(), Change::Touched),
+            _ => event,
+        }
     }
 
     /// How `path` is spelled on the disk, or why that cannot be found out. That
