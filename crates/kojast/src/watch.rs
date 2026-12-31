@@ -115,6 +115,8 @@ fn run(
     let or_else = service.as_ref().map(|(service, _)| service.or_else.clone());
     // Dropped: nothing. Our own output has no bound.
     let or_else = or_else.unwrap_or_default();
+    #[cfg(feature = "counts")]
+    crate::counts::report(Arc::clone(&latest))?;
     let known = Arc::clone(&latest);
     let questions = Questions::new(&root.shown, known, usual_count(), or_else, post.clone())?;
     let questions = Arc::new(questions);

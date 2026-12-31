@@ -1,7 +1,8 @@
 //! The deliberate faults in the rules of `live.rs`, one cargo feature each, all off. The
 //! gate builds each and checks that the test for that rule finds it (`cargo xtask check`,
-//! the step "rules, faulted"). The last three are in the blocks: shadow mode has to find two
-//! (the step "shadow, faulted"), and churn the third ("churn, faulted"). They are explained in `Cargo.toml`.
+//! the step "rules, faulted"). The last four are in the blocks: shadow mode has to find two
+//! (the step "shadow, faulted"), churn the third ("churn, faulted"), and the soak the fourth. They are
+//! explained in `Cargo.toml`.
 
 /// Rule 3: a folder is watched only when its listing is applied.
 pub const WATCHED_LAST: bool = cfg!(feature = "deliberate-fault-watches-after-listing");
@@ -47,6 +48,19 @@ pub(crate) fn blocks_drop(name: &[u8]) -> bool {
 /// See [`blocks_drop`].
 pub(crate) const BLOCKS_DROP_NEW: bool = cfg!(feature = "deliberate-fault-blocks-drop-new-files");
 
+/// The names of removed entries stay for ever. Every entry is right, and so is every answer.
+const BLOCKS_KEEP_REMOVED: bool = cfg!(feature = "deliberate-fault-blocks-keep-removed-names");
+
+/// What [`BLOCKS_KEEP_REMOVED`] keeps.
+static REMOVED: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+
+/// Called with the name of what is removed.
+pub(crate) fn blocks_remove(name: impl FnOnce() -> Vec<u8>) {
+    if BLOCKS_KEEP_REMOVED && let Ok(mut removed) = REMOVED.lock() {
+        removed.push(name());
+    }
+}
+
 /// Features of the crate that calls it, each with whether that crate was built with it. The
 /// name stands once, so it cannot be given the state of another.
 #[macro_export]
@@ -54,7 +68,8 @@ macro_rules! features {
     ($($name:literal,)*) => { &[$(($name, cfg!(feature = $name)),)*] };
 }
 
-/// Every feature of this crate, and whether it was built with it: the faults and shadow mode.
+/// Every feature of this crate, and whether it was built with it: the faults, shadow mode and the
+/// counts.
 /// A program names those that are on beside its version, also when only this crate has them.
 pub const FEATURES: &[(&str, bool)] = features![
     "deliberate-fault-watches-after-listing",
@@ -68,7 +83,9 @@ pub const FEATURES: &[(&str, bool)] = features![
     "deliberate-fault-blocks-keep-old-details",
     "deliberate-fault-blocks-hide-nothing",
     "deliberate-fault-blocks-drop-new-files",
+    "deliberate-fault-blocks-keep-removed-names",
     "shadow-mode",
+    "counts",
 ];
 
 /// Whether any of the faults is on. A program built this way says so each time it runs.
@@ -82,7 +99,8 @@ pub const ANY: bool = WATCHED_LAST
     || PASSING_IS_REFUSAL
     || BLOCKS_KEEP_DETAILS
     || BLOCKS_HIDE_NOTHING
-    || BLOCKS_DROP_NEW;
+    || BLOCKS_DROP_NEW
+    || BLOCKS_KEEP_REMOVED;
 
 const _: () = assert!(
     !ANY || option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
