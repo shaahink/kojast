@@ -69,6 +69,7 @@ exclude_list_enabled=0
 db_save_on_rebuild=1
 folders="{root}"
 folder_monitor_changes=1
+follow_reparse_points=0
 """
 
 
@@ -400,6 +401,40 @@ def trial(options):
     afterwards()
 
 
+def difference(options):
+    """What only one of 1.5 and Kojast has, path by path for some questions, and whether a link leads to it.
+    Counts only; nothing is measured."""
+    signed_by_voidtools()
+    root = ROOTS[options.tree]
+    with Portable(options.tree, keep_database=False) as new, Kojast(options.kojast, root) as kojast:
+        new.until_searchable(900)
+        kojast.wait_until_scanned()
+        links = {}
+
+        def is_link(folder):
+            if folder not in links:
+                links[folder] = os.path.isjunction(folder) or os.path.islink(folder)
+            return links[folder]
+
+        def leads_through_link(path):
+            above = os.path.dirname(path)
+            while len(above) > len(root):
+                if is_link(above):
+                    return True
+                above = os.path.dirname(above)
+            return False
+
+        for search in ("readme", "cargo.toml", "package json", ".rs", "index"):
+            theirs = set(ipc.rows(new.client.query(search, ipc.ALL)[2]))
+            ours = {os.path.join(root, row["path"]) for row in kojast.search_all(search)[0]["results"]}
+            more, less = theirs - ours, ours - theirs
+            say(f"  {search:<14} 1.5 {len(theirs)}, Kojast {len(ours)}; only in 1.5 {len(more)}, of which below a link "
+                f"{sum(map(leads_through_link, more))}, on the disk now {sum(map(os.path.lexists, more))}; only in "
+                f"Kojast {len(less)}, on the disk now {sum(map(os.path.lexists, less))}")
+        new.check()
+    afterwards()
+
+
 def afterwards():
     old = ipc.Client()
     left = [tree for tree in ROOTS if ipc.Client(f"kojast-e0-{tree}").is_there()]
@@ -410,12 +445,12 @@ def afterwards():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=["trial", "run", "afterwards"])
+    parser.add_argument("what", choices=["trial", "difference", "run", "afterwards"])
     parser.add_argument("--tree", choices=ROOTS)
     parser.add_argument("--kojast")
     parser.add_argument("--rehearse", action="store_true", help="each thing once, the results outside the repository")
     options = parser.parse_args()
-    {"trial": trial, "run": run, "afterwards": lambda _: afterwards()}[options.what](options)
+    {"trial": trial, "difference": difference, "run": run, "afterwards": lambda _: afterwards()}[options.what](options)
 
 
 if __name__ == "__main__":
