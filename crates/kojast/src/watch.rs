@@ -34,8 +34,8 @@ use crate::{Error, unix_seconds};
 ///
 /// First writes a line that begins with `{"watching": ROOT` to `out`, when no change can
 /// be missed any more and before the first folder is listed. It also has the root as the
-/// system resolves it, and the version of the protocol. Then answers each line of `commands` with
-/// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
+/// system resolves it, the version of the protocol and that of the program. Then answers each
+/// line of `commands` with one line of JSON: `status`, or `search QUERY` with an answer of the same form as
 /// the JSON of `kojast search` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
 /// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`.
@@ -46,7 +46,14 @@ use crate::{Error, unix_seconds};
 /// `"problems":N` is how many paths each of the last three lists may name, 0 for all, else
 /// [`DEFAULT_PROBLEMS`](crate::DEFAULT_PROBLEMS); `{"status":true,"problems":N}` is `status` with such a number.
 /// A line that is not understood is answered with `{"error": WHY}`, and so is a search with
-/// more than 64 words, or one that took 5 seconds and was stopped.
+/// more than 64 words, or one that took 5 seconds and was stopped. WHY is for people, and its
+/// words can change. Two errors also have a field `code`, for programs:
+///
+/// - `too_large`: the answer to a client is over 32 MB ([`Bounds::answer`](crate::Bounds)).
+///   Asked again it is the same.
+/// - `busy`: answers over 256 KB are made one at a time, and this one had to wait, however
+///   short the wait, and was not made within the 5 seconds. Asked again it may be. But one that needs 5 seconds
+///   by itself never is, so ask again a few times at the most, and then for less.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
 ///
