@@ -65,7 +65,7 @@ function Write-Wait([string]$what) {
     [Console]::Error.WriteLine("slot: could not write to waits.txt: $line")
 }
 
-# One of these mutexes, or an error at the limit. Whoever is first in the queue gets it.
+# One of these mutexes, or an error at the limit. It waits in steps, as Ctrl+C is only heard between them.
 function Get-Place([Threading.WaitHandle[]]$places) {
     $take = {
         param([int]$milliseconds)
@@ -76,7 +76,10 @@ function Get-Place([Threading.WaitHandle[]]$places) {
     $got = & $take 0
     if ($got -eq [Threading.WaitHandle]::WaitTimeout) {
         Write-Wait 'waits'
-        $got = & $take ([math]::Max(0, $minutes * 60000 - $clock.ElapsedMilliseconds))
+        do {
+            $left = $minutes * 60000 - $clock.ElapsedMilliseconds
+            $got = & $take ([math]::Max(0, [math]::Min(1000, $left)))
+        } while ($got -eq [Threading.WaitHandle]::WaitTimeout -and $left -gt 1000)
     }
     if ($got -eq [Threading.WaitHandle]::WaitTimeout) {
         Write-Wait ('gave up after {0:N0} s' -f $clock.Elapsed.TotalSeconds)
