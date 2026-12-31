@@ -235,6 +235,31 @@ $tests = [ordered]@{
         foreach ($name in 's', 'c', 'd', 'e') { Send-Go $name }
         foreach ($one in @($a, $b, $s) + $builds) { Assert-Code $one 0 'each of them' }
     }
+    'a session with the first place takes the second whoever came earlier' = {
+        $a = Start-Hold a
+        Wait-Started a $a # it has the first place
+        $b = Start-Hold b
+        Wait-Started b $b
+        $s = Start-Hold s '-Session'
+        Wait-Waiting s $s
+        Send-Go a
+        Assert-Code $a 0 a
+        $first = [Threading.Mutex]::new($false, "Global\$(Split-Path -Leaf $folder)-build-place-1")
+        $script:looks = 0 # that find the place taken, one after the other: the session has it for good
+        Wait-Until {
+            $free = try { $first.WaitOne(0) } catch [Threading.AbandonedMutexException] { $true }
+            if ($free) { $first.ReleaseMutex(); $script:looks = 0 } else { $script:looks++ }
+            $script:looks -ge 20
+        } 's to take the first place'
+        # A session that took its time earlier and made its ticket only now. The test holds it as its owner would.
+        $late = [IO.File]::Open("$folder/tickets/0000000000000000001-session-1", 'CreateNew', 'Write', 'None')
+        try {
+            Send-Go b
+            Wait-Started s $s
+        } finally { $late.Dispose() }
+        Send-Go s
+        Assert-Code $b 0 b; Assert-Code $s 0 s
+    }
     'builds get their places in the order they came' = {
         $a = Start-Hold a; $b = Start-Hold b
         Wait-Started a $a; Wait-Started b $b
