@@ -2,7 +2,9 @@
 
 What changed for a user of Kojast. The form is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There is no release yet, so the sections are the phases of the work; the details are in the tracker archives named beside each.
 
-## Unreleased: phase three
+## 0.2.0-dev
+
+## 0.1.0, 2026-12-31
 
 ### Added
 

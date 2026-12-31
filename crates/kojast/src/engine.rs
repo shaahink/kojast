@@ -1419,8 +1419,10 @@ mod tests {
             Path::new(&odd),
             PROTOCOL,
         )?)?;
-        let expected =
-            format!(r#"{{"watching":"a\u202e\u0001","resolved":{odd_json},"protocol":1}}"#);
+        let expected = format!(
+            r#"{{"watching":"a\u202e\u0001","resolved":{odd_json},"protocol":1,"version":"{}"}}"#,
+            env!("CARGO_PKG_VERSION")
+        );
         assert_eq!(line, expected + "\n");
         Ok(())
     }

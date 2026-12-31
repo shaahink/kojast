@@ -1,6 +1,6 @@
 [package]
 name = "kojast"
-version = "0.0.0"
+version.workspace = true
 description = "Instant filename search: walker, one-shot search and live updates"
 edition.workspace = true
 license.workspace = true

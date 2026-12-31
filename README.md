@@ -92,6 +92,7 @@ It can do what the engine can, and says where the engine cannot: the list under 
 | [docs/lessons.md](docs/lessons.md) | What was learned, each lesson with its source |
 | [reports/](reports/README.md) | The research, the reviews and the earlier design |
 | [CHANGELOG.md](CHANGELOG.md) | What changed for a user |
+| [docs/versions.md](docs/versions.md) | What the version and the protocol's number mean, and how a release is made; `kojast --version` prints both |
 | [SECURITY.md](SECURITY.md) | Who can connect to an engine, and how to report a problem |
 
 ## Licence
