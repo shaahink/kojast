@@ -56,12 +56,16 @@ const NOT_ALL_REPORTED: &[(u32, &str)] = &[
     (0x00C3_6400, "ceph"),
     (0x564C, "ncp"),
     (0x2003_0528, "orangefs"), // From the system's `fs/orangefs/protocol.h`.
+    // From `lustre_user.h`, which was in the system's `drivers/staging` up to version 4.17.
+    (0x0BD0_0BD0, "lustre"),
+    (0x1983_0326, "beegfs"), // From its own `FhgfsOpsSuper.h`.
     // Shared with other computers as a disk, or with the host of a virtual machine.
     (0x7461_636F, "ocfs2"),
     (0x0116_1970, "gfs2"), // From the system's `linux/gfs2_ondisk.h`.
     (0x0102_1997, "9p"),
     (0x786F_4256, "vboxsf"), // From the system's `fs/vboxsf/super.c`.
     (0x00C0_FFEE, "hostfs"),
+    (0xBACB_ACBC, "vmhgfs"), // From `hgfsDevLinux.h` of open-vm-tools.
     (FUSE, "fuse"),
     (0x9FA0, "proc"),
     (0x6265_6572, "sysfs"),
@@ -240,6 +244,7 @@ impl Feed {
                 else {
                     return Ok(());
                 };
+                // Dropped: nothing. What has a folder has a name.
                 let name = file.file_name().unwrap_or_default();
                 format!(
                     "a file is mounted in it, {name:?}, not all changes of which are reported: {why}"
@@ -396,6 +401,7 @@ impl Feed {
         let now = self.read_table()?;
         // While the root is away its paths are not those of the table. Whoever takes this looks
         // for it; the table is compared the next time with what it said when the root was there.
+        // Dropped: why it is not there. That look says it.
         if place_of(&self.root).ok() != Some(self.was) {
             return Ok(vec![Event::Name(PathBuf::new(), Change::Unsure)]);
         }
@@ -742,6 +748,19 @@ mod tests {
         feed.watch(Path::new("proc/sys"))?;
         feed.forget(Path::new("proc"))?;
         assert!(feed.watch(Path::new("proc/sys")).is_err());
+        Ok(())
+    }
+
+    /// As `/sys/fs/cgroup` below `/sys`: what is said of a file system is said of that one alone.
+    #[test]
+    fn a_kind_is_said_below_a_named_folder_of_another_file_system()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (mut feed, _reader, _) = Feed::open(Path::new("/"))?;
+        let proc = place_of(Path::new("/proc"))?.0;
+        for (above, is_said) in [(proc, false), (proc + 1, true)] {
+            feed.not_all_reported.insert(PathBuf::new(), above);
+            assert_eq!(feed.watch(Path::new("proc")).is_err(), is_said);
+        }
         Ok(())
     }
 
