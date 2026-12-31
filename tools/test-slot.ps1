@@ -44,7 +44,7 @@ exit $LASTEXITCODE
 @{ raw = [Environment]::GetCommandLineArgs(); args = @($args); folder = $PWD.Path } | ConvertTo-Json | Set-Content "$env:KOJAST_SLOT_TEST/said"
 exit 7
 '@
-    # Runs a script in a console of its own and sends Ctrl+C to all of it when the session runs.
+    # Runs a script in a console of its own and sends Ctrl+C to all of it when the session runs, or waits.
     ctrlc  = @'
 Add-Type -Namespace Win -Name Console -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool ignore); [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint group);'
 $null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) # what is started now hears it
@@ -52,7 +52,8 @@ $start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
 foreach ($one in @('-NoProfile', '-File') + $args) { $start.ArgumentList.Add($one) }
 $start.UseShellExecute = $false
 $process = [Diagnostics.Process]::Start($start)
-while (-not (Test-Path "$PSScriptRoot/started-session") -and -not $process.HasExited) { Start-Sleep -Milliseconds 50 }
+while (-not (Test-Path "$PSScriptRoot/started-session") -and -not $process.HasExited -and
+    -not ((Get-Content "$PSScriptRoot/waits.txt" -ErrorAction Ignore) -match 'build waits')) { Start-Sleep -Milliseconds 50 }
 $null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
 $null = [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
 $process.WaitForExit()
@@ -333,6 +334,69 @@ $tests = [ordered]@{
         Assert-Code (Start-Script $window, 'exit 0') 0 'the next window'
         Wait-Until { Test-Started drive } 'OneDrive to be started'
         Assert (-not (Get-Started drive).HasExited) 'OneDrive runs after the window'
+    }
+    'a guard that cannot read the mark starts OneDrive all the same' = {
+        $before = Set-Drive
+        $w = Start-Script $window, '-Seconds', '3', "& '$folder/hold.ps1' session"
+        Wait-Started session $w
+        $open = [IO.File]::Open("$folder/measuring", 'Open', 'Read', 'None') # as a virus scanner may have it
+        try {
+            $w.Kill($true)
+            Wait-Until { $before.HasExited -and ($id = Get-Content "$folder/started-drive" -ErrorAction Ignore) -and $id -ne $before.Id } 'OneDrive to be started again'
+            Wait-Until { (Get-Waits) -match 'guard of window .*OneDrive runs' } 'the guard to write its line'
+        } finally { $open.Dispose() }
+        Assert (-not (Get-Started drive).HasExited) 'OneDrive runs'
+        Remove-Item "$folder/started-session"
+        Assert-Code (Start-Script $window, 'exit 0') 0 'the next window'
+        Assert (-not (Test-Path "$folder/measuring")) 'the mark is removed in the end'
+    }
+    'of two windows started at once in one session one is refused' = {
+        Set-Drive -Stopped
+        foreach ($case in 'free', 'stale', 'free again') {
+            if ($case -eq 'stale') { Set-Mark 0 1 }
+            $env:KOJAST_SLOT = 'session' # as inside slot.ps1 -Session
+            try { $both = 'x', 'y' | ForEach-Object { Start-Script $window, "& '$folder/hold.ps1' '$_$case'" } } finally { $env:KOJAST_SLOT = $null }
+            Wait-Until { $both[0].HasExited -or $both[1].HasExited -or ((Test-Started "x$case") -and (Test-Started "y$case")) } 'one window to be refused'
+            $lost = @($both | Where-Object HasExited)
+            Assert ($lost.Count -eq 1) "$case`: one of the two is refused, not $($lost.Count)"
+            Assert-Code $lost[0] 1 'the refused window'
+            $name, $other = ($both[0] -eq $lost[0]) ? @("y$case", $both[1]) : @("x$case", $both[0])
+            Wait-Started $name $other
+            Assert ((Get-Content -Raw "$folder/measuring" | ConvertFrom-Json).id -eq $other.Id) 'the mark is that of the window that measures'
+            Send-Go $name
+            Assert-Code $other 0 'the window that measures'
+            Assert (-not (Test-Path "$folder/measuring")) 'its mark is removed'
+        }
+    }
+    'a window removes no mark but its own' = {
+        Set-Drive -Stopped
+        $w = Start-Script $window, "& '$folder/hold.ps1' session"
+        Wait-Started session $w
+        Set-Mark $PID (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+        Send-Go session
+        Assert-Code $w 0 'the window'
+        Assert ((Get-Content -Raw "$folder/measuring" | ConvertFrom-Json).id -eq $PID) 'the mark of the other is left'
+    }
+    'a mark that is held open while a window opens breaks nothing off' = {
+        $before = Set-Drive
+        $w = Start-Script $window, '-Seconds', '3', "& '$folder/hold.ps1' session"
+        $open = $null
+        Wait-Until { try { $script:open = [IO.File]::Open("$folder/measuring", 'Open', 'Read', 'Read'); $true } catch { $w.HasExited } } 'the mark'
+        try { Wait-Until { (Test-Started session) -or $w.HasExited } 'the session to run' } finally { $script:open.Dispose() }
+        Wait-Started session $w
+        Send-Go session
+        Assert-Code $w 0 'the window'
+        $null = Assert-Again $before
+    }
+    'Ctrl+C ends a wrapper that waits' = {
+        $a = Start-Hold a; $b = Start-Hold b
+        Wait-Started a $a; Wait-Started b $b
+        $c = Start-Script "$folder/ctrlc.ps1", $slot, '--', "$folder/hold.ps1", 'c'
+        Assert-Code $c 130 'the wrapper'
+        Assert (-not $a.HasExited -and -not $b.HasExited) 'both places are still taken'
+        Assert (-not (Test-Started c)) 'the command did not run'
+        Send-Go a; Send-Go b
+        Assert-Code $a 0 a; Assert-Code $b 0 b
     }
     'nothing ended with Ctrl+C exits with 0' = {
         $before = Set-Drive
