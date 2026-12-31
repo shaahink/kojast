@@ -143,6 +143,57 @@ fn rust_version_is_the_toolchain() -> Result<()> {
     Ok(())
 }
 
+/// The line in this section of a manifest that gives the version.
+fn version_in<'a>(manifest: &'a str, section: &str) -> Option<&'a str> {
+    let lines = manifest.lines().skip_while(|line| *line != section).skip(1);
+    lines
+        .take_while(|line| !line.starts_with('['))
+        .find(|line| line.starts_with("version"))
+}
+
+/// What breaks the rule of `docs/versions.md`: the number stands in the root manifest, our
+/// packages take it from there, and the desktop, a workspace of its own, repeats it.
+fn wrong_versions(root: &str, members: &[&str], desktop: &str) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let version = version_in(root, "[workspace.package]");
+    if version.is_none() {
+        wrong.push("the root manifest gives no version".to_string());
+    }
+    for member in members {
+        let theirs = version_in(member, "[package]");
+        if theirs != Some("version.workspace = true") {
+            wrong.push(format!("a package has a number of its own: {theirs:?}"));
+        }
+    }
+    let theirs = version_in(desktop, "[package]");
+    if theirs != version {
+        wrong.push(format!("desktop has {theirs:?}, the root {version:?}"));
+    }
+    wrong
+}
+
+#[test]
+fn the_repository_has_one_version() {
+    let members = [
+        include_str!("../../crates/kojast/Cargo.toml"),
+        include_str!("../../crates/kojast-core/Cargo.toml"),
+        include_str!("../Cargo.toml"),
+    ];
+    let root = include_str!("../../Cargo.toml");
+    let wrong = wrong_versions(root, &members, include_str!("../../desktop/Cargo.toml"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The rule sees each way to break it.
+    let root = "[workspace.package]\nversion = \"1.2.3\"\n";
+    let own = |version: &str| format!("[package]\nname = \"a\"\n{version}\n[lints]\n");
+    let (taken, same) = (own("version.workspace = true"), own("version = \"1.2.3\""));
+    assert!(wrong_versions(root, &[&taken], &same).is_empty());
+    let older = own("version = \"1.2.2\"");
+    assert_eq!(wrong_versions(root, &[&taken], &older).len(), 1);
+    assert_eq!(wrong_versions(root, &[&same], &same).len(), 1);
+    assert_eq!(wrong_versions("[workspace]\n", &[&taken], &same).len(), 2);
+}
+
 #[test]
 fn a_dependency_that_is_not_listed_is_seen() {
     let uses = |name: &str, used: &str| {

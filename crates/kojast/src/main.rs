@@ -393,6 +393,12 @@ fn default_index_file() -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_version_can_be_asked_for() {
+        let command = parse(["--version".into()].into_iter());
+        assert!(command.is_ok(), "{:?}", command.err());
+    }
+
     /// The key alone makes it an error, whatever its value is.
     #[test]
     fn an_error_that_does_not_say_why_is_still_an_error() {

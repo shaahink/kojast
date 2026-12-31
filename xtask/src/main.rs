@@ -8,6 +8,7 @@ mod decisions;
 mod fixture;
 mod index_dump;
 mod os_listing;
+mod release;
 mod script;
 mod shadow;
 mod watcher;
