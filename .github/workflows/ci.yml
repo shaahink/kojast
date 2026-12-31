@@ -1,41 +1,57 @@
-# Runs for pull requests and for pushes to `main` and `phase-*`: format, lints, tests, the
-# three-way compare and one churn seed on Linux and Windows. That is `cargo xtask check
-# --quick`, the same program as the local gate (`tools/gate.ps1`): it goes on after a red
+# What runs when:
+# - A pull request: the quick gate, `cargo xtask check --quick`, in the jobs `linux` and
+#   `windows`. Both are required checks, so they always run and keep their names. If only
+#   documents changed they take the short way: the text rules and the records.
+# - A push to `main` or `phase-*`: the full gate on both systems, always, and never cancelled.
+# - Every night: the full gate, the blocks in full and the integration tests 20 times.
+# - Every week: the quick gate, and macOS.
+# - By hand, one run alone: `gh workflow run ci.yml --ref BRANCH -f run=tests-20`.
+# The gate is the same program as the local one (`tools/gate.ps1`): it goes on after a red
 # step and ends with one line per step. No failure is ignored.
 #
-# The job `nightly` runs the full gate, with the faulted compare and churn, once a night
-# and when started by hand. It is here and not in a file of its own because GitHub starts
-# by hand only what is on `main`: this file is, so `gh workflow run ci.yml --ref BRANCH`
-# also runs the job of a branch. The nightly run itself is always of `main`.
+# GitHub starts by hand only a workflow that is on `main`, and then runs the file of the
+# branch. A schedule is always of `main`.
 #
-# macOS is not in version one and has no change feed yet. The Linux job checks that the
+# macOS is not in version one and has no change feed yet. The Linux jobs check that the
 # code still compiles for it. The job on a real Mac, which also walks a tree, runs once a
-# week and when started by hand: its runners are often short, and a pull request should
-# not wait for them.
+# week and by hand: its runners are often short, and a pull request should not wait.
 name: ci
 
 on:
   # Task branches are checked by their pull request; a pushed tag starts nothing.
   push:
     branches: [main, "phase-*"]
+  # `edited` for a change of base: the checks belong to the commit, and what is a document
+  # for the old base may be code for the new one. An edited title starts a run too.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
+    inputs:
+      run:
+        description: The one run to start
+        type: choice
+        default: full-gate
+        options: [full-gate, shadow-100, blocks-full, tests-20, soak, mounts, macos]
   schedule:
     # The jobs below ask which of the two it is, by these texts.
-    - cron: "17 5 * * 1" # weekly: all but `nightly`
-    - cron: "43 1 * * *" # nightly: `nightly` alone
+    - cron: "17 5 * * 1" # weekly: `linux`, `windows` and `macos`
+    - cron: "43 1 * * *" # nightly: `long` alone
 
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the older run, but no nightly one.
+# A push has a group for each commit and is never cancelled. A newer push to a pull request
+# cancels its older run. By hand, only the same run on the same branch cancels an older one.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.event.schedule }}-${{ inputs.run }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
+  # GitHub counts a skipped job as a green check. So where `linux` and `windows` are
+  # skipped they have another name, or a run by hand would hide a red pull request.
   linux:
-    if: ${{ github.event.schedule != '43 1 * * *' }}
+    name: ${{ (github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1') && 'linux' || 'quick gate, linux' }}
+    if: ${{ github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     defaults:
@@ -45,6 +61,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # The merge and its two parents.
       - name: What this runner is
         run: |
           id
@@ -54,16 +71,79 @@ jobs:
           findmnt --target "$RUNNER_TEMP"
           cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_queued_events
           rustc --version
-      - name: The gate, quick
+      # The short way needs proof; whatever is not proven takes the long way. The checkout is
+      # the pull request merged into its base, so its difference to the first parent is what a
+      # merge would bring: all of it, with both names of a rename, and deleted files. A document
+      # is a plain file: no link, no submodule, no program. Beside code a `.md` may be compiled
+      # in or be a test's data, so there it is code. Only into `main` and `phase-*`, without a
+      # slash as in the filter of `push`: no other base ever gets a full gate.
+      # After a change of base the merge can still be the one into the old base, and a run that is
+      # started again keeps its old event. So GitHub is asked for the base as it is now, and the
+      # merge must be of its present head and the head of this pull request.
+      - &paths
+        name: Are all changes documents
+        id: paths
+        shell: bash
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          documents=false
+          changed="$RUNNER_TEMP/changed"
+          if [[ $GITHUB_EVENT_NAME == pull_request && ( $BASE == main || ( $BASE == phase-* && $BASE != */* ) ) ]] &&
+            [[ $(gh api "$PULL" --jq .base.ref) == "$BASE" ]] &&
+            [[ -n $HEAD && $(git rev-parse --quiet --verify 'HEAD^2') == "$HEAD" ]] &&
+            [[ $(git ls-remote origin "refs/heads/$BASE" | cut -f1) == "$(git rev-parse 'HEAD^1')" ]] &&
+            git diff --raw -z --no-renames --ignore-submodules=none 'HEAD^1' HEAD > "$changed" &&
+            [[ -s $changed ]]
+          then
+            documents=true
+            while IFS= read -r -d '' about && IFS= read -r -d '' path; do
+              kind=code
+              case $about in
+                ':100644 100644 '* | ':000000 100644 '* | ':100644 000000 '*)
+                  case $path in
+                    crates/* | xtask/* | spikes/* | desktop/*) ;;
+                    *.md | tracker/* | reports/* | docs/*) kind=document ;;
+                  esac ;;
+              esac
+              [[ $kind == document ]] || documents=false
+              printf '%-8s %q\n' "$kind" "$path"
+            done < "$changed"
+          fi
+          echo "only documents: $documents"
+          echo "documents=$documents" >> "$GITHUB_OUTPUT"
+      # The registry and the built dependencies, nothing of this workspace. Only a full gate
+      # that was green saves; a pull request reads what its base branch saved.
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: gate
+          cache-bin: false
+          save-if: ${{ github.job == 'long' && (env.RUN == 'full-gate' || env.RUN == 'nightly') }}
+      - &text-rules
+        name: Only documents, the text rules
+        if: ${{ steps.paths.outputs.documents == 'true' }}
+        run: cargo test --locked --no-fail-fast -p xtask --test rules --test citations --test packages
+      - &records
+        name: Only documents, the records
+        if: ${{ !cancelled() && steps.paths.outputs.documents == 'true' }}
+        run: cargo xtask bench-report --check
+      - &quick
+        name: The gate, quick
+        if: ${{ steps.paths.outputs.documents != 'true' }}
         run: cargo xtask check --quick
       - name: Compiles for macOS
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.paths.outputs.documents != 'true' }}
         run: |
           rustup target add aarch64-apple-darwin
           cargo check --locked -p kojast -p xtask --target aarch64-apple-darwin
 
   windows:
-    if: ${{ github.event.schedule != '43 1 * * *' }}
+    name: ${{ (github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1') && 'windows' || 'quick gate, windows' }}
+    if: ${{ github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1' }}
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -73,6 +153,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # The merge and its two parents.
       - name: What this runner is
         run: |
           whoami /all
@@ -83,26 +164,44 @@ jobs:
           Get-Volume | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
           Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem | Format-List LongPathsEnabled, NtfsDisable8dot3NameCreation
           rustc --version
-      - name: The gate, quick
-        run: cargo xtask check --quick
+      - *paths
+      - *cache
+      - *text-rules
+      - *records
+      - *quick
 
-  nightly:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '43 1 * * *' }}
+  # The full gate and the long runs. RUN is the one that was asked for; the nightly run is
+  # three of them, one after the other.
+  long:
+    name: ${{ github.event_name == 'schedule' && 'nightly' || inputs.run || 'full-gate' }}, ${{ matrix.os }}
+    if: ${{ github.event_name == 'push' || github.event.schedule == '43 1 * * *' || (github.event_name == 'workflow_dispatch' && inputs.run != 'macos') }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-2025]
+        os: ${{ fromJSON(inputs.run == 'mounts' && '["ubuntu-26.04"]' || '["ubuntu-26.04", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      RUN: ${{ github.event_name == 'schedule' && 'nightly' || inputs.run || 'full-gate' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *cache
       - name: The gate, full
+        if: ${{ env.RUN == 'full-gate' || env.RUN == 'nightly' }}
         run: cargo xtask check
+      - name: Compiles for macOS
+        if: ${{ !cancelled() && runner.os == 'Linux' && (env.RUN == 'full-gate' || env.RUN == 'nightly') }}
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check --locked -p kojast -p xtask --target aarch64-apple-darwin
+      - name: Churn in shadow mode, 100 seeds
+        if: ${{ env.RUN == 'shadow-100' }}
+        run: cargo xtask churn --seeds 100 --shadow
       # 100 seeds of 200 steps for each of the two checks; the gate runs a few seeds only.
       - name: The blocks against the map, in full
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (env.RUN == 'blocks-full' || env.RUN == 'nightly') }}
         run: cargo test --locked --release -p kojast-core --lib blocks::check -- --ignored --nocapture
       # A test that fails now and then shows itself here and not in a pull request.
       # In PowerShell on both systems. Under the Bash of Git for Windows these tests were
@@ -110,7 +209,7 @@ jobs:
       # listed. Likely cause, not proven: that Bash switches on the backup and restore
       # privileges of an administrator, and the programs it starts keep them.
       - name: The integration tests of kojast, 20 times
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (env.RUN == 'tests-20' || env.RUN == 'nightly') }}
         shell: pwsh
         run: |
           $red = 0
@@ -121,11 +220,30 @@ jobs:
           "$red of 20 runs were red"
           if ($red -ne 0) { exit 1 }
           exit 0
+      - name: The soak
+        if: ${{ env.RUN == 'soak' }}
+        shell: pwsh
+        run: |
+          if (Test-Path xtask/src/soak.rs) { cargo xtask soak; exit $LASTEXITCODE }
+          'There is no soak yet (task W40s): nothing was run.'
+      # Built as the ordinary user; only the test itself runs as root.
+      - name: The facts about mounts, as root
+        if: ${{ env.RUN == 'mounts' }}
+        shell: bash
+        run: |
+          if [[ ! -e crates/kojast/tests/mount_facts.rs ]]; then
+            echo 'There is no mount_facts.rs yet (task W30c): nothing was run.'
+            exit 0
+          fi
+          test=$(cargo test --locked -p kojast --test mount_facts --no-run --message-format=json |
+            jq -r 'select(.executable != null and .target.name == "mount_facts") | .executable')
+          cd crates/kojast
+          sudo -- "$test" --include-ignored --nocapture
 
   # No tests, compare or churn here: they are written for Linux and Windows, and there
   # is no change feed for macOS. This job shows that it compiles and walks a tree.
   macos:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '17 5 * * 1' }}
+    if: ${{ inputs.run == 'macos' || github.event.schedule == '17 5 * * 1' }}
     runs-on: macos-26
     timeout-minutes: 20
     defaults:
