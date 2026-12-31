@@ -212,7 +212,6 @@ impl Watcher {
     /// of one event decides what the next record means. An empty batch means something
     /// too, see `feed.rs`.
     fn apply(&mut self, mut batch: &[u8]) -> Result<(), Error> {
-        let mut has_unseen = false;
         loop {
             let events = self.feed.next_events(&mut batch);
             for event in events.map_err(|e| self.broken("understand the changes of", e))? {
@@ -223,18 +222,14 @@ impl Watcher {
                 // Another folder may have its path by now.
                 let is_about_root = matches!(&event, Event::Name(path, _) if path == Path::new(""));
                 let disk = &self.root.disk;
-                self.live.apply(event, |path| {
-                    let seen = look_for(&disk.join(path));
-                    has_unseen |= matches!(seen, Look::Unreadable(_) | Look::Failed(_));
-                    seen
-                })?;
+                self.live.apply(event, |path| look_for(&disk.join(path)))?;
                 if is_about_root {
                     self.check_root()?; // Before its path is watched and listed again.
                 }
                 self.do_work()?;
             }
             if batch.is_empty() {
-                return self.suspect_root(has_unseen);
+                return Ok(());
             }
         }
     }
@@ -248,28 +243,41 @@ impl Watcher {
         if fault::WATCHED_LAST {
             self.watch(folder);
         }
-        let is_unseen = matches!(listing, Listing::Refused(_) | Listing::Failed(_));
         self.live.listed(folder, point, listing)?;
-        self.do_work()?;
-        self.suspect_root(is_unseen)
+        self.do_work()
     }
 
-    /// If something could not be seen, the cause may be above the root and pass before anybody
-    /// asks. If it is still there, a look at the root now fails too, and the next that succeeds
-    /// has it all asked for again. If it has passed already, nothing is.
-    fn suspect_root(&mut self, has_unseen: bool) -> Result<(), Error> {
-        match has_unseen && !self.latest.last_look_failed() {
-            true => self.check_root(),
-            false => Ok(()),
+    /// Rule 7 of `live.rs`: if something has failed, the cause may be above the root. If a look at
+    /// it succeeds now, that has passed, and what failed is asked for again. If not, the next look
+    /// that succeeds has all asked for that is named, whoever makes it.
+    fn look_above(&mut self) -> Result<(), Error> {
+        if !self.live.has_doubt() || self.latest.last_look_failed() {
+            return Ok(());
         }
+        if let Some(news) = self.latest.look_at_root(|news| news) {
+            self.take_news(news)?;
+        }
+        // If another thread has looked since, its look came after the failure too.
+        if !self.latest.last_look_failed() {
+            self.live.root_is_seen();
+        }
+        Ok(())
     }
 
     fn watch(&mut self, folder: &Path) {
         if let Err(e) = self.try_watch(folder)
             && !is_gone(&e)
         {
-            // One that is closed by now is not named.
-            self.live.not_watched(folder, e.to_string());
+            self.not_watched(folder, &e);
+        }
+    }
+
+    /// One that is closed by now is not named. A full table says nothing of the folder, and with few
+    /// watches all the tree would be listed twice for it.
+    fn not_watched(&mut self, folder: &Path, error: &io::Error) {
+        let is_named = self.live.not_watched(folder, error.to_string());
+        if is_named && error.kind() != io::ErrorKind::StorageFull {
+            self.live.watch_has_failed(folder);
         }
     }
 
@@ -289,11 +297,16 @@ impl Watcher {
 
     /// Of a look by this thread or another. It was counted.
     fn news_of_root(&mut self, news: io::Result<Event>) -> Result<(), Error> {
+        self.take_news(news)?;
+        self.do_work()
+    }
+
+    fn take_news(&mut self, news: io::Result<Event>) -> Result<(), Error> {
         let event = news.map_err(|e| self.broken("keep watching", e))?;
         let disk = &self.root.disk;
         self.live.apply(event, |path| look_for(&disk.join(path)))?;
         self.applied += 1;
-        self.do_work()
+        Ok(())
     }
 
     /// While the root is not watched: has it read again when [`ROOT_PAUSE`] has passed. Asked
@@ -319,7 +332,11 @@ impl Watcher {
     }
 
     fn do_work(&mut self) -> Result<(), Error> {
-        while let Some(work) = self.live.next_work() {
+        loop {
+            self.look_above()?;
+            let Some(work) = self.live.next_work() else {
+                return Ok(());
+            };
             match work {
                 Work::Forget(folder) => {
                     let forgotten = self.feed.forget(&folder);
@@ -338,7 +355,6 @@ impl Watcher {
                 }
             }
         }
-        Ok(())
     }
 
     fn broken(&self, doing: &'static str, error: io::Error) -> Error {
@@ -398,6 +414,7 @@ mod tests {
     use std::error::Error;
     use std::ffi::OsString;
     use std::fs;
+    use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
     #[cfg(any(target_os = "linux", windows))]
@@ -1710,6 +1727,24 @@ mod tests {
             wrong.extend(healed.err().map(|e| format!("{name}: {e}")));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+        Ok(())
+    }
+
+    /// It says nothing of the folder, and with few watches the tree would be listed twice for it.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_folder_without_a_watch_because_the_table_is_full_is_not_listed_again() -> TestResult {
+        let (folder, mut watcher, ..) = loose_engine("kojast-full")?;
+        while watcher.live.next_work().is_some() {} // Of the lists that were given by hand.
+        let news = Event::Name("d".into(), Change::Touched);
+        let mut left = Vec::new();
+        for kind in [ErrorKind::StorageFull, ErrorKind::PermissionDenied] {
+            watcher.live.apply(news.clone(), |_| seen(Kind::Folder))?;
+            watcher.not_watched(Path::new("d"), &kind.into());
+            left.push(watcher.live.has_doubt());
+        }
+        fs::remove_dir_all(&folder)?;
+        assert_eq!(left, [false, true]);
         Ok(())
     }
 

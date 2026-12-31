@@ -57,10 +57,19 @@
 //!    have been this folder. A folder that is not open is read again by rule 5 instead:
 //!    there is nothing to keep. After a reading by rule 5 the children are not open, so
 //!    a listing by this rule does not make that reading less deep.
+//! 7. **What has failed is asked for again when a look above it succeeds, once for each
+//!    failure.** The cause may be above it, even above the root, and no event says that it has
+//!    passed. This is so for a name, a listing and a watch, whether refused or not, and whoever
+//!    made the look. A look at the root that begins after the failure is enough
+//!    (`root_is_seen`), so whoever does the reading makes one after each failure (`has_doubt`).
+//!    What fails again then has a reason of its own, and stands. It is a new failure if an event
+//!    had it asked for, or if a look above it had failed since: when that one succeeds, all that
+//!    is named below is asked for, as after a touch. For the root that failed this comes as a
+//!    `Touched`, whoever looked. A full table of watches is no such failure.
 
 use std::collections::btree_map::Entry as MapEntry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -184,6 +193,44 @@ struct Tries {
     is_last_round: bool,
 }
 
+/// What can fail of one path. One says nothing of the others.
+#[derive(Clone, Copy)]
+enum Part {
+    Details,
+    Listing,
+    Watch,
+}
+
+/// Paths, and which parts of each have failed.
+#[derive(Default)]
+struct Failures(BTreeMap<PathBuf, [bool; 3]>);
+
+impl Failures {
+    fn has(&self, path: &Path, part: Part) -> bool {
+        self.0.get(path).is_some_and(|parts| parts[part as usize])
+    }
+
+    fn add(&mut self, path: &Path, part: Part) {
+        self.0.entry(path.to_path_buf()).or_default()[part as usize] = true;
+    }
+
+    fn remove(&mut self, path: &Path, part: Part) {
+        if let Some(parts) = self.0.get_mut(path) {
+            parts[part as usize] = false;
+            if *parts == [false; 3] {
+                self.0.remove(path);
+            }
+        }
+    }
+
+    /// Forgets `path` and all below it.
+    fn forget(&mut self, path: &Path) {
+        for path in below(&self.0, path) {
+            self.0.remove(&path);
+        }
+    }
+}
+
 /// The index of one root, and what is still to be done to make it true.
 #[derive(Default)]
 pub struct Live {
@@ -214,6 +261,14 @@ pub struct Live {
     /// Those that are asked for once more when a listing succeeds, and perhaps some that
     /// are no longer given up.
     owed: BTreeSet<PathBuf>,
+    /// Rule 7: what has failed and was not asked for again since.
+    to_ask: Failures,
+    /// Rule 7: what was asked for again, until it succeeds. If it fails now, that stands.
+    asked_again: Failures,
+    /// Something has failed since [`Live::has_doubt`] was last called.
+    has_doubt: bool,
+    /// The point of the last listing that was given out by [`Live::next_work`].
+    given_out: u64,
     /// How many folders in `open` wait for their listing.
     waiting: usize,
     /// Goes up with every event and every listing asked for, so it orders them.
@@ -244,7 +299,11 @@ impl Live {
 
     /// The next thing to do outside, if any.
     pub fn next_work(&mut self) -> Option<Work> {
-        self.work.pop_front()
+        let next = self.work.pop_front();
+        if let Some(Work::List(_, point) | Work::ListLater(_, point, _)) = &next {
+            self.given_out = *point;
+        }
+        next
     }
 
     /// How many folders wait to be listed.
@@ -269,6 +328,7 @@ impl Live {
             Event::Lost => {
                 self.lost += 1;
                 self.given_up.clear(); // All of it is read as if for the first time.
+                self.starts_anew(Path::new(""));
                 self.read_again(Path::new(""));
                 return Ok(());
             }
@@ -277,7 +337,10 @@ impl Live {
             match change {
                 Change::Edited => {}
                 Change::Touched => self.touch(Path::new("")),
-                _ => self.read_again(Path::new("")),
+                _ => {
+                    self.starts_anew(Path::new(""));
+                    self.read_again(Path::new(""));
+                }
             }
             return Ok(());
         };
@@ -301,9 +364,17 @@ impl Live {
         }
         let was_open = self.open.contains_key(&path);
         let again = !matches!(change, Change::Edited | Change::Touched);
+        if again || !was_open {
+            self.starts_anew(&path);
+        }
         let seen = look(&path);
+        let is_unseen = matches!(seen, Look::Failed(_) | Look::Unreadable(_));
         let has_failed = matches!(seen, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
         let is_new_error = self.put(&path, seen, again)?;
+        if is_unseen {
+            self.asked_again.remove(&path, Part::Details); // Rule 7: an event had it asked for.
+            self.has_failed(&path, Part::Details);
+        }
         // If it was not open, it is by now, and read again (rule 5).
         if change == Change::Touched && was_open && self.open.contains_key(&path) {
             self.touch(&path);
@@ -328,8 +399,9 @@ impl Live {
         self.list_again(folder);
     }
 
-    /// The reason may have been `folder`, which has changed.
+    /// The reason may have been `folder`, which has changed, or can be seen again.
     fn ask_for_what_was_refused_below(&mut self, folder: &Path) {
+        self.starts_anew(folder);
         let is_below = |path: &PathBuf| path != folder;
         if let Some(open) = self.open.get_mut(folder) {
             open.last_touch = self.point;
@@ -354,6 +426,74 @@ impl Live {
                 self.list_again(path);
             }
         }
+    }
+
+    /// Rule 7: `part` of `path` has failed. If it was asked for again already, that stands. For
+    /// the root there is `ask_for_root`.
+    fn has_failed(&mut self, path: &Path, part: Part) {
+        self.has_doubt = true;
+        if !path.as_os_str().is_empty() && !self.asked_again.has(path, part) {
+            self.to_ask.add(path, part);
+        }
+    }
+
+    fn has_succeeded(&mut self, path: &Path, part: Part) {
+        self.to_ask.remove(path, part);
+        self.asked_again.remove(path, part);
+    }
+
+    /// Something has changed at `path`, so what fails there or below it from now on is a new
+    /// failure.
+    fn starts_anew(&mut self, path: &Path) {
+        self.asked_again.forget(path);
+    }
+
+    /// Whether something has failed since this was last asked. Then the root is to be looked at,
+    /// and before any more work is taken: what is not given out by then need not be asked twice.
+    pub fn has_doubt(&mut self) -> bool {
+        std::mem::take(&mut self.has_doubt)
+    }
+
+    /// Rule 7: a look at the root has succeeded that began after all that failed until now.
+    pub fn root_is_seen(&mut self) {
+        let to_ask = std::mem::take(&mut self.to_ask).0;
+        for (path, parts) in &to_ask {
+            let all = self.asked_again.0.entry(path.clone()).or_default();
+            all.iter_mut().zip(parts).for_each(|(had, now)| *had |= now);
+        }
+        let mut last: Option<&Path> = None;
+        for (path, [_, listing, watch]) in &to_ask {
+            // With one of them all below it is read again.
+            if !(*listing || *watch) || last.is_some_and(|last| path.starts_with(last)) {
+                continue;
+            }
+            // Else it is no longer known, or waits for one above it.
+            let is_known = self.open.contains_key(path)
+                || self.refused.contains_key(path)
+                || self.unwatched.contains_key(path)
+                || self.given_up.contains_key(path);
+            if is_known && !self.is_still_to_be_read(path, None) {
+                self.read_again(path);
+                last = Some(path);
+            }
+        }
+        for (path, _) in to_ask.iter().filter(|(_, [details, ..])| *details) {
+            if let (Some(folder), Some(name)) = (path.parent(), path.file_name())
+                && !self.is_still_to_be_read(folder, Some(name))
+            {
+                self.list_later(folder);
+            }
+        }
+    }
+
+    /// Whether a listing of `folder` was asked for and not given out, so that it will be read
+    /// after now; and if there is a `name`, whether it will count for that.
+    fn is_still_to_be_read(&self, folder: &Path, name: Option<&OsStr>) -> bool {
+        let Some(open) = self.open.get(folder) else {
+            return false;
+        };
+        let counts = |touched: &BTreeSet<OsString>| name.is_none_or(|name| !touched.contains(name));
+        open.point > self.given_out && open.waiting.as_ref().is_some_and(counts)
     }
 
     /// Asks for `folder` to be listed and nothing below it; if a listing is awaited, once
@@ -424,6 +564,13 @@ impl Live {
                 open.tries = Tries::default();
                 let is_owed = std::mem::replace(&mut open.later, Later::No) == Later::Owed;
                 let has_new_errors = self.reconcile(folder, &touched, names)?;
+                self.has_succeeded(folder, Part::Listing);
+                if !self.unwatched.contains_key(folder) {
+                    self.has_succeeded(folder, Part::Watch);
+                }
+                if tries.failed > 0 {
+                    self.ask_for_what_was_refused_below(folder); // Rule 7.
+                }
                 if is_owed || has_new_errors {
                     self.list_later(folder); // It does for a touch as well.
                 } else if once_more {
@@ -458,6 +605,7 @@ impl Live {
                         self.failed.remove(&path);
                     }
                 }
+                self.has_failed(folder, Part::Listing);
                 self.refused.insert(folder.to_path_buf(), why.clone());
                 if folder.as_os_str().is_empty() {
                     // No parent will report that it can be listed again.
@@ -495,6 +643,7 @@ impl Live {
     /// Rule 4: the listing of `folder` failed, and that says nothing about it.
     fn not_listed(&mut self, folder: &Path, mut tries: Tries, why: &str) {
         tries.failed += 1;
+        self.has_doubt = true;
         if usize::from(tries.failed) <= PAUSES.len() {
             let later = Self::still_owed(self.open.get(folder));
             if self.unwatched.contains_key(folder) {
@@ -514,6 +663,7 @@ impl Live {
             false => &mut self.failed,
         };
         named.insert(folder.to_path_buf(), why);
+        self.has_failed(folder, Part::Listing);
         self.given_up
             .insert(folder.to_path_buf(), tries.is_last_round);
         if !tries.is_last_round {
@@ -575,6 +725,12 @@ impl Live {
         is_open
     }
 
+    /// The watch of `folder`, which was just said to be missing, failed for a reason that may
+    /// have passed when a look above it succeeds (rule 7).
+    pub fn watch_has_failed(&mut self, folder: &Path) {
+        self.has_failed(folder, Part::Watch);
+    }
+
     /// Makes the names directly in `folder` those of its listing, except the ones
     /// touched by later events (rule 4). Whether an error came with one that had none.
     fn reconcile(
@@ -597,29 +753,47 @@ impl Live {
             |look: &Look| matches!(look, Look::Failed(_)) && !fault::PASSING_IS_REFUSAL;
         let passing = errors.iter().filter(|(_, look)| is_passing(look));
         let failed = passing.map(|(name, _)| name.clone()).collect();
+        // Rule 7. What follows forgets a name that has no entry any more.
+        let paths = errors.iter().map(|(name, _)| folder.join(name));
+        let stands = |path: &PathBuf| self.asked_again.has(path, Part::Details);
+        let standing: BTreeSet<_> = paths.filter(stands).collect();
         for name in self.index.set_children(folder, &listed, touched, &failed)? {
             self.forget(&folder.join(name));
         }
         // An old error stands if the listing says nothing of the name, or the same again. The
         // name may have no entry, so the index does not know it, and did not say that it went.
+        let mut seen_again = Vec::new();
         for path in directly_in(&self.failed, folder) {
             match path.file_name() {
                 Some(name) if touched.contains(name) || failed.contains(name) => {}
                 Some(name) if listed.contains_key(name) => {
                     self.failed.remove(&path);
+                    self.has_succeeded(&path, Part::Details);
+                    let is_folder = listed.get(name).is_some_and(|it| it.kind == Kind::Folder);
+                    if is_folder && self.open.contains_key(&path) {
+                        seen_again.push(path);
+                    }
                 }
                 _ => self.forget(&path),
             }
         }
         let mut has_new_errors = false;
         for (name, error) in errors {
-            has_new_errors |= self.put(&folder.join(name), error, false)?;
+            let path = folder.join(name);
+            has_new_errors |= self.put(&path, error, false)?;
+            if standing.contains(&path) {
+                self.asked_again.add(&path, Part::Details);
+            }
+            self.has_failed(&path, Part::Details);
         }
         let folders = listed.iter().filter(|(_, it)| it.kind == Kind::Folder);
         for path in folders.map(|(name, _)| folder.join(name)) {
             if !self.open.contains_key(&path) {
                 self.read_again(&path);
             }
+        }
+        for path in seen_again {
+            self.ask_for_what_was_refused_below(&path); // Rule 7.
         }
         Ok(has_new_errors)
     }
@@ -651,13 +825,17 @@ impl Live {
             }
             Look::Entry(entry) => {
                 let was = self.index.put(path, entry)?;
+                let is_seen_again = self.failed.contains_key(path);
                 self.failed.remove(path);
+                self.has_succeeded(path, Part::Details);
                 if entry.kind != Kind::Folder && is_folder(was) {
                     self.forget(path);
                 }
                 let again = again && !fault::NOT_READ_AGAIN;
                 if entry.kind == Kind::Folder && (again || !self.open.contains_key(path)) {
                     self.read_again(path);
+                } else if entry.kind == Kind::Folder && is_seen_again {
+                    self.ask_for_what_was_refused_below(path); // Rule 7.
                 }
             }
         }
@@ -679,6 +857,8 @@ impl Live {
                 problems.remove(&path);
             }
         }
+        self.to_ask.forget(path);
+        self.asked_again.forget(path);
     }
 
     /// Asks for `folder` to be watched and listed anew (rule 5). What is known below
@@ -1233,6 +1413,237 @@ pub(crate) mod tests {
             heal(&mut live, error(), good(), inside());
             assert!(lists(&mut live).contains(&"d/e".into()), "{nth}");
         }
+    }
+
+    /// Gives the listing that `path` waits for, whether or not the work was taken.
+    #[track_caller]
+    fn give(live: &mut Live, path: &str, listing: Listing) {
+        let point = live.open.get(&system(path)).map(|open| open.point);
+        live.take_listing(&system(path), point.unwrap_or(0), listing);
+    }
+
+    /// The names in `d` of [`tree`], and `more`.
+    fn in_d(more: &[(&str, Look)]) -> Listing {
+        names(&[&[("e", folder()), ("x", file(1))], more].concat())
+    }
+
+    /// Something that can fail in [`tree`]: the event that has it asked for, how it fails when it
+    /// is asked for, and the folder that is listed to ask for it.
+    type Failing = (fn(&mut Live), fn(&mut Live), &'static str);
+
+    const FAILING: [Failing; 6] = [
+        (read_e, |live| give(live, "d/e", refused()), "d/e"),
+        (
+            read_e,
+            |live| {
+                while live.waiting() > 0 {
+                    give(live, "d/e", failed());
+                }
+            },
+            "d/e",
+        ),
+        (
+            read_e,
+            |live| {
+                assert!(live.not_watched(&system("d/e"), "no".into()));
+                live.watch_has_failed(&system("d/e"));
+                give(live, "d/e", names(&[("y", file(1))]));
+            },
+            "d/e",
+        ),
+        (
+            |live| event(live, "d", Change::Touched, folder()),
+            |live| give(live, "d", in_d(&[("y", Look::Unreadable("no".into()))])),
+            "d",
+        ),
+        (
+            |live| event(live, "d/x", Change::Edited, Look::Failed("no".into())),
+            |live| give(live, "d", in_d(&[("x", Look::Failed("no".into()))])),
+            "d",
+        ),
+        (
+            |live| event(live, "d", Change::Edited, Look::Failed("no".into())),
+            |live| give(live, "", names(&[("d", Look::Failed("no".into()))])),
+            "",
+        ),
+    ];
+
+    fn read_e(live: &mut Live) {
+        event(live, "d/e", Change::Unsure, folder());
+    }
+
+    fn refused() -> Listing {
+        Listing::Refused("no".into())
+    }
+
+    fn named(live: &Live) -> usize {
+        live.refused.len() + live.failed.len() + live.unwatched.len()
+    }
+
+    /// Rule 7. Once for each failure: what fails again stands, until an event has it asked for.
+    #[test]
+    fn what_failed_is_asked_for_once_more_when_the_root_is_seen() {
+        for (nth, (ask, fail, asked_by)) in FAILING.into_iter().enumerate() {
+            let mut live = tree();
+            for round in ["first", "after an event"] {
+                ask(&mut live);
+                fail(&mut live);
+                work(&mut live);
+                assert!(live.has_doubt() && !live.has_doubt(), "{nth}, {round}");
+                live.root_is_seen();
+                assert_eq!(lists(&mut live), [asked_by], "{nth}, {round}");
+                fail(&mut live);
+                assert!(
+                    live.has_doubt(),
+                    "{nth}, {round}: a new outage can have begun"
+                );
+                live.root_is_seen();
+                assert_eq!(lists(&mut live), [""; 0], "{nth}, {round}");
+                assert_eq!((named(&live), live.waiting()), (1, 0), "{nth}, {round}");
+            }
+        }
+    }
+
+    /// Nor does an old failure make a new one stand if it had succeeded between them. No event is
+    /// about what fails here: another name has its folder listed.
+    #[test]
+    fn what_fails_after_it_had_succeeded_is_asked_for_again() {
+        let list_for = |live: &mut Live, name: &str, listing: Listing| {
+            event(live, name, Change::Edited, Look::Failed("no".into()));
+            event(live, name, Change::Edited, file(1));
+            let path = Path::new(name).parent().map(|path| path.to_string_lossy());
+            give(live, &path.unwrap_or_default().replace('\\', "/"), listing);
+            work(live);
+        };
+        let bad = || in_d(&[("y", Look::Unreadable("no".into()))]);
+        let mut live = tree();
+        list_for(&mut live, "d/x", bad());
+        live.root_is_seen();
+        give(&mut live, "d", bad());
+        list_for(&mut live, "d/x", in_d(&[("y", file(1))]));
+        list_for(&mut live, "d/x", bad());
+        live.root_is_seen();
+        assert_eq!(lists(&mut live), ["d"]);
+
+        let mut live = tree();
+        read_e(&mut live);
+        give(&mut live, "d/e", refused());
+        live.root_is_seen();
+        give(&mut live, "d/e", names(&[("y", file(1))]));
+        work(&mut live);
+        list_for(&mut live, "d/e/y", refused());
+        live.root_is_seen();
+        assert_eq!(lists(&mut live), ["d/e"]);
+    }
+
+    /// A folder has its reasons by themselves: that its watch stands as missing says nothing of
+    /// a refusal.
+    #[test]
+    fn a_folder_that_fails_in_another_way_is_asked_for_again() {
+        let mut live = tree();
+        read_e(&mut live);
+        let unwatch = |live: &mut Live| {
+            live.not_watched(&system("d/e"), "no".into());
+            live.watch_has_failed(&system("d/e"));
+        };
+        unwatch(&mut live);
+        give(&mut live, "d/e", names(&[("y", file(1))]));
+        live.root_is_seen();
+        work(&mut live);
+        unwatch(&mut live);
+        give(&mut live, "d/e", refused());
+        live.root_is_seen();
+        assert_eq!(lists(&mut live), ["d/e"]);
+    }
+
+    /// What was asked for and not given out will be read after the look, so it is not asked twice.
+    /// Nor is what is below a folder that is read again. A listing that skips the name is not enough.
+    #[test]
+    fn what_will_be_read_after_the_look_is_not_asked_for_twice() {
+        let error = || Look::Failed("no".into());
+        let mut live = tree();
+        event(&mut live, "d/x", Change::Edited, error());
+        live.root_is_seen();
+        assert_eq!((work(&mut live).len(), live.waiting()), (1, 1));
+        give(&mut live, "d", in_d(&[]));
+        assert_eq!((work(&mut live), named(&live)), (vec![], 0));
+
+        for is_given_out in [false, true] {
+            let mut live = tree();
+            event(&mut live, "d", Change::Touched, folder());
+            if is_given_out {
+                work(&mut live);
+            }
+            event(
+                &mut live,
+                "d/x",
+                Change::Edited,
+                Look::Unreadable("no".into()),
+            );
+            live.root_is_seen();
+            give(&mut live, "d", in_d(&[]));
+            assert_eq!(lists(&mut live), ["d"], "{is_given_out}");
+            give(&mut live, "d", in_d(&[]));
+            assert_eq!((named(&live), live.waiting()), (0, 0), "{is_given_out}");
+        }
+
+        let mut live = tree();
+        event(&mut live, "d/e/f", Change::Appeared, folder());
+        give(&mut live, "d/e/f", refused());
+        for folder in ["d", "d/e"] {
+            live.not_watched(&system(folder), "no".into());
+            live.watch_has_failed(&system(folder));
+        }
+        work(&mut live);
+        live.root_is_seen();
+        assert_eq!(lists(&mut live), ["d"]);
+
+        // It waits for `d`, which is read in depth.
+        let mut live = tree();
+        live.not_watched(&system("d/e"), "no".into());
+        live.watch_has_failed(&system("d/e"));
+        event(&mut live, "d", Change::Unsure, folder());
+        live.root_is_seen();
+        assert_eq!(lists(&mut live), ["d"]);
+    }
+
+    /// The outage may be over before a folder is given up, so the first failure is a doubt.
+    #[test]
+    fn a_folder_that_will_be_tried_again_is_a_doubt_already() {
+        let mut live = tree();
+        read_e(&mut live);
+        give(&mut live, "d/e", failed());
+        assert!(live.has_doubt());
+        live.root_is_seen();
+        assert_eq!((named(&live), live.waiting()), (0, 1));
+    }
+
+    /// It may not be there any more, and what is read of it would have no folder in the index.
+    #[test]
+    fn what_is_no_longer_known_is_not_asked_for() {
+        for (nth, (ask, fail, _)) in FAILING.into_iter().enumerate() {
+            let mut live = tree();
+            ask(&mut live);
+            fail(&mut live);
+            event(&mut live, "d", Change::Vanished, Look::Nothing);
+            work(&mut live);
+            live.root_is_seen();
+            // The root may wait for a listing, as what is in it has failed.
+            assert!(
+                !lists(&mut live).iter().any(|path| path.starts_with('d')),
+                "{nth}"
+            );
+        }
+        let mut live = tree();
+        event(
+            &mut live,
+            "d/x",
+            Change::Edited,
+            Look::Unreadable("no".into()),
+        );
+        event(&mut live, "d/x", Change::Vanished, Look::Nothing);
+        live.root_is_seen();
+        assert_eq!((lists(&mut live), live.waiting()), (vec![], 0));
     }
 
     #[test]
