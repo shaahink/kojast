@@ -16,6 +16,7 @@ $limit = 120 # seconds, for each wait
 $pwsh = [Environment]::ProcessPath
 $slot, $window, $gate, $measure = 'slot', 'window', 'gate', 'measure' | ForEach-Object { Join-Path $PSScriptRoot "$_.ps1" }
 $env:KOJAST_SLOT = $null
+$path = $env:PATH
 
 # The commands the tests wrap. hold: says that it runs, and ends when it is told to.
 $scripts = @{
@@ -161,6 +162,16 @@ $tests = [ordered]@{
         Send-Go s
         Assert-Code $s 0 s
     }
+    'a session is refused while a container of an ended build runs' = {
+        Set-Content "$folder/containers" 'c0ffee'
+        $s = Start-Hold s '-Session'
+        Assert-Code $s 2 'the session'
+        Assert ($s.Err.Result -match 'c0ffee' -and -not (Test-Started s)) 'the error names the container, and nothing ran'
+        $b = Start-Hold b # a build may run beside it
+        Wait-Started b $b
+        Send-Go b
+        Assert-Code $b 0 b
+    }
     'the command gets its arguments and folder, and gives its exit code' = {
         $p = Start-Script $slot, '--', $pwsh, '-NoProfile', '-File', "$folder/says.ps1", 'a b', '--', '-Minutes', '', 'x,y', 'q"q'
         Assert-Code $p 7 'the wrapper'
@@ -173,9 +184,7 @@ $tests = [ordered]@{
     'the gate and the measuring script take their places themselves' = {
         # In place of cargo, a program that says which place it runs in.
         Set-Content "$folder/cargo.cmd" '@echo %KOJAST_SLOT%>>"%KOJAST_SLOT_TEST%\cargo-ran"'
-        $path = $env:PATH
-        $env:PATH = "$folder;$path"
-        try { $g = Start-Script $gate, '-System', 'windows', '-Quick' } finally { $env:PATH = $path }
+        $g = Start-Script $gate, '-System', 'windows', '-Quick'
         Assert-Code $g 0 'the gate'
         Assert ((Get-Content "$folder/cargo-ran") -eq 'build') 'the gate ran in a build place'
         Assert-Code (Start-Script $measure, '-Build', 'no-such-commit') 2 'a build of no commit'
@@ -225,6 +234,9 @@ foreach ($round in 1..$Times) {
         $folder = Join-Path ([IO.Path]::GetTempPath()) "kojast-slot-$PID-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
         $null = New-Item -ItemType Directory $folder
         foreach ($one in $scripts.Keys) { Set-Content "$folder/$one.ps1" $scripts[$one] }
+        # In place of Docker, so that the containers of real builds do not count here.
+        Set-Content "$folder/docker.cmd" '@if exist "%KOJAST_SLOT_TEST%\containers" type "%KOJAST_SLOT_TEST%\containers"'
+        $env:PATH = "$folder;$path"
         $env:KOJAST_SLOT_TEST = $folder
         $begun = @()
         $clock = [Diagnostics.Stopwatch]::StartNew()

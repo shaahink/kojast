@@ -33,10 +33,13 @@ Before the session the Linux machine of Docker drops its file cache, two runs of
 the tree into the system's, two minutes of rest follow, and the script runs in the foreground. Only
 builds made by -Build are taken, because only for them is it known what they were built from.
 
+It takes its places by itself (tools/slot.ps1) unless it was started inside them: one for -Build, and
+both for a session, so that nothing is built meanwhile. A session inside a build place is refused.
+
 Exit codes:  0  measured, and whole
              1  measured, and a section failed; the record says which
              2  refused, and nothing measured: busy, on battery, a log or record of this name is there,
-                a build that is not known, wrong arguments
+                a build that is not known, wrong arguments, no place in time, under 10 GB free
 
   -Scenario     code, whole-drive (nothing is changed on the disk), linux (the corpus, in the
                 container), linux-few-watches (only what the engine does with 10,000 watches allowed)
@@ -78,6 +81,13 @@ trap { [Console]::Error.WriteLine("REFUSED: $_"); exit 2 }
 $PSNativeCommandUseErrorActionPreference = $false
 $repository = Split-Path $PSScriptRoot
 $image = 'ifs-bench:tools'
+if ($env:KOJAST_SLOT -ne 'session' -and -not ($Build -and $env:KOJAST_SLOT)) {
+    $again = foreach ($one in $PSBoundParameters.GetEnumerator()) {
+        if ($one.Value -isnot [switch]) { "-$($one.Key)"; "$($one.Value)" } elseif ($one.Value) { "-$($one.Key)" }
+    }
+    & ([Environment]::ProcessPath) -NoProfile -File "$PSScriptRoot/slot.ps1" @(if (-not $Build) { '-Session' }) -- ([Environment]::ProcessPath) -NoProfile -File $PSCommandPath @again
+    exit $LASTEXITCODE
+}
 
 function Stop-Refused([string]$why) {
     [Console]::Error.WriteLine("REFUSED: $why")
@@ -191,6 +201,10 @@ function Get-Disturbance {
     if ([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -ne 'Online') { 'the machine is on battery' }
     Get-BusyProgram
 }
+
+# A full drive once took Docker's data disk with it (X33).
+$free = (Get-Item -LiteralPath $repository).PSDrive.Free
+if ($free -lt 10GB) { Stop-Refused "only $([math]::Round($free / 1GB, 1)) GB free on the drive of the repository; it wants 10 (X33)" }
 
 if ($Build) {
     $commit = Get-Commit $Build
