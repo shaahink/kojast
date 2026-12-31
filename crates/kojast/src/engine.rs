@@ -421,22 +421,27 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn Error>>;
 
-    /// The root of the one engine whose root cannot be watched, and how many more times.
-    static NOT_WATCHED: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
+    /// The folders, as the disk is read, that cannot be watched, and how many more times.
+    static NOT_WATCHED: Mutex<Vec<(PathBuf, usize)>> = Mutex::new(Vec::new());
 
-    /// An error if `folder` is the root of that engine. No system can be made to give one
-    /// for a root that can be listed and that the test can put right again.
+    /// An error if `folder` is one of them. No system can be made to give one for a root that
+    /// can be listed and that the test can put right again.
     pub fn fail_on_purpose(root: &Path, folder: &Path) -> std::io::Result<()> {
-        if folder == Path::new("")
-            && let Ok(mut not_watched) = NOT_WATCHED.lock()
-            && let Some((of, times)) = not_watched.as_mut()
-            && of.as_path() == root
+        let folder = root.join(folder);
+        if let Ok(mut not_watched) = NOT_WATCHED.lock()
+            && let Some((_, times)) = not_watched.iter_mut().find(|(of, _)| *of == folder)
             && *times > 0
         {
             *times -= 1;
             return Err(std::io::Error::other("on purpose"));
         }
         Ok(())
+    }
+
+    fn let_watches_fail(folder: &Path, times: usize) {
+        if let Ok(mut not_watched) = NOT_WATCHED.lock() {
+            not_watched.push((folder.to_path_buf(), times));
+        }
     }
 
     /// The roots, as the disk is read, of the engines whose look at the root fails now, with an
@@ -1217,16 +1222,26 @@ mod tests {
     /// Asks for the status until the state is `state`, for 30 seconds at the most.
     #[cfg(any(target_os = "linux", windows))]
     fn wait_for(questions: &Questions, state: &str) -> Result<Value, Box<dyn Error>> {
+        wait_until(questions, state, |answer| answer["state"] == state)
+    }
+
+    /// The same until the status is what is `wanted`, as `is_so` can tell.
+    #[cfg(any(target_os = "linux", windows))]
+    fn wait_until(
+        questions: &Questions,
+        wanted: &str,
+        is_so: impl Fn(&Value) -> bool,
+    ) -> Result<Value, Box<dyn Error>> {
         let limit = Instant::now() + Duration::from_secs(30);
         loop {
             let answer = questions.answer("status", usize::MAX);
             let answer = answer.ok_or("the engine ended")?;
             let answer: Value = serde_json::from_slice(&answer)?;
-            if answer["state"] == state {
+            if is_so(&answer) {
                 return Ok(answer);
             }
             if Instant::now() > limit {
-                return Err(format!("not {state}: {answer}").into());
+                return Err(format!("not {wanted}: {answer}").into());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1308,9 +1323,7 @@ mod tests {
             crate::lister::list(path)
         };
         let prepare = |watcher: &mut Watcher, _: &mut Questions| {
-            if let Ok(mut not_watched) = NOT_WATCHED.lock() {
-                *not_watched = Some((watcher.root.disk.clone(), 3));
-            }
+            let_watches_fail(&watcher.root.disk, 3);
         };
         let (folder, questions) = engine_without_events("kojast-no-root-watch", list, prepare)?;
         let healthy = wait_for(&questions, "live");
@@ -1610,6 +1623,217 @@ mod tests {
             has_looked,
             "nobody knows that the cause may be above the root"
         );
+        Ok(())
+    }
+
+    /// The root with the folder `d` and the file `d/f` in it.
+    #[cfg(any(target_os = "linux", windows))]
+    fn is_whole(answer: &Value) -> bool {
+        answer["status"] == "complete" && answer["entries"] == 2
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn put_f(watcher: &Watcher) {
+        assert!(fs::write(watcher.root.disk.join("d").join("f"), "x").is_ok());
+    }
+
+    /// Issue 45, X-W30b-4, made up: the outage is over before the owner looks at the root, so no
+    /// look at it ever fails.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_folder_refused_in_an_outage_that_nobody_saw_is_asked_for_again() -> TestResult {
+        let count = Arc::new(AtomicUsize::new(0));
+        let list = move |path: &Path| {
+            let is_first = path.ends_with("d") && count.fetch_add(1, Ordering::SeqCst) == 0;
+            match is_first {
+                true => Listing::Refused("on purpose".into()),
+                false => crate::lister::list(path),
+            }
+        };
+        let prepare = |watcher: &mut Watcher, _: &mut Questions| put_f(watcher);
+        let (folder, questions) = engine_without_events("kojast-refused-once", list, prepare)?;
+        let healed = wait_until(&questions, "whole", is_whole);
+        fs::remove_dir_all(&folder)?;
+        healed.map(drop)
+    }
+
+    /// Issue 45, X-W30b-5, made up: only the watch of a folder fails, and its listing succeeds.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_watch_that_failed_in_an_outage_is_tried_again() -> TestResult {
+        let prepare = |watcher: &mut Watcher, _: &mut Questions| {
+            put_f(watcher);
+            let_watches_fail(&watcher.root.disk.join("d"), 1);
+        };
+        let list = crate::lister::list;
+        let (folder, questions) = engine_without_events("kojast-unwatched-d", list, prepare)?;
+        let healed = wait_until(&questions, "whole", is_whole);
+        fs::remove_dir_all(&folder)?;
+        healed.map(drop)
+    }
+
+    /// Issue 45, X-W30b-6, made up: a name fails inside a listing that succeeds, once refused,
+    /// and once with an error that lasts for the later listing too, while a look at the root would
+    /// fail. Nobody asks before that has passed.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_name_that_failed_in_a_listing_is_asked_for_again_after_the_outage() -> TestResult {
+        let mut wrong = Vec::new();
+        for (name, times) in [("kojast-refused-f", 1), ("kojast-failed-f", 2)] {
+            let (send, listed) = channel();
+            let count = Arc::new(AtomicUsize::new(0));
+            let list = move |path: &Path| {
+                let root = path.parent().unwrap_or(path);
+                let nth = match path.ends_with("d") {
+                    true => count.fetch_add(1, Ordering::SeqCst) + 1,
+                    false => return crate::lister::list(path),
+                };
+                if nth > times {
+                    return crate::lister::list(path);
+                }
+                let_looks_fail(root, times > 1 && nth < times);
+                if nth == times {
+                    drop(send.send(path.to_path_buf())); // The test may have ended.
+                }
+                let error = match times {
+                    1 => Look::Unreadable("on purpose".into()),
+                    _ => Look::Failed("on purpose".into()),
+                };
+                Listing::Names(vec![("f".into(), error)])
+            };
+            let prepare = |watcher: &mut Watcher, _: &mut Questions| put_f(watcher);
+            let (folder, questions) = engine_without_events(name, list, prepare)?;
+            let last = listed.recv_timeout(Duration::from_secs(30));
+            let healed = wait_until(&questions, "whole", is_whole);
+            fs::remove_dir_all(&folder)?;
+            last?;
+            wrong.extend(healed.err().map(|e| format!("{name}: {e}")));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        Ok(())
+    }
+
+    /// What is refused for a reason of its own is asked for once more, refused again and stands.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_folder_that_is_always_refused_is_asked_for_twice_and_stands() -> TestResult {
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        let list = move |path: &Path| {
+            if path.ends_with("d") {
+                counted.fetch_add(1, Ordering::SeqCst);
+                return Listing::Refused("on purpose".into());
+            }
+            crate::lister::list(path)
+        };
+        let (folder, questions) = engine_without_events("kojast-refused-d", list, |_, _| {})?;
+        let is_twice = |answer: &Value| {
+            let is_named = answer["refused_folders"]["count"] == 1;
+            is_named && answer["pending"] == 0 && count.load(Ordering::SeqCst) == 2
+        };
+        let named = wait_until(&questions, "refused twice", is_twice);
+        // Each question looks at the root, with success.
+        let after: Vec<_> = (0..20)
+            .map(|_| wait_for(&questions, "live").map(|it| it["refused_folders"]["count"].clone()))
+            .collect();
+        fs::remove_dir_all(&folder)?;
+        assert_eq!(named?["status"], "partial");
+        for after in after {
+            assert_eq!(after?, 1);
+        }
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+
+    /// X-W30b-4 and X-W30b-5 on a real disk: the folder above the root is shut while `d` is
+    /// listed, or only while it is to be watched. It is open again before anybody looks at the
+    /// root, or the owner alone can have seen it shut.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_failed_while_the_folder_above_the_root_was_shut_for_a_moment_is_had() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        fn shut(above: Option<&Path>, mode: u32) {
+            let mode = fs::Permissions::from_mode(mode);
+            assert!(above.is_some_and(|above| fs::set_permissions(above, mode).is_ok()));
+        }
+        let mut wrong = Vec::new();
+        for only_watch in [false, true] {
+            let (send, listed) = channel();
+            let (roots, ds) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let counts = Arc::new((roots, ds));
+            let list = move |path: &Path| {
+                if !path.ends_with("d") {
+                    let listing = crate::lister::list(path);
+                    if only_watch && counts.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                        shut(path.parent(), 0);
+                    }
+                    return listing;
+                }
+                let above = path.parent().and_then(Path::parent);
+                if counts.1.fetch_add(1, Ordering::SeqCst) > 0 {
+                    return crate::lister::list(path);
+                }
+                if only_watch {
+                    shut(above, 0o700);
+                    let listing = crate::lister::list(path);
+                    drop(send.send(listing.clone()));
+                    return listing;
+                }
+                shut(above, 0);
+                let listing = crate::lister::list(path);
+                shut(above, 0o700);
+                drop(send.send(listing.clone()));
+                listing
+            };
+            let prepare = |watcher: &mut Watcher, _: &mut Questions| put_f(watcher);
+            let name = format!("kojast-moment-{only_watch}-{}/root", std::process::id());
+            let (folder, questions) = engine_without_events(&name, list, prepare)?;
+            let first = listed.recv_timeout(Duration::from_secs(30));
+            shut(folder.parent(), 0o700);
+            let healed = wait_until(&questions, "whole", is_whole);
+            fs::remove_dir_all(folder.parent().ok_or("no folder above")?)?;
+            let is_as_meant = match first? {
+                Listing::Names(_) => only_watch,
+                Listing::Refused(_) => !only_watch,
+                _ => false,
+            };
+            assert!(is_as_meant, "only the watch: {only_watch}");
+            wrong.extend(
+                healed
+                    .err()
+                    .map(|e| format!("only the watch: {only_watch}: {e}")),
+            );
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        Ok(())
+    }
+
+    /// A name that the system cannot hold and the root are named in one answer, each for its own
+    /// reason. That the root is seen again says nothing of the name.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_name_that_cannot_be_held_stays_named_when_the_root_is_seen_again() -> TestResult {
+        let list = |path: &Path| match path.ends_with("d") {
+            true => Listing::Names(vec![("a/b".into(), seen(Kind::File))]),
+            false => crate::lister::list(path),
+        };
+        let (folder, questions) = engine_without_events("kojast-odd-and-root", list, |_, _| {})?;
+        let disk = fs::canonicalize(&folder)?;
+        let is_settled = |answer: &Value| answer["state"] == "live" && answer["pending"] == 0;
+        let before = wait_until(&questions, "settled", is_settled);
+        let_looks_fail(&disk, true);
+        let during = json_of(questions.answer("status", usize::MAX));
+        let_looks_fail(&disk, false);
+        let after = wait_until(&questions, "settled", is_settled);
+        fs::remove_dir_all(&folder)?;
+        let (before, during, after) = (before?, during?, after?);
+        assert_eq!(before["failed_entries"]["count"], 1, "{before}");
+        assert_eq!(during["unwatched_folders"]["first"][0]["path"], "");
+        for (answer, roots) in [(&before, 0), (&during, 1), (&after, 0)] {
+            assert_eq!(answer["status"], "partial", "{answer}");
+            assert_eq!(answer["failed_entries"], before["failed_entries"]);
+            assert_eq!(answer["unwatched_folders"]["count"], roots, "{answer}");
+        }
         Ok(())
     }
 

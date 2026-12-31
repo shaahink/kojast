@@ -1203,6 +1203,38 @@ pub(crate) mod tests {
         assert!(live.unwatched.is_empty(), "{:?}", live.unwatched);
     }
 
+    /// No event may come of `d` when a cause in it has passed: that a look at it succeeds after one
+    /// that failed is the sign. An event or a listing can have made the look, or it is listed.
+    #[test]
+    fn what_failed_below_is_asked_for_when_a_look_above_it_succeeds_again() {
+        let error = || Look::Failed("no".into());
+        let good = || names(&[("d", folder())]);
+        let inside = || names(&[("e", folder()), ("x", file(1))]);
+        let heal: [fn(&mut Live, Look, Listing, Listing); 3] = [
+            |live, error, _, _| {
+                event(live, "d", Change::Edited, error);
+                event(live, "d", Change::Edited, folder());
+            },
+            |live, error, good, _| {
+                event(live, "d", Change::Edited, error);
+                fill(live, "", good);
+            },
+            |live, error, _, inside| {
+                event(live, "d/x", Change::Edited, error);
+                fill(live, "d", failed());
+                fill(live, "d", inside);
+            },
+        ];
+        for (nth, heal) in heal.into_iter().enumerate() {
+            let mut live = tree();
+            event(&mut live, "d/e/y", Change::Edited, error());
+            fill(&mut live, "d/e", names(&[("y", error())]));
+            assert_eq!((lists(&mut live), live.failed.len()), (vec![], 1));
+            heal(&mut live, error(), good(), inside());
+            assert!(lists(&mut live).contains(&"d/e".into()), "{nth}");
+        }
+    }
+
     #[test]
     fn a_touched_folder_that_is_not_open_is_read_in_depth() {
         for path in ["d", ""] {
