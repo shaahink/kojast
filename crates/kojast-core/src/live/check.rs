@@ -211,7 +211,7 @@ impl World {
             true => None,
             false => self.any(Some(Kind::Folder)),
         };
-        let folder = folder.unwrap_or_default();
+        let folder = folder.unwrap_or(PathBuf::from(ROOT));
         if folder.components().count() > 2 {
             return;
         }
@@ -390,7 +390,9 @@ impl World {
         let mut known: BTreeMap<_, _> = known.map(|it| (it, self.listed.contains(it))).collect();
         for work in &self.live.work {
             match work {
-                Work::Forget(folder) => drop(known.remove(folder)),
+                Work::Forget(folder) => {
+                    known.remove(folder);
+                }
                 Work::List(folder, _) | Work::ListLater(folder, ..) => {
                     known.entry(folder).or_insert(false);
                 }
@@ -500,7 +502,45 @@ impl World {
     }
 }
 
-fn run(seed: u64, steps: usize) -> Result<(), String> {
+/// How many steps ended so, over all seeds.
+#[derive(Debug, Default)]
+struct Met {
+    complete: usize,
+    /// Complete but for folders that have no watch for good.
+    only_degraded: usize,
+    /// The index was wrong, no event waited, and it was said.
+    excused: usize,
+    /// The first scan was over while a folder waited.
+    over_and_waiting: usize,
+    healed_whole: usize,
+}
+
+impl Met {
+    fn add(&mut self, world: &World) {
+        let live = &world.live;
+        let is_waiting = live.waiting() > 0;
+        let is_named = !(live.refused.is_empty() && live.failed.is_empty());
+        let has_event = !world.events.is_empty();
+        self.complete += usize::from(world.is_complete());
+        let is_degraded = !live.unwatched.is_empty() && live.scanned;
+        self.only_degraded += usize::from(is_degraded && !is_named && !is_waiting && !has_event);
+        self.excused += usize::from(!has_event && !world.wrong().is_empty());
+        self.over_and_waiting += usize::from(live.scanned && is_waiting);
+    }
+
+    fn is_all(&self, seeds: usize) -> bool {
+        let all = [
+            self.complete,
+            self.only_degraded,
+            self.excused,
+            self.over_and_waiting,
+            self.healed_whole,
+        ];
+        all.into_iter().all(|count| count >= seeds / 4)
+    }
+}
+
+fn run(seed: u64, steps: usize, met: &mut Met) -> Result<(), String> {
     let misfit = |e: Misfit| format!("{e:?}");
     let mut world = World::new(seed).map_err(misfit)?;
     for round in 0..3 {
@@ -512,6 +552,7 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
                 _ => world.go_on_with_a_listing().map_err(misfit)?,
             }
             world.check().map_err(at)?;
+            met.add(&world);
         }
         world.heal();
         for count in 0.. {
@@ -530,25 +571,28 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
         }
         let at = |why: String| format!("seed {seed}, round {round}, healed: {why}");
         world.check_healed().map_err(at)?;
+        met.healed_whole += usize::from(world.is_complete());
     }
     Ok(())
 }
 
 /// `KOJAST_CHECK_SEEDS` and `KOJAST_CHECK_STEPS` give other numbers.
 #[test]
-fn whatever_happens_the_index_is_right_or_says_where_it_may_not_be() {
-    let number = |name, usual| {
-        let given = std::env::var(name).ok().and_then(|it| it.parse().ok());
-        given.unwrap_or(usual)
+fn whatever_happens_the_index_is_right_or_says_where_it_may_not_be() -> Result<(), String> {
+    let number = |name: &str, usual: usize| match std::env::var(name) {
+        Ok(text) => text.parse().map_err(|why| format!("{name}: {why}")),
+        Err(_) => Ok(usual),
     };
-    let steps = usize::try_from(number("KOJAST_CHECK_STEPS", 80)).unwrap_or(80);
-    let wrong: Vec<_> = (0..number("KOJAST_CHECK_SEEDS", 300))
-        .filter_map(|seed| run(seed, steps).err())
-        .collect();
-    assert!(
-        wrong.is_empty(),
-        "{}: {:#?}",
-        wrong.len(),
-        &wrong[..wrong.len().min(5)]
-    );
+    let seeds = number("KOJAST_CHECK_SEEDS", 300)?;
+    let steps = number("KOJAST_CHECK_STEPS", 80)?;
+    let (mut met, mut wrong) = (Met::default(), Vec::new());
+    for seed in 0..seeds as u64 {
+        wrong.extend(run(seed, steps, &mut met).err());
+    }
+    println!("{seeds} seeds of 3 times {steps} steps met {met:?}");
+    let first = &wrong[..wrong.len().min(5)];
+    assert!(wrong.is_empty(), "{} are wrong: {first:#?}", wrong.len());
+    // Or the check could be green because nothing it is about ever came up.
+    assert!(met.is_all(seeds), "{met:?} in {seeds} seeds");
+    Ok(())
 }
