@@ -18,6 +18,7 @@
 #[path = "windows_calls.rs"]
 mod calls;
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
@@ -25,13 +26,15 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use kojast_core::live::{Change, Event};
+use kojast_core::live::{Change, Event, Look};
+use windows_sys::Win32::Foundation::ERROR_NOTIFY_ENUM_DIR;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
     FILE_ACTION_RENAMED_OLD_NAME,
 };
 
 use crate::Error;
+use crate::lister::with_stand_ins;
 use crate::walk::is_gone;
 use calls::{Changes, open_to_ask, path_of};
 
@@ -47,6 +50,14 @@ pub struct Feed {
     root: PathBuf,
     /// Says when the first read has been issued. `None` once it has.
     begun: Option<Receiver<io::Result<()>>>,
+    /// Short names that need not look like one or that led to a folder. The system gives them in
+    /// capitals (`a_change_through_a_short_name_is_reported_under_the_short_name`). By name alone: it stays when the folders above it are renamed, and a file made in place
+    /// of another gets its short name without a word
+    /// (`a_short_name_passes_to_the_next_file_and_leaves_an_open_one`). So none is ever taken out. There are
+    /// few: a program has to set them, or to go through the short name of a folder.
+    known_short: BTreeSet<OsString>,
+    /// The name in the last record, if that was the first half of a rename.
+    renamed: Option<OsString>,
 }
 
 /// Where the root is.
@@ -91,6 +102,8 @@ impl Feed {
         let feed = Feed {
             root: root.to_path_buf(),
             begun: Some(begun),
+            known_short: BTreeSet::new(),
+            renamed: None,
         };
         // `place` was opened first and is still there, so both are the same folder.
         place.look().map_err(failed)?;
@@ -130,6 +143,7 @@ impl Feed {
     pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
         if batch.is_empty() {
             // `an_overflow_is_a_read_without_bytes_and_the_feed_recovers`
+            self.renamed = None;
             return Ok(vec![Event::Lost]);
         }
         let record = Record::take(batch)?;
@@ -144,45 +158,89 @@ impl Feed {
             FILE_ACTION_MODIFIED => Change::Edited,
             _ => Change::Unsure, // Not known, so assume the most.
         };
-        Ok(vec![self.event(&record.name, change)])
+        if record.action == FILE_ACTION_RENAMED_NEW_NAME {
+            self.note_if_set_by_hand(&record.name);
+        }
+        let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
+        let event = self.event(&record.name, change);
+        self.renamed = is_old.then_some(record.name);
+        Ok(event.into_iter().collect())
+    }
+
+    /// A short name that is set is a new name after the old short one, or after none, and always
+    /// in capitals (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`). What
+    /// is on the disk is not asked: by now the name can be gone, or something else's. A rename
+    /// from one such name to another looks the same, and then that name costs more than it must.
+    fn note_if_set_by_hand(&mut self, name: &OsStr) {
+        let (name, old) = (Path::new(name), self.renamed.as_deref().map(Path::new));
+        let is_rename = old.is_some_and(|old| old.parent() == name.parent() && !can_be_set(old));
+        if can_be_set(name) && !is_rename {
+            self.known_short
+                .extend(name.file_name().map(OsStr::to_os_string));
+        }
     }
 
     /// Says a record as an event about names as they are on the disk. A record can hold
     /// short names, like `ALONGF~1.TEX`
-    /// (`a_change_through_a_short_name_is_reported_under_the_short_name`).
-    fn event(&self, name: &OsStr, change: Change) -> Event {
+    /// (`a_change_through_a_short_name_is_reported_under_the_short_name`). Nothing if the
+    /// index has no place for what it is about.
+    fn event(&mut self, name: &OsStr, change: Change) -> Option<Event> {
+        let units: Vec<u16> = name.encode_wide().collect();
+        let parts = units.split(|unit| *unit == u16::from(b'\\'));
         let mut path = PathBuf::new();
-        let mut parts = Path::new(name).iter().peekable();
+        let mut parts = parts.map(OsString::from_wide).peekable();
         while let Some(part) = parts.next() {
-            if !may_be_short(part) {
+            let is_last = parts.peek().is_none();
+            if !is_one_name(&part) {
+                // The folder's listing gives it a name that it can have here, names it as
+                // failed, and says when it is gone. Nothing below it is indexed, and what is
+                // written in it changes nothing.
+                let is_told = is_last && change != Change::Edited;
+                return is_told.then_some(Event::Name(path, Change::Touched));
+            }
+            let is_known = self.known_short.contains(&part);
+            if !is_known && !may_be_short(&part) {
                 path.push(part);
                 continue;
             }
-            let is_last = parts.peek().is_none();
-            let is_deleted = is_last && change == Change::Vanished;
-            match self.real_name(&path.join(part)) {
-                Ok(real) if real == part => path.push(real),
-                // If the short name has gone to something else since the change, then
-                // what had it has an event of its own for that, later in the feed. What
-                // was deleted has not: the short name says nothing about it any more.
-                Ok(real) if !is_deleted => path.push(real),
-                // Nobody can tell which name in that folder it was. The folder's listing
-                // says what is gone (rule 6 of `live.rs`), and what the name went to has an
-                // event of its own. No file id is needed: this says nothing about the
-                // folder itself, and what replaces that has an event of its own too.
-                Ok(_) => return Event::Name(path, Change::Touched),
-                Err(e) if is_last && is_gone(&e) => return Event::Name(path, Change::Touched),
+            if is_last && change == Change::Vanished {
+                // Nobody can tell which name in that folder it was, and what has it now has an
+                // event of its own. The folder's listing says what is gone (rule 6 of
+                // `live.rs`), and has what was changed under this name when something else had
+                // it already, which was looked at in its place. No file id is needed: this says
+                // nothing about the folder itself, and what replaces that has an event of its
+                // own too. But what was changed below another folder that had the name only
+                // reading all of it finds.
+                let change = if is_known {
+                    Change::Unsure
+                } else {
+                    Change::Touched
+                };
+                return Some(Event::Name(path, change));
+            }
+            match self.real_name(&path.join(&part)) {
+                // If the short name has gone to something else since the change, then what
+                // had it has an event of its own for that, or the short name has, as above.
+                Ok(real) => {
+                    if !is_last && !is_known && real != part {
+                        self.known_short.insert(part);
+                    }
+                    path.push(real);
+                }
+                Err(e) if is_last && is_gone(&e) => {
+                    return Some(Event::Name(path, Change::Touched));
+                }
                 // It may still be there, or the change was below it. Then only reading all
                 // of the folder finds it.
-                Err(_) => return Event::Name(path, Change::Unsure),
+                Err(_) => return Some(Event::Name(path, Change::Unsure)),
             }
         }
         // `a_change_of_access_is_a_modified_folder_but_not_for_the_root`: a folder that
         // was refused is read again by any event; one that is refused now needs this.
         if change == Change::Edited && self.is_refused(&path) {
-            return Event::Name(path, Change::Unsure);
+            return Some(Event::Name(path, Change::Unsure));
         }
-        Event::Name(path, change)
+        Some(Event::Name(path, change))
     }
 
     /// How `path` is spelled on the disk, or why that cannot be found out. That
@@ -257,40 +315,66 @@ pub fn is_spelled_so(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Whether a name has the form of the short names that Windows makes: eight units and
-/// an extension of three, with `~` and a number at the end of the first part
-/// (`a_short_name_made_by_the_system_has_a_tilde_and_a_number`). One set by hand can look
-/// different (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`), and is
-/// not recognised: a change made through it is missed, and nothing says so.
+/// Whether a name has the form of the short names that Windows makes: `~` and a number at
+/// the end of the first part (`a_short_name_made_by_the_system_has_a_tilde_and_a_number`). One
+/// set by hand can look different, see [`can_be_set`].
 fn may_be_short(name: &OsStr) -> bool {
     let units: Vec<u16> = name.encode_wide().collect();
-    let mut parts = units.split(|unit| *unit == u16::from(b'.'));
-    let (first, extension) = (parts.next().unwrap_or(&[]), parts.next().unwrap_or(&[]));
+    let first = units.split(|unit| *unit == u16::from(b'.')).next();
+    let first = first.unwrap_or(&[]);
     let is_digit = |unit: &u16| (u16::from(b'0')..=u16::from(b'9')).contains(unit);
     let digits = first.iter().rev().take_while(|unit| is_digit(unit)).count();
     let before = first[..first.len() - digits].last();
-    first.len() <= 8
-        && extension.len() <= 3
-        && parts.next().is_none()
-        && digits > 0
-        && before == Some(&u16::from(b'~'))
+    is_of_short_form(&units) && digits > 0 && before == Some(&u16::from(b'~'))
+}
+
+/// Eight units and an extension of three.
+fn is_of_short_form(name: &[u16]) -> bool {
+    let mut parts = name
+        .split(|unit| *unit == u16::from(b'.'))
+        .map(<[u16]>::len);
+    let (first, extension) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    first <= 8 && extension <= 3 && parts.next().is_none()
+}
+
+/// Whether the last name in `path` is as Windows reports a short name that was set by hand.
+fn can_be_set(path: &Path) -> bool {
+    let is_small = |unit: &u16| (u16::from(b'a')..=u16::from(b'z')).contains(unit);
+    path.file_name().is_some_and(|name| {
+        let units: Vec<u16> = name.encode_wide().collect();
+        is_of_short_form(&units) && !units.iter().any(is_small)
+    })
+}
+
+/// By the rule of the listings, so that both take the same names for odd ones.
+fn is_one_name(name: &OsStr) -> bool {
+    let kept = with_stand_ins(vec![(name.to_os_string(), Look::Nothing)]);
+    kept.iter().all(|(kept, _)| kept == name)
 }
 
 impl Reader {
     /// Waits for changes. An empty batch means that some were lost, also when a single
-    /// one was too long (`a_change_that_does_not_fit_the_waiting_read_is_an_overflow`).
+    /// one was too long (`a_change_that_does_not_fit_the_waiting_read_is_an_overflow`), and
+    /// whichever way the system says so.
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
         let begun = self.begun.take();
         let read = self.changes.read(ROOM, begun.clone());
         self.heard(read, begun)
     }
 
-    /// What came of a read. `begun` is there if it was the first.
+    /// What came of a read. `begun` is there if it was the first. The second form of a loss is
+    /// by Microsoft's description of the call only: no drive at hand has shown it.
     fn heard(
         &mut self,
         read: io::Result<Vec<u8>>,
         begun: Option<Sender<io::Result<()>>>,
     ) -> io::Result<Vec<u8>> {
+        // Dropped: nothing. This constant fits.
+        let lost = i32::try_from(ERROR_NOTIFY_ENUM_DIR).ok();
+        if read.as_ref().is_err_and(|e| e.raw_os_error() == lost) {
+            self.begun = begun; // Perhaps it was not heard yet. Twice does no harm.
+            return Ok(Vec::new());
+        }
         if let (Err(e), Some(begun)) = (&read, begun) {
             let same = e.raw_os_error().map(io::Error::from_raw_os_error);
             // Dropped: heard only if the read never began; the error itself is returned.
@@ -354,12 +438,11 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
-    use kojast_core::live::{Listing, Live, Look, Work};
-    use windows_sys::Win32::Foundation::ERROR_NOTIFY_ENUM_DIR;
+    use kojast_core::live::{Listing, Live, Work};
 
     use super::*;
     use crate::denied::Denied;
-    use crate::lister::{list, with_stand_ins};
+    use crate::lister::list;
     use crate::walk::{look, not_seen};
     use crate::{Kind, Row};
 
@@ -421,7 +504,7 @@ mod tests {
         let root = std::env::temp_dir().join(name);
         fs::create_dir_all(root.join("d").join("shut~1"))?;
         let root = fs::canonicalize(root)?;
-        let (feed, ..) = Feed::open(&root)?;
+        let (mut feed, ..) = Feed::open(&root)?;
         let shut = Denied::rights(root.join("d").join("shut~1"), "F")?;
         let mut wrong = Vec::new();
         for (name, change, folder, expected) in [
@@ -432,7 +515,7 @@ mod tests {
             (r"d\A~1\b\c", Change::Edited, "d", Change::Unsure),
         ] {
             let event = feed.event(name.as_ref(), change);
-            if event != Event::Name(folder.into(), expected) {
+            if event != Some(Event::Name(folder.into(), expected)) {
                 wrong.push((name, event));
             }
         }
@@ -442,7 +525,7 @@ mod tests {
         fs::remove_dir_all(&root)?;
         assert!(wrong.is_empty(), "{wrong:?}");
         assert!(is_shut, "it can be asked");
-        assert_eq!(event, Event::Name("d".into(), Change::Unsure));
+        assert_eq!(event, Some(Event::Name("d".into(), Change::Unsure)));
         Ok(())
     }
 
@@ -660,19 +743,22 @@ mod tests {
             self.list()?;
             while self.live.marker.as_ref() != Some(&marker) {
                 let batch = self.batches.recv_timeout(LIMIT)??;
-                let mut batch = batch.as_slice();
-                loop {
-                    for event in self.feed.next_events(&mut batch)? {
-                        let root = &self.root;
-                        self.live.apply(event, |path| look_for(&root.join(path)))?;
-                        self.list()?;
-                    }
-                    if batch.is_empty() {
-                        break;
-                    }
-                }
+                self.apply(&batch)?;
             }
             Ok(())
+        }
+
+        fn apply(&mut self, mut batch: &[u8]) -> TestResult {
+            loop {
+                for event in self.feed.next_events(&mut batch)? {
+                    let root = &self.root;
+                    self.live.apply(event, |path| look_for(&root.join(path)))?;
+                    self.list()?;
+                }
+                if batch.is_empty() {
+                    return Ok(());
+                }
+            }
         }
 
         fn list(&mut self) -> TestResult {
@@ -722,6 +808,11 @@ mod tests {
                 "clear" => fs::remove_dir_all(path),
                 "move" => fs::rename(path, self.root.join(other)),
                 "look" => return self.catch_up().map(|()| true),
+                // At what one read has given, if there is one.
+                "glance" => match self.batches.try_recv() {
+                    Ok(batch) => return self.apply(&batch?).map(|()| true),
+                    Err(_) => return Ok(false),
+                },
                 _ => return Err(step.into()),
             };
             Ok(done.is_ok())
@@ -793,7 +884,7 @@ mod tests {
                 ];
                 let long = long[usize::try_from(below(4))?];
                 let short = ["OTHER", "Other", "ABC~1", "T.TXT"][usize::try_from(below(4))?];
-                let step = match below(16) {
+                let step = match below(18) {
                     0..4 => format!("short {long} {short}"),
                     4..6 => format!("short {long} "),
                     6..8 => format!("write {short} {size}"),
@@ -803,7 +894,8 @@ mod tests {
                     12 => format!("folder {short}"),
                     13 => format!("move {short} {long}"),
                     14 => format!("move {long} {short}"),
-                    _ => "look".to_string(),
+                    15 => "look".to_string(),
+                    _ => "glance".to_string(),
                 };
                 if held.step(&step)? {
                     done.push(step);
