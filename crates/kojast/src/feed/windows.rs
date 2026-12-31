@@ -282,6 +282,15 @@ impl Reader {
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
         let begun = self.begun.take();
         let read = self.changes.read(ROOM, begun.clone());
+        self.heard(read, begun)
+    }
+
+    /// What came of a read. `begun` is there if it was the first.
+    fn heard(
+        &mut self,
+        read: io::Result<Vec<u8>>,
+        begun: Option<Sender<io::Result<()>>>,
+    ) -> io::Result<Vec<u8>> {
         if let (Err(e), Some(begun)) = (&read, begun) {
             let same = e.raw_os_error().map(io::Error::from_raw_os_error);
             // Dropped: heard only if the read never began; the error itself is returned.
@@ -342,8 +351,17 @@ impl Record {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    use kojast_core::live::{Listing, Live, Look, Work};
+    use windows_sys::Win32::Foundation::ERROR_NOTIFY_ENUM_DIR;
+
     use super::*;
     use crate::denied::Denied;
+    use crate::lister::{list, with_stand_ins};
+    use crate::walk::{look, not_seen};
+    use crate::{Kind, Row};
 
     fn record(next: u32, action: u32, name: &str) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_ne_bytes).collect();
@@ -504,6 +522,297 @@ mod tests {
         let added = |r: &&Record| r.action == FILE_ACTION_ADDED;
         let last = records.iter().rev().find(added).ok_or("no added")?;
         assert_eq!(last.name, ".kojast-sync-1");
+        Ok(())
+    }
+
+    /// X-W30a-3 and X-W30a-1. No program of this system can make such a name, so the records
+    /// are made by hand and given to the feed as bytes, which is all it ever gets. The listing
+    /// is what `lister.rs` makes of a disk that has the name.
+    #[test]
+    fn a_name_that_is_not_one_here_and_comes_by_an_event_is_failed() -> TestResult {
+        let mut held = Held::new()?;
+        held.catch_up()?;
+        fs::create_dir(held.root.join("d"))?;
+        held.catch_up()?;
+        for (folder, odd) in [
+            ("", "a:b"),
+            ("d", "a:b"),
+            ("d", "file:stream"),
+            ("d", "a/b"),
+        ] {
+            let name = match folder {
+                "" => odd.to_string(),
+                folder => format!(r"{folder}\{odd}"),
+            };
+            let has_it = || vec![(odd.into(), look(&held.root.join("d")))];
+            let has_it = Listing::Names(with_stand_ins(has_it()));
+            let is_gone = Listing::Names(Vec::new());
+            let live = &mut held.live;
+            for (action, listing, failed) in [
+                (FILE_ACTION_ADDED, has_it.clone(), 1),
+                (FILE_ACTION_RENAMED_OLD_NAME, is_gone.clone(), 0),
+                (FILE_ACTION_RENAMED_NEW_NAME, has_it, 1),
+                (FILE_ACTION_REMOVED, is_gone, 0),
+            ] {
+                let bytes = record(0, action, &name);
+                for event in held.feed.next_events(&mut bytes.as_slice())? {
+                    live.apply(event, |path| look_for(&held.root.join(path)))?;
+                }
+                let mut asked = Vec::new();
+                while let Some(work) = live.next_work() {
+                    if let Work::List(of, point) = work {
+                        live.listed(&of, point, listing.clone())?;
+                        asked.push(of);
+                    }
+                }
+                assert_eq!(asked, [Path::new(folder)], "{name}, {action}");
+                assert_eq!(live.failed.keys().count(), failed, "{name}, {action}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The other form of a loss. No drive at hand reports it, so the reader is given the error
+    /// in place of what a read gave. The first read may be the one that has it: whoever waits
+    /// for the feed to begin goes on waiting for the next.
+    #[test]
+    fn a_loss_that_comes_as_an_error_is_a_loss_and_not_the_end() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, mut reader, _) = Feed::open(&temp.0)?;
+        let code = i32::try_from(ERROR_NOTIFY_ENUM_DIR)?;
+        let begun = reader.begun.take();
+        let batch = reader.heard(Err(io::Error::from_raw_os_error(code)), begun)?;
+        assert_eq!(feed.next_events(&mut batch.as_slice())?, [Event::Lost]);
+        std::thread::spawn(move || reader.next());
+        feed.watch(Path::new(""))?;
+        Ok(())
+    }
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// How long to wait for what must come.
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    /// A new folder, in the form the disk is read by. Removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> io::Result<Self> {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("kojast-held-{}-{n}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            fs::create_dir(&folder)?;
+            Ok(Temp(fs::canonicalize(folder)?))
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            if let Err(e) = fs::remove_dir_all(&self.0) {
+                eprintln!("could not remove {:?}: {e}", self.0);
+            }
+        }
+    }
+
+    /// As in `engine.rs`.
+    fn look_for(path: &Path) -> Look {
+        match is_spelled_so(path) {
+            Ok(true) => look(path),
+            Ok(false) => Look::Nothing,
+            Err(e) if is_gone(&e) => Look::Nothing,
+            Err(e) => not_seen(&e),
+        }
+    }
+
+    /// An index of a real folder that is kept true only when it is told to catch up: all that
+    /// was done until then is on the disk before the first event about it is looked at.
+    struct Held {
+        feed: Feed,
+        batches: Receiver<io::Result<Vec<u8>>>,
+        live: Live,
+        markers: u32,
+        root: PathBuf,
+        _temp: Temp,
+    }
+
+    impl Held {
+        fn new() -> Result<Self, Box<dyn std::error::Error>> {
+            let temp = Temp::new()?;
+            let (mut feed, mut reader, _) = Feed::open(&temp.0)?;
+            let (send, batches) = channel();
+            std::thread::spawn(move || while send.send(reader.next()).is_ok() {});
+            feed.watch(Path::new(""))?;
+            Ok(Held {
+                feed,
+                batches,
+                live: Live::new(),
+                markers: 0,
+                root: temp.0.clone(),
+                _temp: temp,
+            })
+        }
+
+        fn catch_up(&mut self) -> TestResult {
+            self.markers += 1;
+            let marker = OsString::from(format!(".kojast-sync-{}", self.markers));
+            fs::write(self.root.join(&marker), "")?;
+            self.list()?;
+            while self.live.marker.as_ref() != Some(&marker) {
+                let batch = self.batches.recv_timeout(LIMIT)??;
+                let mut batch = batch.as_slice();
+                loop {
+                    for event in self.feed.next_events(&mut batch)? {
+                        let root = &self.root;
+                        self.live.apply(event, |path| look_for(&root.join(path)))?;
+                        self.list()?;
+                    }
+                    if batch.is_empty() {
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn list(&mut self) -> TestResult {
+            while let Some(work) = self.live.next_work() {
+                if let Work::List(folder, point) | Work::ListLater(folder, point, _) = work {
+                    let listing = list(&self.root.join(&folder));
+                    self.live.listed(&folder, point, listing)?;
+                }
+            }
+            Ok(())
+        }
+
+        /// What the index has and the disk has not, or the other way round.
+        fn wrong(&self) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
+            let without_folder_times = |mut row: Row| {
+                if row.entry.kind == Kind::Folder {
+                    row.entry.modified = 0;
+                }
+                row
+            };
+            let walked = crate::walk(&self.root)?;
+            let known: Vec<_> = self.live.index().rows().map(without_folder_times).collect();
+            let there: Vec<_> = walked.entries.rows().map(without_folder_times).collect();
+            let mut wrong = known.clone();
+            wrong.retain(|row| !there.contains(row));
+            wrong.extend(there.into_iter().filter(|row| !known.contains(row)));
+            Ok(wrong)
+        }
+
+        /// One step, `verb name other`, with `_` for a space in a name. Whether it could be
+        /// done: a random one often cannot.
+        fn step(&mut self, step: &str) -> Result<bool, Box<dyn std::error::Error>> {
+            let step = step.replace('/', r"\");
+            let mut words = step.split(' ').map(|word| word.replace('_', " "));
+            let mut word = || words.next().unwrap_or_default();
+            let (verb, name, other) = (word(), word(), word());
+            let path = self.root.join(name);
+            let done = match verb.as_str() {
+                "short" => {
+                    let mut fsutil = std::process::Command::new("fsutil");
+                    let fsutil = fsutil.args(["file", "setshortname"]).arg(path).arg(other);
+                    return Ok(fsutil.output()?.status.success());
+                }
+                "write" => fs::write(path, "x".repeat(other.parse()?)),
+                "delete" => fs::remove_file(path),
+                "folder" => fs::create_dir(path),
+                "clear" => fs::remove_dir_all(path),
+                "move" => fs::rename(path, self.root.join(other)),
+                "look" => return self.catch_up().map(|()| true),
+                _ => return Err(step.into()),
+            };
+            Ok(done.is_ok())
+        }
+    }
+
+    const BEFORE: &str = "write one_long_name 1, write two_long_name 1, \
+         folder a_long_folder, folder b_long_folder, look";
+
+    /// X29. The steps are done before the first of them is looked at, so what a name leads to
+    /// is not what it led to when the change was made.
+    #[test]
+    fn a_short_name_that_has_gone_elsewhere_hides_no_change() -> TestResult {
+        for steps in [
+            "short one_long_name OTHER, write other 5",
+            "short one_long_name OTHER, write OTHER 5, short one_long_name ",
+            "short one_long_name OTHER, write OTHER 5, short one_long_name THIRD",
+            "short one_long_name OTHER, write OTHER 5, short one_long_name , write OTHER 7",
+            "short one_long_name OTHER, write OTHER 5, short one_long_name , \
+             short two_long_name OTHER, write OTHER 7",
+            "short one_long_name OTHER, delete OTHER, write OTHER 7",
+            "short a_long_folder OTHER, write OTHER/new 5",
+            "short a_long_folder OTHER, write OTHER/new 5, short a_long_folder ",
+            "short a_long_folder OTHER, write OTHER/new 5, short a_long_folder , \
+             short b_long_folder OTHER, write OTHER/new 7",
+            "short a_long_folder OTHER, write OTHER/new 5, short a_long_folder , folder OTHER",
+            "short a_long_folder OTHER, write OTHER/new 5, short a_long_folder , write OTHER 7",
+            "write ALONGF~1/new 5, short a_long_folder , short b_long_folder ALONGF~1",
+            "write ONELON~1 5, short one_long_name , write ONELON~1 7",
+            // The system gives a new file the short name of the one it takes the place of.
+            "short one_long_name OTHER, look, delete one_long_name, write one_long_name 1, \
+             look, write OTHER 5",
+        ] {
+            // The second time what comes first is looked at at once: a listing that follows it
+            // would else have all the rest too.
+            for steps in [steps.to_string(), steps.replacen(", ", ", look, ", 1)] {
+                let mut held = Held::new()?;
+                for step in BEFORE.split(", ").chain(steps.split(", ")) {
+                    assert!(held.step(step.trim_start())?, "{step:?} of {steps:?}");
+                }
+                held.catch_up()?;
+                let wrong = held.wrong()?;
+                assert!(wrong.is_empty(), "{steps}: {wrong:?}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The same in orders that nobody thought of, and with looks between the steps.
+    #[test]
+    fn short_names_set_and_taken_away_in_any_order_hide_no_change() -> TestResult {
+        for seed in 0..40 {
+            let mut state = seed * 7919 + 1;
+            let mut below = |most: u64| {
+                state = state * 48271 % 2_147_483_647;
+                state % most
+            };
+            let mut held = Held::new()?;
+            for step in BEFORE.split(", ") {
+                assert!(held.step(step.trim_start())?, "{step}");
+            }
+            let mut done = Vec::new();
+            for size in 2..18 {
+                let long = [
+                    "one_long_name",
+                    "two_long_name",
+                    "a_long_folder",
+                    "b_long_folder",
+                ];
+                let long = long[usize::try_from(below(4))?];
+                let short = ["OTHER", "Other", "ABC~1", "T.TXT"][usize::try_from(below(4))?];
+                let step = match below(16) {
+                    0..4 => format!("short {long} {short}"),
+                    4..6 => format!("short {long} "),
+                    6..8 => format!("write {short} {size}"),
+                    8..10 => format!("write {short}/new {size}"),
+                    10 => format!("delete {short}"),
+                    11 => format!("clear {short}"),
+                    12 => format!("folder {short}"),
+                    13 => format!("move {short} {long}"),
+                    14 => format!("move {long} {short}"),
+                    _ => "look".to_string(),
+                };
+                if held.step(&step)? {
+                    done.push(step);
+                }
+            }
+            held.catch_up()?;
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{seed}, {}: {wrong:?}", done.join(", "));
+        }
         Ok(())
     }
 }

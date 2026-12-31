@@ -323,15 +323,11 @@ mod on_a_real_tree {
         }
     }
 
-    /// X29 of phase three, a known wrong answer, kept here until it is repaired: a change
-    /// made through a short name that was set by hand is missed, and the answer says
-    /// `complete` and `live`. When this test is red the answer is right, and the test is
-    /// to be turned round. The records are as in
+    /// X29 of phase three, repaired by W45. The records are as in
     /// `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`.
     #[cfg(windows)]
     #[test]
-    #[ignore = "X29: pins a wrong answer that is known and not repaired yet"]
-    fn a_change_through_a_short_name_set_by_hand_is_missed() -> TestResult {
+    fn a_change_through_a_short_name_set_by_hand_is_followed() -> TestResult {
         let folder = new_folder()?;
         let root = folder.join("root");
         fs::write(root.join("written long name.text"), "x")?;
@@ -361,9 +357,9 @@ mod on_a_real_tree {
         let entries = answer["results"].as_array().ok_or("no results")?;
         let find = |path: &str| entries.iter().find(|entry| entry["path"] == path);
         let written = find("written long name.text").ok_or("not found")?;
-        assert_eq!(written["size"], 1, "it has five bytes");
-        assert!(find("deleted long name.text").is_some(), "it is gone");
-        assert!(find(r"a long folder name\new").is_none(), "it is there");
+        assert_eq!(written["size"], 5);
+        assert!(find("deleted long name.text").is_none(), "it is gone");
+        assert!(find(r"a long folder name\new").is_some(), "it is there");
         Ok(())
     }
 
