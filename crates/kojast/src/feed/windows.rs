@@ -59,12 +59,22 @@ pub struct Feed {
     known_short: BTreeSet<OsString>,
     /// The name in the last record, if that was the first half of a rename.
     renamed: Option<OsString>,
-    /// What each short name led to when it was last looked up. Dropped when the name goes, all
-    /// of it after a loss, and at any time without harm: see `old_in`.
+    /// What each short name led to when it was last looked up. Dropped when the name goes or
+    /// what it led to does, all of it after a loss, and at any time without harm: see `old_in`.
     led_to: BTreeMap<PathBuf, OsString>,
-    /// Folders in which a short name went, by the records of this batch, and what it had led
-    /// to: see `old_in`.
-    shortened: BTreeSet<(PathBuf, Option<OsString>)>,
+    /// Folders in which a short name went, by the records of this batch.
+    shortened: BTreeMap<PathBuf, Shortened>,
+}
+
+/// What is to be done about a folder in which short names went: see `Feed::let_go`.
+#[derive(Default)]
+struct Shortened {
+    /// Whether all below it is to be read, and not the folder alone.
+    in_depth: bool,
+    /// What the names had led to.
+    files: BTreeSet<OsString>,
+    /// Whether nobody knows that of one of them.
+    ask_all: bool,
 }
 
 /// How many are kept in `Feed::led_to`. Names whose folder went stay in it.
@@ -115,7 +125,7 @@ impl Feed {
             known_short: BTreeSet::new(),
             renamed: None,
             led_to: BTreeMap::new(),
-            shortened: BTreeSet::new(),
+            shortened: BTreeMap::new(),
         };
         // `place` was opened first and is still there, so both are the same folder.
         place.look().map_err(failed)?;
@@ -177,24 +187,55 @@ impl Feed {
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
         let mut events = Vec::from_iter(self.event(&record.name, change));
         self.renamed = is_old.then_some(record.name);
+        if change == Change::Vanished {
+            self.forget_what_led_to(&events);
+        }
         if batch.is_empty() {
-            // After all of them, as each has the folder read anew; a folder before what is in it.
-            for (folder, was) in std::mem::take(&mut self.shortened) {
-                match was {
-                    Some(name) => events.push(Event::Name(folder.join(name), Change::Edited)),
-                    None => events.extend(self.old_in(&folder)),
-                }
-            }
+            events.extend(self.let_go());
         }
         Ok(events)
+    }
+
+    /// The next file can get the short name of one that went under its long name, or whose
+    /// folder went, and no record says so.
+    fn forget_what_led_to(&mut self, events: &[Event]) {
+        if let [Event::Name(path, _)] = events {
+            self.led_to.retain(|short, real| {
+                let is_it = short.parent() == path.parent() && Some(&**real) == path.file_name();
+                !is_it && !short.starts_with(path)
+            });
+        }
     }
 
     /// While a short name is being taken away, its folder has an old size and time of the file,
     /// and nothing is reported when that is over
     /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the file is
-    /// looked at after the folder is read anew, which ends any listing that is still to come. If
-    /// nobody knows which one it was, all are asked, and those that say something else are it.
-    fn old_in(&self, folder: &Path) -> Vec<Event> {
+    /// looked at after the folder is read anew. If nobody knows which one it was, all are asked
+    /// first, and those that say something else are it; if none does, that is over, and a
+    /// listing from now on is right. So the folder is not to be read before, and what the
+    /// records say of it is kept back until the last one: then all are asked once. A folder
+    /// comes before what is in it.
+    fn let_go(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for (folder, mut gone) in std::mem::take(&mut self.shortened) {
+            if gone.ask_all {
+                let old = self.old_in(&folder);
+                gone.in_depth |= !old.is_empty(); // It ends any listing still to come.
+                gone.files.extend(old);
+            }
+            let change = match gone.in_depth {
+                true => Change::Unsure,
+                false => Change::Touched,
+            };
+            let edited = |name| Event::Name(folder.join(name), Change::Edited);
+            events.push(Event::Name(folder.clone(), change));
+            events.extend(gone.files.into_iter().map(edited));
+        }
+        events
+    }
+
+    /// The files of which `folder` says something else than they do.
+    fn old_in(&self, folder: &Path) -> Vec<OsString> {
         let full = self.root.join(folder);
         let Listing::Names(names) = list(&full) else {
             return Vec::new();
@@ -205,12 +246,7 @@ impl Feed {
             Look::Entry(it) if it.kind != Kind::Folder => look(&full.join(name)) != *listed,
             _ => false,
         });
-        let again = (!names.is_empty()).then(|| Event::Name(folder.into(), Change::Unsure));
-        let edited = |(name, _)| Event::Name(folder.join(name), Change::Edited);
-        again
-            .into_iter()
-            .chain(names.into_iter().map(edited))
-            .collect()
+        names.into_iter().map(|(name, _)| name).collect()
     }
 
     /// A short name that is set is a new name after the old short one, or after none, and always
@@ -258,14 +294,15 @@ impl Feed {
                 // own too. But what was changed below another folder that had the name only
                 // reading all of it finds.
                 let was = self.led_to.remove(&path.join(&part));
-                let is_known = is_known || was.as_ref().is_some_and(|was| *was != part);
-                self.shortened.insert((path.clone(), was));
-                let change = if is_known {
-                    Change::Unsure
-                } else {
-                    Change::Touched
-                };
-                return Some(Event::Name(path, change));
+                // If it led to a folder, what went below that may have been looked for in another.
+                self.led_to.retain(|short, _| {
+                    !short.starts_with(&path) || short.parent() == Some(path.as_path())
+                });
+                let gone = self.shortened.entry(path).or_default();
+                gone.in_depth |= is_known || was.as_ref().is_some_and(|was| *was != part);
+                gone.ask_all |= was.is_none();
+                gone.files.extend(was);
+                return None; // Kept back, see `let_go`.
             }
             match self.real_name(&path.join(&part)) {
                 // If the short name has gone to something else since the change, then what
@@ -564,7 +601,6 @@ mod tests {
         let mut wrong = Vec::new();
         for (name, change, folder, expected) in [
             ("x~1", Change::Appeared, "", Change::Touched),
-            ("x~1", Change::Vanished, "", Change::Touched),
             (r"d\x~1", Change::Edited, "d", Change::Touched),
             (r"x~1\f", Change::Appeared, "", Change::Unsure),
             (r"d\A~1\b\c", Change::Edited, "d", Change::Unsure),
@@ -994,8 +1030,8 @@ mod tests {
         Ok(())
     }
 
-    /// Each file of the folder is asked then, so it is done once for all that a read gave, and
-    /// not if the name was looked up before.
+    /// Each file of the folder is asked then, so it is done once for all that a read gave,
+    /// before the folder is to be listed, and not if the name was looked up before.
     #[test]
     fn the_files_are_asked_once_for_all_short_names_that_went() -> TestResult {
         let temp = Temp::new()?;
@@ -1013,15 +1049,15 @@ mod tests {
             record(0, FILE_ACTION_REMOVED, "GONE~2"),
         ];
         let mut two: &[u8] = &two.concat();
-        assert_eq!(feed.next_events(&mut two)?, std::slice::from_ref(&touched));
-        let last = [touched.clone(), again.clone(), edited("a long name")];
+        assert_eq!(feed.next_events(&mut two)?, [], "kept back");
+        let last = [again.clone(), edited("a long name")];
         assert_eq!(feed.next_events(&mut two)?, last);
         let other = record(0, FILE_ACTION_MODIFIED, "other");
         assert_eq!(feed.next_events(&mut other.as_slice())?, [edited("other")]);
         fs::write(temp.0.join("1"), "")?;
         fs::write(temp.0.join("x~1"), "")?;
         // Real names of that form. The second is not taken for set by hand.
-        for (name, listed) in [("1", again), ("x~1", touched)] {
+        for (name, listed) in [("1", again), ("x~1", touched.clone())] {
             let new = record(0, FILE_ACTION_RENAMED_NEW_NAME, name);
             let appeared = Event::Name(name.into(), Change::Appeared);
             assert_eq!(feed.next_events(&mut new.as_slice())?, [appeared]);
@@ -1030,97 +1066,108 @@ mod tests {
             assert_eq!(said, [listed, edited(name)]);
         }
         drop(stripping);
+        let gone = record(0, FILE_ACTION_REMOVED, "GONE~1");
+        assert_eq!(feed.next_events(&mut gone.as_slice())?, [touched]);
         Ok(())
     }
 
     /// X-W45-7. The system gives the short name to the next file when the one that had it goes
-    /// under its long name, and no record says so. Everything is looked at as soon as it is done.
+    /// under its long name, and no record says so. What is done is looked at as soon as it is
+    /// done. In the last two the file goes under the short name of its folder, which is gone, or
+    /// another folder's name, when that is looked at.
     #[test]
     fn a_short_name_that_the_next_file_got_leaves_no_old_size() -> TestResult {
-        for (folder, step) in [
+        for (folder, steps) in [
             ("", "delete a_long_name"),
             ("", "move a_long_name some_other_name"),
             ("d/", "delete d/a_long_name"),
-            ("d/", "move d e"),
+            ("d/", "move d/a_long_name a_long_name"),
+            ("d/", "move d e, look, folder d"),
+            (
+                "a_long_folder/",
+                "delete ALONGF~1/a_long_name, short a_long_folder ",
+            ),
+            (
+                "a_long_folder/",
+                "delete ALONGF~1/a_long_name, short a_long_folder , folder ALONGF~1",
+            ),
         ] {
             let mut held = Held::new()?;
-            let write = format!("write {folder}a_long_name 1");
-            let through = format!("write {folder}ALONGN~1 2");
-            for step in [
-                "folder d",
-                write.as_str(),
-                "look",
-                through.as_str(),
-                "look",
-                step,
-                "look",
-            ] {
-                assert!(held.step(step)?, "{step}");
+            let before = format!(
+                "folder d, folder a_long_folder, write {folder}a_long_name 1, look, \
+                 write {folder}ALONGN~1 2, look"
+            );
+            let after = format!(
+                "look, write {folder}a_long_name_two 0, look, \
+                 write {folder}a_long_name_two 5, look"
+            );
+            let all = [before.as_str(), steps, after.as_str()].join(", ");
+            for step in all.split(", ") {
+                assert!(held.step(step)?, "{step:?} of {all:?}");
             }
-            if !held.root.join("d").exists() {
-                assert!(held.step("folder d")?);
-            }
-            let next = format!("write {folder}a_long_name_two ");
-            assert!(held.step(&format!("{next}0"))? && held.step("look")?);
-            assert!(held.step(&format!("{next}5"))? && held.step("look")?);
-            let long = held
-                .root
-                .join(folder.replace('/', r"\"))
-                .join("a long name two");
+            let folder = folder.replace('_', " ").replace('/', "");
+            let long = held.root.join(folder).join("a long name two");
             let short = long.with_file_name("ALONGN~1");
-            assert_eq!(path_of(&open_to_ask(&short)?)?, long, "{step}");
+            assert_eq!(path_of(&open_to_ask(&short)?)?, long, "{steps}");
             let stripping = begin_to_strip(&long)?;
             held.catch_up()?;
             drop(stripping);
             held.catch_up()?;
             let wrong = held.wrong()?;
-            assert!(wrong.is_empty(), "{step}: {wrong:?}");
+            assert!(wrong.is_empty(), "{steps}: {wrong:?}");
         }
         Ok(())
     }
 
     /// X-W45-8. The folder is listed after the first record of a read, while the short name is
     /// still being taken away. That is over when the last one is looked at, and only then is
-    /// what was listed applied.
+    /// what was listed applied. The second name was set by hand and is gone when that is looked
+    /// at.
     #[test]
     fn a_listing_made_before_the_files_were_asked_does_not_bring_an_old_size() -> TestResult {
-        let mut held = Held::new()?;
-        let long = held.root.join("a long name");
-        fs::write(&long, "")?;
-        fs::write(held.root.join("other"), "")?;
-        fs::write(&long, "12345")?;
-        held.catch_up()?;
-        assert!(held.wrong()?.is_empty());
-
-        let mut stripping = Some(begin_to_strip(&long)?);
-        let gone = "ALONGN~1";
-        let length = u32::try_from(record(0, 0, gone).len())?;
-        let two = [
-            record(length, FILE_ACTION_REMOVED, gone),
-            record(0, FILE_ACTION_MODIFIED, "other"),
+        let of_the_system = [(FILE_ACTION_REMOVED, "ALONGN~1")];
+        let by_hand = [
+            (FILE_ACTION_RENAMED_NEW_NAME, "OTHER"),
+            (FILE_ACTION_REMOVED, "OTHER"),
         ];
-        let two = two.concat();
-        let mut batch = two.as_slice();
-        let mut listings = Vec::new();
-        while !batch.is_empty() {
-            for event in held.feed.next_events(&mut batch)? {
-                let root = &held.root;
-                held.live.apply(event, |path| look_for(&root.join(path)))?;
-                while let Some(work) = held.live.next_work() {
-                    if let Work::List(folder, point) = work {
-                        let listing = list(&held.root.join(&folder));
-                        listings.push((folder, point, listing));
+        for said in [&of_the_system[..], &by_hand] {
+            let mut held = Held::new()?;
+            let long = held.root.join("a long name");
+            fs::write(&long, "")?;
+            fs::write(held.root.join("other"), "")?;
+            fs::write(&long, "12345")?;
+            held.catch_up()?;
+            assert!(held.wrong()?.is_empty());
+
+            let mut stripping = Some(begin_to_strip(&long)?);
+            let mut records = Vec::new();
+            for (action, name) in said {
+                let length = u32::try_from(record(0, 0, name).len())?;
+                records.extend(record(length, *action, name));
+            }
+            records.extend(record(0, FILE_ACTION_MODIFIED, "other"));
+            let mut batch = records.as_slice();
+            let mut listings = Vec::new();
+            while !batch.is_empty() {
+                for event in held.feed.next_events(&mut batch)? {
+                    let root = &held.root;
+                    held.live.apply(event, |path| look_for(&root.join(path)))?;
+                    while let Some(work) = held.live.next_work() {
+                        if let Work::List(folder, point) = work {
+                            let listing = list(&held.root.join(&folder));
+                            listings.push((folder, point, listing));
+                        }
                     }
                 }
+                drop(stripping.take());
             }
-            drop(stripping.take());
+            for (folder, point, listing) in listings {
+                held.live.listed(&folder, point, listing)?;
+            }
+            held.list()?;
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{said:?}: {wrong:?}");
         }
-        for (folder, point, listing) in listings {
-            held.live.listed(&folder, point, listing)?;
-        }
-        held.list()?;
-        let wrong = held.wrong()?;
-        assert!(wrong.is_empty(), "{wrong:?}");
         Ok(())
     }
 
