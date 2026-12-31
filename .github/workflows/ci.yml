@@ -77,19 +77,24 @@ jobs:
       # is a plain file: no link, no submodule, no program. Beside code a `.md` may be compiled
       # in or be a test's data, so there it is code. Only into `main` and `phase-*`, without a
       # slash as in the filter of `push`: no other base ever gets a full gate.
-      # The first parent must be the head of the base as it is now: after a change of base the
-      # merge can still be the one into the old base.
+      # After a change of base the merge can still be the one into the old base, and a run that is
+      # started again keeps its old event. So GitHub is asked for the base as it is now, and the
+      # merge must be of its present head and the head of this pull request.
       - &paths
         name: Are all changes documents
         id: paths
         shell: bash
         env:
           BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           documents=false
           changed="$RUNNER_TEMP/changed"
           if [[ $GITHUB_EVENT_NAME == pull_request && ( $BASE == main || ( $BASE == phase-* && $BASE != */* ) ) ]] &&
-            git rev-parse --quiet --verify 'HEAD^2' &&
+            [[ $(gh api "$PULL" --jq .base.ref) == "$BASE" ]] &&
+            [[ -n $HEAD && $(git rev-parse --quiet --verify 'HEAD^2') == "$HEAD" ]] &&
             [[ $(git ls-remote origin "refs/heads/$BASE" | cut -f1) == "$(git rev-parse 'HEAD^1')" ]] &&
             git diff --raw -z --no-renames --ignore-submodules=none 'HEAD^1' HEAD > "$changed" &&
             [[ -s $changed ]]
