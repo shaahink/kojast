@@ -116,30 +116,44 @@ impl Hits<'_> {
 
     /// The first by size. No more is held meanwhile than is wanted.
     fn sorted(&self) -> Vec<BySize> {
-        let mut first = BinaryHeap::with_capacity(self.total.min(self.most));
-        for (block, at) in self.places() {
-            let size = self.blocks.list[block].size(at);
-            keep(&mut first, self.most, (size, Reverse((block, at))));
+        let list = &self.blocks.list;
+        let all = self.places();
+        let all = all.map(|(block, at)| (list[block].size(at), Reverse((block, at))));
+        let mut first = Vec::with_capacity(self.total.min(self.most));
+        if self.total <= self.most {
+            first.extend(all);
+        } else {
+            let mut least_on_top = BinaryHeap::with_capacity(self.most);
+            all.for_each(|new| keep(&mut least_on_top, self.most, new));
+            first.extend(least_on_top.into_iter().map(|Reverse(hit)| hit));
         }
-        let mut first: Vec<_> = first.into_iter().map(|Reverse(hit)| hit).collect();
         first.sort_unstable_by(|a, b| b.cmp(a));
         first
     }
 }
 
-/// Builds the paths of entries, each from that of its folder. The folder's is kept for the
-/// next entry, which is most often in the same one.
+/// Builds the paths of entries, each from that of its folder. What is known of a block is kept:
+/// of each block if many rows are wanted, else of the last.
 struct Paths<'a> {
     list: &'a [Arc<Block>],
-    /// For many rows: for each block, once it is met, where the folder of each entry is in it.
-    /// For few it is looked for each time.
-    folders: Option<Vec<Vec<u16>>>,
-    /// Of the last entry: its block, its folder if that is in the block, and its depth.
-    last: Option<(usize, Option<usize>, usize)>,
-    /// The path of the last entry.
+    are_many: bool,
+    known: Vec<InBlock>,
+    /// Of the last entry.
     path: Vec<u8>,
-    /// So many bytes of it are that of the folder.
-    of_folder: usize,
+}
+
+/// What is known of one block.
+#[derive(Clone, Default)]
+struct InBlock {
+    /// Which one, if it was met.
+    number: Option<usize>,
+    /// Where the folder of each entry is in it, or [`BEFORE`]. Only if many rows are wanted;
+    /// for few it is looked for each time.
+    folders: Vec<u16>,
+    /// The folder of the last entry, if it is in the block, and the depth of that entry.
+    last: Option<(Option<usize>, usize)>,
+    /// The path of that folder.
+    path: Vec<u8>,
 }
 
 /// In place of a folder that is in a block before. No block has so many entries.
@@ -147,42 +161,60 @@ const BEFORE: u16 = u16::MAX;
 
 impl<'a> Paths<'a> {
     fn new(list: &'a [Arc<Block>], are_many: bool) -> Self {
+        let blocks = if are_many { list.len() } else { 1 };
         Paths {
             list,
-            folders: are_many.then(|| vec![Vec::new(); list.len()]),
-            last: None,
+            are_many,
+            known: vec![InBlock::default(); blocks],
             path: Vec::new(),
-            of_folder: 0,
         }
     }
 
     fn of(&mut self, number: usize, at: usize) -> &[u8] {
         let block = &*self.list[number];
+        self.path.clear();
         if at == 0 {
-            self.last = None;
-            self.path.clone_from(&block.first);
+            self.path.extend_from_slice(&block.first);
             return &self.path;
         }
-        let depth = block.depth(at);
-        let folder = self.folder(number, at);
-        let last = Some((number, folder, depth));
-        if self.last != last {
-            self.last = last;
-            self.go_to(number, folder, depth);
+        let known = &mut self.known[if self.are_many { number } else { 0 }];
+        if known.number != Some(number) {
+            *known = InBlock {
+                number: Some(number),
+                ..InBlock::default()
+            };
+            if self.are_many {
+                known.folders = folders_in(block);
+            }
         }
-        self.path.truncate(self.of_folder);
-        self.add_name(block, at);
+        let last = Some((known.folder(block, at), block.depth(at)));
+        if known.last != last {
+            known.last = last;
+            known.go_to_folder(block, at);
+        }
+        self.path.extend_from_slice(&known.path);
+        add_name(&mut self.path, block, at);
         &self.path
     }
+}
 
-    /// Makes `path` that of a folder, below which entries have this `depth`.
-    fn go_to(&mut self, number: usize, mut folder: Option<usize>, mut depth: usize) {
-        let block = &*self.list[number];
+impl InBlock {
+    /// Where the folder of an entry is in the block; `None` if it is in one before, or the root.
+    fn folder(&self, block: &Block, at: usize) -> Option<usize> {
+        match self.folders.get(at) {
+            Some(folder) => Some(*folder).filter(|at| *at != BEFORE).map(usize::from),
+            None => block.parent_of(at, block.depth(at)),
+        }
+    }
+
+    /// Makes `path` that of the folder of an entry.
+    fn go_to_folder(&mut self, block: &Block, at: usize) {
+        let (mut folder, mut depth) = (self.folder(block, at), block.depth(at));
         let mut above = Vec::new();
         while let Some(at) = folder.filter(|at| *at > 0) {
             above.push(at);
             depth -= 1;
-            folder = self.folder(number, at);
+            folder = self.folder(block, at);
         }
         // What is above the first entry of a block is above all that has no folder in it.
         let start = match folder {
@@ -192,32 +224,16 @@ impl<'a> Paths<'a> {
         self.path.clear();
         self.path.extend_from_slice(start);
         for at in above.into_iter().rev() {
-            self.add_name(block, at);
+            add_name(&mut self.path, block, at);
         }
-        self.of_folder = self.path.len();
     }
+}
 
-    fn add_name(&mut self, block: &Block, at: usize) {
-        if !self.path.is_empty() {
-            self.path.push(path::SEPARATOR);
-        }
-        self.path.extend(block.name(at));
+fn add_name(path: &mut Vec<u8>, block: &Block, at: usize) {
+    if !path.is_empty() {
+        path.push(path::SEPARATOR);
     }
-
-    /// Where the folder of an entry is in its block; `None` if it is in one before, or the root.
-    fn folder(&mut self, number: usize, at: usize) -> Option<usize> {
-        let block = &*self.list[number];
-        let Some(folders) = &mut self.folders else {
-            return block.parent_of(at, block.depth(at));
-        };
-        let folders = &mut folders[number];
-        if folders.is_empty() {
-            *folders = folders_in(block);
-        }
-        Some(folders[at])
-            .filter(|at| *at != BEFORE)
-            .map(usize::from)
-    }
+    path.extend(block.name(at));
 }
 
 /// For each entry the nearest one before it that is one less deep, or [`BEFORE`].

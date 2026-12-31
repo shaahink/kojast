@@ -337,7 +337,8 @@ mod tests {
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
-    const HOUR: Duration = Duration::from_secs(3600);
+    /// Longer than any wait here takes, and short enough for a test that waits in vain to end.
+    const LIMIT: Duration = Duration::from_secs(120);
 
     fn file(size: u64) -> Look {
         Look::Entry(Entry {
@@ -375,7 +376,7 @@ mod tests {
     fn an_answer_far_over_the_bound_is_refused_before_a_row_is_made() -> Fallible<()> {
         let (questions, _messages) = questions()?;
         // Whoever makes one on another thread needs it, and would be told that others are busy.
-        let _turn = questions.turns.take(HOUR);
+        let _turn = questions.turns.take(LIMIT);
         for sort in ["path", "size"] {
             ROWS_MADE.set(0);
             let line = format!(r#"{{"search":"file","limit":0,"sort":"{sort}"}}"#);
@@ -475,7 +476,7 @@ mod tests {
     #[test]
     fn who_gets_no_turn_is_told_by_a_code_and_a_small_answer_needs_none() -> Fallible<()> {
         let questions = questions_about_problems()?;
-        let turn = questions.turns.take(HOUR);
+        let turn = questions.turns.take(LIMIT);
         assert_eq!(
             field(questions.answer(ALL_PROBLEMS, usize::MAX), "code")?,
             "busy"
@@ -503,13 +504,13 @@ mod tests {
         assert_eq!(field(refused, "code")?, "too_large");
         assert!(is_free(&questions));
         let panics = catch_unwind(AssertUnwindSafe(|| {
-            let _turn = questions.turns.take(HOUR);
+            let _turn = questions.turns.take(LIMIT);
             assert!(is_free(&questions), "on purpose");
         }));
         assert!(panics.is_err() && is_free(&questions));
 
-        questions.patience = HOUR;
-        let turn = questions.turns.take(HOUR);
+        questions.patience = LIMIT;
+        let turn = questions.turns.take(LIMIT);
         let done = AtomicUsize::new(0);
         thread::scope(|scope| {
             for _ in 0..3 {
@@ -533,13 +534,15 @@ mod tests {
         let waiting =
             || -> Fallible<usize> { Ok(turns.line.lock().map_err(|_| "a panic")?.numbers.len()) };
         let had = Mutex::new(Vec::new());
-        let first = turns.take(HOUR);
+        let first = turns.take(LIMIT);
         thread::scope(|scope| -> Fallible<()> {
             for n in 0..5 {
                 let (turns, had) = (&turns, &had);
                 scope.spawn(move || {
-                    let turn = turns.take(HOUR);
-                    had.lock().unwrap_or_else(PoisonError::into_inner).push(n);
+                    let turn = turns.take(LIMIT);
+                    if turn.is_some() {
+                        had.lock().unwrap_or_else(PoisonError::into_inner).push(n);
+                    }
                     drop(turn);
                 });
                 while waiting()? < n + 2 {
@@ -617,7 +620,7 @@ mod tests {
         let number = |name| -> Fallible<usize> { Ok(std::env::var(name)?.parse()?) };
         let clients = number("KOJAST_TEST_CLIENTS")?;
         let mut questions = made_up(number("KOJAST_TEST_FILES")?)?.0;
-        questions.patience = HOUR;
+        questions.patience = LIMIT;
         let all_there = std::sync::Barrier::new(clients);
         thread::scope(|scope| {
             for _ in 0..clients {

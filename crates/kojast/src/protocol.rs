@@ -556,37 +556,51 @@ impl Line for Answer<'_> {
 }
 
 fn write_row(out: &mut Vec<u8>, row: &Row) -> serde_json::Result<()> {
-    let is_plain = |text: &&str| text.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-    let Some(path) = row.path.to_str().filter(is_plain) else {
+    // Looks at every byte, and is faster for it than to stop at the first.
+    let is_plain = |text: &&str| {
+        let bytes = text.as_bytes().iter();
+        bytes.fold(true, |all, byte| all & matches!(byte, b' '..=b'~'))
+    };
+    let path = row.path.to_str().filter(is_plain);
+    let (Some(path), Ok(modified)) = (path, u64::try_from(row.entry.modified)) else {
         return write_json(out, row);
     };
-    out.extend(br#"{"path":""#);
+    out.extend_from_slice(br#"{"path":""#);
     let is_escaped = |byte: &u8| matches!(byte, b'"' | b'\\');
     let mut rest = path.as_bytes();
     while let Some(at) = rest.iter().position(is_escaped) {
         out.extend_from_slice(&rest[..at]);
-        out.extend([b'\\', rest[at]]);
+        out.extend_from_slice(&[b'\\', rest[at]]);
         rest = &rest[at + 1..];
     }
     out.extend_from_slice(rest);
-    let kind = match row.entry.kind {
-        Kind::File => "file",
-        Kind::Folder => "folder",
-        Kind::Link => "link",
-        Kind::Other => "other",
+    let kind: &[u8] = match row.entry.kind {
+        Kind::File => br#"","kind":"file","size":"#,
+        Kind::Folder => br#"","kind":"folder","size":"#,
+        Kind::Link => br#"","kind":"link","size":"#,
+        Kind::Other => br#"","kind":"other","size":"#,
     };
-    let modified = row.entry.modified;
-    let written = match row.entry.size {
-        Some(size) => write!(
-            out,
-            r#"","kind":"{kind}","size":{size},"modified":{modified}}}"#
-        ),
-        None => write!(
-            out,
-            r#"","kind":"{kind}","size":null,"modified":{modified}}}"#
-        ),
-    };
-    written.map_err(serde_json::Error::io)
+    out.extend_from_slice(kind);
+    match row.entry.size {
+        Some(size) => write_number(out, size),
+        None => out.extend_from_slice(b"null"),
+    }
+    out.extend_from_slice(br#","modified":"#);
+    write_number(out, modified);
+    out.push(b'}');
+    Ok(())
+}
+
+fn write_number(out: &mut Vec<u8>, mut number: u64) {
+    let mut digits = [b'0'; 20]; // As many as the largest has.
+    let mut first = digits.len() - 1;
+    while number > 9 {
+        digits[first] += (number % 10) as u8;
+        number /= 10;
+        first -= 1;
+    }
+    digits[first] += number as u8;
+    out.extend_from_slice(&digits[first..]);
 }
 
 /// One line with its end, which the `bound` does not count. `room` is taken for it at the
