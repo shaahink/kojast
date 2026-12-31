@@ -33,8 +33,8 @@ usage: cargo xtask check [--quick]
        cargo xtask soak [--seed 1] [--changes 2000000] [--minutes 60]
                         [--with-deliberate-fault]
        cargo xtask bench-report [--check]
-       cargo xtask bench-compare OLD NEW
-       cargo xtask bench-compare RUN
+       cargo xtask bench-compare [--line] OLD NEW
+       cargo xtask bench-compare [--line] RUN
        cargo xtask release-notes VERSION
 
 check is the gate: format, lints, tests, compare, churn with seeds 2 to 10 (the tests run
@@ -84,13 +84,16 @@ bench-report writes the tables in bench/RESULTS.md from the records that
 tools/measure.ps1 wrote; with --check it writes nothing and exits with 1 if they are
 out of date, or if a record and the lines of index.jsonl do not go together.
 bench-compare takes two records, each a file or a run id, or one, and then compares the
-two builds measured in it, old and new. A missed target is said and is not red.
+two builds measured in it, old and new. A missed target is said and is not red. The last
+line names every must that is missed or has no figure; with --line there is only one line,
+the same as JSON.
 exit codes of bench-compare:
-          0  every ratio of new to old is within its limit in bench/targets.toml
-          1  one is not, or was not measured at least twice on each side
+          0  within the limits of bench/targets.toml, and every must is met
+          1  a ratio or the stop rule is over its limit, or lacks its figure
           2  the records decide nothing: in use, disturbed, a trial, a failed section,
-             or taken under different conditions
+             too few samples, or taken under different conditions
           3  they could not be read
+          4  nothing is red, but a must is missed or has no figure
 
 release-notes prints what CHANGELOG.md has under the heading of VERSION, such as 0.1.0, and
 prints nothing and exits with 3 if there is no such heading or nothing stands under it. A
@@ -125,6 +128,7 @@ enum Command {
     BenchCompare {
         first: String,
         second: Option<String>,
+        only_line: bool,
     },
     ReleaseNotes {
         version: String,
@@ -147,8 +151,12 @@ fn main() -> ExitCode {
         Command::BenchReport { check } => {
             return bench_exit(bench::report(check).map(|is_good| u8::from(!is_good)));
         }
-        Command::BenchCompare { first, second } => {
-            return bench_exit(bench::compare(&first, second.as_deref()));
+        Command::BenchCompare {
+            first,
+            second,
+            only_line,
+        } => {
+            return bench_exit(bench::compare(&first, second.as_deref(), only_line));
         }
         Command::ReleaseNotes { version } => {
             return bench_exit(release::print_notes(&version).map(|()| 0));
@@ -204,13 +212,16 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     if command == "bench-report" || command == "bench-compare" {
         let words: Option<Vec<String>> = args.map(|arg| arg.into_string().ok()).collect();
         let words = words.ok_or("a name that is not Unicode")?;
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let only_line = command == "bench-compare" && words.first() == Some(&"--line");
+        words.drain(..usize::from(only_line));
         return match (command == "bench-report", words.as_slice()) {
             (true, []) => Ok(Command::BenchReport { check: false }),
             (true, ["--check"]) => Ok(Command::BenchReport { check: true }),
             (false, [first, rest @ ..]) if rest.len() < 2 => Ok(Command::BenchCompare {
                 first: first.to_string(),
                 second: rest.first().map(ToString::to_string),
+                only_line,
             }),
             _ => Err("bench-report takes --check, bench-compare one or two records".into()),
         };

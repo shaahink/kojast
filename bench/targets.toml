@@ -1,8 +1,12 @@
 # The targets, one row per scenario and metric: [scenario.metric], named as in the records.
 # `cargo xtask bench-compare` and `bench-report` read this file. Only this much of TOML is
-# understood: a header, `key = number`, `key = "text"`, and comments.
+# understood: a header, `key = number`, `key = "text"`, and comments. A scenario or a key that is
+# not known is an error.
 #
-#   must, stretch          the median, in the metric's own unit; sizes in bytes
+#   unit                   of the median, as in the records: ms, s, bytes or bytes_per_entry. Every
+#                          row with a must has one. A figure in another unit, or a figure to
+#                          compare with in another, was not measured
+#   must, stretch          the median, in `unit`
 #   must_p99, stretch_p99  the slowest 1% (the 99th percentile), with one client asking. Eight at once miss it in the prototype and are judged again by W26c (X16)
 #   ratio                  new over old, at most. Over it is red; from fewer than 6 samples a
 #                          side it is not judged
@@ -18,16 +22,20 @@
 #                          root: the harder of the two counts
 #
 # The ratio of 1.2 is the rule in TRACKER.md: worse by more than a fifth is not merged until
-# the cause is named. A "must" is never loosened without a line for the owner.
+# the cause is named. A "must" is never loosened without a line for the owner. `bench-compare`
+# names every must that is missed, and by itself every must that has no figure in the record.
+# A row without a key is a figure that is looked at and judged by nothing.
 # The close of phase two is given in comments, from tracker/week-2.md, with Everything beside it.
 
-# The records of this commit are "the phase's start" in bench/RESULTS.md.
-phase_start = "7c4512b"
+# The commit phase four starts from: "the phase's start" in bench/RESULTS.md. Its figures come
+# from the session of "Now" when it was the old build there.
+phase_start = "e3a3da4"
 
 # C:\Code, about 650,000 entries. Everything answers over all it holds, 1.19 million; limited to
 # this folder it holds 102,673, so its figures are read with both counts.
 
 [code.search_no_match] # 61 ms; Everything 14, limited to the root 10
+unit = "ms"
 stop_of = "everything"
 stop = 1.5
 must = 10
@@ -39,6 +47,7 @@ must_of = 1.0
 ratio = 1.2
 
 [code.search_e] # 66 ms; Everything 13
+unit = "ms"
 stop_of = "everything"
 stop = 1.5
 must = 10
@@ -96,23 +105,28 @@ stop_of = "everything"
 stop = 1.5
 
 [code.status] # the floor of a round trip; its must is only that it is measured
+unit = "ms"
 stretch = 1
 
 [code.one_command] # 72 ms; Everything's es.exe 230
+unit = "ms"
 must = 40
 stretch = 20
 ratio = 1.2
 
 [code.memory_per_entry] # 264; Everything 108
+unit = "bytes_per_entry"
 must = 80
 stretch = 60
 ratio = 1.2
 
 [code.memory_per_entry_after_500k_changes] # with packing; judged after W27
+unit = "bytes_per_entry"
 must = 80
 stretch = 65
 
 [code.memory_after_2m_changes] # growth in the second half of two million changes
+unit = "bytes"
 of = "memory_after_1m_changes"
 must_of = 1.05
 stretch_of = 1.0
@@ -125,30 +139,61 @@ stretch_ratio = 0.8
 # asked without pause from the last file on, which is `asked_after` here. 3.3 s after W26c, 1.5 s
 # after W28.
 [code.burst_made_asked_throughout]
+unit = "s"
 must = 3.3
 stretch = 1.1
 ratio = 1.2
 
 [code.burst_made_asked_after]
+unit = "s"
 must = 3.3
 stretch = 1.1
 ratio = 1.2
 
 [code.question_during_burst]
+unit = "ms"
 must_p99 = 50
 stretch_p99 = 10
 
 [code.first_answer_during_scan] # about 295 ms, informal
+unit = "ms"
 must = 100
 stretch = 20
 
 [code.peak_resident_all_rows] # 326 MiB; Everything 419
+unit = "bytes"
 of = "resident_after_scan"
 must_of = 1.25
 stretch_of = 1.1
 ratio = 1.2
 
+[code.all_rows] # s, from the question to the last row; no session measures it yet
+
+# A change is seen in under 1 s (K108), in ms.
+
+[code.file_made_seen] # 6.4; Everything 267
+unit = "ms"
+must = 1000
+
+[code.file_removed_seen] # 2.4; Everything 424
+unit = "ms"
+must = 1000
+
+[code.start_from_saved_index] # s; K108. No figure before the saved index is built (W31)
+unit = "s"
+must = 1
+
+# Eight clients at once, without a must until the cause of their slowest 1% is known (R10,
+# X70). No session measures them yet.
+
+[code.eight_clients_search_no_match]
+
+[code.eight_clients_search_e]
+
+[code.eight_clients_search_e_by_size]
+
 [code.recovery] # 7.8 s, where a first scan took 5.65
+unit = "s"
 of = "first_scan"
 must_of = 1.1
 stretch_of = 1.0
@@ -157,6 +202,7 @@ ratio = 1.2
 # The whole drive, 2.7 million entries.
 
 [whole-drive.search_no_match] # 309 ms
+unit = "ms"
 stop_of = "everything"
 stop = 1.5
 must = 20
@@ -166,6 +212,7 @@ stretch_p99 = 10
 ratio = 1.2
 
 [whole-drive.search_e]
+unit = "ms"
 stop_of = "everything"
 stop = 1.5
 must = 20
@@ -175,6 +222,7 @@ stretch_p99 = 20
 ratio = 1.2
 
 [whole-drive.search_e_by_size]
+unit = "ms"
 stop_of = "everything"
 stop = 1.5
 must = 25
@@ -185,7 +233,9 @@ ratio = 1.2
 
 # The other questions that both are asked: only the stop rule.
 
-[whole-drive.search_cargo_toml]
+[whole-drive.search_cargo_toml] # the selective question of K108
+unit = "ms"
+must = 10
 stop_of = "everything"
 stop = 1.5
 
@@ -226,22 +276,43 @@ stop_of = "everything"
 stop = 1.5
 
 [whole-drive.status]
+unit = "ms"
 stretch = 1
 
 [whole-drive.memory_per_entry] # 282
+unit = "bytes_per_entry"
 must = 80
 stretch = 60
 ratio = 1.2
+
+[whole-drive.start_from_saved_index] # s; K108. No figure before W31
+unit = "s"
+must = 1
 
 [whole-drive.first_scan] # 29.3 s with a warm cache
 ratio = 1.1
 stretch_ratio = 0.8
 
-# The corpus in the container, 1.15 million entries. Its must for memory is 1.25 times the figure of
-# Windows at the close; it is reported and stops nothing, so there is no ratio.
+# The corpus in the container, 1.15 million entries. No row here has a must. Memory is reported and
+# stops nothing, so there is no ratio.
 
 [linux.memory_per_entry] # 333, anonymous memory; what the kernel holds for the watches is not in it
+unit = "bytes_per_entry"
 stretch = 90
+
+[linux.peak_resident_all_rows] # 370 MiB
+of = "resident_after_scan"
+stretch_of = 1.25
+
+[linux.all_rows] # s; no session measures it yet
+
+[linux.file_made_seen] # ms
+unit = "ms"
+stretch = 1000
+
+[linux.file_removed_seen]
+unit = "ms"
+stretch = 1000
 
 [linux.search_no_match]
 ratio = 1.2
@@ -256,9 +327,11 @@ stretch_ratio = 0.8
 # Ten million made-up entries (W40).
 
 [ten-million.search_e]
+unit = "ms"
 must = 50
 stretch = 25
 
 [ten-million.memory_per_entry]
+unit = "bytes_per_entry"
 must = 80
 stretch = 60
