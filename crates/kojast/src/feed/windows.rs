@@ -64,6 +64,9 @@ pub struct Feed {
     led_to: BTreeMap<PathBuf, OsString>,
     /// Folders in which a short name went, by the records of this batch.
     shortened: BTreeMap<PathBuf, Shortened>,
+    /// How many folders had all their files asked.
+    #[cfg(test)]
+    asked: std::cell::Cell<usize>,
 }
 
 /// What is to be done about a folder in which short names went: see `Feed::let_go`.
@@ -126,6 +129,8 @@ impl Feed {
             renamed: None,
             led_to: BTreeMap::new(),
             shortened: BTreeMap::new(),
+            #[cfg(test)]
+            asked: Default::default(),
         };
         // `place` was opened first and is still there, so both are the same folder.
         place.look().map_err(failed)?;
@@ -236,6 +241,8 @@ impl Feed {
 
     /// The files of which `folder` says something else than they do.
     fn old_in(&self, folder: &Path) -> Vec<OsString> {
+        #[cfg(test)]
+        self.asked.set(self.asked.get() + 1);
         let full = self.root.join(folder);
         let Listing::Names(names) = list(&full) else {
             return Vec::new();
@@ -813,6 +820,8 @@ mod tests {
         markers: u32,
         /// Whether listings are made at the end only, and not after each event.
         is_slow: bool,
+        /// How many listings were made.
+        listings: usize,
         root: PathBuf,
         _temp: Temp,
     }
@@ -830,6 +839,7 @@ mod tests {
                 live: Live::new(),
                 markers: 0,
                 is_slow: false,
+                listings: 0,
                 root: temp.0.clone(),
                 _temp: temp,
             })
@@ -866,6 +876,7 @@ mod tests {
             while let Some(work) = self.live.next_work() {
                 if let Work::List(folder, point) | Work::ListLater(folder, point, _) = work {
                     let listing = list(&self.root.join(&folder));
+                    self.listings += 1;
                     self.live.listed(&folder, point, listing)?;
                 }
             }
@@ -1173,6 +1184,33 @@ mod tests {
             let wrong = held.wrong()?;
             assert!(wrong.is_empty(), "{said:?}: {wrong:?}");
         }
+        Ok(())
+    }
+
+    /// Pictures of a camera. By the records of a rename such a name can be a short one that was
+    /// set by hand, but the index has it, so it is a real one.
+    #[test]
+    fn real_names_in_capitals_that_go_have_no_folder_listed_and_no_file_asked() -> TestResult {
+        const FILES: usize = 300;
+        let mut held = Held::new()?;
+        let at = |name: &str, n| held.root.join(format!("{name}{n:04}.JPG"));
+        let (old, new): (Vec<_>, Vec<_>) =
+            (0..FILES).map(|n| (at("IMG_", n), at("SEA_", n))).unzip();
+        for path in &old {
+            fs::write(path, "")?;
+        }
+        held.catch_up()?;
+        for (old, new) in old.iter().zip(&new) {
+            fs::rename(old, new)?;
+        }
+        held.catch_up()?;
+        (held.listings, _) = (0, held.feed.asked.take());
+        for path in &new {
+            fs::remove_file(path)?;
+        }
+        held.catch_up()?;
+        assert!(held.wrong()?.is_empty());
+        assert_eq!((held.listings, held.feed.asked.take()), (0, 0));
         Ok(())
     }
 
