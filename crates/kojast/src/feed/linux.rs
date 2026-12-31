@@ -24,6 +24,7 @@ use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::Error;
+use crate::walk::is_gone;
 
 /// What to report about each folder. `MODIFY` is needed beside `CLOSE_WRITE` for a
 /// new size or time without a write (`every_kind_of_edit_is_reported_under_the_name_used`).
@@ -456,8 +457,12 @@ impl Feed {
         let now = self.read_table()?;
         // While the root is away its paths are not those of the table. Whoever takes this looks
         // for it, and has it watched and read again if it is back: then the table is compared.
-        // Dropped: why it is not there. That look says it.
-        self.is_behind = place_of(&self.root).ok() != Some(self.was);
+        // If a folder above it is shut for a while, the paths in the table stay, unless the root is
+        // away as well. So the table is compared, and once more later. Each look at what has
+        // changed fails until then, and is made again.
+        let is = place_of(&self.root);
+        self.is_old = is.is_err();
+        self.is_behind = is.map_or_else(|e| is_gone(&e), |is| is != self.was);
         if self.is_behind {
             return Ok(vec![Event::Name(PathBuf::new(), Change::Unsure)]);
         }
@@ -521,10 +526,9 @@ impl Feed {
             return;
         }
         self.untold.extend(path.parent().map(Path::to_path_buf));
-        match why {
-            Some(why) => drop(self.unreported.insert(path.to_path_buf(), why)),
-            None => drop(self.unreported.remove(path)),
-        }
+        self.unreported.remove(path);
+        self.unreported
+            .extend(why.map(|why| (path.to_path_buf(), why)));
     }
 
     /// The times or the access of the folder at `path` have changed. Whether it is still
@@ -1184,6 +1188,22 @@ mod tests {
             "d/new/f",
             ""
         )?);
+        Ok(())
+    }
+
+    /// It cannot be seen then, but it is not away: to read all of it again would lose all of it.
+    #[test]
+    fn a_root_below_a_shut_folder_is_not_taken_for_another()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (mut feed, _reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        mounts.are(&[(30, "/", &mounts.root.join("d"))])?;
+        set_mode(&mounts.temp.0, 0)?;
+        let found = feed.look_again();
+        set_mode(&mounts.temp.0, 0o700)?;
+        assert_eq!(found?, [unsure("d")]);
+        assert_eq!(feed.look_again()?, []);
         Ok(())
     }
 
