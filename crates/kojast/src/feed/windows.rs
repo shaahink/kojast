@@ -18,7 +18,7 @@
 #[path = "windows_calls.rs"]
 mod calls;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
@@ -59,8 +59,11 @@ pub struct Feed {
     known_short: BTreeSet<OsString>,
     /// The name in the last record, if that was the first half of a rename.
     renamed: Option<OsString>,
-    /// Folders in which a short name went, by the records of this batch: see `what_is_old_in`.
-    shortened: BTreeSet<PathBuf>,
+    /// What each short name led to when it was last looked up. None after a loss.
+    led_to: BTreeMap<PathBuf, OsString>,
+    /// Folders in which a short name went, by the records of this batch, and what it had led
+    /// to: see `what_is_old_in`.
+    shortened: BTreeSet<(PathBuf, Option<OsString>)>,
 }
 
 /// Where the root is.
@@ -107,6 +110,7 @@ impl Feed {
             begun: Some(begun),
             known_short: BTreeSet::new(),
             renamed: None,
+            led_to: BTreeMap::new(),
             shortened: BTreeSet::new(),
         };
         // `place` was opened first and is still there, so both are the same folder.
@@ -148,6 +152,7 @@ impl Feed {
         if batch.is_empty() {
             // `an_overflow_is_a_read_without_bytes_and_the_feed_recovers`
             self.renamed = None;
+            self.led_to.clear();
             return Ok(vec![Event::Lost]);
         }
         let record = Record::take(batch)?;
@@ -169,9 +174,12 @@ impl Feed {
         let mut events = Vec::from_iter(self.event(&record.name, change));
         self.renamed = is_old.then_some(record.name);
         if batch.is_empty() {
-            // Once for all that went, as each file in there is asked.
-            for folder in std::mem::take(&mut self.shortened) {
-                events.extend(self.what_is_old_in(&folder));
+            // After all of them, as each has the folder read anew; a folder before what is in it.
+            for (folder, was) in std::mem::take(&mut self.shortened) {
+                match was {
+                    Some(name) => events.push(Event::Name(folder.join(name), Change::Edited)),
+                    None => events.extend(self.what_is_old_in(&folder)),
+                }
             }
         }
         Ok(events)
@@ -179,9 +187,9 @@ impl Feed {
 
     /// While a short name is being taken away, its folder has an old size and time of the file,
     /// and nothing is reported when that is over
-    /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the files are
-    /// asked themselves. If one says something else, the folder is read anew, which ends any
-    /// listing that is still to come, and what is seen of that file after it counts.
+    /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the file is
+    /// looked at after the folder is read anew, which ends any listing that is still to come. If
+    /// nobody knows which one it was, all are asked, and those that say something else are it.
     fn what_is_old_in(&self, folder: &Path) -> Vec<Event> {
         let full = self.root.join(folder);
         let Listing::Names(names) = list(&full) else {
@@ -245,7 +253,9 @@ impl Feed {
                 // nothing about the folder itself, and what replaces that has an event of its
                 // own too. But what was changed below another folder that had the name only
                 // reading all of it finds.
-                self.shortened.insert(path.clone());
+                let was = self.led_to.remove(&path.join(&part));
+                let is_known = is_known || was.as_ref().is_some_and(|was| *was != part);
+                self.shortened.insert((path.clone(), was));
                 let change = if is_known {
                     Change::Unsure
                 } else {
@@ -257,6 +267,7 @@ impl Feed {
                 // If the short name has gone to something else since the change, then what
                 // had it has an event of its own for that, or the short name has, as above.
                 Ok(real) => {
+                    self.led_to.insert(path.join(&part), real.clone());
                     // Also if it is the real name there: that can be another folder's, which
                     // got it since.
                     if !is_last && !is_known {
@@ -976,7 +987,8 @@ mod tests {
         Ok(())
     }
 
-    /// Each file of the folder is asked then, so it is done once for all that a read gave.
+    /// Each file of the folder is asked then, so it is done once for all that a read gave, and
+    /// not if the name was looked up before.
     #[test]
     fn the_files_are_asked_once_for_all_short_names_that_went() -> TestResult {
         let temp = Temp::new()?;
@@ -995,10 +1007,21 @@ mod tests {
         ];
         let mut two: &[u8] = &two.concat();
         assert_eq!(feed.next_events(&mut two)?, std::slice::from_ref(&touched));
-        let last = [touched, again, edited("a long name")];
+        let last = [touched.clone(), again.clone(), edited("a long name")];
         assert_eq!(feed.next_events(&mut two)?, last);
         let other = record(0, FILE_ACTION_MODIFIED, "other");
         assert_eq!(feed.next_events(&mut other.as_slice())?, [edited("other")]);
+        fs::write(temp.0.join("1"), "")?;
+        fs::write(temp.0.join("x~1"), "")?;
+        // Real names of that form. The second is not taken for set by hand.
+        for (name, listed) in [("1", again), ("x~1", touched)] {
+            let new = record(0, FILE_ACTION_RENAMED_NEW_NAME, name);
+            let appeared = Event::Name(name.into(), Change::Appeared);
+            assert_eq!(feed.next_events(&mut new.as_slice())?, [appeared]);
+            let gone = record(0, FILE_ACTION_REMOVED, name);
+            let said = feed.next_events(&mut gone.as_slice())?;
+            assert_eq!(said, [listed, edited(name)]);
+        }
         drop(stripping);
         Ok(())
     }
