@@ -41,18 +41,55 @@ $pwsh = [Environment]::ProcessPath
 exit $LASTEXITCODE
 '@
     says   = @'
-[Environment]::GetCommandLineArgs() + $PWD.Path | ConvertTo-Json | Set-Content "$env:KOJAST_SLOT_TEST/said"
+@{ raw = [Environment]::GetCommandLineArgs(); args = @($args); folder = $PWD.Path } | ConvertTo-Json | Set-Content "$env:KOJAST_SLOT_TEST/said"
 exit 7
 '@
-    # In place of OneDrive's program: notes what it was asked, and once started it stays.
-    drive  = @'
-param($asked)
-Add-Content "$PSScriptRoot/events" "drive $asked"
-if ($asked -eq '/shutdown') { exit }
-$env:KOJAST_SLOT_TEST = $PSScriptRoot
-& "$PSScriptRoot/hold.ps1" drive
+    # Runs a window in a console of its own and sends Ctrl+C to all of it when the session runs.
+    ctrlc  = @'
+param($window)
+Add-Type -Namespace Win -Name Console -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool ignore); [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint group);'
+$null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) # what is started now hears it
+$start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
+foreach ($one in '-NoProfile', '-File', $window, "& '$PSScriptRoot/hold.ps1' session", 'exit 0') { $start.ArgumentList.Add($one) }
+$start.UseShellExecute = $false
+$process = [Diagnostics.Process]::Start($start)
+while (-not (Test-Path "$PSScriptRoot/started-session") -and -not $process.HasExited) { Start-Sleep -Milliseconds 50 }
+$null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+$null = [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
+$process.WaitForExit()
+exit $process.ExitCode
 '@
 }
+
+# In place of OneDrive: one instance, which takes its time to shut down (the file slow, in seconds)
+# and may refuse to start (the file refuse: once, or always). It notes what it was asked.
+$standIn = Join-Path ([IO.Path]::GetTempPath()) "kojast-stand-in-$PID.exe"
+$source = [IO.Path]::ChangeExtension($standIn, 'cs')
+Set-Content $source @'
+using System; using System.Diagnostics; using System.IO; using System.Threading;
+static class Drive {
+    static string At(string name) { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name); }
+    static void Note(string what) {
+        for (int n = 0; n < 200; n++) { try { File.AppendAllText(At("events"), "drive " + what + "\r\n"); return; } catch (IOException) { Thread.Sleep(20); } }
+    }
+    static void Main(string[] args) {
+        Note(args[0]);
+        if (args[0] == "/shutdown") { File.WriteAllText(At("shut"), ""); return; }
+        if (File.Exists(At("refuse"))) { if (File.ReadAllText(At("refuse")).Trim() == "once") File.Delete(At("refuse")); return; }
+        FileStream one;
+        try { one = new FileStream(At("instance"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); } catch (IOException) { Note("second"); return; }
+        File.Delete(At("shut"));
+        File.WriteAllText(At("new-drive"), Process.GetCurrentProcess().Id.ToString());
+        File.Delete(At("started-drive")); File.Move(At("new-drive"), At("started-drive"));
+        var clock = Stopwatch.StartNew();
+        while (!File.Exists(At("shut")) && !File.Exists(At("go-drive")) && clock.Elapsed.TotalSeconds < 300) Thread.Sleep(20);
+        if (File.Exists(At("slow"))) Thread.Sleep(1000 * int.Parse(File.ReadAllText(At("slow")).Trim()));
+        GC.KeepAlive(one);
+    }
+}
+'@
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$standIn" $source
+if ($LASTEXITCODE) { throw 'the stand-in for OneDrive was not built' }
 
 function Wait-Until([scriptblock]$what, [string]$for) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -68,6 +105,7 @@ function Start-Script([string[]]$arguments) {
     foreach ($one in @('-NoProfile', '-File') + $arguments) { $start.ArgumentList.Add($one) }
     $start.WorkingDirectory = $folder
     $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true # a console of its own, for Ctrl+C
     $start.RedirectStandardOutput = $start.RedirectStandardError = $start.RedirectStandardInput = $true
     $process = [Diagnostics.Process]::Start($start)
     $process.StandardInput.Close()
@@ -101,10 +139,26 @@ function Get-Started([string]$name) {
     $script:begun += $process
     $process
 }
-function Set-Drive {
-    Set-Content "$folder/drive.cmd" "@`"$pwsh`" -NoProfile -File `"$folder\drive.ps1`" %1"
-    Set-Content "$folder/onedrive-path.txt" "$folder\drive.cmd"
+# OneDrive as it is before a window: noted, and running unless -Stopped.
+function Set-Drive([switch]$Stopped) {
+    Copy-Item $standIn "$folder/OneDrive.exe"
+    Set-Content "$folder/onedrive-path.txt" "$folder\OneDrive.exe"
+    if ($Stopped) { return }
+    Start-Process "$folder/OneDrive.exe" '/background'
+    Wait-Until { Test-Started drive } 'OneDrive to run before the window'
+    Get-Started drive
 }
+# OneDrive runs again, as another process than before, and nothing says that a window is open.
+function Assert-Again($before) {
+    Wait-Until { $before.HasExited } 'the first OneDrive to end'
+    Wait-Until { (Get-Content "$folder/started-drive") -ne $before.Id } 'OneDrive to be started again'
+    Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be removed'
+    $again = Get-Started drive
+    Assert (-not $again.HasExited) 'OneDrive runs after the window'
+    $again
+}
+function Get-Events { (Get-Content "$folder/events") -join '|' }
+function Set-Mark($id, $started) { Set-Content "$folder/measuring" (@{ id = $id; started = $started; ran = $false } | ConvertTo-Json -Compress) }
 
 $tests = [ordered]@{
     'two wrapped scripts that take a place themselves both end' = {
@@ -173,11 +227,20 @@ $tests = [ordered]@{
         Assert-Code $b 0 b
     }
     'the command gets its arguments and folder, and gives its exit code' = {
-        $p = Start-Script $slot, '--', $pwsh, '-NoProfile', '-File', "$folder/says.ps1", 'a b', '--', '-Minutes', '', 'x,y', 'q"q'
-        Assert-Code $p 7 'the wrapper'
-        $said = Get-Content -Raw "$folder/said" | ConvertFrom-Json
-        Assert (($said[-7..-2] -join '|') -ceq 'a b|--|-Minutes||x,y|q"q') "the arguments are as given: $($said -join '|')"
-        Assert ($said[-1] -eq $folder) 'the folder is the caller''s'
+        $hard = 'a b', '', 'q"q', 'x,y', '--target-dir=C:\x y', '--volume=C:\Code:/src:ro', '-v:x', '-x:', '-x:$true', '-Minutes', '-Session', '$PWD', '*', 'end\', 'a b\', '--', '-c', '--', "'"
+        $says = "$folder/says.ps1"
+        $direct = Start-Script (@($says) + $hard) # what pwsh itself hands to a script
+        Assert-Code $direct 7 'the script alone'
+        $alone = Get-Content -Raw "$folder/said" | ConvertFrom-Json
+        foreach ($way in @($pwsh, '-NoProfile', '-File', $says), @($says)) {
+            Remove-Item "$folder/said"
+            Assert-Code (Start-Script (@($slot, '-Minutes', '1', '--') + $way + $hard)) 7 'the wrapper'
+            $said = Get-Content -Raw "$folder/said" | ConvertFrom-Json
+            $raw = $said.raw[-$hard.Count..-1]
+            Assert (($raw -join '|') -ceq ($hard -join '|')) "the program gets them as given: $($raw -join '|')"
+            Assert (($said.args -join '|') -ceq ($alone.args -join '|')) "a script gets them as without the wrapper: $($said.args -join '|')"
+            Assert ($said.folder -eq $folder) 'the folder is the caller''s'
+        }
         Assert-Code (Start-Script $slot, $pwsh, '-Version') 2 'a call without --'
         Assert-Code (Start-Script $slot, '-Minutes', '-1', '--', $pwsh, '-Version') 2 'a limit below nought'
     }
@@ -197,34 +260,86 @@ $tests = [ordered]@{
         Assert ($inside.Err.Result -match 'inside a build place') 'it is refused for its place'
     }
     'a window starts OneDrive again when a session throws' = {
-        Set-Drive
+        $before = Set-Drive
         $note = 'Add-Content "$env:KOJAST_SLOT_TEST/events" "{0} $env:KOJAST_SLOT $(Test-Path $env:KOJAST_SLOT_TEST/measuring)"'
         $w = Start-Script $window, (($note -f 'one') + '; throw "on purpose"'), ($note -f 'two')
         Assert-Code $w 1 'the window'
-        Wait-Until { Test-Started drive } 'OneDrive to be started'
-        $events = (Get-Content "$folder/events") -join '|'
-        Assert ($events -eq 'drive /shutdown|one session True|two session True|drive /background') "in this order: $events"
-        Assert (-not (Test-Path "$folder/measuring")) 'the window is no longer marked as open'
-        $drive = Get-Started drive
-        Assert (-not $drive.HasExited) 'OneDrive outlives the window'
+        $drive = Assert-Again $before
+        Assert ((Get-Events) -eq 'drive /background|drive /shutdown|one session True|two session True|drive /background') "in this order: $(Get-Events)"
         Assert ($drive.SessionId -eq (Get-Process -Id $PID).SessionId) 'OneDrive runs on the desktop of the user'
-        Send-Go drive
-        Wait-Until { $drive.HasExited } 'the stand-in to end'
-        $null = New-Item "$folder/measuring"
-        Assert-Code (Start-Script $window, 'exit 0') 1 'a window while another is marked as open'
-        Assert (Test-Path "$folder/measuring") 'the mark of the other is left'
-        Assert (@(Get-Content "$folder/events").Count -eq 4) 'and OneDrive is left alone'
+    }
+    'OneDrive is not started by a window if it did not run' = {
+        Set-Drive -Stopped
+        Assert-Code (Start-Script $window, 'exit 0') 0 'the window'
+        Assert (-not (Test-Path "$folder/events")) 'OneDrive is asked nothing'
+        Assert (-not (Test-Path "$folder/measuring")) 'the mark is removed'
     }
     'a window that is ended starts OneDrive again' = {
-        Set-Drive
+        $before = Set-Drive
         $w = Start-Script $window, "& '$folder/hold.ps1' session"
         Wait-Started session $w
         $w.Kill($true) # all of it, as whoever ends a background command does: no finally runs
+        $null = Assert-Again $before
+    }
+    'a window ended while OneDrive shuts down starts it again' = {
+        $before = Set-Drive
+        Set-Content "$folder/slow" 6
+        $w = Start-Script $window, 'exit 0'
+        Wait-Until { (Get-Events) -match '/shutdown' -or $w.HasExited } 'OneDrive to be asked to end'
+        $w.Kill($true)
+        $null = Assert-Again $before
+    }
+    'OneDrive that shuts down past the limit is started again' = {
+        $before = Set-Drive
+        Set-Content "$folder/slow" 8
+        $w = Start-Script $window, '-Seconds', '1', "Set-Content '$folder/ran' 1"
+        Assert-Code $w 1 'the window'
+        Assert (-not (Test-Path "$folder/ran")) 'no session runs beside OneDrive'
+        $null = Assert-Again $before
+    }
+    'OneDrive that does not start is tried again, and said' = {
+        $before = Set-Drive
+        Set-Content "$folder/refuse" 'once'
+        Assert-Code (Start-Script $window, '-Seconds', '3', 'exit 0') 0 'the window'
+        $before = Assert-Again $before
+        Set-Content "$folder/refuse" 'always'
+        $w = Start-Script $window, '-Seconds', '1', 'exit 0'
+        Assert-Code $w 3 'the window that could not start it'
+        Assert ($w.Err.Result -match 'ONEDRIVE DOES NOT RUN') 'the window says so'
+        Wait-Until { -not (Test-Path "$folder/measuring") } 'the guard to give up too'
+        Assert ([bool]((Get-Waits) -match 'ONEDRIVE DOES NOT RUN')) 'the guard writes it down'
+    }
+    'a mark is replaced if its window is gone, and only then' = {
+        Set-Drive -Stopped
+        $gone = Start-Script $slot
+        Assert-Code $gone 2 'a process that is gone'
+        Set-Mark $gone.Id 1
+        $w = Start-Script $window, 'exit 0'
+        Assert-Code $w 0 'the window after one that is gone'
+        Assert ($w.Out.Result -match 'stale') 'it says so'
+        $me = Get-Process -Id $PID
+        Set-Mark $PID 1 # the number was given out again
+        Assert-Code (Start-Script $window, 'exit 0') 0 'the window after one whose number is another''s'
+        Set-Mark $PID $me.StartTime.ToFileTimeUtc()
+        Assert-Code (Start-Script $window, 'exit 0') 1 'the window beside one that is open'
+        Set-Content "$folder/measuring" 'opened by hand'
+        Assert-Code (Start-Script $window, 'exit 0') 1 'the window beside one opened by hand'
+        Assert ((Get-Content "$folder/measuring") -eq 'opened by hand') 'the mark of the other is left'
+        Assert (-not (Test-Path "$folder/events")) 'OneDrive is left alone'
+    }
+    'a window ended before OneDrive ran again leaves it to the next' = {
+        Set-Drive -Stopped
+        Set-Content "$folder/measuring" '{"id":0,"started":1,"ran":true}'
+        Assert-Code (Start-Script $window, 'exit 0') 0 'the next window'
         Wait-Until { Test-Started drive } 'OneDrive to be started'
-        Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be removed'
-        $drive = Get-Started drive
-        Send-Go drive
-        Wait-Until { $drive.HasExited } 'the stand-in to end'
+        Assert (-not (Get-Started drive).HasExited) 'OneDrive runs after the window'
+    }
+    'a window ended with Ctrl+C does not exit with 0' = {
+        $before = Set-Drive
+        $c = Start-Script "$folder/ctrlc.ps1", $window
+        Wait-Until { $c.HasExited } 'the window to end'
+        Assert ($c.ExitCode -ne 0) 'the exit code is not 0'
+        $null = Assert-Again $before
     }
 }
 
@@ -243,6 +358,7 @@ foreach ($round in 1..$Times) {
         try { & $tests[$name]; $said = 'ok ' } catch { $said = 'RED'; $why = "$_"; $red++ }
         '{0} {1,2} {2,5:N1} s  {3}' -f $said, $round, $clock.Elapsed.TotalSeconds, $name
         if ($said -eq 'RED') { "      $why" }
+        $begun += @(Get-Process -Name OneDrive -ErrorAction Ignore | Where-Object Path -eq "$folder\OneDrive.exe")
         # Whatever a red test left, each by the handle it was started with or found by.
         foreach ($process in $begun) { if (-not $process.HasExited) { $process.Kill($true); $null = $process.WaitForExit(20000) } }
         foreach ($try in 1..100) {
@@ -250,5 +366,6 @@ foreach ($round in 1..$Times) {
         }
     }
 }
+Remove-Item $standIn, $source
 "$red red"
 exit [int]($red -gt 0)
