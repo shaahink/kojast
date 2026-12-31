@@ -10,8 +10,11 @@
 //!
 //! **One connection, one question.** The engine says its first line, the client asks with
 //! one line and gets one. Each of a few threads does this with one client at a time, with
-//! a deadline for each half, and makes the answer itself. So a client that is silent, slow or gone holds up its own place, for some
-//! seconds, and nothing else.
+//! a deadline for each half, and makes the answer itself. So a client that is silent or slow
+//! holds up its own place, for some seconds, and nothing else. One that has left is noticed
+//! only when its answer is sent: if that is a large one, it is still made, in its turn, and
+//! others who want one wait for that as well (`questions.rs`). Eight who wait for their turn
+//! hold all the places, so whoever comes then waits until one of them is answered or refused.
 
 use std::collections::HashSet;
 use std::fs::File;

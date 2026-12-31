@@ -443,6 +443,58 @@ fn clients_that_leave_while_they_wait_for_a_large_answer_hold_up_nobody() -> Res
     })
 }
 
+/// Eight clients wait for a turn that never comes, and hold every place. A ninth that asks for
+/// little is answered when the first of them is refused, and says here how long that was.
+#[test]
+fn a_ninth_client_waits_until_one_of_eight_in_line_is_refused() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let (run, root) = (folder.join("run/kojast"), folder.join("root"));
+        let bounds = patient();
+        let mut place = claim(&run, &root, &root, bounds.places, &me)?;
+        let mut live = Live::new();
+        for n in 0..20_000 {
+            live.failed.insert(format!("{n}").into(), "no".into());
+        }
+        let latest = Latest::new(Snapshot::of(&live), || 0, || Ok(None));
+        let (owner, _messages) = channel();
+        let mut questions = Questions::new(&root, Arc::new(latest), 1, String::new(), owner)?;
+        questions.patience = Duration::from_secs(2);
+        let questions = Arc::new(questions);
+        let hello = hello(&root, &root, PROTOCOL)?;
+        let complaints = Complaints::to(std::io::sink())?;
+        let listeners = std::mem::take(&mut place.listeners);
+        attend(listeners, &hello, &questions, bounds, &complaints)?;
+        let status = || ask(&run, Some(&root), "status", LIMIT).answer;
+        let begin = Instant::now();
+        status()?;
+        let alone = begin.elapsed();
+
+        let turn = questions.hold_the_turn().ok_or("somebody has it")?;
+        let mut clients = Vec::new();
+        for _ in 0..8 {
+            let mut client = reach(&run, None, &me, soon(), &channel().0)?;
+            writeln!(client.get_mut(), r#"{{"status":true,"problems":0}}"#)?;
+            clients.push(client);
+        }
+        while questions.in_line() < 1 + 8 {
+            thread::yield_now();
+        }
+        let begin = Instant::now();
+        status()?;
+        println!("status alone {alone:?}, as the ninth {:?}", begin.elapsed());
+        assert!(questions.in_line() < 1 + 8, "nobody had left the line");
+        for client in &mut clients {
+            assert_eq!(line_from(client)?["code"], "busy");
+        }
+        drop(turn);
+        drop(place);
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
 #[test]
 fn an_answer_too_large_is_an_error_and_not_cut() -> Result<(), String> {
     limited(|| {
