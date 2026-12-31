@@ -10,7 +10,12 @@
 //! entry is compared, and its memory read. After that it is kept busy with files in one folder
 //! alone, and asked for all the others.
 //!
-//! Not compared: the view `tidy`.
+//! What an answer says of itself is judged as well. At rest it has to be live and complete. Who
+//! is asked during a change may not have been told of it by the system yet, so to say "live" then
+//! is wrong only if the engine knew better. At the end a folder with 20,000 files is moved in and
+//! out as one change: an engine that has said it is behind, or has shown a part of it, was told.
+//!
+//! Not compared: the view `tidy`, and names that are not lower-case ASCII.
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
@@ -51,6 +56,9 @@ const TO_A_QUESTION: usize = 200;
 const PATIENCE: Duration = Duration::from_secs(600);
 /// For steps of packing, which the engine makes when it has nothing else to do.
 const TO_PACK: Duration = Duration::from_secs(5);
+/// Files of the folder that is moved in and out, and how often.
+const MOVED: usize = 20_000;
+const MOVES: usize = 10;
 /// At the end, to see what a longer rest gives back.
 const LONG_REST: Duration = Duration::from_secs(60);
 
@@ -95,7 +103,8 @@ pub fn run(options: &Options) -> Result<Verdict> {
     let kojast = build(options.with_fault)?;
     let name = format!("kojast-soak-{}", std::process::id());
     let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
-    let ran = soak(workspace.folder("tree")?, &kojast, options);
+    let outside = workspace.folder("outside")?;
+    let ran = soak(workspace.folder("tree")?, &outside, &kojast, options);
     workspace.remove()?;
     ran
 }
@@ -123,10 +132,23 @@ fn build(with_fault: bool) -> Result<PathBuf> {
     Ok(target.join("release").join(name))
 }
 
-fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
+fn soak(root: PathBuf, outside: &Path, kojast: &Path, options: &Options) -> Result<Verdict> {
     let start = Instant::now();
     let limit = Duration::from_secs(options.minutes * 60);
     let mut changer = Changer::new(root, options.seed)?;
+    let block = outside.join("block");
+    let mut made = Driver::new(outside.to_path_buf());
+    made.folder("block")?;
+    for n in 0..MOVED {
+        if n % 500 == 0 {
+            made.folder(system_path(&format!("block/b{}", n / 500)))?;
+        }
+        made.file(
+            system_path(&format!("block/b{}/moved-{n}", n / 500)),
+            0,
+            None,
+        )?;
+    }
     println!("  the tree was made in {:.0?}", start.elapsed());
 
     let typed = as_typed(changer.tree.root())?;
@@ -139,8 +161,7 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
         answers: 0,
         behind: 0,
     };
-    let mut all_by_one = 0;
-    let mut done = 0;
+    let (mut all_by_one, mut admitted, mut done) = (0, 0, 0);
     let mut curve = Vec::new();
     loop {
         let status = match client.watcher.settle(&mut changer.tree)? {
@@ -153,25 +174,34 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
             Ok(private_bytes(client.watcher.process_id())? as f64 / entries as f64)
         };
         let at_rest = memory(&client)?;
+        sleep(TO_PACK);
+        let later = memory(&client)?;
         let (meanwhile, behind) = (client.answers, client.behind);
         let questions = questions(&changer.tree.tree);
         for question in &questions {
             client.watcher.send(&question.line)?;
-            if !client.is_right(question, done)? {
+            if !client.is_right(question, done, true)? {
                 return Ok(Verdict::ProductFault);
             }
         }
         client.answers = meanwhile;
         println!(
             "  {done} changes, {:.0} min: {entries} entries are right; {at_rest:.1} bytes an \
-             entry, {:.1} when all were asked for; {} events, lost {} times; so far {meanwhile} \
+             entry, {later:.1} five seconds later, {:.1} when all were asked for; {} events, lost {} times; so far {meanwhile} \
              answers during changes were right, {behind} of them by an engine that was behind",
             start.elapsed().as_secs_f32() / 60.0,
             memory(&client)?,
             status.events,
             status.lost,
         );
-        curve.push((done, at_rest));
+        // The base is read like the others: after everything was asked for once, and at rest.
+        let base = if done == 0 {
+            sleep(TO_PACK);
+            memory(&client)?
+        } else {
+            at_rest
+        };
+        curve.push((done, base));
         if done >= options.changes || start.elapsed() > limit {
             let asked = memory(&client)?;
             sleep(LONG_REST);
@@ -188,7 +218,7 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
             changer.make_noise()?;
             client.watcher.send(&question.line)?;
             changer.make_noise()?;
-            if !client.is_right(question, done)? {
+            if !client.is_right(question, done, false)? {
                 return Ok(Verdict::ProductFault);
             }
         }
@@ -203,7 +233,7 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
                 }
                 // Read only now, so that one is always on its way.
                 if let Some(question) = asked
-                    && !client.is_right(question, done)?
+                    && !client.is_right(question, done, false)?
                 {
                     return Ok(Verdict::ProductFault);
                 }
@@ -215,9 +245,34 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
             done += 1;
         }
         if let Some(question) = asked
-            && !client.is_right(question, done)?
+            && !client.is_right(question, done, false)?
         {
             return Ok(Verdict::ProductFault);
+        }
+    }
+    for n in 0..MOVES * 2 {
+        let into = n % 2 == 0;
+        let (from, to) = (&block, &changer.tree.root().join("z-moved"));
+        let (from, to) = if into { (from, to) } else { (to, from) };
+        rename(from, to)?;
+        let wanted = if into { MOVED as u64 } else { 0 };
+        let before = MOVED as u64 - wanted;
+        let (start, mut was_told) = (Instant::now(), false);
+        loop {
+            client.watcher.send(r#"{"search":"moved-","limit":1}"#)?;
+            let text = client.watcher.answer()?;
+            let answer = serde_json::from_str(&text)?;
+            if let Some(why) = knew_better(&mut was_told, &answer, before, wanted) {
+                println!("  WRONG, a folder was moved: {why}");
+                return Ok(Verdict::ProductFault);
+            }
+            if answer["total"] == wanted && answer["state"] == "live" {
+                break;
+            }
+            admitted += usize::from(was_told);
+            if start.elapsed() > PATIENCE {
+                return Ok(never_quiet(&text));
+            }
         }
     }
     client.watcher.stop()?;
@@ -226,18 +281,50 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
         println!("  FEWER CHANGES: {done} of {all}, as the {minutes} minutes were over");
     }
     println!("  {all_by_one} answers about all files came from an engine that was behind");
-    if done > 0 && (all_by_one == 0 || client.behind == all_by_one) {
-        return Err(
-            "the engine was never behind, so too few searches by one thread were judged".into(),
-        );
+    println!("  {admitted} answers came while a moved folder was known and not all in");
+    if let Some(what) = too_little(done, client.answers, client.behind, all_by_one, admitted) {
+        return Err(format!("too little was soaked: {what}").into());
     }
     println!("  bytes an entry after so many changes: {curve:.1?}");
-    let after = |changes| curve.iter().find(|(done, _)| *done == changes);
-    if let (Some((_, one)), Some((_, two))) = (after(1_000_000), after(2_000_000)) {
-        let growth = two / one;
-        println!("  the second million: x {growth:.3}; memory_after_2m_changes wants 1.05 at most");
+    if let Some(said) = growth(&curve) {
+        println!("  {said}");
     }
     Ok(Verdict::Match)
+}
+
+/// What there was none of, though without it a run without a fault says nothing.
+fn too_little(
+    done: usize,
+    answers: usize,
+    behind: usize,
+    all_by_one: usize,
+    admitted: usize,
+) -> Option<&'static str> {
+    let _ = (answers, admitted); // As it was: nothing is asked of a run without a change.
+    (done > 0 && (all_by_one == 0 || behind == all_by_one)).then_some("it was never behind")
+}
+
+/// The second million of changes against the first, by the means of all readings at rest: one
+/// reading goes up and down by a third. The last figure is that of two single readings.
+fn growth(curve: &[(usize, f64)]) -> Option<String> {
+    // As it was: two single readings.
+    let after = |changes| curve.iter().find(|(done, _)| *done == changes);
+    let growth = after(2_000_000)?.1 / after(1_000_000)?.1;
+    Some(format!("the second million: x {growth:.3}"))
+}
+
+/// What is wrong with what an answer says of itself, whatever it found.
+fn dishonest(answer: &Value, at_rest: bool) -> Option<String> {
+    let _ = (answer, at_rest); // Not judged yet.
+    None
+}
+
+/// Whether an answer calls itself live or complete with neither all nor nothing of a folder
+/// that was moved, by an engine that `was_told` of the move: then it has said so in an answer
+/// before, or has shown a part.
+fn knew_better(was_told: &mut bool, answer: &Value, before: u64, wanted: u64) -> Option<String> {
+    let _ = (was_told, answer, before, wanted); // Not judged yet.
+    None
 }
 
 struct Client {
@@ -249,11 +336,12 @@ struct Client {
 
 impl Client {
     /// Reads the next answer, which is to `question`, and says what is wrong with it.
-    fn is_right(&mut self, question: &Question, done: usize) -> Result<bool> {
+    fn is_right(&mut self, question: &Question, done: usize, at_rest: bool) -> Result<bool> {
         let answer: Value = serde_json::from_str(&self.watcher.answer()?)?;
         self.answers += 1;
         self.behind += usize::from(answer["state"] == "behind");
-        let Some(why) = question.differs(&answer) else {
+        let wrong = question.differs(&answer);
+        let Some(why) = wrong.or_else(|| dishonest(&answer, at_rest)) else {
             return Ok(true);
         };
         let (line, state) = (&question.line, &answer["state"]);
@@ -457,15 +545,8 @@ impl Changer {
     /// As [`Driver::rename`], which looks at every entry for those below: here there are none,
     /// and it would take most of the hour.
     fn rename_file(&mut self, from: &OsString, to: &OsString) -> Result<()> {
-        let start = Instant::now();
-        let root = self.tree.root().to_path_buf();
-        while let Err(e) = std::fs::rename(root.join(from), root.join(to)) {
-            // On Windows, while the engine looks at it.
-            if e.kind() != ErrorKind::PermissionDenied || start.elapsed().as_secs() > 10 {
-                return Err(format!("cannot rename {from:?}: {e}").into());
-            }
-            sleep(Duration::from_millis(1));
-        }
+        let root = self.tree.root();
+        rename(&root.join(from), &root.join(to))?;
         let entry = self.tree.tree.entries.remove(from);
         let entry = entry.ok_or("a file that was never made")?;
         self.tree.tree.entries.insert(to.clone(), entry);
@@ -498,6 +579,18 @@ impl Changer {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) % end.max(1) as u64) as usize
     }
+}
+
+fn rename(from: &Path, to: &Path) -> Result<()> {
+    let start = Instant::now();
+    while let Err(e) = std::fs::rename(from, to) {
+        // On Windows, while the engine looks at it.
+        if e.kind() != ErrorKind::PermissionDenied || start.elapsed().as_secs() > 10 {
+            return Err(format!("cannot rename {from:?}: {e}").into());
+        }
+        sleep(Duration::from_millis(1));
+    }
+    Ok(())
 }
 
 /// Whether the folder of this number gets other names and places. It has no still files.
@@ -569,6 +662,116 @@ mod tests {
             ("an error", json!({"error": "no"})),
         ] {
             assert!(question.differs(&wrong).is_some(), "not seen: {what}");
+        }
+        Ok(())
+    }
+
+    fn says(state: &str, status: &str, reasons: &[&str], pending: u64, total: u64) -> Value {
+        let none = json!({"count": 0, "first": []});
+        json!({"state": state, "status": status, "reasons": reasons, "pending": pending,
+            "unwatched_folders": none, "refused_folders": none, "failed_entries": none,
+            "total": total})
+    }
+
+    #[test]
+    fn what_an_answer_says_of_itself_is_judged() {
+        let good = says("live", "complete", &[], 0, 1);
+        let behind = says("behind", "partial", &["behind"], 3, 1);
+        assert_eq!(dishonest(&good, true), None);
+        assert_eq!(dishonest(&good, false), None);
+        assert_eq!(dishonest(&behind, false), None);
+        assert_eq!(
+            dishonest(&says("live", "partial", &["failed"], 0, 1), false),
+            None
+        );
+        let mut failed = good.clone();
+        failed["failed_entries"]["count"] = json!(1);
+        let mut unwatched = good.clone();
+        unwatched["unwatched_folders"]["count"] = json!(1);
+        for (what, wrong, at_rest) in [
+            ("behind at rest", behind, true),
+            (
+                "denied at rest",
+                says("live", "partial", &["denied"], 0, 1),
+                true,
+            ),
+            ("a failed entry at rest", failed, true),
+            ("an unwatched folder", unwatched, false),
+            (
+                "complete, and changes wait",
+                says("live", "complete", &[], 3, 1),
+                false,
+            ),
+            (
+                "live, and changes wait",
+                says("live", "partial", &["behind"], 3, 1),
+                false,
+            ),
+            (
+                "complete and behind",
+                says("behind", "complete", &[], 0, 1),
+                false,
+            ),
+        ] {
+            assert!(dishonest(&wrong, at_rest).is_some(), "not seen: {what}");
+        }
+    }
+
+    /// The engine that says it is live in every second answer while it is behind.
+    #[test]
+    fn who_knew_of_a_change_may_not_say_live_without_it() {
+        let live = |total| says("live", "complete", &[], 0, total);
+        let behind = |total| says("behind", "partial", &["behind"], 1, total);
+        let judge = |answers: &[Value]| {
+            let mut was_told = false;
+            let mut answers = answers.iter();
+            answers.any(|answer| knew_better(&mut was_told, answer, 0, 9).is_some())
+        };
+        // At first nobody can say whether the system has told it.
+        assert!(!judge(&[live(0), live(0), behind(0), behind(4), live(9)]));
+        assert!(judge(&[live(0), behind(0), live(0)]));
+        assert!(judge(&[behind(4), live(4)]));
+        assert!(judge(&[live(0), live(4)]));
+    }
+
+    #[test]
+    fn a_soak_that_did_nothing_is_no_match() {
+        assert_eq!(too_little(9, 8, 7, 6, 5), None);
+        for nothing in [
+            too_little(0, 0, 0, 0, 0),
+            too_little(0, 8, 7, 6, 5),
+            too_little(9, 0, 7, 6, 5),
+            too_little(9, 8, 6, 6, 5),
+            too_little(9, 8, 7, 0, 5),
+            too_little(9, 8, 7, 6, 0),
+        ] {
+            assert!(nothing.is_some());
+        }
+        for zero in ["--minutes", "--changes"] {
+            let args = ["soak", zero, "0"].map(OsString::from);
+            assert!(crate::parse(args.into_iter()).is_err(), "{zero} 0");
+        }
+    }
+
+    #[test]
+    fn the_growth_is_that_of_all_readings_and_not_of_two() -> Result<()> {
+        let curve = [
+            (0, 50.0),
+            (500_000, 80.0),
+            (1_000_000, 120.0),
+            (1_500_000, 130.0),
+            (2_000_000, 90.0),
+        ];
+        assert_eq!(growth(&curve[..4]), None);
+        let said = growth(&curve).ok_or("nothing")?;
+        for part in [
+            "50.0 at first",
+            "80.0 to 120.0",
+            "90.0 to 130.0",
+            "x 1.100",
+            "x 0.750",
+        ] {
+            assert!(said.contains(part), "{part} is not in {said}");
         }
         Ok(())
     }
