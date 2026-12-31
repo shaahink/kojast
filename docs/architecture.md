@@ -120,9 +120,10 @@ In the core, `live` uses `index`, `index` uses `search` and `view`, and so does 
 - A batch of the feed is counted as unapplied before it is sent to the owner. The count goes down only in the hold of the lock in which a snapshot that has the batch is stored, and an answer takes both in one hold (K65). So an answer about a snapshot that lacks a known change says `behind`.
 - Before each answer the asking thread looks at the root, under a second lock that covers the look, the count and the message to the owner (K66). Nobody can see "no news" while another thread has the news and has not counted it.
 - What is promised begins with the count: a question that looked at the root before news of a change came back from the system can still be answered `live` in the moment before the change is counted, and it was sent before that change was known.
+- A look that fails with an error that says nothing about the root is kept under the lock of the count, inside the hold of the look. From that moment every answer names the root in `unwatched_folders` with the system's reason, until a look succeeds. Each answer looks, so that is the next one after the cause has passed.
 - `taken_at` is the last moment at which the index was live, kept when the first change after it is counted.
 
-While changes wait to be applied, a search has the thread that asks and no other, so that the owner has processors left (K142). A panic or a failed share on the thread that asks ends the engine (K143).
+While changes wait to be applied, a search has the thread that asks and no other, so that the owner has processors left (K142). A panic or a failed share on the thread that asks ends the engine (K143), and so does a panic of the thread that reads the feed: nobody else would see changes.
 
 ## 5. Events are hints
 
@@ -135,7 +136,8 @@ An event is a reason to look at the disk, never a fact. What goes into the index
 - **A folder whose times or access changed** and that is still the same one is listed again by itself, and what could not be read below it is asked for again.
 - **An error that is not a refusal**, as when too many files are open, removes nothing. The folder is asked for again up to three times, after 50, 250 and 1000 ms, then named: in `unwatched_folders` if something is known below it, which can be old from then on, else in `failed_entries`. An event about it or a touch above it asks for it once more, a loss in full, and one time the next listing that succeeds. The root is asked for again every second while it is given up, because nothing else can have it asked for. If the error is about the details of one name, what is known of it stays, it is named in `failed_entries`, and its folder is listed again once, a second later.
 - **A name that cannot be one name on this system** (on Windows one with a colon or a backslash, which a disk written by another system can hold; anywhere a separator or a NUL) is named in `failed_entries`, and nothing under it is an entry or is listed. The path there has a stand-in: `?` and the character's number in place of each such character, `a?3Ab` for `a:b`; the reason gives the name as the disk does. `lister.rs` does this for a listing, for the engine and `kojast index` alike, before the name is joined to a path.
-- **If the root goes away,** the engine ends with an error.
+- **If the root goes away,** or another folder has its place, the engine ends with an error. Any other error of the look at the root ends nothing and has nothing listed: the root is named as unwatched until a look succeeds, and only the look is tried again.
+- **A root that is named and asked for again** stays named with its old reason until it is listed.
 
 What "the index matches the disk" means exactly is in `docs/matches.md`.
 

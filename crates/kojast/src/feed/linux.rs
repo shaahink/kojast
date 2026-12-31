@@ -206,7 +206,8 @@ impl Place {
     /// The root is watched like any folder and reports what happens to itself, see
     /// `next_events`. But nothing is reported when a folder above it is moved
     /// (`a_folder_whose_parent_was_moved_says_nothing`), so whether its path still leads
-    /// to it is asked (`a_folder_keeps_its_numbers_when_it_is_moved`).
+    /// to it is asked (`a_folder_keeps_its_numbers_when_it_is_moved`). Any error but "gone"
+    /// says nothing about the root.
     pub fn look(&mut self) -> io::Result<Option<Event>> {
         if place_of(&self.root)? != self.was {
             return Err(io::ErrorKind::NotFound.into());

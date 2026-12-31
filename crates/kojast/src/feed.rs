@@ -14,7 +14,8 @@
 //!   because what a record means can depend on the events before it. It is called for
 //!   an empty batch too: on Windows that is how the system says that changes were lost.
 //! - `Place::look` says what the system does not report about the root itself. It
-//!   is called before each answer, and an error means that the root is gone.
+//!   is called before each answer. An error for which `is_gone` is true means that the root
+//!   is gone or is another folder; any other says nothing about it.
 //! - `is_spelled_so` tells whether a path names what is there exactly, and not only in
 //!   another case or by another name the system accepts.
 //!

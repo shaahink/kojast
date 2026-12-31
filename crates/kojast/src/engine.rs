@@ -236,6 +236,10 @@ impl Watcher {
 
     fn listed(&mut self, folder: &Path, point: u64, listing: Listing) -> Result<(), Error> {
         self.listers.taken()?;
+        // The look that followed news of the root may be the one that failed.
+        if folder == Path::new("") && self.latest.last_look_failed() {
+            self.check_root()?;
+        }
         if fault::WATCHED_LAST {
             self.watch(folder);
         }
@@ -1322,6 +1326,20 @@ mod tests {
             (0, None)
         );
         assert!(messages.try_recv().is_err(), "the owner has nothing to do");
+        Ok(())
+    }
+
+    /// An answer about a root that cannot be listed for now has the whole tree listed, so such
+    /// an error must not be taken for a refusal. No system can be made to give one.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_refusal_or_nothing_there_says_that_the_root_cannot_be_listed() -> TestResult {
+        use std::io::{Error, ErrorKind};
+        assert!(Place::is_listable(Ok(()))?);
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::NotFound] {
+            assert!(!Place::is_listable(Err::<(), _>(kind.into()))?);
+        }
+        assert!(Place::is_listable(Err::<(), _>(Error::other("on purpose"))).is_err());
         Ok(())
     }
 

@@ -183,15 +183,34 @@ impl Place {
     /// (`a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path`,
     /// `a_change_of_access_is_a_modified_folder_but_not_for_the_root`), so it is asked.
     /// If the root is deleted the feed ends, and this then says why
-    /// (`a_root_that_is_deleted_ends_the_read_with_an_error`).
+    /// (`a_root_that_is_deleted_ends_the_read_with_an_error`). Any error but "gone" says
+    /// nothing about the root.
     pub fn look(&mut self) -> io::Result<Option<Event>> {
-        if path_of(&self.folder)? != self.root {
-            return Err(io::ErrorKind::NotFound.into());
+        match path_of(&self.folder) {
+            Ok(path) if path == self.root => {}
+            Ok(_) => return Err(io::ErrorKind::NotFound.into()),
+            // A folder that was deleted may have no path to give.
+            Err(e) => {
+                return Err(fs::symlink_metadata(&self.root)
+                    .err()
+                    .filter(is_gone)
+                    .unwrap_or(e));
+            }
         }
-        // Why it cannot be listed is found and kept by the listing that follows.
-        let listable = fs::read_dir(&self.root).is_ok();
+        let listable = Self::is_listable(fs::read_dir(&self.root))?;
         let changed = std::mem::replace(&mut self.listable, listable) != listable;
         Ok(changed.then(|| Event::Name(PathBuf::new(), Change::Unsure)))
+    }
+
+    /// Whether the root can be listed, by what came of asking. Why not is found and kept by the
+    /// listing that follows a change. An error that says nothing about it is no change: the
+    /// whole tree would be listed for it.
+    pub fn is_listable<T>(asked: io::Result<T>) -> io::Result<bool> {
+        match asked {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied || is_gone(&e) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 }
 

@@ -4,6 +4,10 @@
 //!
 //! A change is known from the moment its batch is read from the feed ([`Latest::raise`]) or a
 //! look at the root finds it. It counts as unapplied until a snapshot that has it is published.
+//!
+//! A look at the root that fails with an error that says nothing about it ends nothing. The
+//! root is then among the unwatched folders of every answer until a look succeeds. The owner is
+//! not told, so nothing is listed for it.
 
 use std::io;
 use std::path::PathBuf;
@@ -13,6 +17,7 @@ use kojast_core::live::{Event, Live};
 use kojast_core::{Index, Problem, ProblemsByPath};
 
 use crate::protocol::{Following, Problems, Report, State, Trust};
+use crate::walk::is_gone;
 
 /// The index at one moment, and all else that an answer says of it. It costs little to make:
 /// the entries and the lists are shared with the owner until it changes them.
@@ -32,16 +37,34 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub fn of(live: &Live) -> Self {
         let marker = live.marker.as_ref();
+        let mut unwatched = live.unwatched.clone();
+        if let Some(why) = live.root_is_tried() {
+            unwatched.insert(PathBuf::new(), why.to_string());
+        }
         Snapshot {
             index: live.index().snapshot(),
             scanned: live.scanned,
             waiting: live.waiting(),
-            unwatched: live.unwatched.clone(),
+            unwatched,
             refused: live.refused.clone(),
             failed: live.failed.clone(),
             marker: marker.map(|name| name.to_string_lossy().into_owned()),
             events: live.events,
             lost: live.lost,
+        }
+    }
+
+    /// The same while the last look at the root failed, and `why`.
+    fn without_root(&self, why: &str) -> Self {
+        let mut unwatched = self.unwatched.clone();
+        unwatched.insert(PathBuf::new(), why.to_string());
+        Snapshot {
+            index: self.index.snapshot(),
+            unwatched,
+            refused: self.refused.clone(),
+            failed: self.failed.clone(),
+            marker: self.marker.clone(),
+            ..*self
         }
     }
 
@@ -78,8 +101,9 @@ fn problems(all: &ProblemsByPath, most: usize) -> Problems {
     Problems::of(all.iter().map(problem), most)
 }
 
-/// Asks the system for news of the root that the feed does not deliver. An error means that
-/// the root is gone.
+/// Asks the system for news of the root that the feed does not deliver. An error as for a path
+/// that leads nowhere means that the root is gone or is another folder; any other says nothing
+/// about it.
 type LookAtRoot = Box<dyn FnMut() -> io::Result<Option<Event>> + Send>;
 
 /// The latest snapshot, for all threads.
@@ -104,6 +128,9 @@ struct Held {
     /// The last moment at which the index was live, before the first of those: then it had
     /// everything. At first the start of the engine, before which nobody was looking.
     live_at: i64,
+    /// Why the last look at the root failed, if it did. Kept here and not by the owner, so that
+    /// no answer comes between the look and the naming.
+    look_failed: Option<String>,
     /// The engine ends, so nothing is answered any more.
     is_over: bool,
 }
@@ -128,7 +155,15 @@ impl Reading {
 
 impl Held {
     fn is_live(&self) -> bool {
-        self.snapshot.trust(self.unapplied, 1, ()).state == State::Live
+        let state = self.snapshot.trust(self.unapplied, 1, ()).state;
+        self.look_failed.is_none() && state == State::Live
+    }
+
+    /// To be called before something becomes known that ends being live.
+    fn keep_time(&mut self, now: i64) {
+        if self.is_live() {
+            self.live_at = now;
+        }
     }
 }
 
@@ -142,6 +177,7 @@ impl Latest {
             snapshot: Arc::new(first),
             unapplied: 0,
             live_at: clock(),
+            look_failed: None,
             is_over: false,
         };
         Latest {
@@ -167,10 +203,24 @@ impl Latest {
     /// One more change is known. To be called before the owner is told of it.
     pub fn raise(&self) {
         let mut held = self.lock();
-        if held.is_live() {
-            held.live_at = (self.clock)();
-        }
+        held.keep_time((self.clock)());
         held.unapplied += 1;
+    }
+
+    /// What came of the latest look at the root: why it failed, if it did, or whether it found
+    /// news, which counts as in [`Latest::raise`]. In one hold, so nothing is live between.
+    fn looked(&self, failed: Option<String>, has_news: bool) {
+        let mut held = self.lock();
+        if failed.is_some() || has_news {
+            held.keep_time((self.clock)());
+        }
+        held.look_failed = failed;
+        held.unapplied += usize::from(has_news);
+    }
+
+    /// Whether the last look at the root said nothing about it.
+    pub fn last_look_failed(&self) -> bool {
+        self.lock().look_failed.is_some()
     }
 
     /// For the owner: from now on this is the latest, and it has `applied` more of what was
@@ -193,7 +243,10 @@ impl Latest {
         let held = self.lock();
         let now = (self.clock)();
         (!held.is_over).then(|| Reading {
-            snapshot: Arc::clone(&held.snapshot),
+            snapshot: match &held.look_failed {
+                None => Arc::clone(&held.snapshot),
+                Some(why) => Arc::new(held.snapshot.without_root(why)),
+            },
             unapplied: held.unapplied,
             taken_at: if held.is_live() { now } else { held.live_at },
             now,
@@ -201,27 +254,32 @@ impl Latest {
     }
 
     /// To be done before each answer. News is counted and given to `tell`, which hands it to
-    /// the owner. An error, too: the root is gone, and nothing is answered from now on.
+    /// the owner. So is the error if the root is gone, and nothing is answered from now on. After
+    /// any other error there is nothing to tell: the root is named, and the next answer, which
+    /// looks again, takes that back if it can.
     pub fn look_at_root<T>(&self, tell: impl FnOnce(io::Result<Event>) -> T) -> Option<T> {
         let mut root = self.root.lock(); // To the end of this function.
-        let news = match &mut root {
-            Ok(look) => look(),
-            Err(_) => Err(io::Error::other("a thread failed while it looked")),
+        let gone = match &mut root {
+            Ok(look) => match look() {
+                Ok(news) => {
+                    #[cfg(test)]
+                    self.after_look.call();
+                    self.looked(None, news.is_some());
+                    return news.map(|event| tell(Ok(event)));
+                }
+                Err(e) if !is_gone(&e) => {
+                    #[cfg(test)]
+                    self.after_look.call();
+                    self.looked(Some(e.to_string()), false);
+                    return None;
+                }
+                Err(e) => e,
+            },
+            Err(_) => io::Error::other("a thread failed while it looked"),
         };
-        match news {
-            Ok(None) => None,
-            Ok(Some(event)) => {
-                #[cfg(test)]
-                self.after_look.call();
-                self.raise();
-                Some(tell(Ok(event)))
-            }
-            Err(e) => {
-                let told = tell(Err(e));
-                self.end();
-                Some(told)
-            }
-        }
+        let told = tell(Err(gone));
+        self.end();
+        Some(told)
     }
 
     /// Nothing is answered any more. The owner must be told why before that, or be the one
