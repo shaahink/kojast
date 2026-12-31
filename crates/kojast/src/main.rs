@@ -14,9 +14,10 @@ use std::time::{Duration, SystemTime};
 
 use kojast::{
     Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, NotAnswered, OUTPUT_BUFFER,
-    Query, Reply, Service, Sort, View, ask, error_in, load, request, save, search, service_folder,
-    status_text, unix_seconds, walk, watch, watch_and_serve,
+    PROTOCOL, Query, Reply, Service, Sort, View, ask, error_in, load, request, save, search,
+    service_folder, status_text, unix_seconds, walk, watch, watch_and_serve,
 };
+use kojast_core::fault;
 
 /// How long a search waits for the engine.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -41,6 +42,7 @@ usage: kojast index --root DIR [--index-file FILE]
        kojast search QUERY [--root DIR | --saved | --index-file FILE] [--json]
                      [--sort path|size] [--limit N] [--view all|tidy] [--problems N]
        kojast watch --root DIR [--serve] [--record-feed FILE]
+       kojast --version
 
 index   walks DIR and saves what it finds, replacing the previous index
 search  asks the running engine (watch --serve), the one for DIR if there are several;
@@ -63,8 +65,35 @@ watch   indexes DIR in memory and keeps up with its changes until its input ends
         input ends, until it is stopped
         --record-feed also writes the raw bytes of the change feed to a new FILE,
         which must not be inside DIR
+--version prints the version of this program and of the protocol it speaks
 "
     )
+}
+
+/// The features that this crate has and the core has not, and whether it was built with them.
+/// Every other one switches on that of the core with the same name, which tells of it.
+const FEATURES: &[(&str, bool)] = &[
+    (
+        "deliberate-fault-drops-every-hundredth-entry",
+        cfg!(feature = "deliberate-fault-drops-every-hundredth-entry"),
+    ),
+    (
+        "deliberate-fault-ignores-every-fiftieth-event",
+        cfg!(feature = "deliberate-fault-ignores-every-fiftieth-event"),
+    ),
+];
+
+/// A program with a feature is not the product: each only breaks it or slows it down for a
+/// check. So it is named.
+fn version(own: &[(&str, bool)], of_core: &[(&str, bool)]) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let on = own.iter().chain(of_core).filter(|(_, is_on)| *is_on);
+    let on: Vec<&str> = on.map(|(name, _)| *name).collect();
+    let built_with = match &on[..] {
+        [] => String::new(),
+        on => format!(" [{}]", on.join(", ")),
+    };
+    format!("kojast {version} (protocol {PROTOCOL}){built_with}")
 }
 
 enum Command {
@@ -86,6 +115,7 @@ enum Command {
         record: Option<PathBuf>,
         serve: bool,
     },
+    Version,
 }
 
 /// Where a search gets its answer.
@@ -139,6 +169,12 @@ fn main() -> ExitCode {
 
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let command = args.next().ok_or("no command given")?;
+    if command == "--version" {
+        return match args.next() {
+            None => Ok(Command::Version),
+            Some(more) => Err(format!("--version takes nothing, not {more:?}")),
+        };
+    }
     let (mut root, mut file, mut query) = (None, None, None);
     let (mut json, mut sort, mut limit, mut view, mut record) = (false, None, None, None, None);
     let (mut problems, mut options_ended) = (None, false);
@@ -246,6 +282,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
 fn run(command: Command) -> Result<(), Box<dyn Error>> {
     let mut out = io::stdout().lock();
     match command {
+        Command::Version => writeln!(out, "{}", version(FEATURES, fault::FEATURES))?,
         Command::Index { root, file } => {
             let index = walk(&root)?;
             let file = match file {
@@ -392,6 +429,56 @@ fn default_index_file() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_can_be_asked_for() {
+        let command = parse(["--version".into()].into_iter());
+        assert!(command.is_ok(), "{:?}", command.err());
+        let product = concat!("kojast ", env!("CARGO_PKG_VERSION"), " (protocol 1)");
+        assert_eq!(version(&[], &[]), product);
+        let other = version(
+            &[("a", false), ("b", true)],
+            &[("c", false), ("shadow-mode", true)],
+        );
+        assert_eq!(other, format!("{product} [b, shadow-mode]"));
+        let more = parse(["--version".into(), "more".into()].into_iter());
+        assert!(more.is_err());
+    }
+
+    /// To see it fail, build the core alone with a fault: `cargo test -p kojast --bin kojast
+    /// --features kojast-core/deliberate-fault-blocks-hide-nothing`, with
+    /// `KOJAST_ALLOW_DELIBERATE_FAULT` set.
+    #[test]
+    fn a_fault_of_the_core_alone_is_told_by_the_version() {
+        let version = version(&[], fault::FEATURES);
+        let is_told = version.contains(" [") && version.contains("deliberate-fault-");
+        assert_eq!(is_told, fault::ANY, "{version}");
+    }
+
+    /// So that a new one cannot be left out of `--version`.
+    #[test]
+    fn every_feature_is_told_by_the_version() {
+        let features = |manifest: &'static str| -> Vec<&str> {
+            let lines = manifest.lines().skip_while(|line| *line != "[features]");
+            lines
+                .skip(1)
+                .take_while(|line| !line.starts_with('['))
+                .filter(|line| !line.starts_with('#') && line.contains(" = "))
+                .collect()
+        };
+        let none = |(name, _): &(&str, bool)| format!("{name} = []");
+        let of_core: Vec<String> = fault::FEATURES.iter().map(none).collect();
+        assert_eq!(
+            of_core,
+            features(include_str!("../../kojast-core/Cargo.toml"))
+        );
+
+        let switch = |(name, _): &(&str, bool)| format!("{name} = [\"kojast-core/{name}\"]");
+        let own = FEATURES.iter().map(none);
+        let all: Vec<String> = own.chain(fault::FEATURES.iter().map(switch)).collect();
+        assert_eq!(all, features(include_str!("../Cargo.toml")));
+        assert!(all.len() > 10, "{all:?}");
+    }
 
     /// The key alone makes it an error, whatever its value is.
     #[test]

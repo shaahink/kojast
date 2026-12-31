@@ -11,8 +11,9 @@ use serde_json::json;
 use crate::misleading::{escaped, write_json};
 use crate::{Error, Problem, Row, View};
 
-/// Goes up with every change to a line that a client or an engine sends.
-pub(crate) const PROTOCOL: u32 = 1;
+/// The version of the lines that a client and an engine send. What raises it, and what does
+/// not: `docs/versions.md`.
+pub const PROTOCOL: u32 = 1;
 
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
 /// Why there is a limit by default: `docs/decisions.md`, K25.
@@ -36,6 +37,9 @@ pub(crate) struct Hello {
     #[serde(with = "exact_path")]
     pub resolved: PathBuf,
     pub protocol: u32,
+    /// The version of the engine's program, for showing. `None` from an engine before 0.2.0,
+    /// which speaks the same protocol and does not say it.
+    pub version: Option<String>,
 }
 
 /// The first line, with its end.
@@ -44,6 +48,7 @@ pub(crate) fn hello(watching: &Path, resolved: &Path, protocol: u32) -> Result<V
         watching: watching.into(),
         resolved: resolved.into(),
         protocol,
+        version: Some(env!("CARGO_PKG_VERSION").into()),
     };
     let mut line = Vec::new();
     write_json(&mut line, &hello).map_err(|e| Error::Service(e.to_string()))?;
@@ -546,6 +551,54 @@ mod tests {
     use crate::Kind;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The first line of 0.1.0 had no `version`, and its client reads the line as this older
+    /// form of `Hello`: neither refuses the other, so the protocol's number stays.
+    #[test]
+    fn a_first_line_with_or_without_the_version_is_read_by_both_sides() -> TestResult {
+        #[derive(Deserialize)]
+        struct Older {
+            #[serde(with = "exact_path")]
+            watching: PathBuf,
+            #[serde(with = "exact_path")]
+            resolved: PathBuf,
+            protocol: u32,
+        }
+        let (watching, resolved) = (Path::new("a"), Path::new("b"));
+        let line = hello(watching, resolved, PROTOCOL)?;
+        let older: Older = serde_json::from_slice(&line)?;
+        assert_eq!((&*older.watching, &*older.resolved), (watching, resolved));
+        assert_eq!(older.protocol, PROTOCOL);
+        let ours: Hello = serde_json::from_slice(&line)?;
+        assert_eq!(ours.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+
+        let before = r#"{"watching":"a","resolved":"b","protocol":1}"#;
+        let before: Hello = serde_json::from_str(before)?;
+        assert_eq!(before.resolved, resolved);
+        assert_eq!(before.version, None);
+        Ok(())
+    }
+
+    /// What `docs/versions.md` says of an addition to an answer: a client passes over a new
+    /// field, but not one named `error`, and refuses a new word in a field it knows.
+    #[test]
+    fn a_new_field_in_an_answer_is_passed_over_and_a_new_word_is_not() -> TestResult {
+        let none = r#"{"count":0,"first":[]}"#;
+        let line = |state: &str, more: &str| {
+            format!(
+                r#"{{"status":"complete","state":"{state}","reasons":[],"pending":0,"unwatched_folders":{none},"root":"r","taken_at":9,"age_seconds":0,"refused_folders":{none},"failed_entries":{none},"total":1,"truncated":false,"limit":0,"view":"all","hidden":0,"results":[{{"path":"a","kind":"file","size":5,"modified":7{more}}}]{more}}}"#
+            )
+        };
+        let read = |line: &str| serde_json::from_str::<Reply>(line);
+        assert_eq!(read(&line("live", ""))?.results.len(), 1);
+        let added = line("live", r#","new":{"a":[1]}"#);
+        assert_eq!(read(&added)?.results.len(), 1);
+        assert_eq!(error_in(added.as_bytes())?, None);
+        assert!(error_in(line("live", r#","error":0"#).as_bytes())?.is_some());
+        assert!(read(&line("resting", "")).is_err());
+        assert!(read(&line("live", "").replace(r#""hidden":0,"#, "")).is_err());
+        Ok(())
+    }
 
     /// Room is what is taken from the system, and eight answers can wait at once.
     #[test]
