@@ -1270,7 +1270,8 @@ mod tests {
             Ok(records)
         };
         let mut all_wrong = Vec::new();
-        for is_real_first in [true, false] {
+        for order in ["a real one first", "it got it later", "it was made anew"] {
+            let is_real_first = order == "a real one first";
             let mut held = Held::new()?;
             let [short, one, two] =
                 [SHORT, "a long name", "a long name two"].map(|name| held.root.join(name));
@@ -1302,12 +1303,15 @@ mod tests {
                 assert_eq!(held.feed.real_name(Path::new(SHORT))?.0, "a long name two");
                 held.apply(&records(&[(MODIFIED, SHORT)])?)?;
                 fs::remove_file(&two)?;
+                if order == "it was made anew" {
+                    fs::write(&two, "")?;
+                }
                 records(&[(REMOVED, SHORT), (REMOVED, "a long name two")])?
             };
             held.apply(&rest)?;
             drop(stripping);
             let wrong = held.wrong()?;
-            all_wrong.extend(wrong.into_iter().map(|row| (is_real_first, row)));
+            all_wrong.extend(wrong.into_iter().map(|row| (order, row)));
         }
         assert!(all_wrong.is_empty(), "{all_wrong:?}");
         Ok(())
