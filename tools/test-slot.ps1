@@ -85,6 +85,7 @@ static class Drive {
     }
     static void Main(string[] args) {
         Note(args[0]);
+        if (args[0] == "/helper") { File.WriteAllText(At("started-helper"), Process.GetCurrentProcess().Id.ToString()); Thread.Sleep(300000); return; }
         if (args[0] == "/shutdown") { Insist(() => File.WriteAllText(At("shut"), "")); return; }
         if (File.Exists(At("refuse"))) { Insist(() => { if (File.ReadAllText(At("refuse")).Trim() == "once") File.Delete(At("refuse")); }); return; }
         FileStream one;
@@ -372,6 +373,17 @@ $tests = [ordered]@{
         Set-Drive -Stopped
         Assert-Code (Start-Script $window, 'exit 0') 0 'the window'
         Assert (-not (Test-Path "$folder/events")) 'OneDrive is asked nothing'
+        Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be gone'
+    }
+    'OneDrive that is switched off stays off, though its helper runs' = {
+        Set-Drive -Stopped
+        Copy-Item $standIn "$folder/OneDrive.Sync.Service.exe"
+        Start-Process "$folder/OneDrive.Sync.Service.exe" '/helper'
+        Wait-Until { Test-Started helper } 'the helper to run'
+        $helper = Get-Started helper
+        Assert-Code (Start-Script $window, '-Seconds', '3', 'exit 0') 0 'the window'
+        Assert ((Get-Events) -eq 'drive /helper') "OneDrive is asked nothing: $(Get-Events)"
+        Assert (-not $helper.HasExited) 'the helper is left as it was'
         Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be gone'
     }
     'a window that is ended starts OneDrive again' = {
