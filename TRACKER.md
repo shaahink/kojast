@@ -23,7 +23,7 @@ Where to read:
 
 | What | Figure | Must |
 |---|---|---|
-| Bytes an entry | 88 and 91 on Windows, 159 on Linux | 80 |
+| Bytes an entry | 88 and 91 on Windows; 159 on Linux, which has no must in `bench/targets.toml`, only a stretch of 90 | 80 |
 | The peak while all rows are answered, against rest | 3.35 times | 1.25 |
 | The index right after a burst of 20,000 files, asked without pause | 5.9 s | 3.3 s |
 
@@ -31,7 +31,7 @@ Where to read:
 - Open issues: 34 to 66, four of them `severity: high` (34 to 37), and 70, a wish. Each is placed in `carried.md`, table 2. Issue 47 stays open: W26c stops the making of the rows after 5 s (K141) and not the sort; the rest is W26d2's.
 - `phase-4` was made from `main` at the start commit, with the protection of `phase-3`: the checks `linux` and `windows` are required.
 - The machine: on mains, no restart pending, Docker and Everything answer, 77 GB free on drive C:. So three product workers (R2).
-- Owed from phase three: a quiet record on Linux (K128; the plan, section 4, step 9).
+- The quiet record on Linux that phase three owed (K128) was taken at the opening: `2026-12-31-0114-e3a3da4-linux-linux`, W26b (`b02d64e`) against the start commit, whole and within the limits; what it shows of W26c is X102.
 
 ## The owner's word
 

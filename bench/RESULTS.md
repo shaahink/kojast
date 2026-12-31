@@ -51,6 +51,45 @@ changed scripts, a section that failed) are left out.
 | memory_now_per_entry, bytes per entry | 127 | – | – |
 | peak_resident_lifetime, MiB | 419.3 | – | – |
 
+### linux, linux
+
+- Everything: not asked in the session of "Now"
+- Now: `2026-12-31-0114-e3a3da4-linux-linux`, 1146501 entries
+
+| Median | Everything | Phase's start | Now |
+|---|---|---|---|
+| first_scan, s | – | – | 7.28 |
+| memory_after_scan, MiB | – | – | 174.5 |
+| memory_per_entry, bytes per entry | – | – | 160 |
+| resident_after_scan, MiB | – | – | 177.6 |
+| burst_made_asked_after, s | – | – | 0.00 |
+| burst_removed_asked_after, s | – | – | 0.00 |
+| burst_made_asked_throughout, s | – | – | 0.00 |
+| burst_removed_asked_throughout, s | – | – | 0.00 |
+| question_during_burst, ms | – | – | 2.91 |
+| memory_after_burst, MiB | – | – | 175.4 |
+| recovery, s | – | – | 7.02 |
+| peak_resident_all_rows, MiB | – | – | 368.6 |
+| search_cargo_toml, ms | – | – | 1.14 |
+| search_readme, ms | – | – | 1.27 |
+| search_readme_upper, ms | – | – | 1.24 |
+| search_test, ms | – | – | 1.34 |
+| search_index, ms | – | – | 1.28 |
+| search_rs, ms | – | – | 1.24 |
+| search_json, ms | – | – | 1.36 |
+| search_co, ms | – | – | 1.94 |
+| search_e, ms | – | – | 3.31 |
+| search_package_json, ms | – | – | 1.56 |
+| search_no_match, ms | – | – | 1.14 |
+| search_everything, ms | – | – | 0.45 |
+| search_e_by_size, ms | – | – | 5.00 |
+| status, ms | – | – | 0.19 |
+| one_command, ms | – | – | 3.37 |
+| memory_after_questions, MiB | – | – | 175.7 |
+| file_made_seen, ms | – | – | 6.35 |
+| file_removed_seen, ms | – | – | 6.60 |
+| first_answer_during_scan, ms | – | – | 0.26 |
+
 ### whole-drive, windows
 
 - Everything: `2026-12-30-1935-b02d64e-whole-drive-windows`, 1210815 entries, 1210814 entries in the root
