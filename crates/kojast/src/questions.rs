@@ -493,6 +493,41 @@ mod tests {
         Ok(())
     }
 
+    /// Its time went into the waiting, so to ask again can help, and a program is told so. Who
+    /// did not wait is told that the search was stopped.
+    #[test]
+    fn who_gets_the_turn_too_late_is_told_by_the_same_code() -> Fallible<()> {
+        let mut questions = questions_about_problems()?;
+        questions.patience = LIMIT;
+        let reading = questions.latest.read().ok_or("no state")?;
+        // With its turn the time is over.
+        let ask = || {
+            let report = || reading.snapshot.report(reading.unapplied, 0);
+            let line = questions.line(report, LARGE + 1, usize::MAX, Instant::now(), &|| true);
+            line.map_err(|e| e.to_string())
+        };
+        let waiting = || {
+            questions
+                .turns
+                .line
+                .lock()
+                .map_or(2, |line| line.numbers.len())
+        };
+        let turn = questions.turns.take(LIMIT);
+        let late = thread::scope(|scope| {
+            let late = scope.spawn(ask);
+            while waiting() < 2 && !late.is_finished() {
+                thread::yield_now();
+            }
+            drop(turn);
+            late.join()
+        });
+        let late = late.map_err(|_| "a panic")??;
+        assert_eq!(field(Some(late), "code")?, "busy");
+        assert_eq!(field(Some(ask()?), "code")?, Value::Null);
+        Ok(())
+    }
+
     /// After an answer, a refusal that needed the count, and a panic the turn is free, and it
     /// goes to who waits for it, also if that one's client has left: nobody reads its answer.
     #[test]

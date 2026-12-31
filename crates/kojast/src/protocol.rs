@@ -930,7 +930,7 @@ mod tests {
         let expected = r#"{"error":"the answer would be larger than 7 bytes; ask for less, with limit and problems, or \"else\" \u202e","code":"too_large"}"#;
         assert_eq!(line, format!("{expected}\n"));
         let line = String::from_utf8(Refusal::Busy(5).line())?;
-        let expected = r#"{"error":"other large answers were being made for 5 seconds; ask again, or for less, with limit and problems","code":"busy"}"#;
+        let expected = r#"{"error":"other large answers came first, and the 5 seconds for this one ran out; ask again, or for less, with limit and problems","code":"busy"}"#;
         assert_eq!(line, format!("{expected}\n"));
         Ok(())
     }
