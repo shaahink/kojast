@@ -63,7 +63,7 @@ pub struct Feed {
     /// something else can get the same name. Dropped when the name goes or what it led to does,
     /// all of it after a loss, and at any time without harm: see `old_in`.
     led_to: BTreeMap<PathBuf, (OsString, u64)>,
-    /// Folders in which a short name went, by the records of this batch.
+    /// Folders in which a short name went, since `look_again` was last called.
     shortened: BTreeMap<PathBuf, Shortened>,
     /// How many times a file was asked whether its folder is right about it.
     #[cfg(test)]
@@ -73,7 +73,7 @@ pub struct Feed {
     looked_up: std::cell::Cell<usize>,
 }
 
-/// What is to be done about a folder in which short names went: see `Feed::let_go`.
+/// What is to be done about a folder in which short names went: see `Feed::look_again`.
 #[derive(Default)]
 struct Shortened {
     /// Whether all below it is to be read, and not the folder alone.
@@ -201,13 +201,10 @@ impl Feed {
             self.note_if_set_by_hand(&record.name);
         }
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
-        let mut events = Vec::from_iter(self.event(&record.name, change, is_settled));
+        let events = Vec::from_iter(self.event(&record.name, change, is_settled));
         self.renamed = is_old.then_some(record.name);
         if change == Change::Vanished {
             self.forget_what_led_to(&events);
-        }
-        if batch.is_empty() {
-            events.extend(self.let_go());
         }
         Ok(events)
     }
@@ -221,33 +218,6 @@ impl Feed {
                 short.parent() != path.parent() || Some(&**real) != path.file_name()
             });
         }
-    }
-
-    /// While a short name is being taken away, its folder has an old size and time of the file,
-    /// and nothing is reported when that is over
-    /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the file is
-    /// looked at after the folder is read anew. If nobody knows which one it was, all are asked
-    /// first, and those that say something else are it; if none does, that is over, and a
-    /// listing from now on is right. So the folder is not to be read before, and what the
-    /// records say of it is kept back until the last one: then all are asked once. A folder
-    /// comes before what is in it.
-    fn let_go(&mut self) -> Vec<Event> {
-        let mut events = Vec::new();
-        for (folder, mut gone) in std::mem::take(&mut self.shortened) {
-            if gone.ask_all {
-                let old = self.old_in(&folder);
-                gone.in_depth |= !old.is_empty(); // It ends any listing still to come.
-                gone.files.extend(old);
-            }
-            let change = match gone.in_depth {
-                true => Change::Unsure,
-                false => Change::Touched,
-            };
-            let edited = |name| Event::Name(folder.join(name), Change::Edited);
-            events.push(Event::Name(folder.clone(), change));
-            events.extend(gone.files.into_iter().map(edited));
-        }
-        events
     }
 
     /// The files of which `folder` says something else than they do.
@@ -342,11 +312,14 @@ impl Feed {
                 // it already, which was looked at in its place. This says nothing about the
                 // folder itself, and what replaces that has an event of its own too. But what was
                 // changed below another folder that had the name only reading all of it finds.
-                let gone = self.shortened.entry(path).or_default();
+                let gone = self.shortened.entry(path.clone()).or_default();
+                let is_first = was.is_none() && !gone.ask_all;
                 gone.in_depth |= is_known;
                 gone.ask_all |= was.is_none();
                 gone.files.extend(was.map(|(name, _)| name));
-                return None; // Kept back, see `let_go`.
+                // The rest is kept back, see `look_again`. A listing comes after the reads that
+                // are there already, so all of them come before the files are asked.
+                return is_first.then_some(Event::Name(path, Change::Touched));
             }
             match now {
                 // If the short name has gone to something else since the change, then what
@@ -397,9 +370,30 @@ impl Feed {
         listed.is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
     }
 
-    /// Nothing is owed here: what the system reports is all there is.
+    /// While a short name is being taken away, its folder has an old size and time of the file,
+    /// and nothing is reported when that is over
+    /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the file is
+    /// looked at after the folder is read anew. If nobody knows which one it was, all are asked
+    /// first, and those that say something else are it; if none does, that is over, and a
+    /// listing from now on is right. That is dear, so it is done once for all names that went
+    /// until nothing is awaited, and not for each read. A folder comes before what is in it.
     pub fn look_again(&mut self) -> io::Result<Vec<Event>> {
-        Ok(Vec::new())
+        let mut events = Vec::new();
+        for (folder, mut gone) in std::mem::take(&mut self.shortened) {
+            if gone.ask_all {
+                let old = self.old_in(&folder);
+                gone.in_depth |= !old.is_empty(); // It ends any listing still to come.
+                gone.files.extend(old);
+            }
+            let change = match gone.in_depth {
+                true => Change::Unsure,
+                false => Change::Touched,
+            };
+            let edited = |name| Event::Name(folder.join(name), Change::Edited);
+            events.push(Event::Name(folder.clone(), change));
+            events.extend(gone.files.into_iter().map(edited));
+        }
+        Ok(events)
     }
 }
 
@@ -1131,9 +1125,15 @@ mod tests {
             record(0, FILE_ACTION_REMOVED, "GONE~2"),
         ];
         let mut two: &[u8] = &two.concat();
-        assert_eq!(feed.next_events(&mut two, &|_| false)?, [], "kept back");
-        let last = [again, edited("a long name")];
-        assert_eq!(feed.next_events(&mut two, &|_| false)?, last);
+        let first = feed.next_events(&mut two, &|_| false)?;
+        assert_eq!(
+            first,
+            std::slice::from_ref(&touched),
+            "the rest is kept back"
+        );
+        assert_eq!(feed.next_events(&mut two, &|_| false)?, []);
+        assert_eq!(feed.look_again()?, [again, edited("a long name")]);
+        assert_eq!(feed.look_again()?, []);
         let other = record(0, FILE_ACTION_MODIFIED, "other");
         assert_eq!(
             feed.next_events(&mut other.as_slice(), &|_| false)?,
@@ -1161,8 +1161,9 @@ mod tests {
         let gone = record(0, FILE_ACTION_REMOVED, "GONE~1");
         assert_eq!(
             feed.next_events(&mut gone.as_slice(), &|_| false)?,
-            [touched]
+            std::slice::from_ref(&touched)
         );
+        assert_eq!(feed.look_again()?, [touched]);
         Ok(())
     }
 
@@ -1264,7 +1265,7 @@ mod tests {
             for (folder, point, listing) in listings {
                 held.live.listed(&folder, point, listing)?;
             }
-            held.list()?;
+            held.settle()?;
             let wrong = held.wrong()?;
             assert!(wrong.is_empty(), "{said:?}: {wrong:?}");
         }
@@ -1329,6 +1330,7 @@ mod tests {
                 records(&[(REMOVED, SHORT), (REMOVED, "a long name two")])?
             };
             held.apply(&rest)?;
+            held.settle()?;
             drop(stripping);
             let wrong = held.wrong()?;
             all_wrong.extend(wrong.into_iter().map(|row| (order, row)));
@@ -1471,7 +1473,36 @@ mod tests {
     #[test]
     fn a_real_name_in_small_letters_is_not_the_short_one() -> TestResult {
         let steps = "write other 1, look, delete other, short one_long_name OTHER";
-        leaves_no_old_size(steps, "look")
+        leaves_no_old_size(steps, "look")?;
+
+        // A look for the short name finds the real one ahead of its record, and it is gone by the
+        // time of that. An append has one record only, so no other brings the size.
+        let mut held = Held::new()?;
+        for step in ["write one_long_name 1", "short one_long_name OTHER", "look"] {
+            assert!(held.step(step)?, "{step}");
+        }
+        let mut file = fs::File::options()
+            .append(true)
+            .open(held.root.join("OTHER"))?;
+        std::io::Write::write_all(&mut file, b"2345")?;
+        drop(file);
+        let stripping = begin_to_strip(&held.root.join("one long name"))?;
+        assert!(held.step("write other 7")?);
+        held.apply(&record(0, FILE_ACTION_MODIFIED, "OTHER"))?;
+        assert!(held.step("delete other")?);
+        for (action, name) in [
+            (FILE_ACTION_REMOVED, "OTHER"),
+            (FILE_ACTION_ADDED, "other"),
+            (FILE_ACTION_MODIFIED, "other"),
+            (FILE_ACTION_REMOVED, "other"),
+        ] {
+            held.apply(&record(0, action, name))?;
+        }
+        held.settle()?;
+        drop(stripping);
+        let wrong = held.wrong()?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        Ok(())
     }
 
     /// After a loss the index still has the real name, which is a short one by now. Before the
@@ -1498,9 +1529,9 @@ mod tests {
             assert!(!held.live.is_settled(Path::new("OTHER")));
             let gone = record(0, FILE_ACTION_REMOVED, "OTHER");
             let live = &held.live;
-            let said = held
-                .feed
+            held.feed
                 .next_events(&mut gone.as_slice(), &|path| live.is_settled(path))?;
+            let said = held.feed.look_again()?;
             let edited = Event::Name("one long name".into(), Change::Edited);
             assert!(said.contains(&edited), "{is_lost}: {said:?}");
             drop(stripping);
