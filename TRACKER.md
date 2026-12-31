@@ -122,16 +122,17 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | # | Task | Closes | Seat | Needs | Status |
 |---|---|---|---|---|---|
 | 1 | T1 the build lock | X33 rest | T | | done: `68bf98f`, pull request 80 |
-| 1-2 | T1-2 five narrow points of the lock and the window; a session goes before every build | | T | T1 | doing: pull request 90 |
+| 1-2 | T1-2 five narrow points of the lock and the window; a session goes before every build | | T | T1 | done: `47206b6`, pull request 90 |
 | 2 | T4 CI | X9 | T | | done: `68b9daa`, pull request 76 |
 | 3 | T2 landing and folding | | T | its reader | done: `6fdb13e`, pull request 78 |
 | 3-2 | T2-2 what the reader's third look left | | T | T2 | todo |
-| 4 | V1 versions | O5 | P3 | T1, to build | todo |
+| 4 | V1 versions | O5 | P3 | T1, to build | done: `8784225`, pull request 85 |
 | 4-2 | V1-2 the version of both sides in `status` and in the message of a mismatch | | | W30b | todo |
 | 5 | T3 the gate | X55, X45, X65 | T | T1, to build | done: `06986a7`, pull request 86 |
 | 6 | W30a a name the system cannot hold | #37: repaired on the phase branch, closes at the merge into `main` | P1 | W26c; T1 | done: `98f9212`, pull request 89 |
-| 7 | W30b the root and the reading thread | #45, #57, #42 | P2 | W26c; T1 | todo |
-| 7-2 | W30b-2 the rest of issue 45; next for its seat | #45 | P2 | W30b | todo |
+| 7 | W30b the root and the reading thread | #57 and #42: repaired on the phase branch, close at the merge into `main`; #45 stays open, with W30b-2 | P2 | W26c; T1 | done: `5fd5b5e`, pull request 91; the rest is W30b-2 |
+| 7-2 | W30b-2 the rest of issue 45 | #45 | P2 | W30b | doing: pull request 96 |
+| 7-3 | W30b-3 a false `complete` after the folder above the root is moved away and back; next for its seat | #99, new | P2 | W30b-2 | todo |
 | 8 | W26d1 a huge answer is refused early | #51, most of X69, X72 | P3 | V1 | todo |
 | 9 | EX1 Everything 1.5 (E0) and search below a folder, with filters (E1) | O7 | E | T1, for its measuring | done: `88e9e55`, pull request 92 |
 | 9-2 | EX1-2 Everything 1.5 on the whole drive, at Mark 1's window | O7 | E | EX1; Mark 1's window | todo |

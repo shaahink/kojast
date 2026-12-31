@@ -1,10 +1,14 @@
 # Changelog
 
-What changed for a user of Kojast. The form is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There is no release yet, so the sections are the phases of the work; the details are in the tracker archives named beside each.
+What changed for a user of Kojast. The form is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There is no release yet. The top section is the phase in the making; 0.1.0 names what phase three delivered (`docs/versions.md`); the sections below it are the phases before versions, with the tracker archive that has the details named beside each.
 
 ## Unreleased: phase four
 
 Protocol 1, saved file format 1.
+
+### Added
+
+- `kojast --version` prints the version and the protocol's number, and an engine names its version in its first line. The program of a build for a check names its features there too. What the numbers mean: `docs/versions.md`. <!-- L-V1-1 -->
 
 ### Changed
 
@@ -13,10 +17,14 @@ Protocol 1, saved file format 1.
 - CI: a push to `main` or a phase branch runs the full gate and is never cancelled; a pull request of documents alone takes under a minute; long runs are started by hand, each alone. <!-- L-T4-1 -->
 - `kojast index` names a folder that could not be listed for another reason than a refusal under the failed entries, no longer under the refused folders. <!-- L-W30a-2 -->
 - On Windows a listed file whose name holds a colon, such as `12:30.log`, was an entry that a search found and is now a failed name: a search does not find it, and the answer is `partial`. <!-- L-W30a-3 -->
+- On Windows an engine does not start if its folder cannot be listed for a reason that is neither a refusal nor that it is gone, and says why. Before, it started and named the folder as a problem. <!-- L-W30b-4 -->
 
 ### Fixed
 
 - On Windows one name with a colon or a backslash, as a disk written by Linux can hold, no longer ends `kojast index` and `kojast watch`. It is named under the failed entries and the rest is indexed (#37). Not tried on such a disk. <!-- L-W30a-1 -->
+- One passing error of the disk at the indexed folder no longer ends the engine. The folder is named in `unwatched_folders` with the reason until a look at it succeeds, and in most cases what failed below it meanwhile is then asked for again. Where it is not, it stays named and the answer `partial` (#45, still open). <!-- L-W30b-1 -->
+- The indexed folder stays named as a problem while it is tried again (#57). <!-- L-W30b-2 -->
+- If the thread that reads the changes fails, the engine ends with an error that says so. Before, answers stayed `complete` (#42). <!-- L-W30b-3 -->
 
 ## 0.1.0, 2026-12-31
 
