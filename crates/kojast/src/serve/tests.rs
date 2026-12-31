@@ -708,7 +708,9 @@ fn another_version_is_refused_before_anything_is_sent() -> Result<(), String> {
         let me = system::this_user()?;
         let other = StandIn::new(&me)?;
         let client = other.asked_by(me);
-        let lines = vec![other.hello(PROTOCOL + 1)?];
+        let hello = String::from_utf8(other.hello(PROTOCOL + 1)?)?;
+        let ours = env!("CARGO_PKG_VERSION");
+        let lines = vec![hello.replace(ours, "9.8.7").into()];
         assert_eq!(joined(other.talk(lines, false))??, "");
         let refused = joined(client)?;
         let Err(NotAnswered::Failed(why)) = refused else {
@@ -719,6 +721,63 @@ fn another_version_is_refused_before_anything_is_sent() -> Result<(), String> {
             versions.iter().all(|version| why.contains(version)),
             "{why}"
         );
+        assert!(why.contains("kojast 9.8.7") && why.contains(ours), "{why}");
+        Ok(())
+    })
+}
+
+/// As those up to the first builds of 0.2.0-dev: neither its file nor its first line has one.
+#[test]
+fn an_engine_that_does_not_name_its_version_is_asked_all_the_same() -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    limited(|| {
+        let me = system::this_user()?;
+        let mut older = StandIn::new(&me)?;
+        let path = engine_file(&older.folder.join("run/kojast"), &older.folder.join("root"));
+        let without = |text: &[u8]| -> Fallible<Vec<u8>> {
+            let mut said: Value = serde_json::from_slice(text)?;
+            said.as_object_mut().ok_or("no object")?.remove("version");
+            Ok(serde_json::to_vec(&said)?)
+        };
+        let text = without(&fs::read(&path)?)?;
+        let file = &mut older.place._file;
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&text)?;
+        let mut line = without(&older.hello(PROTOCOL)?)?;
+        line.push(b'\n');
+        let client = older.asked_by(me);
+        let said = older.talk(vec![line, b"{}\n".to_vec()], false);
+        assert_eq!(joined(client)??, b"{}\n");
+        assert_eq!(joined(said)??, "status\n");
+        Ok(())
+    })
+}
+
+/// A client of 0.1.0 reads the file as this.
+#[test]
+fn the_file_of_an_engine_names_its_version_and_an_older_client_reads_it() -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Older {
+        protocol: u32,
+        #[serde(with = "kojast_core::exact_path")]
+        watching: PathBuf,
+        #[serde(with = "kojast_core::exact_path")]
+        resolved: PathBuf,
+        pipe: Option<String>,
+    }
+    limited(|| {
+        let engine = Engine::start(patient(), &[])?;
+        let text = fs::read(engine_file(&engine.service_folder(), &engine.root()))?;
+        let older: Older = serde_json::from_slice(&text)?;
+        assert_eq!(older.protocol, PROTOCOL);
+        assert_eq!(
+            (older.watching, older.resolved),
+            (engine.root(), engine.root())
+        );
+        assert_eq!(older.pipe.is_some(), cfg!(windows));
+        let file: Value = serde_json::from_slice(&text)?;
+        assert_eq!(file["version"], env!("CARGO_PKG_VERSION"));
         Ok(())
     })
 }
@@ -956,11 +1015,22 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
             Ok(())
         };
         let later = r#"{"protocol":99,"root":{"another":"form"}}"#;
+        let named = r#"{"protocol":99,"version":"9.8.7"}"#;
+        // Another protocol may give it another form.
+        let odd = r#"{"protocol":99,"version":{"first":9}}"#;
         let root = engine.folder.join("run");
         for (name, text, part) in [
             ("1.engine", "nonsense", "not understood"),
             ("2.engine", later, "version 99"),
             ("3.engine", "", "says nothing"),
+            ("5.engine", named, "kojast 9.8.7"),
+            (
+                "6.engine",
+                named,
+                concat!("kojast ", env!("CARGO_PKG_VERSION")),
+            ),
+            ("7.engine", later, "does not name its version"),
+            ("8.engine", odd, "does not name its version"),
         ] {
             let held = held_with(&run.join(name), text)?;
             assert_passed_over(name, part)?;

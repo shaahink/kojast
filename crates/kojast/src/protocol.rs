@@ -15,6 +15,9 @@ use crate::{Error, Kind, Problem, Row, View};
 /// not: `docs/versions.md`.
 pub const PROTOCOL: u32 = 1;
 
+/// The version of this program, which an engine and a client tell each other for showing.
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The most rows of an answer to a request that gives no limit of its own; 0 sends all.
 /// Why there is a limit by default: `docs/decisions.md`, K25.
 pub const DEFAULT_LIMIT: usize = 100;
@@ -48,7 +51,7 @@ pub(crate) fn hello(watching: &Path, resolved: &Path, protocol: u32) -> Result<V
         watching: watching.into(),
         resolved: resolved.into(),
         protocol,
-        version: Some(env!("CARGO_PKG_VERSION").into()),
+        version: Some(VERSION.into()),
     };
     let mut line = Vec::new();
     write_json(&mut line, &hello).map_err(|e| Error::Service(e.to_string()))?;
@@ -438,6 +441,9 @@ pub(crate) struct Report {
     pub events: u64,
     /// How many times the feed lost events, each answered by a new scan.
     pub lost: u64,
+    /// [`VERSION`] and [`PROTOCOL`] of the engine, for who has not seen its first line.
+    pub version: &'static str,
+    pub protocol: u32,
 }
 
 /// Bytes in memory, up to a bound, with room for the end of the line. No more is reserved
@@ -804,6 +810,41 @@ mod tests {
         let before: Hello = serde_json::from_str(before)?;
         assert_eq!(before.resolved, resolved);
         assert_eq!(before.version, None);
+        Ok(())
+    }
+
+    /// A client from before 0.2.0 reads the answer to `status` as this, and passes over the two
+    /// new fields: the protocol's number stays.
+    #[test]
+    fn a_status_that_names_the_version_is_read_by_an_older_client() -> TestResult {
+        #[derive(Deserialize)]
+        struct Older {
+            status: Status,
+            state: State,
+            entries: usize,
+            marker: Option<String>,
+            events: u64,
+            lost: u64,
+        }
+        let none = Problems::default;
+        let report = Report {
+            trust: Trust::judge(None, none(), none(), ()),
+            entries: 2,
+            marker: Some("m".into()),
+            events: 3,
+            lost: 4,
+            version: VERSION,
+            protocol: PROTOCOL,
+        };
+        let line = to_line(&report, usize::MAX, "")?;
+        assert_eq!(error_in(&line)?, None);
+        let older: Older = serde_json::from_slice(&line)?;
+        assert_eq!(
+            (older.status, older.state),
+            (Status::Complete, State::Saved)
+        );
+        assert_eq!((older.entries, older.marker.as_deref()), (2, Some("m")));
+        assert_eq!((older.events, older.lost), (3, 4));
         Ok(())
     }
 

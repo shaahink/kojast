@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use crate::Error;
 use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
 use crate::channel::system;
-use crate::protocol::{PROTOCOL, Refusal, Request};
+use crate::protocol::{PROTOCOL, Refusal, Request, VERSION};
 use crate::questions::Questions;
 use crate::threads::start;
 
@@ -161,6 +161,7 @@ pub(crate) fn claim(
     let (listeners, pipe) = listened.map_err(|e| Error::io("listen beside", &path, e))?;
     let engine = EngineFile {
         protocol: PROTOCOL,
+        version: Some(VERSION.into()),
         watching: watching.into(),
         resolved: resolved.into(),
         pipe,

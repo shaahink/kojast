@@ -38,7 +38,8 @@ use crate::{Error, unix_seconds};
 /// line of `commands` with one line of JSON: `status`, or `search QUERY` with an answer of the same form as
 /// the JSON of `kojast search` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
-/// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`.
+/// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`. The answer to `status`
+/// ends with the engine's `version` and `protocol`, as in the first line.
 ///
 /// `search` sends at most [`DEFAULT_LIMIT`](crate::DEFAULT_LIMIT) rows. `{"search":"QUERY","limit":N}` is the
 /// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`

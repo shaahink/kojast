@@ -721,6 +721,19 @@ fn the_command_line_has_a_default_limit_and_takes_another() -> TestResult {
     Ok(())
 }
 
+/// The gate also runs this in a program whose core alone has a deliberate fault, and there it
+/// must be red (`VERSION_FAULT` in `xtask/src/check.rs`).
+#[test]
+fn the_product_names_no_feature_beside_its_version() -> TestResult {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+    let output = program.arg("--version").output()?;
+    assert!(output.status.success(), "{output:?}");
+    let version = env!("CARGO_PKG_VERSION");
+    let product = format!("kojast {version} (protocol {})\n", kojast::PROTOCOL);
+    assert_eq!(String::from_utf8(output.stdout)?, product);
+    Ok(())
+}
+
 /// All but the last would be passed over: `--root A --root B` would index B alone and
 /// could say `complete`. Nothing here gets as far as the disk.
 #[test]

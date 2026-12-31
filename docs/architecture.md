@@ -167,7 +167,7 @@ A cut answer can be `complete`: the index has the other rows. The order is by pa
 - **Over standard input:** a program that starts `kojast watch --root DIR` writes a line and reads a line of JSON. The engine ends with its input.
 - **Over a channel:** with `kojast watch --root DIR --serve` other programs of the same user can ask, and the engine runs until it is stopped. `kojast search` is such a client.
 
-The channel is a named pipe on Windows and a Unix socket on Linux, which only the user who started the engine can open. There is no network port. One engine serves one root; a second for the same root is refused. Engines are found through a file per root in a folder of the user's own. One connection carries one question. The engine's first line has the root, the version of the program and the version of the protocol, 1 (`docs/versions.md`).
+The channel is a named pipe on Windows and a Unix socket on Linux, which only the user who started the engine can open. There is no network port. One engine serves one root; a second for the same root is refused. Engines are found through a file per root in a folder of the user's own. One connection carries one question. The engine's first line has the root, the version of the program and the version of the protocol, 1 (`docs/versions.md`); its file and the answer to `status` have both versions too.
 
 Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of `limit`, `view`, `sort` and `problems`; `{"status":true}` with `problems`. An unknown field is an error. The comment on `watch` in `watch.rs` is the reference for the lines, and `protocol.rs` for the fields; the reasons, the deadlines and the bounds are in `reports/Design note, asking the running engine.md`.
 

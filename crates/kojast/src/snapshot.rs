@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use kojast_core::live::{Change, Event, Live};
 use kojast_core::{Index, Problem, ProblemsByPath};
 
-use crate::protocol::{Following, Problems, Report, State, Trust};
+use crate::protocol::{Following, PROTOCOL, Problems, Report, State, Trust, VERSION};
 use crate::walk::is_gone;
 
 /// The index at one moment, and all else that an answer says of it. It costs little to make:
@@ -90,6 +90,8 @@ impl Snapshot {
             events: self.events,
             lost: self.lost,
             entries: self.index.len(),
+            version: VERSION,
+            protocol: PROTOCOL,
         }
     }
 }
