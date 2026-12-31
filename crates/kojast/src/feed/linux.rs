@@ -173,7 +173,8 @@ impl Feed {
         Self::open_with(root, open()?, wakes.into())
     }
 
-    /// With this as the table of mounts, and this to wait for its changes.
+    /// With this as the table of mounts, and this to wait for its changes. Only tests may call it
+    /// from outside: over a made-up table the feed misses every real mount.
     pub fn open_with(
         root: &Path,
         table: File,
