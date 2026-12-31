@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::mpsc::Sender;
 
-use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
+use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED,
     FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_ATTRIBUTES,
@@ -123,8 +123,11 @@ impl Changes {
             let error = io::Error::last_os_error();
             // A failure can mean that the wait failed and not the read, which may then
             // still write. So this memory is never freed. It happens once per folder:
-            // the caller gives up.
-            std::mem::forget(request);
+            // the caller gives up. Not so after this one, which only a read ends with.
+            // Dropped: nothing. This constant fits.
+            if error.raw_os_error() != i32::try_from(ERROR_NOTIFY_ENUM_DIR).ok() {
+                std::mem::forget(request);
+            }
             return Err(error);
         }
         let bytes = request.buffer.iter().flat_map(|part| part.to_ne_bytes());
