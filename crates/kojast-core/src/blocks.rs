@@ -25,7 +25,7 @@ mod check;
 #[cfg(test)]
 pub(crate) mod fault;
 #[cfg(test)]
-mod random;
+pub(crate) mod random;
 #[cfg(test)]
 pub(crate) mod tests;
 
