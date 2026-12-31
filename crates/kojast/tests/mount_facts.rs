@@ -11,7 +11,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -153,7 +154,18 @@ struct Watch(Child, Option<Answers>);
 
 impl Watch {
     fn on(root: &Path) -> std::io::Result<Self> {
+        Self::by(Command::new(env!("CARGO_BIN_EXE_kojast")), root)
+    }
+
+    /// As the user who called `sudo`, whom a folder can be shut to.
+    fn as_user(root: &Path) -> Result<Self, Box<dyn Error>> {
         let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+        program.uid(std::env::var("SUDO_UID")?.parse()?);
+        program.gid(std::env::var("SUDO_GID")?.parse()?);
+        Ok(Self::by(program, root)?)
+    }
+
+    fn by(mut program: Command, root: &Path) -> std::io::Result<Self> {
         program.args(["watch", "--root"]).arg(root);
         program.stdin(Stdio::piped()).stdout(Stdio::piped());
         Ok(Watch(program.stderr(Stdio::piped()).spawn()?, None))
@@ -487,6 +499,68 @@ fn a_mounted_file_is_followed_by_both_its_paths() -> TestResult {
     assert!(why.starts_with("a file is mounted in it"), "{named}");
     temp.unmount()?;
     watch.whole(1, "healthy again")
+}
+
+/// Writes to `source` and waits until the one file that is found by `name` has that size.
+fn assert_followed(watch: &mut Watch, source: &Path, name: &str, text: &str) -> TestResult {
+    fs::write(source, text)?;
+    watch.until(&format!("search {name}"), "of its new size", |found| {
+        let is_so = found["results"][0]["size"] == text.len();
+        is_so && found["status"] == "complete" && found["total"] == 1
+    })?;
+    Ok(())
+}
+
+/// First the folder is shut, then something else is mounted over it.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mounted_file_is_followed_when_its_folder_can_be_entered() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("shut")?;
+    let (root, source) = (temp.folder("root")?, temp.root.join("source"));
+    let d = root.join("d");
+    fs::create_dir(&d)?;
+    fs::write(&source, "four")?;
+    fs::write(d.join("inner"), "")?;
+    temp.mount_on(&["--bind", &source.to_string_lossy()], &d.join("inner"))?;
+    let mode = |mode| fs::set_permissions(&d, fs::Permissions::from_mode(mode));
+    mode(0)?;
+    let mut watch = Watch::as_user(&root)?;
+    watch.until("status", "refused", |status| {
+        status["refused_folders"]["count"] == 1 && status["pending"] == 0
+    })?;
+    mode(0o755)?;
+    watch.whole(2, "the folder and the file")?;
+    assert_followed(&mut watch, &source, "inner", "after it was opened")?;
+    drop(watch);
+
+    temp.mount_on(&["-t", "tmpfs", "tmpfs"], &d)?;
+    let mut watch = Watch::on(&root)?;
+    watch.whole(1, "an empty file system")?;
+    temp.unmount()?;
+    watch.whole(2, "the folder and the file again")?;
+    assert_followed(&mut watch, &source, "inner", "after the unmount")
+}
+
+/// The table of mounts has another path for it then, and is not marked as changed.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_folder_with_a_mounted_file_is_followed_when_it_is_moved_in() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("moved")?;
+    let (root, out) = (temp.folder("root")?, temp.folder("out")?);
+    let (source, moved) = (temp.root.join("source"), root.join("in"));
+    fs::write(&source, "four")?;
+    fs::write(out.join("inner"), "")?;
+    temp.mount_on(&["--bind", &source.to_string_lossy()], &out.join("inner"))?;
+    let mut watch = Watch::on(&root)?;
+    watch.whole(0, "nothing")?;
+    fs::rename(&out, &moved)?;
+    temp.mounted = vec![moved.join("inner")];
+    watch.whole(2, "the folder and the file")?;
+    assert_followed(&mut watch, &source, "inner", "after the move")
 }
 
 /// It is another folder then, and nobody asks anything.
