@@ -1,0 +1,85 @@
+# Changelog
+
+What changed for a user of Kojast. The form is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There is no release yet, so the sections are the phases of the work; the details are in the tracker archives named beside each.
+
+## Unreleased: phase three
+
+### Added
+
+- **A desktop window**, in `desktop/`, built on its own (`desktop/README.md`): it searches the names below a folder as you type, over `kojast watch`, with the orders by path and by size, the tidy view, opening a file, showing it in its folder and copying its path. It shows the state of the index and what is wrong with it, how long each answer took, and the memory of the engine and of itself. It searches what the engine searches, names only, and says so where a text asks for more. It replaces the try-out window of `spikes/ui`.
+
+### Fixed
+
+- A file name with characters that change direction, are invisible or control a terminal can no longer be shown as another name. The text output quotes and escapes it; JSON has them as `\uXXXX`, with the same value.
+- `kojast index` no longer counts a folder or file that was deleted while it ran as a problem, which made the index `partial`. If the root itself goes away meanwhile it is an error, and no index is saved.
+- `kojast watch` no longer names a folder in `unwatched_folders` that it had already given up by the time the system refused to watch it.
+- A name that could not be read, and was named for it, is forgotten altogether once a listing of its folder lacks it. It could stay in `unwatched_folders` and keep the answer `partial`.
+
+### Changed
+
+- **A search of the engine takes 1 to 7 milliseconds where it took 70 to 1,000, its first scan half the time, and it holds a third of the memory on Windows and half on Linux.** `kojast watch` holds the index in a new, compact form. Answers, their order and the saved file are the same as before. The figures, with the program Everything beside them, are in `tracker/phase-3/gate-b.md`.
+- `kojast index` and `kojast search --saved` use the same form and do not gain by it: `kojast index` takes about a sixth longer, and a search of a saved file a little longer, since the file is read into that form first.
+- An answer with every row of a large search (`--limit 0`) takes a fifth to a half longer than before: 0.4 s for 200,000 rows. With a limit it takes milliseconds.
+- **Questions to `kojast watch` no longer hold up the changes.** Asked without pause, the index is right 5.9 s after 20,000 new files on Windows, where it was 6.6 s in phase two; asked now and then, after 4.1 s. What is left of the difference is the processor that such a program takes. Several programs are answered at the same time, not one after the other: with eight at once half the answers come in half the time, but the slowest of a hundred takes up to twice as long as before.
+- An answer of `kojast watch` can lack a change of the last 20 milliseconds or so while many changes come. It says `behind` then, as it does for every change that is known and not yet in the index.
+- A name of more than 60,000 bytes, or an entry in more than 65,535 folders, is an error that ends `kojast watch` and `kojast index`, and a saved index with one is refused. No system has such names; a file changed by hand can.
+- **An error that is not a refusal no longer counts as one.** If a folder cannot be read for another reason than missing access (a passing input or output error, a path that is too long), what the index held below it stays, the folder is named in `unwatched_folders` and the answer is `partial`. If the details of one name cannot be read, the name stays and is named in `failed_entries`. Both were `denied` before, and the entries were removed. The engine asks again by itself.
+- A change of a folder's own times or rights no longer makes `kojast watch` read everything below it again: the folder is listed by itself, and only what differs is read.
+- `kojast watch` ends with an error if one of its listing threads fails; it went on with a folder that was never listed.
+- For programs that use the library: `Index::save`, `load`, `status` and `status_text` and `Query::request` are the functions `save`, `load`, `status`, `status_text` and `request` of `kojast`. The types keep their names there, though some come from the new crate `kojast-core`, which is not for use by itself.
+- A search with more than 64 words, not counting those within another, is an error. So is one that the engine has worked on for 5 seconds, with the writing of its rows; the engine goes on. So an answer with every row of a very large tree can now be that error: all of a system drive by size, 528 MB, took 7.5 s and is refused, and by path it takes 5 s, at the limit.
+- A saved index in which a path is without its folder is refused, as one with a path twice was. Only a file made or changed by hand can be so. `kojast watch` and `kojast index` end with an error if they ever list such a path.
+- For programs that use the library: what `walk` and `load` give is `SavedIndex`. Its `entries` is an `Index`, no longer a map: `rows()` gives the entries, `Index::from_rows` makes one. `search` can fail, and the results of an `Answer` are read with `results.rows()`.
+- If one listing gives `kojast watch` the same name twice, only the last counts. Before, both were taken in turn.
+- `kojast watch` lists the folders of a listing in the order of their names, not in the order the system gave them. So an answer during the first scan can hold other entries than before, and when the system's watches run out, other folders can be the ones in `unwatched_folders`.
+- `kojast search --json` is an error if the engine's reply is not a line of JSON.
+
+### Known
+
+The open bugs, these among them, are the issues of the repository on GitHub (label `bug`); the number is the issue's.
+
+- On Linux, a file that is changed through a shared memory map keeps its old time of change in the index while it is mapped, and the answer still says `complete`: the system reports the change only when the map is gone. On overlayfs, the file system inside containers, it never does if the descriptor was closed before the change: the old time stays until something else happens to the file, or its folder is listed again (`docs/matches.md`, decisions 6 and 11). So it was before this phase.
+- On Linux, a file system mounted over a folder that is watched brings no event: what it holds is not in the index until the folder is listed again, and the answer still says `complete` (#34). The same holds for a network drive below the folder (#35).
+- On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (#37; `tracker/phase-3/findings.md`, X25).
+- On Windows, a change made through a short name that was set by hand (`fsutil file setshortname`) is missed, and the answer still says `complete` (#36; `tracker/phase-3/findings.md`, X29).
+- Programs that ask `kojast watch --serve` for every row of a very large tree at the same time make it hold all those answers at once: eight took 1.3 GB over 2.8 million entries, where one took 0.3 (#51; `tracker/phase-3/findings.md`, X72).
+- A folder below the root that was given up after such an error, and that gets no event afterwards, stays named until the engine is started again (#48).
+
+## Phase two, 2026-12-29 (`tracker/week-2.md`)
+
+### Added
+
+- `kojast watch --serve`: other programs of the same user can ask the engine, over a pipe on Windows and a socket on Linux.
+- `kojast search --root DIR` says which engine to ask. Exit code 3 says that none is running.
+- Every answer has `total`, `truncated` and `limit`; `--limit N` changes the limit.
+- `--view tidy` hides what tools make (`.git`, `node_modules`, build output, caches) and counts what it hid.
+- `--problems N` says how many refused, failed or unwatched paths an answer names.
+- `kojast watch` takes a request as a line of JSON.
+
+### Changed
+
+- **`kojast search QUERY` asks the running engine.** The saved index is read only with `--saved` or `--index-file`.
+- **An answer has at most 100 rows** unless the request says otherwise.
+- **A space in a query means "and".** Double quotes keep a text with its spaces.
+- Answers of `watch` say `status`, `state`, `reasons` and `pending`, and are `complete` only if the index is live.
+- In JSON, `refused`, `failed` and `unwatched` are now `refused_folders`, `failed_entries` and `unwatched_folders`: a count and the first ten paths.
+- An option given twice is an error. `--record-feed` refuses a file inside the root.
+- On `C:\Code` (about 640,000 entries): the first scan of `watch` takes 5.8 s, where it took 46; a search without a match 61 ms, where it took 259.
+
+### Fixed
+
+- On Windows, a folder that could be listed again could stay marked as refused, with what is in it missing.
+- A first scan that never ended if the last folder it waited for was deleted.
+
+### Known
+
+- An engine that is asked without pause is right again only 6.6 to 7.2 s after a burst of 20,000 files.
+- Asking the engine for all rows over its own input takes 326 MB at the peak, about twice what it holds at rest.
+
+## Phase one, 2026-12-28 to 29 (`tracker/week-1.md`)
+
+### Added
+
+- `kojast index --root DIR` walks a folder and saves an index. Folders that refuse and entries that cannot be read are counted and named.
+- `kojast search QUERY` searches the saved index by part of the name, in any case, with `--json` and `--sort size`.
+- `kojast watch --root DIR` keeps an index in memory true while the disk changes, on Linux and Windows without admin rights, and answers lines on its input.

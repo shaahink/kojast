@@ -4,6 +4,8 @@
 //! the test in a comment. Run as an ordinary user, on NTFS or ext4.
 #![cfg(any(target_os = "linux", windows))]
 
+mod denied;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::ffi::OsString;
@@ -14,6 +16,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -74,7 +78,7 @@ fn run(command: &mut Command) -> TestResult {
     }
 }
 
-/// `path` as `cmd`, `icacls` and `attrib` take it.
+/// `path` as `cmd` and `attrib` take it.
 #[cfg(windows)]
 fn plain(path: &Path) -> Result<&str, Box<dyn Error>> {
     let path = path.to_str().ok_or("an odd path")?;
@@ -92,43 +96,6 @@ fn link_to_folder(target: &Path, link: &Path) -> TestResult {
     let mut mklink = Command::new("cmd");
     mklink.args(["/d", "/c", "mklink", "/J"]);
     run(mklink.arg(plain(link)?).arg(plain(target)?))
-}
-
-/// Takes away the right to list a folder until dropped.
-struct Denied(PathBuf);
-
-impl Denied {
-    fn new(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let denied = Denied(folder); // First, so that half a change is undone as well.
-        set_listable(&denied.0, false)?;
-        Ok(denied)
-    }
-}
-
-impl Drop for Denied {
-    fn drop(&mut self) {
-        if let Err(e) = set_listable(&self.0, true) {
-            eprintln!("could not give back access to {:?}: {e}", self.0);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn set_listable(folder: &Path, listable: bool) -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = if listable { 0o700 } else { 0o000 };
-    let mode = fs::Permissions::from_mode(mode);
-    Ok(fs::set_permissions(folder, mode)?)
-}
-
-/// S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
-#[cfg(windows)]
-fn set_listable(folder: &Path, listable: bool) -> TestResult {
-    let change = match listable {
-        true => ["/remove:d", "*S-1-1-0"],
-        false => ["/deny", "*S-1-1-0:(RD)"],
-    };
-    run(Command::new("icacls").arg(plain(folder)?).args(change))
 }
 
 /// Sets the modified time of a folder, so that no test has to wait for the clock.
@@ -225,7 +192,7 @@ fn a_folder_that_may_not_be_listed_says_permission_denied() -> TestResult {
     let temp = Temp::new()?;
     fs::create_dir(temp.at("d"))?;
     fs::write(temp.at("d").join("hidden"), "x")?;
-    let denied = Denied::new(temp.at("d"))?;
+    let denied = Denied::listing(temp.at("d"))?;
     let refused = fs::read_dir(temp.at("d")).map(drop);
     assert_eq!(
         refused.map_err(|e| e.kind()),
@@ -358,19 +325,32 @@ fn a_listing_has_the_final_size_and_time_of_a_closed_file() -> TestResult {
     Ok(())
 }
 
-/// Whoever opens the name meanwhile finds the old file or the new one, whole. That
-/// this also holds when the machine stops in between is not tested.
-#[test]
-fn a_file_is_replaced_by_a_rename_in_one_step() -> TestResult {
-    let temp = Temp::new()?;
+/// What came of replacing one file again and again while a thread read it by its name.
+struct Replaced {
+    /// How many different files the reader met. Each was whole, else there is an error.
+    met: usize,
+    /// How often the reader found no file, or was refused.
+    missed: usize,
+    /// How often the file was not replaced, as access was denied.
+    refused: usize,
+}
+
+/// Until the reader has met 50 files. Any other error than those counted is returned.
+fn replace_while_it_is_read(temp: &Temp) -> Result<Replaced, Box<dyn Error>> {
     let (place, stop) = (temp.at("place"), AtomicBool::new(false));
-    let met = AtomicUsize::new(0);
+    let (met, missed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let content = |n: u8| vec![n; 20_000];
     fs::write(&place, content(0))?;
-    let read = || -> io::Result<BTreeSet<u8>> {
+    let read = || -> io::Result<()> {
         let mut seen = BTreeSet::new();
         while !stop.load(Ordering::Relaxed) {
-            let found = fs::read(&place)?;
+            let found = match fs::read(&place) {
+                Err(e) if is_missed(&e) => {
+                    missed.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                found => found?,
+            };
             let first = found.first().copied().unwrap_or(0);
             if found != content(first) {
                 return Err(io::Error::other("half a file"));
@@ -378,29 +358,102 @@ fn a_file_is_replaced_by_a_rename_in_one_step() -> TestResult {
             seen.insert(first);
             met.store(seen.len(), Ordering::Relaxed);
         }
-        Ok(seen)
+        Ok(())
     };
-    let seen = thread::scope(|scope| {
+    let refused = thread::scope(|scope| {
         let reader = scope.spawn(read);
-        let replace = || -> io::Result<()> {
+        let replace = || -> io::Result<usize> {
+            let mut refused = 0;
             let start = Instant::now();
             let enough = || {
                 met.load(Ordering::Relaxed) >= 50 || reader.is_finished() || start.elapsed() > LIMIT
             };
             for n in (0..u32::MAX).take_while(|_| !enough()) {
                 fs::write(temp.at("new"), content(n.to_le_bytes()[0]))?;
-                fs::rename(temp.at("new"), &place)?;
+                match fs::rename(temp.at("new"), &place) {
+                    Err(e) if e.kind() == io::ErrorKind::PermissionDenied => refused += 1,
+                    done => done?,
+                }
             }
-            Ok(())
+            Ok(refused)
         };
         let replaced = replace();
         stop.store(true, Ordering::Relaxed);
-        let seen = reader.join().map_err(|_| "it panicked")?;
-        replaced?;
-        Ok::<_, Box<dyn Error>>(seen?)
+        reader.join().map_err(|_| "it panicked")??;
+        Ok::<_, Box<dyn Error>>(replaced?)
     })?;
-    assert!(seen.len() >= 50, "the reader met {} files", seen.len());
+    // The reader is gone, so nothing is in the way of one more.
+    fs::write(temp.at("new"), content(1))?;
+    fs::rename(temp.at("new"), &place)?;
+    assert_eq!(fs::read(&place)?, content(1));
     assert_eq!(temp.names()?, BTreeSet::from(["place".into()]));
+    Ok(Replaced {
+        met: met.into_inner(),
+        missed: missed.into_inner(),
+        refused,
+    })
+}
+
+fn is_missed(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    )
+}
+
+/// Whoever opens the name meanwhile finds the old file or the new one, whole. That
+/// this also holds when the machine stops in between is not tested.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_is_replaced_by_a_rename_in_one_step() -> TestResult {
+    let temp = Temp::new()?;
+    let Replaced {
+        met,
+        missed,
+        refused,
+    } = replace_while_it_is_read(&temp)?;
+    assert!(met >= 50, "the reader met {met} files");
+    assert_eq!((missed, refused), (0, 0));
+    Ok(())
+}
+
+/// On Windows it is not one step. The old name goes first, and whoever opens it before
+/// the new one is there finds nothing or is refused; and now and then the system refuses
+/// to replace it while it is read. Both are rare and pass (`tracker/phase-3/x10.md`), so
+/// they are allowed here and not asked for. Half a file is never found.
+#[cfg(windows)]
+#[test]
+fn a_file_replaced_by_a_rename_is_found_whole_or_for_a_moment_not_at_all() -> TestResult {
+    let temp = Temp::new()?;
+    let Replaced {
+        met,
+        missed,
+        refused,
+    } = replace_while_it_is_read(&temp)?;
+    println!("missed {missed} times, not replaced {refused} times");
+    assert!(met >= 50, "the reader met {met} files");
+    Ok(())
+}
+
+/// The refusal made certain: by a program that does not share the right to delete.
+#[cfg(windows)]
+#[test]
+fn a_file_that_could_not_be_replaced_is_still_there_and_so_is_the_new_one() -> TestResult {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let temp = Temp::new()?;
+    fs::write(temp.at("place"), "old")?;
+    fs::write(temp.at("new"), "new")?;
+    let mut options = OpenOptions::new();
+    let options = options.read(true).share_mode(FILE_SHARE_READ);
+    let open = options.open(temp.at("place"))?;
+    let replace = || fs::rename(temp.at("new"), temp.at("place")).map_err(|e| e.kind());
+    assert_eq!(replace(), Err(io::ErrorKind::PermissionDenied));
+    assert_eq!(fs::read_to_string(temp.at("place"))?, "old");
+    assert_eq!(fs::read_to_string(temp.at("new"))?, "new");
+    drop(open);
+    assert_eq!(replace(), Ok(()));
+    assert_eq!(fs::read_to_string(temp.at("place"))?, "new");
     Ok(())
 }
 

@@ -7,14 +7,16 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use kojast_core::exact_path;
 use serde::{Deserialize, Serialize};
 
-use crate::exact_path;
-use crate::serve::{Hello, PROTOCOL, system};
+use crate::channel::system;
+use crate::protocol::{Hello, PROTOCOL};
+use crate::threads::start;
 use crate::walk::folder_on_disk;
-use crate::watch::start;
 
-/// Why there is no answer.
+/// Why there is no answer. As text it does not say what to do about it, nor which roots are
+/// served: who shows it knows how it can be asked again.
 #[derive(Debug)]
 pub enum NotAnswered {
     /// None runs, or none for this root.
@@ -32,29 +34,12 @@ pub enum NotAnswered {
 
 impl std::fmt::Display for NotAnswered {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let list = |f: &mut std::fmt::Formatter<'_>, roots: &[PathBuf]| {
-            roots.iter().try_for_each(|root| write!(f, "\n  {root:?}"))
-        };
         match self {
-            NotAnswered::NoEngine { asked, served } => {
-                match asked {
-                    Some(asked) => write!(f, "no engine is running for {asked:?}")?,
-                    None => write!(f, "no engine is running")?,
-                }
-                write!(
-                    f,
-                    "; start one with: kojast watch --root DIR --serve, or search the saved \
-                     index with --saved"
-                )?;
-                if !served.is_empty() {
-                    write!(f, "\nengines are running for:")?;
-                }
-                list(f, served)
-            }
-            NotAnswered::WhichRoot(roots) => {
-                write!(f, "several engines are running; say which with --root:")?;
-                list(f, roots)
-            }
+            NotAnswered::NoEngine { asked: None, .. } => write!(f, "no engine is running"),
+            NotAnswered::NoEngine {
+                asked: Some(asked), ..
+            } => write!(f, "no engine is running for {asked:?}"),
+            NotAnswered::WhichRoot(_) => write!(f, "several engines are running"),
             NotAnswered::Failed(why) => write!(f, "{why}"),
         }
     }
@@ -158,7 +143,7 @@ fn answer(
     // Neither system lets a client of the standard library stop waiting by itself.
     let started = start(move || {
         let root = root.as_deref();
-        // If nobody listens, it was too late.
+        // Dropped: if nobody listens, it was too late, and `ask` has said so.
         drop(send.send(exchange(&folder, root, &request, &user, until, &pass_over)));
     });
     started.map_err(|e| failed(e.to_string()))?;
@@ -259,7 +244,7 @@ fn running(
         match looked {
             Ok(Look::Runs(engine)) => all.push((engine.watching, path)),
             Ok(_) => {}
-            // If nobody listens, the client has given up.
+            // Dropped: if nobody listens, the client has given up.
             Err(why) => drop(pass_over.send(format!("passed over: {why}"))),
         }
     }

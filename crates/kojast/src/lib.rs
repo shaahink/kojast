@@ -1,32 +1,48 @@
-//! Kojast's walking skeleton: walk a folder tree into a naive index, save it,
+//! Kojast: walk a folder tree into an index, keep it equal to the disk, save it,
 //! load it, and search it by name.
 //!
-//! Built to be correct, not fast. What the index must hold is defined in
-//! `docs/matches.md`. The compact index is left out on purpose.
+//! What the index must hold is defined in `docs/matches.md`. The index, the search in it and
+//! the rules that keep it true are in `kojast-core`. The entries are in the compact index there,
+//! `Blocks`; in shadow mode (`shadow.rs`, for the checks only) also in a map of paths, which
+//! they are compared with.
 
 mod answer;
 mod ask;
+mod channel;
+mod console;
+#[cfg(test)]
+#[path = "../tests/denied/mod.rs"]
+mod denied;
+mod engine;
 mod error;
-mod exact_path;
 mod feed;
-mod inbox;
-mod index;
 mod lister;
-mod live;
+mod misleading;
+mod pool;
+mod protocol;
+mod questions;
 mod serve;
+#[cfg(feature = "shadow-mode")]
+mod shadow;
+mod snapshot;
 mod store;
-mod view;
+mod threads;
+#[cfg(test)]
+mod timing;
 mod walk;
 mod watch;
 
-pub use answer::{
-    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Found, OUTPUT_BUFFER, Problems, Query,
-    Reason, Reply, Sort, State, Status, search,
-};
+pub use answer::{Hints, OUTPUT_BUFFER, request, search, status, status_text};
 pub use ask::{Asked, NotAnswered, ask};
 pub use error::Error;
-pub use index::{Entry, Index, Kind, Problem, Row, unix_seconds};
+pub use kojast_core::{
+    Entry, Hits, Index, Kind, Misfit, Problem, Query, Row, Sort, TooManyWords, View,
+};
+pub use protocol::{
+    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Problems, Reason, Reply, State, Status,
+    Taken, Trust, error_in,
+};
 pub use serve::{Bounds, Service, service_folder};
-pub use view::View;
-pub use walk::walk;
+pub use store::{SavedIndex, load, save};
+pub use walk::{unix_seconds, walk};
 pub use watch::{watch, watch_and_serve};

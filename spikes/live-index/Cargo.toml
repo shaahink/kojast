@@ -4,7 +4,11 @@ version = "0.0.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Throwaway experiment (W17): can a compact index take live changes? Not product code."
+description = "Throwaway experiment (W17, W24a): can a compact index take live changes? Not product code."
+
+# Frozen on 2026-12-30, after the second experiment (W24a). It was built against `kojast`
+# as of commit d9d4fbe0acce05956e41083cbdc9a4c6c642692a, and nobody keeps it compiling: to
+# build it, check out that state of `crates/kojast` beside it.
 
 # A workspace of its own: the product must not depend on this, nor its gate build it.
 [workspace]

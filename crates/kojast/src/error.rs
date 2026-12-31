@@ -6,6 +6,8 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use kojast_core::{Misfit, Stopped, TooManyWords};
+
 /// Why an operation as a whole failed.
 #[derive(Debug)]
 pub enum Error {
@@ -31,8 +33,17 @@ pub enum Error {
     Unsupported(&'static str),
     /// This root cannot be served to other programs, and this is why.
     Service(String),
-    /// A walker thread could not be started or did not finish.
+    /// The query cannot be searched for.
+    Query(TooManyWords),
+    /// The search of an index in a file was not finished.
+    Search(Stopped),
+    /// Something was listed that the index has no place for, so it can no longer be right.
+    Misfit(Misfit),
+    /// A thread could not be started or did not finish.
     Worker(String),
+    /// In shadow mode: the map and the blocks are not the same.
+    #[cfg(feature = "shadow-mode")]
+    Differs(String),
 }
 
 impl Error {
@@ -42,6 +53,12 @@ impl Error {
             path: path.to_path_buf(),
             source,
         }
+    }
+}
+
+impl From<Misfit> for Error {
+    fn from(misfit: Misfit) -> Self {
+        Error::Misfit(misfit)
     }
 }
 
@@ -57,7 +74,12 @@ impl fmt::Display for Error {
             Error::Time => write!(f, "a time is out of range"),
             Error::Unsupported(what) => write!(f, "{what}"),
             Error::Service(why) => write!(f, "{why}"),
-            Error::Worker(why) => write!(f, "a walker thread failed: {why}"),
+            Error::Query(why) => write!(f, "{why}"),
+            Error::Search(why) => write!(f, "{why}"),
+            Error::Misfit(why) => write!(f, "the index cannot hold what was listed: {why}"),
+            Error::Worker(why) => write!(f, "a thread failed: {why}"),
+            #[cfg(feature = "shadow-mode")]
+            Error::Differs(why) => write!(f, "SHADOW MODE HAS FOUND A DIFFERENCE: {why}"),
         }
     }
 }
@@ -70,7 +92,12 @@ impl std::error::Error for Error {
             | Error::Time
             | Error::Unsupported(_)
             | Error::Service(_)
+            | Error::Query(_)
+            | Error::Search(_)
+            | Error::Misfit(_)
             | Error::Worker(_) => None,
+            #[cfg(feature = "shadow-mode")]
+            Error::Differs(_) => None,
         }
     }
 }

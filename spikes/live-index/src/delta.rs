@@ -1,6 +1,7 @@
-//! Variant "delta": the design of `docs/architecture.md` section 7. A base that never
-//! changes (here the same blocks, full), a bit for each base entry that is gone, and a
-//! small sorted map of what is new. A merge writes a whole new base from both.
+//! Variant "delta": the design of `reports/Design proposal 2026-12-28.md`, section 7.
+//! A base that never changes (here the same blocks, full), a bit for each base entry that
+//! is gone, and a small sorted map of what is new. A merge writes a whole new base from
+//! both.
 //!
 //! The map holds full paths. It cannot be blocks like the base: a block needs the folders
 //! above an entry to be beside it, and those are in the base.
@@ -15,7 +16,7 @@ use kojast::{Entry, Kind};
 use rayon::prelude::*;
 
 use crate::ask::{Answer, Ask, Row, Text};
-use crate::block::Block;
+use crate::block::{Block, Columns};
 use crate::blocks::{Blocks, Dead};
 use crate::change::Change;
 use crate::path::{self, SEP};

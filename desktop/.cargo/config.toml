@@ -1,0 +1,4 @@
+# The program is built beside `kojast` in the repository's `target/`, where it looks for its
+# engine first. This holds when cargo is started from this folder.
+[build]
+target-dir = "../target"

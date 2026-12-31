@@ -4,11 +4,16 @@
 //! user, on NTFS or ext4.
 #![cfg(any(target_os = "linux", windows))]
 
+#[path = "../../crates/kojast/tests/denied/mod.rs"]
+mod denied;
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -38,53 +43,12 @@ impl Drop for Temp {
     }
 }
 
-/// Takes away the right to list a folder until dropped.
-struct Denied(PathBuf);
-
-impl Denied {
-    fn new(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let denied = Denied(folder); // First, so that half a change is undone as well.
-        set_listable(&denied.0, false)?;
-        let refused = fs::read_dir(&denied.0).map(drop).map_err(|e| e.kind());
-        let expected = Err(std::io::ErrorKind::PermissionDenied);
-        assert_eq!(refused, expected, "run this as an ordinary user");
-        Ok(denied)
-    }
-}
-
-impl Drop for Denied {
-    fn drop(&mut self) {
-        if let Err(e) = set_listable(&self.0, true) {
-            eprintln!("could not give back access to {:?}: {e}", self.0);
-        }
-    }
-}
-
 fn run(command: &mut Command) -> Result<Output, Box<dyn Error>> {
     let output = command.output()?;
     match output.status.success() {
         true => Ok(output),
         false => Err(format!("{command:?}: {output:?}").into()),
     }
-}
-
-#[cfg(target_os = "linux")]
-fn set_listable(folder: &Path, listable: bool) -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = fs::Permissions::from_mode(if listable { 0o700 } else { 0o000 });
-    Ok(fs::set_permissions(folder, mode)?)
-}
-
-/// S-1-1-0 is "Everyone" in any language; RD is the right to list a folder.
-#[cfg(windows)]
-fn set_listable(folder: &Path, listable: bool) -> TestResult {
-    let change = match listable {
-        true => ["/remove:d", "*S-1-1-0"],
-        false => ["/deny", "*S-1-1-0:(RD)"],
-    };
-    let folder = folder.to_str().ok_or("an odd path")?;
-    let folder = folder.trim_start_matches(r"\\?\");
-    run(Command::new("icacls").arg(folder).args(change)).map(drop)
 }
 
 #[cfg(target_os = "linux")]
@@ -153,7 +117,7 @@ mod linux {
             (before.status.code(), &before.stderr[..]),
             (Some(0), &b""[..])
         );
-        let _denied = Denied::new(temp.at("shut"))?;
+        let _denied = Denied::listing(temp.at("shut"))?;
         let output = find(&temp.0, r"%y %P\0")?;
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(sorted(&output), ["d shut", "f x"]);
@@ -170,7 +134,7 @@ mod linux {
         let temp = Temp::new()?;
         let name = b"\xd8\xb3 it's\n\t\\ \"\xff\x01";
         fs::create_dir(temp.at(OsStr::from_bytes(name)))?;
-        let _denied = Denied::new(temp.at(OsStr::from_bytes(name)))?;
+        let _denied = Denied::listing(temp.at(OsStr::from_bytes(name)))?;
         let said = String::from_utf8(find(&temp.0, "")?.stderr)?;
         let shown = r#"\330\263 it\'s\n\t\\ "\377\001"#;
         let expected = format!("find: '{}/{shown}': Permission denied\n", temp.0.display());
@@ -342,7 +306,7 @@ mod windows {
         fs::create_dir(temp.at("shut"))?;
         fs::write(temp.at(r"shut\hidden"), "x")?;
         fs::write(temp.at("x"), "x")?;
-        let _denied = Denied::new(temp.at("shut"))?;
+        let _denied = Denied::listing(temp.at("shut"))?;
         // `lines` checks that there is no complaint.
         assert_eq!(lines(&temp.0, &dir(&temp.0, "/a")?)?, ["shut", "x"]);
         Ok(())
@@ -354,7 +318,7 @@ mod windows {
         let temp = Temp::new()?;
         fs::create_dir(temp.at("shut"))?;
         fs::create_dir(temp.at("open"))?;
-        let _denied = Denied::new(temp.at("shut"))?;
+        let _denied = Denied::listing(temp.at("shut"))?;
         let script = r#"foreach ($name in 'open', 'shut') {
             try { [IO.DirectoryInfo]::new("$R\$name").GetFileSystemInfos().Count }
             catch [UnauthorizedAccessException] { 'refused' } }"#;
@@ -371,7 +335,7 @@ mod windows {
             fs::create_dir(temp.at(folder))?;
         }
         fs::write(temp.at(r"no links\x"), "x")?;
-        let _denied = Denied::new(temp.at("shut"))?;
+        let _denied = Denied::listing(temp.at("shut"))?;
         for (folder, option, code) in [
             ("empty", "/a", 0),
             ("empty", "/al", 1),

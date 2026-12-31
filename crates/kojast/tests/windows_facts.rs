@@ -6,6 +6,7 @@
 
 #[path = "../src/feed/windows_calls.rs"]
 mod calls;
+mod denied;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -20,6 +21,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use calls::{Changes, open_to_ask, path_of};
+use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -184,7 +186,7 @@ fn has(seen: &[Seen], did: Did, name: impl AsRef<OsStr>) -> bool {
     seen.iter().any(|(d, n)| *d == did && n == name.as_ref())
 }
 
-/// `path` as `cmd` and `icacls` take it.
+/// `path` as `cmd` takes it.
 fn plain(path: &Path) -> Result<&str, Box<dyn Error>> {
     let path = path.to_str().ok_or("an odd path")?;
     Ok(path.strip_prefix(r"\\?\").unwrap_or(path))
@@ -195,35 +197,6 @@ fn run(program: &str, args: &[&str]) -> TestResult {
     match output.status.success() {
         true => Ok(()),
         false => Err(format!("{program} {args:?}: {output:?}").into()),
-    }
-}
-
-/// Takes rights away from everyone (S-1-1-0 in any language) until dropped.
-struct Denied(PathBuf);
-
-impl Denied {
-    /// The right to list a folder. The system must really refuse it then.
-    fn listing(folder: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let denied = Denied::rights(folder, "RD")?;
-        let refused = fs::read_dir(&denied.0).map(drop).map_err(|e| e.kind());
-        assert_eq!(refused, Err(io::ErrorKind::PermissionDenied));
-        Ok(denied)
-    }
-
-    fn rights(path: PathBuf, rights: &str) -> Result<Self, Box<dyn Error>> {
-        let denied = Denied(path); // First, so that half a change is undone as well.
-        let change = format!("*S-1-1-0:({rights})");
-        run("icacls", &[plain(&denied.0)?, "/deny", &change])?;
-        Ok(denied)
-    }
-}
-
-impl Drop for Denied {
-    fn drop(&mut self) {
-        let given = plain(&self.0).and_then(|p| run("icacls", &[p, "/remove:d", "*S-1-1-0"]));
-        if let Err(e) = given {
-            eprintln!("could not give back access to {:?}: {e}", self.0);
-        }
     }
 }
 
@@ -973,7 +946,7 @@ fn a_read_gives_whole_records_and_the_last_ends_with_its_name() -> TestResult {
 }
 
 /// Eight units and three, `~` and a number: of the names the system makes. One set by
-/// hand can be any, but that needs a right an ordinary user does not have.
+/// hand can be any (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`).
 #[test]
 fn a_short_name_made_by_the_system_has_a_tilde_and_a_number() -> TestResult {
     let probe = Probe::new(ROOM, |root| {
@@ -1043,5 +1016,61 @@ fn a_file_that_cannot_be_opened_even_to_ask_is_named_by_its_folder() -> TestResu
     assert_eq!(names, ["Shut"]);
     // The standard library then takes the details from the folder too.
     assert_eq!(fs::symlink_metadata(probe.at("Shut"))?.len(), 3);
+    Ok(())
+}
+
+/// Runs `fsutil file setshortname`. No right that an ordinary user lacks is needed.
+fn set_short_name(path: &Path, short: &str) -> TestResult {
+    let mut fsutil = Command::new("fsutil");
+    let fsutil = fsutil.args(["file", "setshortname", plain(path)?, short]);
+    let output = fsutil.output()?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(format!("{output:?}").into()),
+    }
+}
+
+/// R15 of phase three. It need not look like one the system makes, so `feed/windows.rs` does
+/// not know it for one. Setting or stripping it is a record of its own, under the short names.
+#[test]
+fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| {
+        fs::create_dir_all(root.join("a long folder name").join("b"))?;
+        fs::write(root.join("a long file name.text"), "x")
+    })?;
+    for (name, before, short) in [
+        ("a long file name.text", "ALONGF~1.TEX", "OTHER.TXT"),
+        ("a long folder name", "ALONGF~1", "FOLDER"),
+    ] {
+        set_short_name(&probe.at(name), short)?;
+        let seen = probe.all()?;
+        assert!(has(&seen, OldName, before), "{seen:?}");
+        assert!(has(&seen, NewName, short), "{seen:?}");
+    }
+    // Changes made through it come under it, as with the others.
+    fs::write(probe.at("OTHER.TXT"), "xyz")?;
+    fs::write(probe.at(r"FOLDER\b\new"), "xyz")?;
+    let seen = probe.all()?;
+    assert!(has(&seen, Modified, "OTHER.TXT"), "{seen:?}");
+    assert!(has(&seen, Added, r"FOLDER\b\new"), "{seen:?}");
+    let is_long = |(_, name): &Seen| name.to_string_lossy().contains("long");
+    assert!(!seen.iter().any(is_long), "{seen:?}");
+
+    set_short_name(&probe.at("a long folder name"), "")?;
+    let seen = probe.all()?;
+    assert!(has(&seen, Removed, "FOLDER"), "{seen:?}");
+    assert!(fs::exists(probe.at("a long folder name"))?);
+    Ok(())
+}
+
+/// Deleted by the standard library, as in
+/// `a_deleted_name_is_free_at_once_though_the_file_is_still_open`.
+#[test]
+fn a_deleted_name_that_is_still_open_is_not_found() -> TestResult {
+    let probe = Probe::new(ROOM, |root| fs::write(root.join("x~1"), "x"))?;
+    let _held = fs::File::open(probe.at("x~1"))?;
+    fs::remove_file(probe.at("x~1"))?;
+    let asked = open_to_ask(&probe.at("x~1")).map(drop);
+    assert_eq!(asked.map_err(|e| e.kind()), Err(io::ErrorKind::NotFound));
     Ok(())
 }

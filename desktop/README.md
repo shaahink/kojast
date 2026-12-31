@@ -1,0 +1,118 @@
+# The Kojast desktop window
+
+A native window to search the names below one folder as you type. It is a client of the engine (`kojast watch`): it holds no index and decides no match. It shows what the engine answers, and says so where it does something itself. Laid out by egui, drawn on the processor by `egui_cpu`: no web view, no browser, no local server, no graphics driver in the process.
+
+It is a workspace of its own, outside the product's workspace and its gate, with the product's lints. Its tests: `cargo test` in this folder.
+
+## Build and start
+
+Both programs must be built in release, the engine from the repository's root and the window from this folder. The window's first build takes some minutes (it builds egui and winit); after that seconds.
+
+```
+cargo build --release -p kojast
+cd desktop
+cargo build --release
+```
+
+Both land in `target/release/` at the repository's root, side by side, and the window looks for the engine beside itself. From the root:
+
+```
+target\release\kojast-desktop.exe C:\Code        Windows, one folder
+target\release\kojast-desktop.exe C:\            Windows, the whole drive
+target/release/kojast-desktop /srv/projects      Linux
+```
+
+Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash and the quote for part of the name. Without a folder the window asks for one. `--help` shows the options in the window, since a program without a console has nowhere to print.
+
+| Option | Does |
+|---|---|
+| `--connect auto` | The default: uses an engine that already serves the folder (`kojast watch --root DIR --serve`), and starts one of its own if none does |
+| `--connect own` | Always starts its own engine |
+| `--connect running` | Only uses an engine that already serves the folder |
+| `--engine FILE` | The engine's program; without it the one beside the window, else the one on the `PATH` |
+| `--script FILE` | Plays key presses, clicks and pictures from a file, to measure or check the window the same way twice; the steps are listed at the top of `src/script.rs`. A script has no step that opens a file, except `key Enter` |
+| `--timing-log FILE` | Writes one line for each list and for each time one reached the screen |
+
+**Its own engine** is a child that the window asks over its input and output. It ends when the window closes, also when the window is ended from outside, because its input ends. The first scan of a drive takes tens of seconds each time. **A served engine** was started by somebody else and stays when the window closes; the window then opens on a live index at once, and cannot show that engine's memory, because an engine does not say which process it is.
+
+## What it searches
+
+Names only, as the engine does: every word must be in the name, in any order and any case; a phrase in quotes is searched with its spaces. `All` shows every entry, `Tidy` the engine's tidy view, which leaves out what tools keep for themselves and counts what it leaves out. The engine orders by path, and by size with the largest first. The other orders (name, modified, smallest first, path backwards) are arranged by the window, and only when it holds every match (at most 100,000); else the list stays by path and a line says why. The first 200 rows are loaded and more come as you scroll, by asking the same question with a larger limit.
+
+Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine, so they are searched for as plain letters and a line under the search box says so.
+
+## The keys
+
+| Key | Does |
+|---|---|
+| typing | Searches; the keyboard is always the search box's |
+| Up, Down, PgUp, PgDn | Pick a row |
+| Ctrl+Home, Ctrl+End | The first and the last loaded row |
+| Enter, Ctrl+Enter | Open; show in its folder |
+| Ctrl+C, Ctrl+Shift+C | Copy the path; copy the name |
+| Esc, F5 | Empty the search box; ask again |
+| Ctrl+T, Ctrl+I, F1 | All or tidy; the index panel; help |
+
+A right click on a row offers the same. A click on a column's title orders by it; the line between the titles of name and folder can be dragged.
+
+## What each indicator means
+
+**Under the search box.** How many names match, how many of them are loaded, how many the tidy view hides, and the order with who gave it. At the right, of the last search that a key asked for: `engine`, from the question being written to the first byte of the answer, as the window sees it; and `key to screen`, from the frame that read the key to the frame after the one that drew the rows. The engine does not say how long it took itself. What the system's compositor and the display add after a frame is handed over (up to one refresh) is not seen from the window.
+
+**Amber lines under it**, only when there is something to say: that the list is partial, with the engine's reasons as sentences and counts, taken from the list's own answer; that the engine has not answered for some seconds; that a question went without an answer; that no more rows can be had; that the order chosen could not be given; what of the text the engine takes as plain letters.
+
+**The bar at the bottom.** The state of the index as the last `status` gave it, with `complete` or `partial`, the number of entries, entries a second during the first scan, what waits, and losses of events; then the private memory of the engine and of the window. A click opens the index panel.
+
+| State | Means |
+|---|---|
+| First scan | The engine reads the folders for the first time; answers miss what it has not reached. The list is renewed as the index grows, and the moment the scan is over |
+| Catching up | Changes wait to be applied; an answer can be older than the disk |
+| Degraded | Some folders cannot be watched |
+| Live | Every change the system reported is in the index |
+| Saved | Loaded from a file and followed by nobody. No engine serves such an index today, so the window never shows it |
+
+`partial` with `Live` is the usual state of a whole drive for an ordinary user: the folders the system refused are counted, and named in the panel. On a drive where much changes, `Catching up` with a count of losses is usual too: when the system drops events the engine lists the whole folder again, and says so until it is done.
+
+**The index panel** (Ctrl+I). Which engine answers and whose it is. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, with the most it was, and in real memory), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
+
+Measured by the window, not said by the engine, and marked so on hover: the length of the first scan (of its own engine only, from the engine's first line to between two answers), the time to recover from lost events (no finer than the questions), all memory and processor figures (read from the system), all timings.
+
+**How often `status` is asked:** every 250 ms during the first scan, every 500 ms while catching up, else every 2 s in front, 10 s behind other windows, 30 s when nothing of the window is seen. It asks for one path of each problem list, 200 while the panel is open. A list is renewed by itself when the status shows that the index changed, at most once a second and at most a twentieth of the time.
+
+**An idle window** draws nothing: no frame without a key, a pointer, or news from the engine, and the cursor does not blink.
+
+## What the window needs from the engine and does not have
+
+Each is something the window wanted and the engine does not offer in protocol 1. None is faked.
+
+| Wanted | Why | Today |
+|---|---|---|
+| The engine's own time for an answer | To tell the engine's work from the way there and back | The window shows its own round trip and says so |
+| The length and the start of the first scan in `status` | An indicator of the index | Measured by the window, of its own engine only, to within one question |
+| The engine's process id or memory in `status` | Memory of a served engine | Shown for the window's own engine only |
+| An offset or a continuation for a search | To load the next rows without asking for the first again | More rows are the same question with ten times the limit, up to 100,000 |
+| Orders by name and by time, and both directions | Everything has them | Arranged by the window when it holds every match; else refused with a line that says why |
+| Matching the path, wildcards, regular expressions, "or" and "not" | Everything's search | Not offered; a line says what the text is taken for |
+| Filters by extension, size, date and kind; a search below one folder | Everything's search | Not offered |
+| More than one root in one engine | A machine has several drives | One window, one root |
+| The words of a query, or the matched ranges of a name | To mark what matched exactly as the engine matched it | The window splits the text itself by the engine's documented rules (`src/query.rs`) |
+| A kind of refusal that a program can read | To tell "answer too large" from other refusals | The window looks for the engine's words |
+| The count of what a scan will find | A share done for the first scan | Entries so far and entries a second; no bar |
+| A typed client in the library, with the first line and exact paths | Not to read the protocol twice (task W39) | `src/answers.rs` reads the lines; `kojast::ask` is used for a served engine |
+| Serving a saved index | To open a saved index in the window | No way: the state `saved` never reaches a window |
+
+## The crates, each with its reason
+
+| Crate | For |
+|---|---|
+| `egui` | The widgets and their layout |
+| `egui_cpu` | Draws on the processor, only what changed, and shows it in a winit window. It took the place of `eframe` with OpenGL, whose graphics driver held most of the window's memory (finding X81) |
+| `egui_extras` | The table that lays out only the rows in view |
+| `egui_system_font_provider` | A font of the system for a name in a script the built-in fonts lack; the fonts are listed when the first such name is shown |
+| `kojast` | The client's side of a served engine, and the types of a row |
+| `serde`, `serde_json` | The engine's lines are JSON |
+| `chrono` | The local time of "modified" |
+| `png` | The pictures a script takes |
+| `windows-sys` | Windows only: memory and processor time of a process by its handle |
+
+No crate under the GPL or the AGPL. `self_cell`, which the text layout brings, is offered under Apache-2.0 or GPL-2.0; it is taken under Apache-2.0.

@@ -1,22 +1,6 @@
 # Kojast architecture
 
-Status: proposed on 2026-12-28 and revised the same day after the user-needs research (`reports/Kojast user needs and scale.md`). Nothing here is built except the layout prototype in `spikes/layout`. Facts carry the same marks as `knowledge.md`: **[measured]**, **[code]**, **[claimed]**, **[estimate]**, plus **[to verify]** for things assumed and not yet checked.
-
-## 0. Version one scope
-
-Decided by the owner on 2026-12-28, after the cold review in `reports/Cold review 2026-12-28.md`.
-
-- **Version one is a command-line tool and library for Linux and Windows, without admin rights.** Its first users are the owner and the owner's agents.
-- **Deferred until there is evidence for them:** macOS, the privileged helper and the elevated session, the MCP server, the Everything-IPC bridge.
-- **Sections below that describe deferred parts are sketches, not commitments.**
-- **The build order in section 15 is superseded.** First a walking skeleton on real Linux and Windows file systems, checked against an outside oracle; then a measured delta and merge; then a decision on whether and how to go on.
-
-Faults the review found in this document that are still open:
-
-- Contract rule 3 has no ordering rule: a scan result arriving after a newer delete would bring the file back.
-- `DirId`, hard links and a way to know all pending changes have arrived are undefined.
-- The delta and the merge are undesigned and unmeasured. The memory figures below are for a static index only.
-- Depth-first folder numbering goes wrong after the first folder move and has not been compared with a simpler method.
+What is built, as of phase three (2026-12-30). Why it is so is in `docs/decisions.md`. The design of 2026-12-28, most of which is not built, is `reports/Design proposal 2026-12-28.md`; "the proposal" below means that file. Marks are those of `docs/lessons.md`.
 
 ## 1. What Kojast is
 
@@ -32,333 +16,202 @@ Goals, in priority order. When two conflict, the higher one wins.
 4. **People and programs are both first-class users.** Launchers, editors, scripts and AI agents get small, honest, scoped answers.
 5. **Speed and memory no worse than Everything.** Better is welcome and is not the point.
 
-Not in the first version: content search, network mounts, in-process plugins, launcher features, fuzzy matching, and commands that change files. Cloud-synced folders such as OneDrive are local folders and are included, without downloading anything.
+These are goals. What an answer can say today is in section 6.
 
-## 2. Scale to design and test against
+## 2. Version one scope
 
-No study of files per machine newer than 2009 was found, so these tiers are judgement built on reported cases [estimate].
-
-| Tier | Entries | Promise |
-|---|---|---|
-| Home PC | 0.3 to 1 million | Instant |
-| Developer machine | 1 to 5 million | Instant; every budget applies |
-| Power user, NAS | 5 to 30 million | Every budget at 10 million; usable at 30 million |
-| File server | 100 million and up | No crash and no silent loss; slower, and says so |
-
-This machine holds 2.68 million entries [measured]. Everything users report 4.7 million, 6.7 million and about 100 million, with freezes during mass changes at the top end [claimed]. What breaks at scale is updating, not matching.
-
-Limits that shape the design:
-
-- **Entry ids are 32-bit** (4.29 billion per index). File ids from the file system are 64-bit.
-- **Names are not always valid Unicode.** NTFS names are arbitrary 16-bit sequences and Linux names are arbitrary bytes. Names are stored losslessly as bytes; see section 7.
-- **Paths have no fixed maximum** worth relying on: about 32,767 characters on Windows.
-- **Comparison rules belong to the volume**, not the OS: case sensitivity and Unicode form differ per file system.
-- **Losing change history is ordinary.** The change journal here held 12.5 minutes during compiling [measured].
+- **Version one is a command-line tool and library for Linux and Windows, without admin rights.** Its first users are the owner and the owner's agents. A desktop window over the engine exists beside it (section 11).
+- **Deferred until there is evidence for them:** macOS, the privileged helper and the elevated session, the MCP server, the Everything-IPC bridge.
+- **Not in the first version:** content search, network mounts, in-process plugins, launcher features, fuzzy matching, and commands that change files.
 
 ## 3. The parts
 
-```mermaid
-flowchart LR
-  subgraph privileged [Optional, privileged]
-    helper[kojast-helper<br/>reads the raw file table<br/>and change journal]
-  end
-  subgraph user [Runs as the user]
-    daemon[kojastd<br/>owns the index]
-    cli[kojast CLI]
-    gui[GUI, later]
-    bridge[Everything-IPC bridge<br/>Windows]
-    mcp[MCP server<br/>thin, optional]
-  end
-  other[Launchers, editors,<br/>scripts, agents]
-  disk[(index file)]
-  helper -- records --> daemon
-  daemon <--> disk
-  cli -- protocol --> daemon
-  gui -- protocol --> daemon
-  bridge -- protocol --> daemon
-  mcp -- protocol --> daemon
-  other -- protocol or CLI --> daemon
+Three crates. `kojast` is the product, a library and a program. `kojast-core` is the part of it that decides and touches nothing: the index, the search in it, the view and the live rules. It has no `unsafe`, no input or output, no threads, and no dependency on a system; `kojast` gives it what it needs, and other programs use `kojast` only. `xtask` holds the checks (`docs/verification.md`) and depends on neither: the oracle must share no code with what it judges.
+
+The program has three commands:
+
+- `kojast index` walks a folder once and saves the index to a file.
+- `kojast watch` indexes a folder in memory, follows its changes and answers questions. This is the engine.
+- `kojast search` asks a running engine, or searches a saved file.
+
+The modules of `crates/kojast-core/src`:
+
+| Module | Does |
+|---|---|
+| `entry.rs` | What the index knows of one path, and what is said of one that could not be read |
+| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: in the blocks. In shadow mode, a build for the checks, in the blocks and in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it), which are compared after each change (`shadow.rs`); tests and timings can also hold the map alone. An entry without its folder, or with a name longer than a block, is a `Misfit`, which ends the engine (K74, K88) |
+| `search.rs`, `words.rs` | What a search is for (`Wanted`), which names match, how a text is taken apart, how a search is stopped, and the trait `Threads`: who does its shares. Knows nothing of the protocol |
+| `view.rs` | What a view hides, with the table of the rules |
+| `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
+| `fault.rs` | The deliberate faults in those rules, all off |
+| `problems.rs` | The lists of paths with problems: a tree whose nodes are shared with the snapshots, so a change copies some twenty of them and not the list (K146) |
+| `exact_path.rs` | How a path is written in JSON without loss |
+| `blocks.rs`, `blocks/` | **The compact index:** blocks of entries in path order, changed in place. The engine, `kojast index` and `kojast search --saved` hold their entries in it (section 10) |
+| `keys.rs` | What is below a folder, in anything sorted by path |
+| `model.rs` | Test support: the map as what the blocks are checked against. It stays when the map leaves the product (W26d) |
+
+The modules of `crates/kojast/src`:
+
+| Module | Does |
+|---|---|
+| `main.rs` | The command line: reads arguments, calls the library, prints |
+| `walk.rs` | The walk of `kojast index`: 8 threads, no links followed, no changes followed |
+| `store.rs` | The saved file: writing the index and reading it back. `SavedIndex` is what a walk gives and the file holds: the entries, the root, the time, and what could not be read |
+| `watch.rs` | Puts an engine together: opens the feed, starts the threads, and joins the modules below |
+| `engine.rs` | The loop that owns the index: takes messages, does the input and output that `live.rs` asks for, publishes snapshots |
+| `snapshot.rs` | The snapshot last published with the count of what is not in it, under one lock; and the look at the root, under a second |
+| `questions.rs` | Makes an answer from that snapshot, on the thread of whoever asks |
+| `protocol.rs` | What an engine and a client say to each other, as types for both: the first line, the requests, the answers, how far they can be trusted, the errors; and how each becomes a line |
+| `console.rs` | The conversation on the engine's own standard input and output |
+| `lister.rs` | The threads that list folders for the engine. One that panics ends the engine with an error that names the folder |
+| `feed.rs`, `feed/` | The change feed, one file per system: inotify on Linux, `ReadDirectoryChangesW` on Windows, "not built" elsewhere |
+| `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |
+| `answer.rs` | What was found together with how far it can be trusted, and the answer as text for people |
+| `serve.rs` | What an engine does for other programs |
+| `ask.rs` | The client's side of `serve.rs` |
+| `channel.rs`, `serve/` | What both sides need from the system: a pipe on Windows, a socket on Linux, "not built" elsewhere |
+| `shadow.rs` | Shadow mode, in builds for `cargo xtask` only: has the engine hold both indexes and ends it when they differ (`docs/verification.md`, section 2) |
+| `threads.rs` | Starting a thread that nobody waits for |
+| `error.rs` | The library's one error type |
+| `pool.rs` | A few threads of our own that do the shares of one search at a time: the second `Threads` (K75, K92, K93). It is here because the core starts no threads |
+
+Who uses whom; `core` is `kojast-core`, which uses nothing of `kojast`. Each line uses only what stands in lines below it, so there is no circle:
+
+```
+main      uses watch, ask, answer, walk, store
+watch     uses serve, console, engine, questions, snapshot, lister, feed, protocol, channel, walk, threads, core
+serve     uses ask, questions, protocol, channel, threads
+ask       uses protocol, channel, walk, threads
+console   uses questions, protocol, threads
+questions uses engine (its messages), snapshot, answer, protocol, pool, shadow, core
+engine    uses snapshot, lister, feed, pool, shadow, walk, core
+snapshot  uses protocol, core
+shadow    uses protocol, pool, core
+lister    uses walk, threads, core
+answer    uses protocol, core
+protocol  uses core
+walk      uses core
+feed      uses core
+channel   uses serve/
+store     uses core
+pool      uses threads, core
 ```
 
-| Part | Runs as | Does | Never does |
-|---|---|---|---|
-| `kojastd` | the user | Holds the index, runs the file-system sources, answers queries | Runs elevated |
-| `kojast-helper` | admin or root, optional | Reads what only admin can read and streams records to that user's daemon | Holds an index, parses queries, writes to disk, opens a network port |
-| `kojast` | the user | Command line: search, changes, why, stats, health | Touches the index file directly |
-| Clients | the user | Anything that speaks the protocol or runs the command line | Change files through Kojast |
+In the core, `live` uses `index`, `index` uses `search` and `view`, and so does `blocks`; `keys` serves `live` and `index`. Left out: `error.rs` and `misleading.rs`, which use none of these. The library names no option of the command line: `main.rs` has those words and gives them to it.
 
-The daemon is per user, so one user's index is never served to another.
+`unsafe` is in two files, `feed/windows_calls.rs` and `serve/windows_calls.rs`, behind safe functions.
 
-**What a user is shown.** The earlier draft said a user without the helper sees only what they can read. That is false on Windows: a recursive watch reported names from folders the user could not list, 174 of 180 events under `C:\Windows` [measured]. The rules are therefore explicit:
+## 4. The engine's threads
 
-- The daemon keeps an entry only if the folder holding it was listed by a walk as this user, or came from the helper.
-- A change event for a folder the daemon could not list is dropped. Otherwise the index would differ from a fresh walk depending on timing.
-- Entries that came only from the helper, in folders the user could not list themselves, are marked restricted. They are left out of answers unless the user turns them on, and are never given to a scoped client.
+**One thread owns the index.** It is the one that called `watch`. It alone applies changes, and it answers nothing. What has changed reaches it as messages through one channel, in the order they were sent:
 
-Every pipe and socket has an explicit access rule naming the one user it serves. Everything's service pipe was open to all local users until a 2025 fix (CVE-2025-12683) [claimed].
-
-## 4. Privilege modes
-
-| Mode | Needs | Scan | Live updates | Catch-up after downtime |
-|---|---|---|---|---|
-| **Plain** (default) | Nothing | Parallel folder walk | Watches | Windows: the unprivileged journal names changed folders, which are re-listed. Elsewhere: compare folder times |
-| **Installed helper** | One-time install | Windows: raw file table | Windows: change journal. Linux: whole-filesystem notification | From the journal position where one exists |
-| **Elevated session** | An admin prompt each session | Same as helper | Same | Same |
-
-What plain mode can really do, per system:
-
-- **Windows.** A non-elevated walk of the system drive reached 2,656,154 entries, about 99% of Everything's count, and was refused at 105 folders. It took 149 s [measured, one machine, one run]. One recursive watch covers a drive. The unprivileged journal call returns file and parent ids without names [measured, undocumented], which is enough to know which folders to re-list.
-- **Linux.** One watch per folder. The default limit depends on memory and is well below 1,048,576 on ordinary laptops; the 144,741 folders of the test tree may not fit on an 8 to 16 GB machine [estimate]. Those watches would hold roughly 170 to 260 MB of kernel memory, four to six times the index [estimate]. When the limit is reached, the unwatched folders are re-walked on a timer and the state says so. A warm walk of the whole tree took 1.13 s [measured], so periodic re-walking is a workable fallback.
-- **macOS.** Change events are open to ordinary users within Unix permissions. The gate is user consent for protected folders. macOS 27.3 steers users away from Full Disk Access toward per-folder grants [claimed], and background daemons normally cannot hold per-folder grants [claimed]. The index probably has to run under a signed app's identity [to verify on a Mac]. A root helper adds little.
-
-Other rules:
-
-- **Prefer the installed helper to the elevated session.** Windows' Administrator Protection asks for approval at every elevation, under a separate account [claimed].
-- Kojast never creates or resizes the NTFS change journal without asking.
-- The crawl opts out of downloading cloud-only files before its first call.
-
-## 5. Workspace layout
-
-| Crate | Kind | Holds | May depend on |
-|---|---|---|---|
-| `kojast-core` | library | Index, query engine, index file format, the event types | Small pure crates only |
-| `kojast-fs` | library | Sources: `walk` (all systems), `linux`, `windows`, `macos`, and `sim` for tests | `kojast-core`, OS bindings |
-| `kojast-proto` | library | Wire types and a small client | `serde` |
-| `kojastd` | binary | Wires sources, index and protocol together | All of the above |
-| `kojast` | binary | Command line | `kojast-proto` |
-| `kojast-helper` | binary | The privileged reader | `kojast-fs` |
-| `xtask` | binary | Project commands: check, churn, eval | Anything |
-
-Rules that keep the split honest:
-
-- **`kojast-core` makes no OS calls.** No files, sockets, clocks or threads of its own; the caller passes them in. That is what makes it testable by simulation.
-- **`cfg(target_os)` appears in two places only:** the module list of `kojast-fs`, and the function in `kojast-fs` that picks a source for a root.
-- **Parsers are pure and compile everywhere.** Decoding a file-table record or a journal record is a function from bytes to a value. The NTFS parsers are therefore tested and fuzzed on Linux CI.
-- **Clients depend on `kojast-proto` only**, or on nothing at all and speak JSON.
-
-## 6. The one contract: sources feed events to the index
-
-Everything platform-specific sits behind one trait. A sketch, not final code:
-
-```rust
-/// A place entries come from, for one root: a walk, a raw volume read, a change feed.
-pub trait Source {
-    /// Start watching, then scan, then keep reporting changes until stopped.
-    /// `resume` is the cursor this source last handed out, if one was saved.
-    fn run(self, resume: Option<Cursor>, out: &mut dyn EventSink) -> Result<(), SourceError>;
-}
-
-pub enum Event {
-    /// Create or replace the entry `name` inside folder `dir`.
-    Upsert { dir: DirId, name: Name, meta: Meta },
-    Remove { dir: DirId, name: Name },
-    Move   { from: (DirId, Name), to: (DirId, Name) },
-    /// The children of `dir` have now been reported once.
-    Listed { dir: DirId },
-    /// `dir` could not be listed, and why: denied, offline, excluded.
-    Unlisted { dir: DirId, why: Reason },
-    /// Something directly inside `dir` changed; its names must be read again.
-    Relist { dir: DirId },
-    /// Changes anywhere under `dir` may have been missed. The source does not guess.
-    Lost { dir: DirId },
-    /// Everything before this point is applied; safe to save with this cursor.
-    Checkpoint(Cursor),
-}
-```
-
-The rules of the contract:
-
-1. **A scan is a stream of ordinary events.** There is one code path into the index, used by first scan, rescan and live updates alike.
-2. **Watch first, scan second.** A source starts its change feed before it reads the first folder. `anything` reports ready before its watches exist and loses files created in the gap [measured].
-3. **Events are idempotent.** The same `Upsert` twice, or a scan result arriving after a newer live event, leaves the index correct.
-4. **`Lost` is mandatory.** Queue overflow, journal wrap, "must rescan" from FSEvents: each becomes a `Lost` and that folder tree is rescanned. Cardinal logs such a request and moves on [code].
-5. **Feeds differ in what they know.** Some give folder and name; the unprivileged Windows journal gives only the folder. `Relist` covers the second kind.
-6. **Unreachable never means empty.** A root that goes offline produces `Unlisted`, and its entries stay, labelled offline. Everything users lose entries when a share drops [claimed].
-7. **The cursor belongs to the source.** It is advanced only after the changes before it are applied.
-8. **Entries are addressed by folder and name.** The prototype finds one in 0.4 to 1.1 microseconds with no extra map [measured].
-
-**A source is chosen per root, by what the volume supports**, not per operating system. One Windows machine can hold an NTFS drive with a journal, an exFAT stick without one, and a synced cloud folder. Inside `kojast-fs`, a source is assembled from a scan method and a change feed:
-
-| Volume | Scan | Change feed | Cursor |
-|---|---|---|---|
-| Any, plain mode | Parallel walk | Watches, plus a timed re-walk of anything unwatched | Windows NTFS: unprivileged journal position. Otherwise none |
-| NTFS with helper | Raw `$MFT`, one reader feeding parallel parsers | Change journal | Journal id and position, checked against `FirstUsn` |
-| Linux with helper | Parallel `getdents64` and `statx` | Whole-filesystem fanotify | None: compare folder times at start |
-| macOS | `getattrlistbulk`, falling back to `readdir` | FSEvents | Event id together with the volume's journal UUID |
-| Removable or without a journal | Parallel walk | Watches while mounted | None; entries kept and labelled when unmounted |
-
-## 7. The index
-
-**Base plus delta.**
-
-- The **base** is an immutable file, memory-mapped. It holds every entry as of the last merge.
-- The **delta** is a small in-memory set of entries added or changed since, plus a bitmap of base entries that are gone.
-- A query searches both and merges the results.
-- When the delta passes a threshold, a new base is built in the background, written to a temporary file, synced, renamed over the old one and swapped in.
-
-Each merge rewrites the base: about 95 MB at 2.7 million entries [estimate]. One user uninstalled Everything over a large file being rewritten regularly [claimed]. Merges are therefore rare and bytes written per day is a budget.
-
-**Base layout, as measured by the prototype.**
-
-- Entries are numbered in name order, so entries sharing a name are neighbours.
-- Each distinct name is stored once, in sort order, separated by a zero byte.
-- Per entry: parent (4 bytes), size (4, with an overflow map for the rare file over 4 GiB), modified time (4), flags (1).
-- Two extra orders for instant sorting: by size and by time (4 bytes each).
-
-| Tree | Entries | Kojast prototype | Everything on the same tree |
-|---|---|---|---|
-| The recreated Windows tree on Linux | 1,146,499 | 40.6 MB, **35.4 bytes per entry** | 120.9 MB, 105 bytes per entry in memory; 45 MB, 39 bytes per entry as its saved file |
-| The code folder on Windows | 629,186 | 19.1 MB, 30.3 bytes per entry | not measured |
-
-All [measured] in `bench/results/layout-spike-2026-12-28.log`, single runs. This is not a like-for-like comparison: the prototype is a static array with no live updates, and it lands close to Everything's own static saved file. Everything's in-memory figure is a long-running process that handles updates. What a live Kojast index costs is unmeasured; 45 to 50 is a guess [estimate].
-
-**Names are bytes.** On Linux and macOS a name is stored as the file system gives it. On Windows it is stored in a lossless encoding of its 16-bit units (WTF-8), which equals UTF-8 for every valid name. The protocol sends a display string, and adds the exact bytes when the two differ.
-
-**Folders and scope.** Numbering by name scatters a folder's contents across the index, yet "everything under this folder" is the commonest question an agent asks and the basis of folder sizes. Candidate design, not yet measured [estimate]:
-
-- Folders are also numbered in depth-first order. An entry's parent field holds that folder number.
-- Each folder records where its subtree ends. "Is this entry under folder F?" becomes a range test on one field, with no walk up the tree.
-- A running total of sizes in that order gives any folder's total size by one subtraction.
-- A preset such as "ignore `node_modules`" is a set of folder ranges, applied at query time.
-
-This is experiment 1 in section 14.
-
-**Search.**
-
-- Substring search runs over the distinct names as one long byte string. A zero byte at each end of the needle gives "starts with" and "ends with" [measured to work].
-- Searching a lower-cased name store was up to 8 times faster than the prototype's own case-insensitive search over the original bytes, with no gain on two of seven queries [measured, single runs, against a hand-written baseline]. Plan: store names lower-cased plus one bit per byte for the original case, about 1.4 bytes per entry [estimate]. Names with non-ASCII letters keep an original copy; that is 0.03% here [measured] and would be most names on a machine using a non-Latin script, so it needs its own test tree.
-- One thread took 31 ms for the worst query, the letter `e`, on 1.15 million entries [measured]. That scales to about 270 ms at 10 million [estimate], so names are searched in parallel chunks, each checking a generation number so a newer keystroke cancels an older search.
-- The default query is a few fragments in any order, all required. That matches how people search: about 1.6 words, operators rare [claimed, 2003 to 2006 studies]. Globs, regular expressions and path terms are exact and are what agents use.
-- Results stay as entry ids. Paths are built only for the rows a client asks for.
-
-**Change history.** A merge renumbers entries and drops deletions, so "what changed since" cannot be read from the index. The daemon keeps a short, bounded log of applied changes with sequence numbers. A request older than the log gets an explicit "history lost" answer, as Watchman does [claimed].
-
-## 8. The daemon
-
-- **Threads and channels, no async runtime.** There are a handful of connections and a few long-lived workers.
-- **One writer.** A single thread applies events to the delta. Queries read a shared base and take a short read lock on the delta.
-- **State is per root and per folder.** A root is `Scanning`, `Live`, `CatchingUp`, `Degraded` with a reason, or `Offline`. A folder may be `denied` or `excluded`. An answer reports the state of every root it touched.
-- **`why`.** Given a path, the daemon answers: indexed; excluded by this rule; permission denied at this folder; volume offline; not yet scanned; or not found on disk either. This is the trust claim made testable in a user's first minute.
-- **Self-audit.** A low-priority task re-reads a rotating sample of folders and compares them with the index. A mismatch is counted, repaired by a scoped rescan and shown by `kojast health`. Its disk reads count against the idle budget.
-- **A saved index is checked before use**: version, checksums and structure. A bad file means a rebuild, never a crash and never wrong results.
-- **A volume asked to eject is released.** Blocked ejection is a recurring complaint about Everything [claimed].
-
-## 9. Protocol
-
-- Transport: a Unix domain socket, or a named pipe on Windows, restricted to the one user.
-- Encoding: one JSON object per line, with a version handshake.
-
-Every answer is small, honest and resumable. These are requirements from the first version of the protocol, because adding them later breaks clients.
-
-| Property | Rule |
-|---|---|
-| Status | `complete`, `truncated` or `partial`, with reasons: scanning, denied, excluded, offline, timed out. An empty answer always says which |
-| Size | A default cap of 100 rows. More rows by an opaque continuation token |
-| Summary first | Total count; when over the cap, counts by top folder and by extension |
-| Freshness | An "as of" sequence number, and an option to wait until pending changes are applied |
-| Scope | A client may be limited to named roots. The limit is applied before counting, so counts leak nothing |
-| Ignore rules | Chosen per query; hidden matches are counted and reported |
-| Safe output | Control and direction-changing characters in names are escaped; links and junctions are labelled |
-
-Requests: `query`, `changes` (since a sequence number), `aggregate` (count, total size, largest, newest, tree to a depth; by folder or type), `why`, `stats`, `health`, `subscribe`.
-
-**For agents:** the command line with `--json` comes first; an MCP server with three to five tools is a thin optional client. MCP does not page tool results [claimed], so the continuation token is part of Kojast's own answer. Scope defaults to the current project, and a person grants more. This is a guardrail and is described as one: an agent with an unrestricted shell can walk the disk itself. None of the agent requirements has been tested with an agent yet; that is experiment 5.
-
-A CLI round trip costs 80 to 100 ms on this machine for Everything's `es.exe` before any searching [measured], so process start is measured from the first version.
-
-## 10. Extending Kojast: no plugin system
-
-**Decision: the first version has no in-process plugins.** Three extension points cover the known needs:
-
-| To add | Do this | Where it runs |
+| Thread | How many | Does |
 |---|---|---|
-| A front end, launcher or editor integration, an agent tool, content search, previews, actions | Write a client of the protocol | Its own process, as the user |
-| A new file system or change feed | Add a scan method or feed in `kojast-fs` | In the daemon or helper, compiled in |
-| Different roots, ignore presets | Configuration | |
+| Owner | 1 | Applies events and listings, and publishes a snapshot when nothing waits for it, otherwise every 20 ms. Packs the index, a step at a time, when nothing waits for it |
+| Feed reader | 1 | Waits for the system's next batch of changes and passes it on |
+| Listers | up to 8, fewer on a smaller machine | List folders. At most 64 finished listings wait to be taken |
+| Searchers | one fewer than listers | Do the shares of the searches together with the threads that ask, which wait for them (`pool.rs`) |
+| Own input and output | 2; none with `--serve` at a terminal | One reads commands from standard input and makes the answers, one writes them to standard output |
+| Clients | 8 with `--serve` | Each serves one other program at a time, with deadlines, and makes its answer |
+| Complaints | 1 with `--serve` | Says on standard error what broke, once |
 
-Why:
+**Whoever asks makes the answer,** from the snapshot last published, so a question waits for no change and no change for a question. What keeps such an answer honest (`snapshot.rs`):
 
-- A plugin API is a promise that is expensive to keep and freezes internals early.
-- Plugins loaded into a privileged process are a security hole. Lertaro loads them inside its SYSTEM service [code].
-- What users ask Everything for most is reach: its command-line and file-dialog threads have about 1.5 million views each [claimed]. Reach is clients.
+- A batch of the feed is counted as unapplied before it is sent to the owner. The count goes down only in the hold of the lock in which a snapshot that has the batch is stored, and an answer takes both in one hold (K65). So an answer about a snapshot that lacks a known change says `behind`.
+- Before each answer the asking thread looks at the root, under a second lock that covers the look, the count and the message to the owner (K66). Nobody can see "no news" while another thread has the news and has not counted it.
+- What is promised begins with the count: a question that looked at the root before news of a change came back from the system can still be answered `live` in the moment before the change is counted, and it was sent before that change was known.
+- `taken_at` is the last moment at which the index was live, kept when the first change after it is counted.
 
-Revisit when two real requests cannot be met by a protocol client.
+While changes wait to be applied, a search has the thread that asks and no other, so that the owner has processors left (K142). A panic or a failed share on the thread that asks ends the engine (K143).
 
-## 11. Fixed and swappable
+## 5. Events are hints
 
-Abstraction stays at this level. A part is swappable only where the evidence shows real variation.
+An event is a reason to look at the disk, never a fact. What goes into the index is what is on the disk when the event is applied. The six ordering rules, among them that a folder is watched before it is listed and that a listing loses to any later event, name by name, are the opening comment of `crates/kojast-core/src/live.rs`, with the fact test for each platform behaviour they rely on. They are not copied here.
 
-| Fixed: one implementation, no interface | Swappable: variation is proven |
+- **Lost events:** if a feed says that it lost some, the whole root is listed again. Old entries stay until the listings correct them, and the state is `behind` meanwhile.
+- **Linux** needs one watch per folder. A folder that cannot be watched, as when the system's limit is reached, is named, and the state is `degraded`.
+- **Windows** has one recursive watch on the root. It also reports names in folders this user cannot list; `live.rs` drops them.
+- **A renamed or moved folder** is read again with all below it.
+- **A folder whose times or access changed** and that is still the same one is listed again by itself, and what could not be read below it is asked for again.
+- **An error that is not a refusal**, as when too many files are open, removes nothing. The folder is asked for again up to three times, after 50, 250 and 1000 ms, then named: in `unwatched_folders` if something is known below it, which can be old from then on, else in `failed_entries`. An event about it or a touch above it asks for it once more, a loss in full, and one time the next listing that succeeds. The root is asked for again every second while it is given up, because nothing else can have it asked for. If the error is about the details of one name, what is known of it stays, it is named in `failed_entries`, and its folder is listed again once, a second later.
+- **If the root goes away,** the engine ends with an error.
+
+What "the index matches the disk" means exactly is in `docs/matches.md`.
+
+## 6. What an answer says
+
+Every answer, live or saved, for people or as JSON, says how far it can be trusted. The types are in `protocol.rs`.
+
+| Field | Values |
 |---|---|
-| The event stream and how events are applied | Scan method, per volume |
-| Index layout and search engine, private inside the core | Change feed, chosen separately from the scan |
-| Query meaning, answer status, visibility rules | Name comparison rules, per volume |
-| Index file format: versioned, rebuilt when it changes | Front ends, as separate processes |
-| Protocol meaning | How the helper is installed and trusted |
+| `status` | `complete`: no reason applies; what that promises is the comment on `Trust::status` in `protocol.rs`. `partial`: something may be missing |
+| `state` | `scanning`: the first scan is not over. `behind`: events or listings wait. `degraded`: some folders are not watched. `live`: nothing waits. `saved`: from a file, followed by nobody |
+| `reasons` | `scanning`, `behind`, `degraded`, `denied` (folders that may not be listed), `failed` (entries whose details could not be read, and folders that could not be listed for another reason and have nothing known below them). Empty exactly when the status is `complete` |
+| `pending` | Folders and batches of events that wait |
+| `refused_folders`, `failed_entries`, `unwatched_folders` | A count, and the first 10 paths with the system's reason; `--problems N` changes the 10 |
+| `taken_at`, `age_seconds` | The last moment at which the index is known to have been right |
+| `total`, `truncated`, `limit` | All matches; whether rows were left out; the limit, 100 unless the request names one, 0 for all |
+| `view`, `hidden` | The view applied and how many matches it hid. `all` hides nothing. `tidy` hides what tools make: `.git`, `node_modules`, build output, caches (the table is in `view.rs`) |
 
-There is one public trait, `Source`. Scan methods and feeds are combined inside `kojast-fs`; a second public trait is not justified yet.
+A cut answer can be `complete`: the index has the other rows. The order is by path or by size. What a query matches is in `docs/matches.md`. A search with more than 64 words, or one that took 5 seconds with the writing of its rows, has an error line and no answer (K69, K70, K141).
 
-## 12. Shared and platform-specific
+## 7. How another program asks
 
-| Shared by all systems | Specific to one |
-|---|---|
-| Index, query engine, index file format | How a volume is scanned |
-| Protocol, daemon, command line | How changes are received |
-| Root and folder states, `why`, self-audit | What the cursor is and how it is validated |
-| Configuration, ignore presets | How privilege and consent are obtained |
-| All tests except the per-platform churn runs | Path conventions: roots, separators, comparison rules per volume |
+- **Over standard input:** a program that starts `kojast watch --root DIR` writes a line and reads a line of JSON. The engine ends with its input.
+- **Over a channel:** with `kojast watch --root DIR --serve` other programs of the same user can ask, and the engine runs until it is stopped. `kojast search` is such a client.
 
-Platform features, such as Everything-compatible IPC on Windows or a Spotlight-style panel on macOS, are clients and live outside the core.
+The channel is a named pipe on Windows and a Unix socket on Linux, which only the user who started the engine can open. There is no network port. One engine serves one root; a second for the same root is refused. Engines are found through a file per root in a folder of the user's own. One connection carries one question. The engine's first line has the root and the version of the protocol, 1.
 
-## 13. Decisions
+Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of `limit`, `view`, `sort` and `problems`; `{"status":true}` with `problems`. An unknown field is an error. The comment on `watch` in `watch.rs` is the reference for the lines, and `protocol.rs` for the fields; the reasons, the deadlines and the bounds are in `reports/Design note, asking the running engine.md`.
 
-| # | Decision | Why | Revisit when |
-|---|---|---|---|
-| 1 | New project, MIT licence | No existing tool is a sound base; GPL code would bind the licence | |
-| 2 | Per-user daemon, optional privileged helper | Smallest privileged surface; no cross-user serving | A shared multi-user index is asked for |
-| 3 | One `Source` trait; scan and live updates share one path | One path to test; platform code stays thin | |
-| 4 | Immutable mapped base plus in-memory delta | Fast start, evictable memory, cheap small updates | Merges cost too much at 10 million entries |
-| 5 | Entries numbered in name order, names stored once | 35.4 bytes per entry [measured] | Experiment 1 shows scoped queries are slow |
-| 6 | Lower-cased names plus case bits | Up to 8 times faster search in single runs; unproven against a tuned baseline | The non-Latin test tree shows it costs too much |
-| 7 | Threads, no async runtime | Simpler; few connections | Hundreds of concurrent clients |
-| 8 | JSON-lines protocol with status, cap, token, scope | Any language; honest small answers | Encoding shows up in profiles |
-| 9 | No plugin system | Section 10 | Two requests a client cannot meet |
-| 10 | Index everything; ignore rules are a query-time filter, off by default | Omission at index time is what hides files; one index serves "project files" and "what is using my disk" | Memory at 10 million entries forces index-time exclusion as an option |
-| 11 | Names stored as lossless bytes | Legal names can be invalid Unicode | |
-| 12 | Plain mode is the main product; the helper is an accelerator | No reliable figure for who can elevate; managed machines often cannot | |
-| 13 | Source chosen per root by volume type | One machine mixes file systems | |
-| 14 | Unreachable roots keep their entries, labelled offline | Most-viewed Everything support topic [claimed] | |
-| 15 | Command line first for agents; MCP thin and optional | Lower token cost [claimed]; same protocol underneath | |
+## 8. The saved file
 
-Decision 10 has a cost: on this machine the full index is 2.68 million entries against 1.15 million with the exclusion list [measured], roughly 120 MB against 52 MB at 45 bytes per entry [estimate].
+`kojast index` writes one JSON file with a format number, all entries and all problems, and replaces the old one by a rename: one step on Linux, while on Windows whoever reads it at that moment can get an error, never half a file. There is one per user, in the system's cache folder, unless `--index-file` names another; indexing a second root replaces the first. On Linux only the user can read it. A file of another format or one that cannot be read as JSON is an error. The engine neither reads nor writes it.
 
-## 14. Experiments before the format and protocol are frozen
+## 9. What it costs today
 
-Each is short. If the first or the fourth fails, the design changes materially.
+A plain walk of the system drive without admin rights takes a median of 21.5 s, five runs, none known to be cold; 105 folders refused [measured, `reports/Research before the build, 2026-12.md` 5d]. The engine's figures are in `bench/RESULTS.md`.
 
-| # | Question | How |
-|---|---|---|
-| 1 | Are folder-scoped queries, path terms and folder totals fast on the name-ordered layout with depth-first folder numbers? | Extend the prototype; measure at 2.7 and 10 million entries |
-| 2 | What does checking folder visibility for a whole drive cost? | Time an access check for every folder on this machine |
-| 3 | Does plain-mode catch-up from the unprivileged journal work under a true standard account? | A standard test account; compare with a fresh walk |
-| 4 | Can a background process hold per-folder access on macOS 27? | Needs a real Mac; CI machines cannot show the consent prompts |
-| 5 | Does the agent interface earn its place? | The same tasks given to an agent with the shell, and with a prototype `kojast` command line |
+## 10. The compact index
 
-## 15. Build order
+The design is `reports/Design note, the blocks in the product.md` (`docs/decisions.md`, K31, K60 to K83), and its words are:
 
-Each step ends with a check that passes or fails. This is the input for the build plan.
+The index is a list of blocks in path order, each with some hundred entries in columns. An entry has a depth and no parent: its parent is the nearest entry before it that is one less deep, so all below a folder is one run. A change rewrites one block. A search goes over the names, side by side in lower case; a path is built only for a row that is sent. A copy of the list is a snapshot, which questions read while changes go on. Nothing outside the module `index` of `kojast-core` knows how entries are kept.
 
-| Step | Delivers | Passes when |
-|---|---|---|
-| 0. Foundations | Workspace, `cargo xtask check`, CI on three systems, licence check | A pull request is checked on Windows, Linux and macOS |
-| 1. Core index | Base layout with folder numbering, build from records, queries including scope, one-shot `kojast index` and `kojast search` | Model tests pass; memory and query budgets met at 1.15 and 10 million entries |
-| 2. Index file | Save, map, validate | Restart under 1 s; corrupted files rejected |
-| 3. Events and delta | Event application, merge, change log, simulated source | Simulation runs find no divergence from the model |
-| 4. Plain mode on Linux | Walk, watches, timed re-walk past the watch limit | Churn run ends with zero differences, including with the limit lowered |
-| 5. Daemon and protocol | `kojastd`; `kojast` with status, cap, token, scope, `changes`, `why` | Churn run through the protocol; every injected fault reported; offline volume keeps its entries |
-| 6. Windows | Plain mode with journal catch-up, then helper with raw read and journal | Entry count matches Everything on the same volume; churn zero |
-| 7. Everything-IPC bridge | Existing front ends work against Kojast | EverythingToolbar works unchanged |
-| 8. macOS | Bulk crawl, FSEvents, consent handling | Churn zero on CI's Mac runners; consent flow checked on a real Mac |
-| 9. Reach | Folder sizes view, MCP server | |
+- **The engine answers from the blocks,** and a saved file, whose format has not changed, is read into them.
+- **During the first scan** each listing is one change of the blocks. When no folder waits to be listed any more, the depths of all entries are checked, and only then is the scan over: a wrong depth is a wrong path, so it is an error that ends the engine, and no answer has said `complete` by then (`live.rs`, `see_if_scanned`; K125).
+- **Packing:** when the owner has nothing else to do, it asks whether the index is loose: it holds more than 1.3 times what it would if packed, or was changed as often as it has entries (K61). Then it writes 32 blocks anew, takes what has come meanwhile, and goes on when it is idle again. A question waits for none of it. An engine that is never idle is not packed; that costs memory, never a right answer (K124).
+- **Not built yet:** answers written as they are made, so an answer for all rows is still made whole in memory (W26d).
 
-The GUI and its design come after step 5, as a separate track.
+The blocks are checked against the map in the tests of the core and, in shadow mode, in the running engine (`docs/verification.md`, section 2).
+
+## 11. The desktop window
+
+`desktop/` holds a native window over the engine, a workspace of its own that depends on the library and that the product's gate does not build. It is a client: it holds no index and decides no match.
+
+- **It asks like any other program** (section 7): an engine that already serves the folder, over the channel, or else `kojast watch` as its own child over standard input, which ends with the window.
+- **One thread talks to the engine** and the window never waits for it. A new answer replaces the list whole; more rows are the same question with a larger limit.
+- **What the window does itself, it says:** the orders the engine lacks, only over every match; the length of the first scan, memory and timings, measured from outside.
+- **It asks `status` at a pace** that follows the state and how much of the window is seen, and draws nothing while nothing changes.
+- **Drawn on the processor** (`egui`, `egui_cpu`), without a graphics driver, web view or local server.
+
+What it shows, its keys and what it lacks from the engine: `desktop/README.md`. Its decisions: K150 to K159.
+
+## 12. Not built, kept as proposal
+
+Sketches, not commitments. The section is that of the proposal.
+
+- The privileged helper and the elevated session (3, 4)
+- The unprivileged change journal, for catching up after downtime (4)
+- The timed walk of folders that are not watched (4)
+- macOS: it compiles; the walk and the search of a saved file run on CI, the feed and the channel do not exist (4)
+- The seven crates (5)
+- The `Source` trait and its events, and a source chosen by volume (6)
+- Base, delta and merge: replaced, see section 10 (7)
+- Folder totals and search below a folder (7)
+- A log of changes, and `changes` (7, 9)
+- `why`, and the index checking itself against the disk (8)
+- An offline root that keeps its entries (6, 13)
+- The continuation token, scopes for clients, `aggregate`, `subscribe`, `health` (9)
+- The MCP server (9)
+- The Everything bridge (3, 12, 15)

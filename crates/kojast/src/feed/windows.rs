@@ -25,13 +25,14 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use kojast_core::live::{Change, Event};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
     FILE_ACTION_RENAMED_OLD_NAME,
 };
 
 use crate::Error;
-use crate::live::{Change, Event};
+use crate::walk::is_gone;
 use calls::{Changes, open_to_ask, path_of};
 
 /// Bytes that one read can return, and so also what the system keeps between two reads
@@ -44,13 +45,18 @@ const HEAD: usize = 12;
 
 pub struct Feed {
     root: PathBuf,
-    /// The watched folder itself, wherever it is now. Not the handle that is read from,
-    /// which must have no other use.
-    place: File,
-    /// Whether the root could be listed when that was last asked.
-    listable: bool,
     /// Says when the first read has been issued. `None` once it has.
     begun: Option<Receiver<io::Result<()>>>,
+}
+
+/// Where the root is.
+pub struct Place {
+    root: PathBuf,
+    /// The watched folder itself, wherever it is now. Not the handle that is read from,
+    /// which must have no other use.
+    folder: File,
+    /// Whether the root could be listed when that was last asked.
+    listable: bool,
 }
 
 pub struct Reader {
@@ -59,24 +65,26 @@ pub struct Reader {
 }
 
 impl Feed {
-    pub fn open(root: &Path) -> Result<(Self, Reader), Error> {
+    pub fn open(root: &Path) -> Result<(Self, Reader, Place), Error> {
         let failed = |e| Error::io("watch", root, e);
-        let place = open_to_ask(root).map_err(failed)?;
+        let mut place = Place {
+            root: root.to_path_buf(),
+            folder: open_to_ask(root).map_err(failed)?,
+            listable: true,
+        };
         let changes = Changes::of(root).map_err(failed)?;
         let (begin, begun) = channel();
-        let mut feed = Feed {
+        let feed = Feed {
             root: root.to_path_buf(),
-            place,
-            listable: true,
             begun: Some(begun),
         };
         // `place` was opened first and is still there, so both are the same folder.
-        feed.check_root().map_err(failed)?;
+        place.look().map_err(failed)?;
         let reader = Reader {
             changes,
             begun: Some(begin),
         };
-        Ok((feed, reader))
+        Ok((feed, reader, place))
     }
 
     /// The first time, waits until the reader has issued its first read: only then are
@@ -95,21 +103,6 @@ impl Feed {
 
     pub fn forget(&mut self, _folder: &Path) -> io::Result<()> {
         Ok(())
-    }
-
-    /// The feed says nothing when the root is moved or its access changes
-    /// (`a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path`,
-    /// `a_change_of_access_is_a_modified_folder_but_not_for_the_root`), so it is asked.
-    /// If the root is deleted the feed ends, and this then says why
-    /// (`a_root_that_is_deleted_ends_the_read_with_an_error`).
-    pub fn check_root(&mut self) -> io::Result<Option<Event>> {
-        if path_of(&self.place)? != self.root {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        // Why it cannot be listed is found and kept by the listing that follows.
-        let listable = fs::read_dir(&self.root).is_ok();
-        let changed = std::mem::replace(&mut self.listable, listable) != listable;
-        Ok(changed.then(|| Event::Name(PathBuf::new(), Change::Unsure)))
     }
 
     pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
@@ -144,14 +137,22 @@ impl Feed {
                 continue;
             }
             let is_last = parts.peek().is_none();
+            let is_deleted = is_last && change == Change::Vanished;
             match self.real_name(&path.join(part)) {
-                Some(real) if real == part => path.push(real),
+                Ok(real) if real == part => path.push(real),
                 // If the short name has gone to something else since the change, then
                 // what had it has an event of its own for that, later in the feed. What
                 // was deleted has not: the short name says nothing about it any more.
-                Some(real) if !(is_last && change == Change::Vanished) => path.push(real),
-                // Nobody can tell what it was. Read the folder it was in again.
-                _ => return Event::Name(path, Change::Unsure),
+                Ok(real) if !is_deleted => path.push(real),
+                // Nobody can tell which name in that folder it was. The folder's listing
+                // says what is gone (rule 6 of `live.rs`), and what the name went to has an
+                // event of its own. No file id is needed: this says nothing about the
+                // folder itself, and what replaces that has an event of its own too.
+                Ok(_) => return Event::Name(path, Change::Touched),
+                Err(e) if is_last && is_gone(&e) => return Event::Name(path, Change::Touched),
+                // It may still be there, or the change was below it. Then only reading all
+                // of the folder finds it.
+                Err(_) => return Event::Name(path, Change::Unsure),
             }
         }
         // `a_change_of_access_is_a_modified_folder_but_not_for_the_root`: a folder that
@@ -162,17 +163,35 @@ impl Feed {
         Event::Name(path, change)
     }
 
-    /// How `path` is spelled on the disk, if anything can be found out about it. That
+    /// How `path` is spelled on the disk, or why that cannot be found out. That
     /// others have it open does not matter
     /// (`a_file_that_is_open_for_one_program_alone_can_be_asked_about`).
-    fn real_name(&self, path: &Path) -> Option<OsString> {
-        let real = open_to_ask(&self.root.join(path)).and_then(|file| path_of(&file));
-        real.ok()?.file_name().map(OsStr::to_os_string)
+    fn real_name(&self, path: &Path) -> io::Result<OsString> {
+        let real = path_of(&open_to_ask(&self.root.join(path))?)?;
+        let name = real.file_name().map(OsStr::to_os_string);
+        name.ok_or_else(|| io::Error::other("it has no name"))
     }
 
     fn is_refused(&self, path: &Path) -> bool {
         let listed = fs::read_dir(self.root.join(path));
         listed.is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+    }
+}
+
+impl Place {
+    /// The feed says nothing when the root is moved or its access changes
+    /// (`a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path`,
+    /// `a_change_of_access_is_a_modified_folder_but_not_for_the_root`), so it is asked.
+    /// If the root is deleted the feed ends, and this then says why
+    /// (`a_root_that_is_deleted_ends_the_read_with_an_error`).
+    pub fn look(&mut self) -> io::Result<Option<Event>> {
+        if path_of(&self.folder)? != self.root {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        // Why it cannot be listed is found and kept by the listing that follows.
+        let listable = fs::read_dir(&self.root).is_ok();
+        let changed = std::mem::replace(&mut self.listable, listable) != listable;
+        Ok(changed.then(|| Event::Name(PathBuf::new(), Change::Unsure)))
     }
 }
 
@@ -200,7 +219,8 @@ pub fn is_spelled_so(path: &Path) -> io::Result<bool> {
 /// Whether a name has the form of the short names that Windows makes: eight units and
 /// an extension of three, with `~` and a number at the end of the first part
 /// (`a_short_name_made_by_the_system_has_a_tilde_and_a_number`). One set by hand can look
-/// different, and is not recognised.
+/// different (`a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`), and is
+/// not recognised: a change made through it is missed, and nothing says so.
 fn may_be_short(name: &OsStr) -> bool {
     let units: Vec<u16> = name.encode_wide().collect();
     let mut parts = units.split(|unit| *unit == u16::from(b'.'));
@@ -223,7 +243,7 @@ impl Reader {
         let read = self.changes.read(ROOM, begun.clone());
         if let (Err(e), Some(begun)) = (&read, begun) {
             let same = e.raw_os_error().map(io::Error::from_raw_os_error);
-            // Heard only if the read never began; the error itself is returned.
+            // Dropped: heard only if the read never began; the error itself is returned.
             let _ = begun.send(Err(same.unwrap_or_else(|| e.kind().into())));
         }
         read
@@ -246,8 +266,11 @@ impl Record {
 
     fn split(batch: &mut &[u8]) -> Option<Self> {
         let (head, after) = batch.split_at_checked(HEAD)?;
+        // Dropped: nothing. Four bytes always fit.
         let number = |at: usize| Some(u32::from_ne_bytes(head.get(at..at + 4)?.try_into().ok()?));
+        // Dropped: why it does not fit. `take` returns an error for it.
         let next = usize::try_from(number(0)?).ok()?;
+        // Dropped: the same.
         let length = usize::try_from(number(8)?).ok()?;
         let (name, _) = after.split_at_checked(length)?;
         if length == 0 || length % 2 != 0 {
@@ -265,8 +288,10 @@ impl Record {
         }
         *batch = rest;
         let units = name
-            .chunks_exact(2)
-            .map(|u| u16::from_ne_bytes([u[0], u[1]]));
+            .as_chunks()
+            .0
+            .iter()
+            .map(|unit| u16::from_ne_bytes(*unit));
         Some(Record {
             action: number(4)?,
             name: OsString::from_wide(&units.collect::<Vec<_>>()),
@@ -277,6 +302,7 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::denied::Denied;
 
     fn record(next: u32, action: u32, name: &str) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_ne_bytes).collect();
@@ -328,12 +354,45 @@ mod tests {
         }
     }
 
+    /// Only the last part of a path may be missing: a change below a part that is not
+    /// found can be in a folder that is still there under its long name.
+    #[test]
+    fn a_short_name_that_is_gone_touches_its_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let name = format!("kojast-short-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        fs::create_dir_all(root.join("d").join("shut~1"))?;
+        let root = fs::canonicalize(root)?;
+        let (feed, ..) = Feed::open(&root)?;
+        let shut = Denied::rights(root.join("d").join("shut~1"), "F")?;
+        let mut wrong = Vec::new();
+        for (name, change, folder, expected) in [
+            ("x~1", Change::Appeared, "", Change::Touched),
+            ("x~1", Change::Vanished, "", Change::Touched),
+            (r"d\x~1", Change::Edited, "d", Change::Touched),
+            (r"x~1\f", Change::Appeared, "", Change::Unsure),
+            (r"d\A~1\b\c", Change::Edited, "d", Change::Unsure),
+        ] {
+            let event = feed.event(name.as_ref(), change);
+            if event != Event::Name(folder.into(), expected) {
+                wrong.push((name, event));
+            }
+        }
+        let is_shut = feed.real_name(Path::new(r"d\shut~1")).is_err();
+        let event = feed.event(r"d\shut~1".as_ref(), Change::Edited);
+        drop(shut);
+        fs::remove_dir_all(&root)?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert!(is_shut, "it can be asked");
+        assert_eq!(event, Event::Name("d".into(), Change::Unsure));
+        Ok(())
+    }
+
     /// Not a folder, so the system refuses the first read. The reason must come out
     /// where the start of the feed is waited for, and the wait must end.
     #[test]
     fn a_feed_that_cannot_begin_says_why() -> Result<(), Box<dyn std::error::Error>> {
         let root = fs::canonicalize(std::env::current_exe()?)?;
-        let (mut feed, mut reader) = Feed::open(&root)?;
+        let (mut feed, mut reader, _) = Feed::open(&root)?;
         let read = std::thread::spawn(move || reader.next().map_err(|e| e.raw_os_error()));
         let watched = feed.watch(Path::new("")).map_err(|e| e.raw_os_error());
         let read = read.join().map_err(|_| "the reader panicked")?;
@@ -350,7 +409,7 @@ mod tests {
         fs::create_dir(&root)?;
         let mut missed = 0;
         for n in 0..100 {
-            let (mut feed, mut reader) = Feed::open(&fs::canonicalize(&root)?)?;
+            let (mut feed, mut reader, _) = Feed::open(&fs::canonicalize(&root)?)?;
             let (send, batches) = channel();
             std::thread::spawn(move || send.send(reader.next().is_ok()));
             feed.watch(Path::new(""))?;

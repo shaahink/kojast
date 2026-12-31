@@ -1,6 +1,6 @@
 # What "the index matches the disk" means
 
-Status: proposed on 2026-12-28, awaiting the owner. W3 and W4 implement this page; changing what counts as a difference means changing this page first. Marks: **[measured]** on the owner's Windows 11 machine (NTFS, no admin) or in the Docker image (ext4), output in `TRACKER.md` under W1; **[to verify]** needs the named fact test (F1 to F8, last section) in W5.
+Status: approved by the owner on 2026-12-29; decision 11 and the memory map in decision 6 were added by the run on 2026-12-30 (K131). W3 and W4 implement this page; changing what counts as a difference means changing this page first. Marks: **[measured]** on the owner's Windows 11 machine (NTFS, no admin) or in the Docker image (ext4), output in `tracker/week-1.md` under W1. The fact tests F1 to F8 are in the last section.
 
 ## The claim
 
@@ -8,7 +8,7 @@ For a root that is live with no pending changes (defined below), seen as the use
 
 1. The list of (path, kind) in the index equals the list on disk, except below folders that could not be listed.
 2. The list of folders that could not be listed is the same on both sides.
-3. Size and modified time are equal for every regular file, apart from the two exemptions below.
+3. Size and modified time are equal for every regular file, apart from the three exemptions below (decisions 5, 6 and 11).
 
 **Zero differences** means zero of each: missing, extra or duplicate path, wrong kind, wrong size, wrong time, wrong unlisted folder. The compare prints all these counts and the number of exempt files. It runs once: a red result is never retried.
 
@@ -45,17 +45,21 @@ Without `/u`, `dir` turns names it cannot print into `?`; with it, even an unpai
 
 ## Hard links
 
-**Decision 5: every hard-linked name is its own entry, and all must be present. After a write to the file, size and time must match only for the name last written through; the other names are exempt from both, even if the written name is later deleted.** Both systems report the write under that one name (inotify [measured]; Windows [to verify], F2), and NTFS folder listings show the old size under the other names [measured]. The driver supplies the list of exempt names. Alternative: require all names to match, which needs file ids in the week-one index and a lookup from id to names.
+**Decision 5: every hard-linked name is its own entry, and all must be present. After a write to the file, size and time must match only for the name last written through; the other names are exempt from both, even if the written name is later deleted.** Both systems report the write under that one name (inotify, `every_kind_of_edit_is_reported_under_the_name_used`; Windows, `a_write_through_one_hard_link_is_reported_under_that_name_only`; F2), and NTFS folder listings show the old size under the other names [measured]. The driver supplies the list of exempt names. Alternative: require all names to match, which needs file ids in the week-one index and a lookup from id to names.
 
 ## Files open for writing
 
-**Decision 6: a file the driver holds open for writing must match on path and kind, but is exempt from size and time.** On NTFS the folder listing can lag the real size, and the change event came only at close [measured]. Alternative: require the current size, which Windows does not reliably offer without opening each file.
+**Decision 6: a file the driver holds open for writing must match on path and kind, but is exempt from size and time.** On NTFS the folder listing can lag the real size (`the_listing_of_an_open_file_is_old_until_the_file_is_asked`), and a plain write that nobody looks at can go unreported until the file is closed (`a_write_to_an_open_file_can_go_unreported_until_it_is_closed`). Setting the length or time, or anyone asking about the file, gets it reported while it is open, and then the closing can be silent. Alternative: require the current size, which Windows does not reliably offer without opening each file.
 
 The exemption ends at close: after the next marker the file must match fully. The final compare of a churn run is made with every handle closed, so it has no open-file exemptions.
 
+On Linux a shared memory map that can be written keeps its file open, also after the descriptor is closed: the time of change moves with the write, nothing is reported, and the closing comes when the last map is gone. Only then does this exemption end (`a_change_through_a_map_is_reported_when_the_map_is_gone` [measured], ext4).
+
+**Decision 11: on Linux, a file on overlayfs that was changed through a shared memory map after the descriptor it was mapped from was closed is exempt from the time of change, until the next event about the file or the next listing of its folder by the index.** Path, kind and size must match. There the closing is reported with the descriptor, before the change, and nothing after it (`a_change_through_a_map_on_overlayfs_is_not_reported` [measured], kernel 6.6.87.2), so an index cannot know. The state stays `live`. The compare needs no rule for it: it refuses overlayfs (decision 10), and churn maps no file. Alternative: ask for the time of every file again and again, or look for maps in `/proc`, which shows an ordinary user only his own programs and a map only while it is there; both cost a pass over everything and still leave a gap.
+
 ## Folders that could not be listed
 
-**Decision 7: such a folder is an entry like any other, is in the index's unlisted list, and has no entries below it in the index.** An entry below it counts as extra, even if a feed reported the name. Alternative: ignore whatever is below, which would hide names the user cannot list and leftovers from before access was lost.
+**Decision 7: such a folder is an entry like any other, is in the index's unlisted list, and has no entries below it in the index.** An entry below it counts as extra, even if a feed reported the name. Alternative: ignore whatever is below, which would hide names the user cannot list and leftovers from before access was lost. Could not be listed means refused by access. After any other error the folder is named with its reason, and entries below it may be stale.
 
 - Driver, OS tool and index must run as the same user. The Docker image runs as root, which can read everything, so tests with unreadable folders run all three under `setpriv` as an ordinary user.
 - `find` names the folder on stderr and exits 1. `dir /s` skips it silently and exits 0 [measured], so on Windows the unlisted list comes from the .NET script's access errors.
@@ -69,7 +73,7 @@ All of these hold, in this order:
 3. The index has applied the marker's create event **from the feed**. Finding it in a folder listing does not count, since older events may still be queued.
 4. After that, the index reports status `live` and zero pending work: no unapplied events, and no folder waiting to be listed or re-listed.
 
-**Decision 8: "quiet" is proven by the marker plus zero pending work, never by waiting for silence.** If a feed overflows, the marker may be lost (F5); once the index is live again, the driver writes a new one. No quiet state within 30 seconds is a failure, and no compare is run. Alternative: wait until nothing has happened for a while, which is simpler but passes or fails by luck. This relies on each feed delivering events in order across folders [to verify], F1.
+**Decision 8: "quiet" is proven by the marker plus zero pending work, never by waiting for silence.** If a feed overflows, the marker may be lost (F5); once the index is live again, the driver writes a new one. No quiet state within 30 seconds is a failure, and no compare is run. Alternative: wait until nothing has happened for a while, which is simpler but passes or fails by luck. This relies on each feed delivering events in order across folders, F1 (`events_arrive_in_order_across_folders` on Linux, `changes_between_two_reads_are_kept_in_order_across_folders` on Windows, `changes_by_several_threads_at_once_come_in_order_before_a_later_one` on both).
 
 **Decision 9: markers are ordinary entries.** They stay on disk, and driver, OS tool and index must all list them. Alternative: hide them, which puts a test-only exception in the product.
 
@@ -78,6 +82,10 @@ All of these hold, in this order:
 **Decision 10: Linux fixtures live on an anonymous Docker volume mounted under `/tmp`** (`docker run -v /tmp/kojast ...`), which is ext4. Plain `/tmp` in the image is overlayfs [measured]. Alternative: plain `/tmp`, which needs no option but does not test ext4.
 
 **Out of scope for week one:** live drives that other programs are changing, network and mounted file systems inside the root, cloud placeholder files, folders that can be listed but not entered, alternate data streams, short (8.3) names, and created or accessed times.
+
+## What a search matches
+
+A query is split at spaces; an entry matches if its name, not its folder, contains every part, in any order, ignoring case. A part in double quotes keeps its spaces; a quote that is not closed runs to the end; a quote inside a word is an ordinary letter, and between quotes it is written twice.
 
 ## Fact tests for W5
 

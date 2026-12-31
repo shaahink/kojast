@@ -6,7 +6,7 @@ Instant filename search for Windows, Linux and macOS: Everything, on every OS, w
 
 ## Status
 
-Early stage. There is no program for daily use yet. A walking skeleton exists in `crates/kojast`: it indexes a folder tree, follows live changes on Linux and Windows without admin rights, and is checked against the system's own listing tools. It is built to be correct, not fast, and the index layout of the design is not in it. Version one is scoped to a command-line tool and library for Linux and Windows without admin rights; macOS and the other parts described in the design are deferred. Nothing below is proven until the code and its tests exist. The repository also holds the research, the measurements of existing tools, throwaway prototypes, and the design. What is being worked on is in [TRACKER.md](TRACKER.md).
+Early stage. There is no release and no program for daily use yet. What exists is a command-line tool and library, `crates/kojast`: it indexes a folder tree, follows live changes on Linux and Windows without admin rights, answers other programs of the same user, and is checked against the system's own listing tools. It is built to be correct first; since the end of 2026 it answers from a compact index. Version one is scoped to a command-line tool and library for Linux and Windows without admin rights; macOS and the other parts of the first design are deferred. The repository also holds the research, the measurements of existing tools and throwaway prototypes. The current tasks are in [TRACKER.md](TRACKER.md).
 
 ## What it aims to be
 
@@ -16,15 +16,83 @@ Early stage. There is no program for daily use yet. A walking skeleton exists in
 - **Built for people and for programs:** launchers, editors, scripts and AI agents get small, honest, scoped answers over a local protocol.
 - **As fast and as light as Everything**, measured on the same file trees.
 
+## Try it
+
+With Rust from [rustup](https://rustup.rs), which fetches the pinned compiler by itself:
+
+```
+cargo build --release -p kojast
+```
+
+The program is `target/release/kojast`, with `.exe` on Windows. Start an engine on a folder and leave it running; Ctrl+C stops it:
+
+```
+kojast watch --root DIR --serve
+```
+
+Then, from another terminal:
+
+```
+kojast search report                      names that contain "report", in any case
+kojast search "tax 2026"                  names that contain both words
+kojast search report --limit 20           at most 20 rows; without it 100, and 0 is all
+kojast search report --sort size          the largest first
+kojast search report --view tidy          without .git, node_modules, build output, caches
+kojast search report --json               for programs
+```
+
+With more than one engine running, `--root DIR` says which to ask. If none runs, the exit code is 3.
+
+Without an engine, save an index once and search it as it was then:
+
+```
+kojast index --root DIR
+kojast search report --saved
+```
+
+Every answer says whether it is complete, and if not, why. `kojast` with no arguments prints all options.
+
+## The desktop window
+
+A native window that searches as you type, over the same engine, is in `desktop/`: results while typing, a list that draws only the rows in view, the state of the index and its problems, memory and timings on the screen. It is built on its own (`desktop/README.md` has the commands, the keys and what each indicator means):
+
+```
+cargo build --release -p kojast
+cd desktop
+cargo build --release
+cd ..
+target/release/kojast-desktop /srv/projects    Linux
+target\release\kojast-desktop.exe C:\Code      Windows
+```
+
+It can do what the engine can, and says where the engine cannot: the list under "What it cannot do yet" holds for it too.
+
+## What it cannot do yet
+
+- Match a path, a wildcard or a regular expression: a search looks at names only, for parts of them.
+- Search below one folder of a root, or several roots at once.
+- Start quickly: an engine scans the whole folder at each start, and an index saved by `kojast index` is not kept up to date.
+- Keep the entries of a drive that is unplugged: the engine ends when its root goes away.
+- See every change: the few that the systems do not report, such as a drive mounted over a watched folder on Linux, are listed in `CHANGELOG.md` under "Known".
+- Run on macOS beyond `index` and `search --saved`.
+- Install: there is no package. The command line, the library and the desktop window are built from source.
+
 ## Where to read
 
 | Document | What it covers |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | System design, decisions, build order |
-| [docs/engineering.md](docs/engineering.md) | Principles, code rules, documentation |
-| [docs/verification.md](docs/verification.md) | Tests, evals and budgets |
-| [docs/knowledge.md](docs/knowledge.md) | Everything measured and learned so far |
-| [reports/](reports/) | The research reports behind the design |
+| [docs/architecture.md](docs/architecture.md) | What is built, and what is not |
+| [desktop/README.md](desktop/README.md) | The desktop window: how to build and start it, its keys, what each indicator means, what it lacks from the engine |
+| [docs/decisions.md](docs/decisions.md) | What is decided, by whom and why |
+| [docs/matches.md](docs/matches.md) | What "the index matches the disk" means |
+| [docs/verification.md](docs/verification.md) | The checks, and how to run them |
+| [docs/engineering.md](docs/engineering.md) | Principles, code rules, glossary |
+| [bench/RESULTS.md](bench/RESULTS.md) | Everything measured so far |
+| [docs/platform-facts.md](docs/platform-facts.md) | What Linux, Windows and their tools really do, each fact with its test |
+| [docs/lessons.md](docs/lessons.md) | What was learned, each lesson with its source |
+| [reports/](reports/README.md) | The research, the reviews and the earlier design |
+| [CHANGELOG.md](CHANGELOG.md) | What changed for a user |
+| [SECURITY.md](SECURITY.md) | Who can connect to an engine, and how to report a problem |
 
 ## Licence
 

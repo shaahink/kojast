@@ -1,6 +1,6 @@
 //! The three-way comparison: data in, differences out. It reads no files and runs
-//! no programs. What counts as a difference is `docs/matches.md`; the parts of that
-//! page still open to change are in `decisions.rs`.
+//! no programs. What counts as a difference is `docs/matches.md`; the numbered decisions
+//! of that page are in `decisions.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -102,6 +102,8 @@ pub struct Report {
 pub enum Verdict {
     Match,
     ProductFault,
+    /// In shadow mode: the map and the blocks do.
+    Differs,
     Surprise,
 }
 
@@ -270,6 +272,7 @@ impl fmt::Display for Report {
                 "  PRODUCT FAULT: the index does not match the disk, on which the \
                  driver and the OS tool agree"
             ),
+            Verdict::Differs => Ok(()), // Not found here.
             Verdict::Surprise => writeln!(
                 f,
                 "  TEST OR PLATFORM SURPRISE: the driver and the OS tool disagree, \

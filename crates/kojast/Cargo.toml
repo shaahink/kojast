@@ -1,7 +1,7 @@
 [package]
 name = "kojast"
 version = "0.0.0"
-description = "Instant filename search: walker, naive index, one-shot search and live updates"
+description = "Instant filename search: walker, one-shot search and live updates"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ publish = false
 workspace = true
 
 # For `cargo xtask compare --with-deliberate-fault` only: the walker silently drops
-# every hundredth entry, to prove that the outside oracle notices. Never a default,
+# every hundredth entry that is no folder, to prove that the outside oracle notices. Never a default,
 # and not enough by itself: unless KOJAST_ALLOW_DELIBERATE_FAULT is set during the
 # build, the build fails, so `--all-features` cannot turn it on by accident. The
 # program built this way says so on stderr each time it runs.
@@ -21,8 +21,25 @@ deliberate-fault-drops-every-hundredth-entry = []
 # ignores every fiftieth event of the change feed. It lists all events on stderr, so
 # that a run it does not spoil can be explained.
 deliberate-fault-ignores-every-fiftieth-event = []
+# These break one rule of `live.rs` each. They are explained in `kojast-core`, which has them.
+deliberate-fault-watches-after-listing = ["kojast-core/deliberate-fault-watches-after-listing"]
+deliberate-fault-listing-wins-over-events = ["kojast-core/deliberate-fault-listing-wins-over-events"]
+deliberate-fault-new-folder-is-not-read = ["kojast-core/deliberate-fault-new-folder-is-not-read"]
+deliberate-fault-void-listing-counts = ["kojast-core/deliberate-fault-void-listing-counts"]
+deliberate-fault-touched-folder-is-not-listed = ["kojast-core/deliberate-fault-touched-folder-is-not-listed"]
+deliberate-fault-refusal-below-stands = ["kojast-core/deliberate-fault-refusal-below-stands"]
+deliberate-fault-every-folder-is-the-same = ["kojast-core/deliberate-fault-every-folder-is-the-same"]
+deliberate-fault-passing-error-is-a-refusal = ["kojast-core/deliberate-fault-passing-error-is-a-refusal"]
+# In the blocks: the last two faults are for shadow mode to find.
+deliberate-fault-blocks-keep-old-details = ["kojast-core/deliberate-fault-blocks-keep-old-details"]
+deliberate-fault-blocks-hide-nothing = ["kojast-core/deliberate-fault-blocks-hide-nothing"]
+# The engine holds the map and the blocks, applies every change to both and compares them; a
+# difference ends it (`src/shadow.rs`). For `cargo xtask` only, and slow. Guarded in the same way,
+# by KOJAST_ALLOW_SHADOW_MODE. It says so on stderr each time it runs.
+shadow-mode = ["kojast-core/shadow-mode"]
 
 [dependencies]
+kojast-core = { path = "../kojast-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

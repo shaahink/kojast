@@ -1,0 +1,58 @@
+# A workspace of its own, so that a GUI toolkit and the some three hundred crates it brings
+# stay out of the product's Cargo.lock and out of its gate. Build it from this folder.
+[workspace]
+
+[package]
+name = "kojast-desktop"
+version = "0.0.0"
+description = "A native search window over a running Kojast engine"
+edition = "2024"
+license = "MIT"
+rust-version = "1.101.0"
+publish = false
+
+# Those of the product (the workspace `Cargo.toml` at the top), written out because this is
+# another workspace.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+
+# Each with its reason; the list is repeated in `README.md`.
+[dependencies]
+# The widgets and their layout.
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+# Draws what egui lays out, on the processor, and shows it in a window of winit; only what
+# changed is drawn. It takes the place of eframe with OpenGL, whose graphics driver alone
+# held some 55 MB in the window's process (finding X81). `clipboard` is what copies a path.
+egui_cpu = { version = "0.1", default-features = false, features = ["std", "winit", "clipboard"] }
+# Finds an installed font for a name in a script that the built-in fonts lack. The fonts
+# of the system are listed when such a name is first shown, not before.
+egui_system_font_provider = "0.38"
+# The table that lays out only the rows in view.
+egui_extras = { version = "0.38", default-features = false }
+# The client's side of an engine that serves (`ask`), and the types of a row and a problem.
+kojast = { path = "../crates/kojast" }
+# Writes the pictures that a script takes of the window.
+png = "0.18"
+# The engine's lines are JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The local time of "modified": the system's time zone rules, which the standard library lacks.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# The memory and processor time of a process, by its handle: `src/process/windows_calls.rs`.
+# On Linux they are read from `/proc`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

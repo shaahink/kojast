@@ -5,20 +5,25 @@
 //! nor disturbs an engine that really runs.
 #![cfg(any(target_os = "linux", windows))]
 
+mod answers;
+
 use std::error::Error;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use answers::Answers;
 use serde_json::{Value, json};
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 type TestResult = Fallible<()>;
 
-const LIMIT: Duration = Duration::from_secs(60);
+/// How long an engine may take to scan and settle, or to end. An answer has a limit of its
+/// own, in `answers`.
+const TO_SETTLE: Duration = Duration::from_secs(60);
 
 #[cfg(windows)]
 const PLACE: &str = "LOCALAPPDATA";
@@ -92,7 +97,7 @@ fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
 
 struct Engine {
     child: Child,
-    answers: BufReader<ChildStdout>,
+    answers: Answers,
     hello: String,
 }
 
@@ -109,10 +114,10 @@ impl Engine {
         let answers = child.stdout.take().ok_or("no output")?;
         let mut engine = Engine {
             child,
-            answers: BufReader::new(answers),
+            answers: Answers::of(answers),
             hello: String::new(),
         };
-        engine.answers.read_line(&mut engine.hello)?;
+        engine.hello = engine.answers.next()?.unwrap_or_default();
         Ok(engine)
     }
 
@@ -123,11 +128,18 @@ impl Engine {
     }
 
     fn tell(&mut self, line: &str) -> Fallible<Value> {
+        self.send(line)?;
+        self.answers.json()
+    }
+
+    fn tell_raw(&mut self, line: &str) -> Fallible<String> {
+        self.send(line)?;
+        Ok(self.answers.next()?.ok_or("it ended")?)
+    }
+
+    fn send(&mut self, line: &str) -> TestResult {
         let input = self.child.stdin.as_mut().ok_or("no input")?;
-        writeln!(input, "{line}")?;
-        let mut answer = String::new();
-        self.answers.read_line(&mut answer)?;
-        Ok(serde_json::from_str(&answer)?)
+        Ok(writeln!(input, "{line}")?)
     }
 
     fn settle(&mut self, root: &Path) -> TestResult {
@@ -138,7 +150,7 @@ impl Engine {
             if status["marker"] == ".kojast-sync-1" && status["state"] == "live" {
                 return Ok(());
             }
-            assert!(start.elapsed() < LIMIT, "{status}");
+            assert!(start.elapsed() < TO_SETTLE, "{status}");
         }
     }
 
@@ -146,7 +158,7 @@ impl Engine {
     fn end(&mut self) -> Fallible<(Option<i32>, String)> {
         let start = Instant::now();
         while self.child.try_wait()?.is_none() {
-            if start.elapsed() > LIMIT {
+            if start.elapsed() > TO_SETTLE {
                 return Err("it does not end".into());
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -195,7 +207,7 @@ impl Home {
             if answer["state"] != "scanning" {
                 break output;
             }
-            assert!(start.elapsed() < LIMIT, "{answer}");
+            assert!(start.elapsed() < TO_SETTLE, "{answer}");
         };
         assert_said(&output, 0, &[name]);
         Ok(())
@@ -248,13 +260,78 @@ fn another_process_gets_the_answer_that_standard_input_gives() -> TestResult {
             if theirs == own && own["state"] == "live" {
                 break;
             }
-            assert!(start.elapsed() < LIMIT, "{theirs}\n{own}");
+            assert!(start.elapsed() < TO_SETTLE, "{theirs}\n{own}");
         }
     }
     let output = home.search("FILE", None, &[])?;
     let file = std::path::absolute(root.join("first file"))?;
     let line = format!("{}\n1 match\nstatus: ", file.display());
     assert_said(&output, 0, &[&line]);
+    Ok(())
+}
+
+/// The first line, an answer, an error that repeats the request, and both forms of
+/// `kojast search`.
+#[test]
+fn an_engine_escapes_a_name_that_misleads() -> TestResult {
+    let home = Home::new()?;
+    let root = home.path("ro\u{202e}ot");
+    fs::create_dir(&root)?;
+    let name = "invoice\u{202e}fdp.exe";
+    fs::write(root.join(name), "")?;
+    let mut engine = home.serve(&root)?;
+    engine.assert_serves();
+    engine.settle(&root)?;
+    let output = home.search("invoice", Some(&root), &["--json"])?;
+    assert_said(&output, 0, &[r"invoice\u202efdp.exe"]);
+    let theirs = String::from_utf8(output.stdout)?;
+    let output = home.search("invoice", Some(&root), &[])?;
+    assert_said(&output, 0, &[r"invoice\u{202e}fdp.exe"]);
+    let text = String::from_utf8(output.stdout)?;
+    let own = engine.tell_raw("search invoice")?;
+    let error = engine.tell_raw("{\"in\u{202e}voice\":1}")?;
+    for said in [&engine.hello, &theirs, &text, &own, &error] {
+        assert!(!said.contains('\u{202e}'), "{said:?}");
+        assert!(said.contains(r"\u"), "{said:?}");
+    }
+    for line in [&theirs, &own] {
+        let answer: Value = serde_json::from_str(line)?;
+        assert_eq!(answer["results"][0]["path"], name);
+        assert_eq!(answer["root"], json!(std::path::absolute(&root)?));
+    }
+    let hello: Value = serde_json::from_str(&engine.hello)?;
+    assert_eq!(hello["watching"], json!(std::path::absolute(&root)?));
+    Ok(())
+}
+
+/// The words come from `main.rs`, so only the program can show them. The files are few, and
+/// each has a long path of characters that take six bytes in JSON.
+#[test]
+fn an_answer_too_large_says_how_else_to_get_it_as_in_version_1() -> TestResult {
+    let home = Home::new()?;
+    // Windows allows no control character in a name; on Linux the other takes three bytes.
+    let letter = if cfg!(windows) { "\u{202e}" } else { "\u{1}" };
+    let mut deep = fs::canonicalize(home.path("two"))?;
+    for _ in 0..15 {
+        deep.push(letter.repeat(240));
+        fs::create_dir(&deep)?;
+    }
+    for n in 0..1600 {
+        fs::write(deep.join(n.to_string()), "")?;
+    }
+    let root = home.path("two");
+    let mut engine = home.serve(&root)?;
+    engine.assert_serves();
+    engine.settle(&root)?;
+    let expected = "kojast: the engine could not answer: the answer would be larger than \
+                    33554432 bytes; ask for less, with limit and problems, or for all of it \
+                    from a saved index, which has no such bound: kojast index --root DIR, \
+                    then kojast search QUERY --saved\n";
+    for more in [&["--limit", "0"][..], &["--limit", "0", "--json"]] {
+        let output = home.search("", Some(&root), more)?;
+        assert_said(&output, 1, &[]);
+        assert_eq!(String::from_utf8(output.stderr)?, expected);
+    }
     Ok(())
 }
 
@@ -387,13 +464,16 @@ fn of_two_engines_started_together_one_serves() -> TestResult {
     Ok(())
 }
 
-/// The first engine may not know that its root is gone until it is asked.
+/// The first engine may not know that its root is gone until it is asked. The move waits
+/// for the end of its scan: Windows refuses it while a lister has a folder below open
+/// (`a_folder_cannot_be_renamed_while_something_below_it_is_open`).
 #[test]
 fn an_engine_whose_root_was_moved_away_gives_up_its_place() -> TestResult {
     let home = Home::new()?;
     let one = home.path("one");
     let mut old = home.serve(&one)?;
     old.assert_serves();
+    old.settle(&one)?;
     fs::rename(&one, home.path("moved"))?;
     fs::create_dir(&one)?;
     fs::write(one.join("another file"), "x")?;
@@ -407,7 +487,7 @@ fn an_engine_whose_root_was_moved_away_gives_up_its_place() -> TestResult {
         if String::from_utf8_lossy(&output.stdout).contains("another file") {
             return Ok(());
         }
-        assert!(start.elapsed() < LIMIT, "{output:?}");
+        assert!(start.elapsed() < TO_SETTLE, "{output:?}");
     }
 }
 

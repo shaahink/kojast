@@ -1,6 +1,11 @@
 """
-How long after a key the list on the screen changes: the Kojast try-out window (spikes/ui) and
-Everything's own window, timed the same way in one session.
+How long after a key the list on the screen changes: the Kojast try-out window and Everything's
+own window, timed the same way in one session.
+
+NOT PORTED: the try-out window this script drives was `spikes/ui`, which the desktop window in
+`desktop/` has replaced (finding X85). That window writes other lines to its timing log
+(`--timing-log`, not KOJAST_UI_LOG) and has another layout, so this script does not run against
+it as it is. The window's own figures come from its `--script` and `--timing-log`.
 
   python bench/windows/gui_latency.py --root C:\\Code --report bench/results/raw/NAME.log [--video FILE]
 
@@ -12,7 +17,7 @@ engine, the reading of the answer, and the drawing.
 
 It opens a new Everything window and closes it again; no setting of Everything is changed, and its
 window is put back where it was before it is closed. It makes and removes small files under
-eval/results/local/ (git-ignored). The mouse pointer is moved to a corner. Needs numpy.
+target/ (git-ignored). The mouse pointer is moved to a corner. Needs numpy.
 
 The output holds counts and timings only: no result name or path. A video, if asked for, shows
 the lists, so it belongs in private/.
@@ -500,7 +505,7 @@ def main():
                            "$($_.CurrentRefreshRate) Hz\" }) -join ', '"], capture_output=True, text=True).stdout.strip()
     say(f"display         {mode}; windows {half}x{tall} pixels, side by side, kept on top")
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    say(f"kojast-ui       {options.kojast_ui}, {os.path.getsize(options.kojast_ui)} bytes, spikes/ui as it is in the "
+    say(f"kojast-ui       {options.kojast_ui}, {os.path.getsize(options.kojast_ui)} bytes, the try-out window as it is in the "
         f"working tree on top of commit {commit} (not committed)")
 
     kojast = KojastWindow(options.kojast_ui, root, (0, 0, half, tall))
@@ -548,7 +553,7 @@ def main():
 
     say()
     say("A CHANGE ON THE DISK, until the open list shows it")
-    folder = os.path.join("eval", "results", "local", "live-gui")
+    folder = os.path.join("target", "live-gui")
     made = []
     probe = folder
     while probe and not os.path.isdir(probe):
@@ -592,7 +597,7 @@ def main():
     say("MACHINE AFTERWARDS")
     ev.say_state()
     say(f"ended           {time.strftime('%Y-%m-%d %H:%M:%S %z')}")
-    with open(options.report, "w", encoding="utf-8", newline="\n") as file:
+    with open(options.report, "x", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(ev.lines) + "\n")
 
 
