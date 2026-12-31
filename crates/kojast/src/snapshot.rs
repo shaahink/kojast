@@ -512,6 +512,29 @@ mod tests {
         Ok(())
     }
 
+    /// X128: a share with the root on it that cannot be reached now. The root is named, and nothing
+    /// ends.
+    #[test]
+    fn a_root_on_a_share_that_cannot_be_reached_is_named() -> TestResult {
+        for code in [53, 67] {
+            let look = move || Err(io::Error::from_raw_os_error(code));
+            let latest = Latest::new(snapshot(true)?, || 1, look);
+            assert!(
+                latest.look_at_root(|_| ()).is_none(),
+                "{code} ends the engine"
+            );
+            let reading = latest.read().ok_or("it is over")?;
+            let trust = reading.snapshot.trust(reading.unapplied, 0, ());
+            assert_eq!(trust.state, State::Degraded);
+            let named = trust.unwatched_folders.ok_or("nothing is named")?.first;
+            assert_eq!(
+                named.first().map(|it| it.path.clone()),
+                Some(PathBuf::new())
+            );
+        }
+        Ok(())
+    }
+
     /// What the looks at the root find, one after the other.
     fn looks(
         found: Vec<io::Result<Option<Event>>>,

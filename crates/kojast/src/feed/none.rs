@@ -2,7 +2,7 @@
 //! else here is reached.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use kojast_core::live::Event;
 
@@ -11,6 +11,16 @@ use crate::Error;
 const NOT_BUILT: &str = "watching for changes is not built for this system yet";
 
 pub struct Feed(());
+
+pub const ROOT_CAN_BE_AWAY: bool = false;
+
+pub struct Held(());
+
+impl Held {
+    pub fn at(&self, path: &Path) -> PathBuf {
+        path.to_path_buf()
+    }
+}
 
 pub struct Reader(());
 
@@ -22,6 +32,14 @@ impl Feed {
     }
 
     pub fn watch(&mut self, _folder: &Path) -> io::Result<()> {
+        not_built()
+    }
+
+    pub fn hold(&self) -> io::Result<Held> {
+        not_built()
+    }
+
+    pub fn watch_in(&mut self, _root: &Held, _folder: &Path) -> io::Result<()> {
         not_built()
     }
 

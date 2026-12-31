@@ -453,6 +453,15 @@ fn a_change_of_access_is_a_modified_folder_but_not_for_the_root() -> TestResult 
     Ok(())
 }
 
+/// A fact about Rust. 53: the server does not answer. 67: it has no such share.
+#[test]
+fn a_share_that_cannot_be_reached_has_the_kind_of_a_name_that_is_not_there() {
+    for code in [2, 3, 53, 67] {
+        let error = std::io::Error::from_raw_os_error(code);
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
+}
+
 #[test]
 fn a_root_that_moves_is_not_reported_but_its_handle_knows_the_new_path() -> TestResult {
     let mut probe = Probe::started(ROOM, |_| Ok(()))?;

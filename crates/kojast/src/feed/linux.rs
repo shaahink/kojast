@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use std::sync::Arc;
 use kojast_core::fault;
 use kojast_core::live::{Change, Event};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::Error;
@@ -73,8 +74,29 @@ const FUSE: u32 = 0x6573_5546;
 /// Bytes in a record before its name (`a_read_gives_whole_events_or_none`).
 const HEAD: usize = 16;
 
+/// A folder above the root can be moved away and back, and nothing says so
+/// (`a_folder_whose_parent_was_moved_says_nothing`). So "not found" below the root may be about
+/// the root.
+pub const ROOT_CAN_BE_AWAY: bool = true;
+
+/// The root, held open. What is not found through it is not there, wherever the root is by now
+/// (`a_folder_that_is_held_is_read_and_watched_wherever_it_is`). Not to be kept: its file
+/// system cannot be unmounted meanwhile.
+pub struct Held {
+    way: PathBuf,
+    _root: OwnedFd,
+}
+
+impl Held {
+    pub fn at(&self, path: &Path) -> PathBuf {
+        self.way.join(path)
+    }
+}
+
 pub struct Feed {
     root: PathBuf,
+    /// Which folder the root was when the feed was opened.
+    was: (u64, u64),
     queue: Arc<OwnedFd>,
     /// The paths each watch stands for. There can be two for a moment: a folder is
     /// found under its new path before the event that says it left the old one, and
@@ -111,8 +133,10 @@ impl Feed {
             queue: Arc::clone(&queue),
             buffer: vec![0; 64 * 1024],
         };
+        let was = place_of(root).map_err(failed)?;
         let feed = Feed {
             root: root.to_path_buf(),
+            was,
             queue,
             paths: HashMap::new(),
             watches: HashMap::new(),
@@ -120,9 +144,32 @@ impl Feed {
         };
         let place = Place {
             root: root.to_path_buf(),
-            was: place_of(root).map_err(failed)?,
+            was,
         };
         Ok((feed, reader, place))
+    }
+
+    /// Opens the root by its path. An error as for a path that leads nowhere if it is not there or
+    /// is another folder.
+    pub fn hold(&self) -> io::Result<Held> {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let root = rustix::fs::open(&self.root, flags, Mode::empty())?;
+        let way = PathBuf::from(format!("/proc/self/fd/{}", root.as_raw_fd()));
+        let (is, way) = match place_of(&way) {
+            Ok(is) => (is, way),
+            // Dropped: why. There is no `/proc`, so the path has to do, which a second move
+            // at the wrong moment can still lead astray.
+            Err(_) => (place_of(&self.root)?, self.root.clone()),
+        };
+        if is != self.was {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(Held { way, _root: root })
+    }
+
+    /// As [`Feed::watch`], but found through `root`.
+    pub fn watch_in(&mut self, root: &Held, folder: &Path) -> io::Result<()> {
+        self.watch_at(&root.at(folder), folder)
     }
 
     /// The root is watched twice when `watch.rs` starts: before it says so, and again
@@ -133,8 +180,12 @@ impl Feed {
     /// `Unsupported` says that the folder is watched, and that not every change in it or below
     /// it will be reported. What this computer changes there is.
     pub fn watch(&mut self, folder: &Path) -> io::Result<()> {
-        self.add_watch(folder)?;
-        match self.begins_not_all_reported(folder)? {
+        self.watch_at(&self.root.join(folder), folder)
+    }
+
+    fn watch_at(&mut self, path: &Path, folder: &Path) -> io::Result<()> {
+        self.add_watch(path, folder)?;
+        match self.begins_not_all_reported(path, folder)? {
             None => Ok(()),
             Some(kind) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -143,18 +194,21 @@ impl Feed {
         }
     }
 
-    /// The kind of the file system of `folder`, if it is one that does not report every change
-    /// and is not that of a folder above it for which this was said. Asked each time, since
-    /// another one can be there now.
-    fn begins_not_all_reported(&mut self, folder: &Path) -> io::Result<Option<&'static str>> {
+    /// The kind of the file system of `folder`, which is at `path`, if it is one that does not
+    /// report every change and is not that of a folder above it for which this was said. Asked
+    /// each time, since another one can be there now.
+    fn begins_not_all_reported(
+        &mut self,
+        path: &Path,
+        folder: &Path,
+    ) -> io::Result<Option<&'static str>> {
         self.not_all_reported.remove(folder);
-        let path = self.root.join(folder);
         // The numbers have 32 bits, in a field that has more on most systems.
-        let number = rustix::fs::statfs(&path)?.f_type as u32;
+        let number = rustix::fs::statfs(path)?.f_type as u32;
         let Some((_, kind)) = NOT_ALL_REPORTED.iter().find(|(of, _)| *of == number) else {
             return Ok(None);
         };
-        let device = std::fs::metadata(&path)?.dev();
+        let device = std::fs::metadata(path)?.dev();
         // A disk has a number of its own there, and what is no disk has 0.
         if number == FUSE && rustix::fs::major(device) != 0 {
             return Ok(None);
@@ -168,8 +222,8 @@ impl Feed {
         Ok(Some(kind))
     }
 
-    fn add_watch(&mut self, folder: &Path) -> io::Result<()> {
-        let watch = inotify::add_watch(&self.queue, self.root.join(folder), MASK);
+    fn add_watch(&mut self, path: &Path, folder: &Path) -> io::Result<()> {
+        let watch = inotify::add_watch(&self.queue, path, MASK);
         // Dropped: nothing. The error is returned below, after the old watch has ended.
         if watch.ok() != self.watches.get(folder).copied() {
             self.forget(folder)?; // It was for another folder, or there is none now.
@@ -271,7 +325,7 @@ impl Feed {
     fn touched(&mut self, path: &Path) -> Change {
         let before = self.watches.get(path).copied();
         // Dropped: why it cannot be watched. It is read again, and that says it.
-        let is_watched = before.is_some() && self.add_watch(path).is_ok();
+        let is_watched = before.is_some() && self.add_watch(&self.root.join(path), path).is_ok();
         let is_same = self.watches.get(path).copied() == before || fault::ALWAYS_THE_SAME;
         if is_watched && is_same {
             Change::Touched
