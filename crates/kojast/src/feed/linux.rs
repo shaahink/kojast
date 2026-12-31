@@ -132,6 +132,8 @@ pub struct Feed {
     /// it is read once, however often it changes until then.
     is_told: Arc<AtomicBool>,
     mounts: Table,
+    /// Whether the table was read while the root was away, so that it was not compared.
+    is_behind: bool,
     /// The mounted files of which not every change is reported, and why.
     unreported: BTreeMap<PathBuf, String>,
 }
@@ -183,6 +185,7 @@ impl Feed {
             table,
             is_told: Arc::clone(&reader.is_told),
             mounts: Table::new(),
+            is_behind: false,
             unreported: BTreeMap::new(),
         };
         let mounts = feed.read_table();
@@ -234,6 +237,10 @@ impl Feed {
 
     fn watch_at(&mut self, path: &Path, folder: &Path) -> io::Result<()> {
         self.add_watch(path, folder, MASK)?;
+        if self.is_behind && folder.as_os_str().is_empty() {
+            // Dropped: what the table says of each place. All below the root is read next.
+            drop(self.look_at_table()?);
+        }
         let why = match self.begins_not_all_reported(path, folder)? {
             Some(kind) => {
                 format!("on another file system ({kind}), which does not report every change")
@@ -400,9 +407,10 @@ impl Feed {
         self.is_told.store(false, Ordering::SeqCst);
         let now = self.read_table()?;
         // While the root is away its paths are not those of the table. Whoever takes this looks
-        // for it; the table is compared the next time with what it said when the root was there.
+        // for it, and has it watched and read again if it is back: then the table is compared.
         // Dropped: why it is not there. That look says it.
-        if place_of(&self.root).ok() != Some(self.was) {
+        self.is_behind = place_of(&self.root).ok() != Some(self.was);
+        if self.is_behind {
             return Ok(vec![Event::Name(PathBuf::new(), Change::Unsure)]);
         }
         let before = std::mem::replace(&mut self.mounts, now);
@@ -759,7 +767,14 @@ mod tests {
         let proc = place_of(Path::new("/proc"))?.0;
         for (above, is_said) in [(proc, false), (proc + 1, true)] {
             feed.not_all_reported.insert(PathBuf::new(), above);
-            assert_eq!(feed.watch(Path::new("proc")).is_err(), is_said);
+            // In a container a file is mounted in it, which is another reason.
+            let why = feed.watch(Path::new("proc")).err();
+            let why = why.map(|e| e.to_string()).unwrap_or_default();
+            assert_eq!(
+                why.starts_with("on another file system (proc)"),
+                is_said,
+                "{why}"
+            );
         }
         Ok(())
     }
@@ -906,20 +921,29 @@ mod tests {
     }
 
     /// Its paths are not those of the table then, and nothing marks the table when it is back.
+    /// But the root is watched and read again.
     #[test]
     fn a_change_while_the_root_is_away_is_found_when_it_is_back()
     -> Result<(), Box<dyn std::error::Error>> {
         let mounts = Mounts::new()?;
-        let (d, away) = (mounts.root.join("d"), mounts.temp.0.join("away"));
-        mounts.are(&[(30, "/", &d)])?;
-        let (mut feed, _reader, _) = mounts.open_silent()?;
+        let (file, other) = (mounts.root.join("f"), mounts.temp.0.join("other"));
+        let away = mounts.temp.0.join("away");
+        std::fs::write(&file, "")?;
+        std::fs::hard_link(&file, &other)?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
         std::fs::rename(&mounts.root, &away)?;
-        mounts.are(&[(30, "/", &away.join("d"))])?;
+        mounts.are(&[(30, "/f", &away.join("f"))])?;
         assert_eq!(feed.next_events(&mut &[][..])?, [unsure("")]);
+        assert!(feed.watch(Path::new("")).is_err(), "still away");
         std::fs::rename(&away, &mounts.root)?;
-        mounts.are(&[(31, "/", &d)])?;
-        assert_eq!(feed.next_events(&mut &[][..])?, [unsure("d")]);
-        mounts.are(&[(31, "/", &d)])?;
+        mounts.are(&[(30, "/f", &file)])?;
+        feed.watch(Path::new(""))?;
+        mounts.events(&mut feed, &mut reader, "")?;
+        std::fs::write(&other, "more")?;
+        let events = mounts.events(&mut feed, &mut reader, "")?;
+        let edited = Event::Name("f".into(), Change::Edited);
+        assert!(events.contains(&edited), "{events:?}");
         assert_eq!(feed.next_events(&mut &[][..])?, []);
         Ok(())
     }
@@ -1076,6 +1100,8 @@ mod tests {
             mounts.table_is(table)?;
             let read = feed.next_events(&mut &[][..]);
             assert_eq!(read.is_ok(), table.ends_with(b"\n"));
+            // If it were not said, this would come and not a wait without end.
+            std::fs::write(mounts.root.join("b"), "")?;
             assert_eq!(reader.next()?, [0; 0]);
         }
         Ok(())

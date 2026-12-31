@@ -528,3 +528,47 @@ fn mounts_during_the_first_scan_are_followed() -> TestResult {
     }
     watch.whole(40 + 2000 + 2 * 20, "all that is mounted")
 }
+
+/// A host of many containers. It prints what a long table costs, and no time is asked for here.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn one_more_mount_beside_ten_thousand_is_followed() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("many")?;
+    let (root, source) = (temp.folder("root")?, temp.folder("source")?);
+    fs::write(source.join("a"), "")?;
+    let on = root.join("d");
+    fs::create_dir(&on)?;
+    let many = temp.mount(&["-t", "tmpfs", "tmpfs"], "root/many")?;
+    for n in 0..10_000 {
+        let folder = many.join(n.to_string());
+        fs::create_dir(&folder)?;
+        let folder = folder.to_str().ok_or("not Unicode")?;
+        run("mount", &["-n", "-i", "--bind", folder, folder])?;
+    }
+    let start = Instant::now();
+    let table = fs::read("/proc/self/mountinfo")?;
+    let read = start.elapsed();
+    let mut watch = Watch::on(&root)?;
+    watch.whole(2 + 10_000, "all of them")?;
+    let mut followed = Vec::new();
+    for _ in 0..5 {
+        for (is_mounted, entries) in [(true, 10_003), (false, 10_002)] {
+            match is_mounted {
+                true => temp.mount_on(&["--bind", &source.to_string_lossy()], &on)?,
+                false => temp.unmount()?,
+            }
+            let start = Instant::now();
+            watch.whole(entries, "the one more")?;
+            followed.push(start.elapsed());
+        }
+    }
+    println!(
+        "{} bytes, read alone in {read:?}; followed after {followed:?}",
+        table.len()
+    );
+    drop(watch);
+    temp.mounted.clear();
+    run("umount", &["-l", many.to_str().ok_or("not Unicode")?]) // With all that is below it.
+}
