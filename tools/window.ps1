@@ -182,7 +182,7 @@ try {
     [IO.File]::Delete($debt) # of an older process with this number
     $owed, $runs = $false, ($drive -and (Get-OneDrive)) # one look for both: it may be ending just now
     if ($drive -and $old.ran -and -not $runs) { Set-Owed }
-    $ran = $owed -or $runs -or ($drive -and (Get-OneDrive OneDrive.Sync.Service))
+    $ran = $owed -or $runs # its helper goes on after OneDrive is switched off, and says nothing
     if (-not $ran) { 'window: OneDrive does not run, so it is neither stopped nor started' }
     # The guard first, so that the mark is written once and whole. Without a mark of ours it leaves.
     $watch = $ran ? (Start-Outside "`"$pwsh`" -NoProfile -File `"$PSCommandPath`" -Guard $PID -Run `"$Run`" -Drive `"$drive`" -Seconds $Seconds") : 0

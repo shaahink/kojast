@@ -17,7 +17,13 @@ place after how long, and who gave it back is in target/run/waits.txt of the mai
 Who came first goes first, and a session goes before every build: while one waits, no build takes a
 place. Whoever waits has a ticket, a file in target/run/tickets with the time it came, its kind and its
 process id. It is held open and the system removes it when its process ends; one that can be removed
-belongs to nobody. Wrappers older than the tickets take a free place without looking at them.
+belongs to nobody. A session that has the first place takes the second whoever came earlier.
+
+Sessions that follow each other closely can keep a build out until its limit, and the 60 minutes of a
+build are shorter than a long window: then start the build again.
+
+Wrappers of older checkouts ignore tickets. Until every worktree is rebased, gates, measure.ps1 and
+window.ps1 are started through the scripts of the main checkout.
 
 The places are never given back by hand: the system does it when this process ends, however it ends.
 Ctrl+C gives 130. Then it also ends every program the command has started and left, so no build goes on without a
@@ -84,14 +90,16 @@ function Test-Turn {
 }
 
 # One of these mutexes, or an error at the limit. It waits in steps: Ctrl+C is only heard between them.
-function Get-Place([Threading.WaitHandle[]]$places) {
+# -Begun: this session has the other place already. If it asked for its turn again, a ticket that
+# appeared late with an earlier time would have the two sessions wait for each other.
+function Get-Place([Threading.WaitHandle[]]$places, [switch]$Begun) {
     while ($true) {
-        if (Test-Turn) {
+        if ($Begun -or (Test-Turn)) {
             $got = try { [Threading.WaitHandle]::WaitAny($places, 0) }
             # The usual way to get one: its last holder has ended without giving it back.
             catch [Threading.AbandonedMutexException] { $_.Exception.GetBaseException().MutexIndex }
             if ($got -ne [Threading.WaitHandle]::WaitTimeout) {
-                if (Test-Turn) { return }
+                if ($Begun -or (Test-Turn)) { return }
                 $places[$got].ReleaseMutex() # a session came between the look and the taking
             }
         }
@@ -134,7 +142,7 @@ try {
         $null = New-Item -ItemType Directory -Force "$run/tickets"
         $ticket = '{0:D19}-{1}-{2}' -f [DateTime]::UtcNow.Ticks, $kind, $PID
         $held = [IO.FileStream]::new("$run/tickets/$ticket", 'CreateNew', 'Write', 'None', 1, [IO.FileOptions]::DeleteOnClose)
-        if ($session) { Get-Place $first; Get-Place $second } else { Get-Place $first, $second }
+        if ($session) { Get-Place $first; Get-Place $second -Begun } else { Get-Place $first, $second }
         $held.Dispose()
         if ($session -and ($left = @(Get-Container))) {
             throw "a container runs for which nobody holds a place: $left. When its work is not wanted: docker stop $left"
