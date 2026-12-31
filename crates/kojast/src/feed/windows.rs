@@ -59,8 +59,9 @@ pub struct Feed {
     known_short: BTreeSet<OsString>,
     /// The name in the last record, if that was the first half of a rename.
     renamed: Option<OsString>,
-    /// What each short name led to when it was last looked up. Dropped when the name goes or
-    /// what it led to does, all of it after a loss, and at any time without harm: see `old_in`.
+    /// What each name that may be a short one led to when it was last looked up, and its id, as
+    /// something else can get the same name. Dropped when the name goes or what it led to does,
+    /// all of it after a loss, and at any time without harm: see `old_in`.
     led_to: BTreeMap<PathBuf, (OsString, u64)>,
     /// Folders in which a short name went, by the records of this batch.
     shortened: BTreeMap<PathBuf, Shortened>,
@@ -1243,28 +1244,33 @@ mod tests {
     }
 
     /// Pictures of a camera. By the records of a rename such a name can be a short one that was
-    /// set by hand, but the index has it, so it is a real one.
+    /// set by hand, but the index has it, so it is a real one. Some at a time, so that no change
+    /// is lost.
     #[test]
     fn real_names_in_capitals_that_go_have_no_folder_listed_and_no_file_asked() -> TestResult {
-        const FILES: usize = 300;
+        const FILES: usize = 5000;
         let mut held = Held::new()?;
-        let at = |name: &str, n| held.root.join(format!("{name}{n:04}.JPG"));
-        let (old, new): (Vec<_>, Vec<_>) =
-            (0..FILES).map(|n| (at("IMG_", n), at("SEA_", n))).unzip();
-        for path in &old {
-            fs::write(path, "")?;
+        let root = held.root.clone();
+        let at = |name: &str, n: &usize| root.join(format!("{name}{n:04}.JPG"));
+        let all = Vec::from_iter(0..FILES);
+        for some in all.chunks(250) {
+            for n in some {
+                fs::write(at("IMG_", n), "")?;
+            }
+            held.catch_up()?;
+            for n in some {
+                fs::rename(at("IMG_", n), at("SEA_", n))?;
+            }
+            held.catch_up()?;
         }
-        held.catch_up()?;
-        for (old, new) in old.iter().zip(&new) {
-            fs::rename(old, new)?;
-        }
-        held.catch_up()?;
         (held.listings, _) = (0, held.feed.asked.take());
         held.feed.looked_up.take();
-        for path in &new {
-            fs::remove_file(path)?;
+        for some in all.chunks(250) {
+            for n in some {
+                fs::remove_file(at("SEA_", n))?;
+            }
+            held.catch_up()?;
         }
-        held.catch_up()?;
         assert!(held.wrong()?.is_empty());
         assert_eq!((held.listings, held.feed.asked.take()), (0, 0));
         assert_eq!(held.feed.looked_up.take(), FILES, "one question for each");
