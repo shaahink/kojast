@@ -43,17 +43,17 @@ The changes: a file made, made larger, renamed, removed; a folder made with a fi
 
 Untimed, with the right setting, builds running on the machine. On the quiet `C:\Code` the two agree on every path of five questions. On the whole drive they did not:
 
-| Question | First comparison: 1.5 / Kojast | Second: 1.5 / Kojast |
-|---|---|---|
-| `readme` | 16,604 / 16,607 | 16,607 / 16,607 |
-| `cargo.toml` | 1,954 / 1,961 | 1,961 / 1,961 |
-| `package json` | 22,080 / 22,080 | 22,081 / 22,081 |
-| `.rs` | 43,705 / 43,838 | 43,493 / 43,493 |
-| `index` | 61,474 / 61,523 | 61,365 / 61,403 |
+| Question | First comparison: 1.5 / Kojast | Second | Third |
+|---|---|---|---|
+| `readme` | 16,604 / 16,607 | 16,607 / 16,607 | 16,607 / 16,607 |
+| `cargo.toml` | 1,954 / 1,961 | 1,961 / 1,961 | 1,961 / 1,961 |
+| `package json` | 22,080 / 22,080 | 22,081 / 22,081 | 22,081 / 22,081 |
+| `.rs` | 43,705 / 43,838 | 43,493 / 43,493 | 43,658 / 43,658 |
+| `index` | 61,474 / 61,523 | 61,365 / 61,403 | 61,392 / 61,429 |
 
 - All of it [measured]. What only 1.5 had, 8 paths in the first, was gone from the disk. What only Kojast had was on the disk, but for one path in the second.
-- In the second, 37 of the 38 paths that 1.5 lacked for `index` were on the disk and **made before its listing began**, and it still lacked them 30 s later. The four other questions were the same, path for path.
-- **The cause is not known.** That it loses what is made during its listing does not fit the second comparison. The next guess, and no more than that: a folder that is moved or renamed while 1.5 lists is lost with what it holds. `python e0.py difference --tree whole-drive --kojast PROGRAM` tests it: it names no path, and says when the topmost entry that 1.5 lacks was made and last moved. On a quiet machine nothing should be missing at all.
+- In the second, 37 of the 38 paths that 1.5 lacked for `index` were on the disk and made before its listing began, and it still lacked them 30 s later. In the third it lacked 37, all of them **below one folder, which was neither made nor moved after its listing began**. The four other questions were the same in both, path for path.
+- **The cause is not known.** Files made, or a folder moved, while 1.5 lists do not explain the second and third. The next guess, and no more than that: the folder has a mark of the file system that is no link, as folders kept in a cloud have, and 1.5 passes over it when it is told not to follow links. How much else is below that folder was not counted. What the first comparison lacked beyond this is not explained either.
 
 ## What to know when reading it
 
