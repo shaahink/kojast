@@ -639,11 +639,11 @@ $tests = [ordered]@{
     }
     'a name in disguise is not posted'                            = {
         $w = New-World
-        Put "$($w.root)/names.txt" "ZanzibarPlan`nBlue Heron`nJos$([char]0xE9)Plan`n\bAnn\b"
+        Put "$($w.root)/names.txt" "ZanzibarPlan`nBlue Heron`nJos$([char]0xE9)Plan`n\bAnn\b`nshare\\samples"
         $marks = 0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0x200E, 0xFEFF, 0x2800, 0x3164, 0x115F, 0x1B, 0x34F, 0xFE0F, 0x180E | ForEach-Object { "$([char]$_)" }
         $marks += [char]::ConvertFromUtf32(0xE0020)
         $texts = @($marks | ForEach-Object { "the Zanzi${_}barPlan" }) + @($marks[0, 1, 7] | ForEach-Object { "the Blue${_}Heron"; "the Blue ${_} Heron" })
-        $texts += "Jose$([char]0x301)Plan", "the Zanzibar$([char]0x0B)Plan", "the Zanzibar$([char]0x2028)Plan", 'the Zanzi barPlan', 'Z a n z i b a r P l a n', 'A n n said',
+        $texts += "Jose$([char]0x301)Plan", "the Zanzibar$([char]0x0B)Plan", "the Zanzibar$([char]0x2028)Plan", 'the Zanzi barPlan', 'Z a n z i b a r P l a n', 'A n n said', 'share\sam ples',
             "$([char]0xFF3A)anzibarPlan", 'BLUEHERON'
         # Together they are one call of the script for each text; the function is the same.
         $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { [string](Find-NameRule `$t) }"

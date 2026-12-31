@@ -60,28 +60,27 @@ function Read-Rows([string]$File) {
     if ($bugs) { Write-Host "${name}: $bugs lines under `"Bugs for GitHub`", which are filed by hand" }
 }
 
-# Whether a document has the row of this id. In a table the id stands in the first cell, in the
-# changelog in any line, whatever a person has put around it since. An id in another cell only
-# cites the row. K-T1-1 is not K-T1-10.
-function Test-HasRow([Collections.Generic.List[string]]$Text, $Row) {
-    $id = "(?<![\w-])$([regex]::Escape($Row.id))(?![\w-])"
-    foreach ($line in $Text) {
-        if ($Row.to -ne 'log') { $line = $line -match '^\s*\|((?:\\.|[^|\\])*)' ? $Matches[1] : '' }
-        if ($line -match $id) { return $true }
-    }
-    $false
+# The id of a row of a document, or nothing: the first id at the place where the fold writes it,
+# which is the first cell of a table and the mark after a line of the changelog. What a person has
+# put around it since, as emphasis, a link or words, does not matter. An id at another place only
+# cites the row.
+function Get-RowId([string]$Line, [string]$To) {
+    $place = if ($To -eq 'log') { $Line -match '<!--((?:(?!-->).)*)-->(?!.*<!--)' ? $Matches[1] : '' }
+    else { $Line -match '^\s*\|((?:\\.|[^|\\])*)' ? $Matches[1] : '' }
+    $place = $place -replace '<[^>]*>|[*_`~\[\]\\]', ' '
+    if ($place -match '(?<![\w-])([KX]\d+|[KXL]-[\w-]*\d)(?![\w-])') { $Matches[1] }
 }
 
 # Puts lines after the one at $At, each with its line ending. No byte of an old line changes.
 function Add-After([Collections.Generic.List[string]]$Text, [int]$At, [string[]]$New) {
-    if ($Text[$At] -match '\r?\n$') {
-        $end = $Matches[0]
-        $Text.InsertRange($At + 1, [string[]]@($New | ForEach-Object { "$_$end" }))
-        return
+    $isLast = $Text[$At] -notmatch '\r?\n$'
+    $end = -not $isLast ? $Matches[0] : ($At -gt 0 -and $Text[$At - 1].EndsWith("`r`n") ? "`r`n" : "`n")
+    $lines = [string[]]@($New | ForEach-Object { "$_$end" })
+    if ($isLast) { # The file ends without a line ending, and still does.
+        $Text[$At] += $end
+        $lines[-1] = $New[-1]
     }
-    # The last line of a file, without an ending: the new ones bring that of the line before it.
-    $end = $At -gt 0 -and $Text[$At - 1].EndsWith("`r`n") ? "`r`n" : "`n"
-    $Text.InsertRange($At + 1, [string[]]@($New | ForEach-Object { "$end$_" }))
+    $Text.InsertRange($At + 1, $lines)
 }
 
 function Add-TableRow([Collections.Generic.List[string]]$Text, $Row, [string]$Name) {
@@ -118,23 +117,24 @@ function Invoke-Fold {
     $paths = @{ log = 'CHANGELOG.md'; Decisions = 'docs/decisions.md'; Findings = "tracker/$Phase/findings.md" }
     # Strict, so that a byte that is no UTF-8 stops the fold; a byte order mark stays in the first line.
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
-    $texts = @{}
+    $texts = @{}; $known = @{}
     foreach ($to in $paths.Keys) {
         $raw = $utf8.GetString([IO.File]::ReadAllBytes("$Repo/$($paths[$to])"))
         $texts[$to] = [Collections.Generic.List[string]]@([regex]::Matches($raw, '[^\n]*\n|[^\n]+$').Value)
+        $known[$to] = @($texts[$to] | ForEach-Object { Get-RowId $_ $to })
     }
     $seen = @{}; $added = @()
     foreach ($row in Get-Notes | ForEach-Object { Read-Rows $_.FullName }) {
         if ($seen[$row.id]) { Stop-With "$($row.where): the id $($row.id) is used twice" }
         $seen[$row.id] = $true
-        if (Test-HasRow $texts[$row.to] $row) { continue }
+        if ($row.id -in $known[$row.to]) { continue }
         if ($row.to -eq 'log') { Add-LogRow $texts.log $row } else { Add-TableRow $texts[$row.to] $row $paths[$row.to] }
         $added += $row
     }
-    if ($added -and -not (Test-Text ($added.line -join "`n"))) {
+    if ($added -and (Find-NameRule ($added.line -join "`n"))) {
         # Which one, by its place and id; the name itself is not shown.
-        $bad = @($added | Where-Object { -not (Test-Text $_.line) } | ForEach-Object { "$($_.where), $($_.id)" })
-        Stop-With "not passed by the search for the list of names (outgoing.ps1), so nothing is written: $($bad -join '; ')"
+        $bad = @($added | ForEach-Object { if ($rule = Find-NameRule $_.line) { "$($_.where), $($_.id): $rule" } })
+        Stop-With "not passed by the search for the list of names, so nothing is written: $($bad -join '; ')"
     }
     foreach ($to in $added.to | Sort-Object -Unique) {
         $new = @($added | Where-Object to -EQ $to).id -join ', '

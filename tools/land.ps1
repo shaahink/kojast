@@ -105,10 +105,10 @@ function Test-Range([string]$Checkout, [string]$Range) {
     @{ code = $code; lines = ("$said" -match '(\d+) added lines searched') ? [int]$Matches[1] : 0 }
 }
 
-# Whether a text passes the search. outgoing.ps1 searches commits, so the text is made one, in
-# a repository of its own: line by line, and once more with all white space made one space, as a
-# name can be broken by a line end.
-function Test-Text([string]$Text) {
+# The rule by which a text holds a name of the list, or nothing. First the search of outgoing.ps1.
+# It searches commits, so the text is made one, in a repository of its own: line by line, and once
+# more with all white space made one space, as a name can be broken by a line end.
+function Find-NameRule([string]$Text) {
     $box = New-TemporaryPath
     try {
         git init -q $box
@@ -120,11 +120,47 @@ function Test-Text([string]$Text) {
         Invoke-Git $box @as add -f text | Out-Null
         Invoke-Git $box @as commit -q -m b | Out-Null
         $found = Test-Range $box 'HEAD~1..HEAD'
-        $found.code -eq 0 -and $found.lines -eq $lines.Count
+        if ($found.code -ne 0 -or $found.lines -ne $lines.Count) { return "the search of outgoing.ps1, which ended with $($found.code)" }
     } finally { Remove-Temporary $box }
+    # What is written so that it only looks like the name. An error here is a hit too, and is not
+    # shown, as it could hold a line of the list.
+    try { Find-Disguise $Text } catch { return 'a text or a line of the list that cannot be compared' }
+}
+
+# One form for what looks the same: composed letters, no invisible characters. The last ones are
+# blank or invisible and yet no format or control characters by their class.
+function ConvertTo-Plain([string]$Text) {
+    $Text.Normalize('FormKC') -replace '\s+', ' ' -replace '[\p{Cf}\p{Cc}\u2800\u115F\u1160\u034F\u17B4\u17B5\u180B-\u180F\uFE00-\uFE0F]|\uDB40[\uDC00-\uDFFF]'
+}
+function Find-Disguise([string]$Text) {
+    $list = if ($env:KOJAST_PRIVATE_NAMES) { $env:KOJAST_PRIVATE_NAMES } else { Join-Path $HOME '.kojast/private-names.txt' }
+    $names = @(Get-Content -LiteralPath $list | Where-Object { $_.Trim() -and -not $_.StartsWith('#') })
+    $anyCase = [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
+    $plain = ConvertTo-Plain $Text
+    # Without white space, and for each character that is left its place in $plain.
+    $places = @(for ($i = 0; $i -lt $plain.Length; $i++) { if (-not [char]::IsWhiteSpace($plain[$i])) { $i } })
+    $tight = -join $places.ForEach({ $plain[$_] })
+    foreach ($name in $names) {
+        $pattern = ConvertTo-Plain $name
+        if ([regex]::IsMatch($plain, $pattern, $anyCase)) { return 'the search without invisible characters' }
+        # The lines of the list are patterns: what stands for white space or the edge of a word goes too.
+        # Every pair of a backslash and a sign is read, so that the "\s" of "\\src" stays.
+        $pattern = $pattern -replace '\\[sbB][*+?]?|\s+|(\\.)', '$1'
+        # A short name is found in any text once the spaces are gone ("can now"), so it must
+        # begin and end where a word does. (?=...) finds a match at every place.
+        foreach ($match in [regex]::Matches($tight, "(?=($pattern))", $anyCase)) {
+            $length = $match.Groups[1].Length
+            if ($length -eq 0) { continue }
+            $first, $last = $places[$match.Index], $places[$match.Index + $length - 1]
+            $isWhole = ($first -eq 0 -or -not [char]::IsLetterOrDigit($plain[$first - 1])) -and
+                ($last -eq $plain.Length - 1 -or -not [char]::IsLetterOrDigit($plain[$last + 1]))
+            if ($length -ge 8 -or $isWhole) { return 'the search without white space' }
+        }
+    }
 }
 function Assert-Text([string]$Text, [string]$What) {
-    if (-not (Test-Text $Text)) { Stop-With "$What was not passed by the search for the list of names (outgoing.ps1); nothing is posted" }
+    $rule = Find-NameRule $Text
+    if ($rule) { Stop-With "$What was not passed by the search for the list of names ($rule); nothing is posted" }
 }
 
 # The open pull request of a branch, or nothing. One from a fork can have a branch of any name.
@@ -202,7 +238,7 @@ function Get-RunIds([string]$Branch, [string]$Kind, [string]$Sha) {
     @($all | ConvertFrom-Json | Where-Object headSha -EQ $Sha | ForEach-Object { [long]$_.databaseId } | Sort-Object -Descending)
 }
 function Get-Run([long]$Id) {
-    $run = Invoke-Gh run view $Id --json 'headSha,event,status,conclusion,jobs' | ConvertFrom-Json
+    $run = Invoke-Gh run view $Id --json 'headSha,event,workflowName,status,conclusion,jobs' | ConvertFrom-Json
     $run | Add-Member id $Id -PassThru
 }
 
@@ -229,6 +265,20 @@ function Assert-FullGate($Run, [string]$Jobs) {
         }
     }
     if ($Run.conclusion -ne 'success') { Stop-With "run $($Run.id), the full gate, ended with $($Run.conclusion)" }
+}
+
+# How the names of these jobs begin at a commit. Before T4 the run by hand has no input, and its
+# jobs have the name of the nightly run.
+function Get-FullGateName([string]$Checkout, [string]$Commit) {
+    (Invoke-Git $Checkout show "${Commit}:.github/workflows/ci.yml") -match '\bfull-gate\b' ? 'full-gate, ' : 'nightly ('
+}
+# The hosted run that a gate line names: of `ci`, of exactly the gated commit, and green.
+function Assert-NamedRun([string]$Checkout, [long]$Id, [string]$Gated) {
+    $run = Get-Run $Id
+    if ($run.workflowName -cne 'ci' -or $run.headSha -ne $Gated -or $run.status -ne 'completed') {
+        Stop-With "run $Id, which the gate names, is of `"$($run.workflowName)`" at $($run.headSha), $($run.status); it must be a finished one of ci at $Gated"
+    }
+    Assert-FullGate $run (Get-FullGateName $Checkout $Gated)
 }
 
 # Whether a difference holds anything but documents. Plain files only, and beside code a
@@ -337,7 +387,7 @@ function Invoke-Landing {
         $landed = Invoke-Gh pr list --state merged --head $branch --base $Phase --limit 50 --json 'number,mergeCommit,isCrossRepository' | ConvertFrom-Json |
             Where-Object { -not $_.isCrossRepository } | Sort-Object number | Select-Object -Last 1
         if (-not $landed) { Stop-With "there is no open pull request of $branch into $Phase" }
-        Complete-Landing $landed.number $landed.mergeCommit.oid (Read-LandedIssues $origin $landed.mergeCommit.oid $notes) $clock -Again
+        Resume-Landing $landed.number $landed.mergeCommit.oid $origin $branch $notes $clock
         return
     }
     $number = $request.number
@@ -365,6 +415,7 @@ function Invoke-Landing {
         }
         if ($block.gated -notmatch '^[0-9a-f]{7,40}\b') { Stop-With "$notes, gated: no commit" }
         $gated = Invoke-Git $work rev-parse --verify "$($Matches[0])^{commit}"
+        if ($block.gate -match '^hosted full gate, run (\d+):') { Assert-NamedRun $work $Matches[1] $gated }
         $base = Invoke-Git $work merge-base $onto $head
         if (Invoke-Git $work rev-list --merges "$base..$head") { Stop-With "there is a merge commit in $branch" }
         # The branch may have been rebased since its gate, by a landing that then stopped. So
@@ -411,13 +462,11 @@ function Invoke-Landing {
         if ($bringsCode) {
             # One that was started before for this head is the one that counts, also when it is red:
             # landing twice must not try until it is green. `gh run rerun` is a person's choice.
-            # Before T4 the run by hand has no input, and its jobs have the name of the nightly run.
-            $hasInput = (Invoke-Git $work show "${new}:.github/workflows/ci.yml") -match '\bfull-gate\b'
-            $jobs = $hasInput ? 'full-gate, ' : 'nightly ('
+            $jobs = Get-FullGateName $work $new
             $others = @(if (-not $DryRun -or $new -eq $head) { Get-RunIds $branch 'workflow_dispatch' $new })
             $known = $others | Where-Object { Test-HasFullGate (Get-Run $_) $jobs } | Select-Object -First 1
             if (-not $known) {
-                $choice = @(if ($hasInput) { '-f', 'run=full-gate' })
+                $choice = @(if ($jobs -eq 'full-gate, ') { '-f', 'run=full-gate' })
                 Invoke-Change "start the full gate on $branch" { Invoke-Gh workflow run ci.yml --ref $branch @choice }
             }
             if ($known -or -not $DryRun) {
@@ -444,14 +493,15 @@ function Invoke-Landing {
             $failed = $null
             try { Invoke-Gh pr merge $number --squash --match-head-commit $new --subject $subject } catch { $failed = $_ }
             $script:merged = Find-Merged $work $origin $number $onto $new $failed
+            $script:isHeld = Test-Held $work (Get-LocalHead $branch) $onto "$new^{tree}" $new
         }
     } finally { Remove-Temporary $work }
-    if ($DryRun) { $script:merged = '<the merged commit>' }
+    if ($DryRun) { $script:merged = '<the merged commit>'; $script:isHeld = $true }
     if (-not $script:merged) {
         "whether pull request $number is merged could not be told; left: start this again for $Task when GitHub answers"
         exit 3
     }
-    Complete-Landing $number $script:merged $block.issues $clock
+    Complete-Landing $number $script:merged $block.issues $clock $script:isHeld
 }
 
 # The commit that a pull request was merged as, or nothing if that cannot be told. Refuses only
@@ -475,20 +525,47 @@ function Find-Merged([string]$Work, [string]$Origin, [int]$Number, [string]$Onto
     if ($Failed -and $state -in 'OPEN', 'CLOSED') { Stop-With "pull request $Number is not merged. $Failed" }
 }
 
-# The issues that the notes of a merged task close, or nothing and a step that is left.
-function Read-LandedIssues([string]$Origin, [string]$Merged, [string]$Notes) {
+# The head of the branch in the checkouts here, or nothing.
+function Get-LocalHead([string]$Branch) { Invoke-Git $Main for-each-ref '--format=%(objectname)' "refs/heads/$Branch" }
+
+# Whether a head has nothing that was not landed: what it adds to the phase branch as that was
+# ($Onto) gives exactly the files that were merged, or the phase branch has it. The commit itself
+# need not be the merged head: a landing rebases, and the worker's checkout stays behind.
+function Test-Held([string]$Checkout, [string]$Head, [string]$Onto, [string]$Landed, [string]$PhaseHead) {
+    if (-not $Head) { return $true }
+    try {
+        if ((Invoke-Git $Checkout merge-base $PhaseHead $Head) -eq $Head) { return $true }
+        $base = Invoke-Git $Checkout merge-base $Onto $Head
+        $files = @(Invoke-Git $Checkout merge-tree --write-tree --no-messages "--merge-base=$base" $Onto $Head)[0]
+        $files -eq (Invoke-Git $Checkout rev-parse $Landed)
+    } catch { $false }
+}
+
+# A second start: the task is merged. Refuses, and does nothing, if its branch has got commits since.
+function Resume-Landing([int]$Number, [string]$Merged, [string]$Origin, [string]$Branch, [string]$Notes, $Clock) {
     $box = New-TemporaryPath
     try {
-        Invoke-Git $Main clone -q --bare --no-tags --single-branch --reference $Main --branch $Phase $Origin $box | Out-Null
-        (Read-Block (Invoke-Git $box show "${Merged}:$Notes") $Notes).issues
-    } catch { $script:owed += "the issues, as the notes could not be read: $_" } finally { Remove-Temporary $box }
+        try { Invoke-Git $Main clone -q --bare --no-tags --reference $Main $Origin $box | Out-Null } catch {
+            "$Task is merged as $Merged; left: what is still to be done could not be looked at; start this again"
+            exit 3
+        }
+        $remote = Invoke-Git $box for-each-ref '--format=%(objectname)' "refs/heads/$Branch"
+        foreach ($head in @($remote) + @(Get-LocalHead $Branch) | Where-Object { $_ }) {
+            if (-not (Test-Held $box $head "$Merged~1" "$Merged^{tree}" "refs/heads/$Phase")) {
+                Stop-With "$Task was merged as $Merged, but $Branch has commits since that no pull request holds, up to $head; nothing was done"
+            }
+        }
+        try { $issues = (Read-Block (Invoke-Git $box show "${Merged}:$Notes") $Notes).issues }
+        catch { $script:owed += "the issues, as the notes could not be read: $_" }
+    } finally { Remove-Temporary $box }
+    Complete-Landing $Number $Merged $issues $Clock $true -Again
 }
 
 # Steps 8 to 10. The task is merged: nothing is a refusal any more. A step that fails is named at
 # the end, and the rest is done. $Again: some may be done already, so each is looked at first.
 $script:owed = @()
 function Step([string]$What, [scriptblock]$Do) { try { & $Do } catch { $script:owed += "${What}: $_" } }
-function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clock, [switch]$Again) {
+function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clock, [bool]$IsHeld, [switch]$Again) {
     $branch = "task/$($Task.ToLowerInvariant())"
     # Step 8. The issues.
     $label = 'fixed: awaits merge'
@@ -508,6 +585,7 @@ function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clo
     Step 'the build output' {
         $checkout = Get-TaskCheckout $branch
         if (-not $checkout) { Write-Host "no checkout of $branch here: no build output to remove"; return }
+        if (-not $IsHeld) { Stop-With 'the checkout has commits that were not merged; nothing was deleted' }
         Step 'the folder target' { Remove-Target $checkout }
         Step "the folder in Docker's volume" { Remove-DockerTarget $checkout }
     }
@@ -533,20 +611,23 @@ function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clo
     else { "landed $Task as $Merged" }
 }
 
-# All checks of the head. One that is not finished stops the landing, and of several with one
-# name the newest decides. `linux` and `windows` must be there; another may have been skipped.
+# All checks of the head. One that is not finished stops the landing, and of several of one name in
+# one workflow the newest decides; another than `linux` and `windows` may have been skipped. Those
+# two count only from the workflow `ci`, and red in any run of this head is red.
 function Assert-Checks($Checks) {
+    $running = $Checks | Where-Object { $_.status -and $_.status -ne 'COMPLETED' } | Select-Object -First 1
+    if ($running) { Stop-With "the check $($running.name) is not finished ($($running.status)): land again when it is" }
     foreach ($name in 'linux', 'windows') {
-        if ($name -cnotin $Checks.name) { Stop-With "there is no check $name on the head" }
+        $ours = @($Checks | Where-Object { $_.workflowName -ceq 'ci' -and $_.name -ceq $name } | Sort-Object startedAt)
+        $red = @($ours.conclusion | Where-Object { $_ -notin 'SUCCESS', 'SKIPPED', 'CANCELLED' })
+        if ($red -or -not $ours -or $ours[-1].conclusion -ne 'SUCCESS') {
+            Stop-With "the check $name of ci is not green on the head ($($ours.conclusion -join ', '))"
+        }
     }
-    foreach ($group in $Checks | Group-Object { "$($_.name)$($_.context)" }) {
-        $running = $group.Group | Where-Object { $_.status -and $_.status -ne 'COMPLETED' } | Select-Object -First 1
-        if ($running) { Stop-With "the check $($group.Name) is not finished ($($running.status)): land again when it is" }
+    foreach ($group in $Checks | Group-Object { "$($_.workflowName)/$($_.name)$($_.context)" }) {
         $last = $group.Group | Sort-Object startedAt | Select-Object -Last 1
         $state = $last.conclusion ? $last.conclusion : $last.state
-        if ($state -ne 'SUCCESS' -and ($state -ne 'SKIPPED' -or $group.Name -in 'linux', 'windows')) {
-            Stop-With "the check $($group.Name) is $state"
-        }
+        if ($state -notin 'SUCCESS', 'SKIPPED') { Stop-With "the check $($last.name)$($last.context) is $state" }
     }
 }
 
