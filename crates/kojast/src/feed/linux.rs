@@ -6,16 +6,19 @@
 //! named.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ffi::OsStr;
-use std::io;
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{self, Read, Seek};
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kojast_core::fault;
 use kojast_core::live::{Change, Event};
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
@@ -71,6 +74,18 @@ const NOT_ALL_REPORTED: &[(u32, &str)] = &[
 /// Whatever a program makes of it: a network folder, as `sshfs` does, or a disk of this computer.
 const FUSE: u32 = 0x6573_5546;
 
+/// The mounts that this process sees, one in a line. No watch reports that something is mounted
+/// on its folder. This file is marked "with priority" for poll(2) when a line has come, gone or
+/// changed since that was last said, or since it was opened: proc_pid_mounts(5), and
+/// `mounts_poll()` in the system's `fs/proc_namespace.c`. The hosted run `mounts` asserts both.
+const MOUNTS: &str = "/proc/self/mountinfo";
+
+/// By the path below the root, what is mounted there, the one over the other: the number of each
+/// mount, that of its file system, and which folder or file of it is shown. What is mounted on
+/// the root or above it has the empty path. A number can be used again. If all three are the
+/// same again, so is what is shown; or that file system has ended, which its watches say.
+type Table = BTreeMap<PathBuf, Vec<Vec<u8>>>;
+
 /// Bytes in a record before its name (`a_read_gives_whole_events_or_none`).
 const HEAD: usize = 16;
 
@@ -108,6 +123,13 @@ pub struct Feed {
     /// The folders at which a file system begins that does not report every change, with its
     /// number. What is below one on the same file system is not said again.
     not_all_reported: BTreeMap<PathBuf, u64>,
+    table: File,
+    /// Whether the reader has said that the table has changed, and it was not read since. So
+    /// it is read once, however often it changes until then.
+    is_told: Arc<AtomicBool>,
+    mounts: Table,
+    /// The mounted files of which not every change is reported, and why.
+    unreported: BTreeMap<PathBuf, String>,
 }
 
 /// Where the root is.
@@ -119,6 +141,9 @@ pub struct Place {
 
 pub struct Reader {
     queue: Arc<OwnedFd>,
+    /// The table of mounts, opened for this alone.
+    wakes: OwnedFd,
+    is_told: Arc<AtomicBool>,
     /// What one read can fill. Each batch gets a copy of its own bytes only, because any
     /// number of batches can wait to be applied.
     buffer: Vec<u8>,
@@ -126,22 +151,41 @@ pub struct Reader {
 
 impl Feed {
     pub fn open(root: &Path) -> Result<(Self, Reader, Place), Error> {
+        // Without it nobody would know that something was mounted, and no answer could say so.
+        let open = || File::open(MOUNTS).map_err(|e| Error::io("open", Path::new(MOUNTS), e));
+        // First what tells of changes, and then what is read.
+        let wakes = open()?;
+        Self::open_with(root, open()?, wakes.into())
+    }
+
+    fn open_with(root: &Path, table: File, wakes: OwnedFd) -> Result<(Self, Reader, Place), Error> {
         let failed = |e| Error::io("watch", root, e);
         let queue = inotify::init(CreateFlags::CLOEXEC);
         let queue = Arc::new(queue.map_err(|e| failed(e.into()))?);
         let reader = Reader {
             queue: Arc::clone(&queue),
+            wakes,
+            is_told: Arc::default(),
             buffer: vec![0; 64 * 1024],
         };
         let was = place_of(root).map_err(failed)?;
-        let feed = Feed {
+        let mut feed = Feed {
             root: root.to_path_buf(),
             was,
             queue,
             paths: HashMap::new(),
             watches: HashMap::new(),
             not_all_reported: BTreeMap::new(),
+            table,
+            is_told: Arc::clone(&reader.is_told),
+            mounts: Table::new(),
+            unreported: BTreeMap::new(),
         };
+        let mounts = feed.read_table();
+        feed.mounts = mounts.map_err(|e| Error::io("read", Path::new(MOUNTS), e))?;
+        for path in feed.mounts.keys().cloned().collect::<Vec<_>>() {
+            feed.watch_if_file(&path);
+        }
         let place = Place {
             root: root.to_path_buf(),
             was,
@@ -172,36 +216,37 @@ impl Feed {
         self.watch_at(&root.at(folder), folder)
     }
 
-    /// With a table of mounts and something that says when it has changed, both made up.
-    #[cfg(test)]
-    fn open_with(
-        root: &Path,
-        _table: std::fs::File,
-        _wakes: OwnedFd,
-    ) -> Result<(Self, Reader, Place), Error> {
-        Self::open(root)
-    }
-
     /// The root is watched twice when `watch.rs` starts: before it says so, and again
     /// before the root is listed. A watch that is there already is kept
     /// (`a_second_watch_of_a_folder_keeps_the_events_that_wait`), because ending it would
     /// drop what has happened in between, see `forget`.
     ///
     /// `Unsupported` says that the folder is watched, and that not every change in it or below
-    /// it will be reported. What this computer changes there is.
+    /// it will be reported. On most kinds what this computer changes there is; on 9p that holds
+    /// for what lies directly in the mounted folder, and not below it (X-W30c-6).
     pub fn watch(&mut self, folder: &Path) -> io::Result<()> {
         self.watch_at(&self.root.join(folder), folder)
     }
 
     fn watch_at(&mut self, path: &Path, folder: &Path) -> io::Result<()> {
-        self.add_watch(path, folder)?;
-        match self.begins_not_all_reported(path, folder)? {
-            None => Ok(()),
-            Some(kind) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("on another file system ({kind}), which does not report every change"),
-            )),
-        }
+        self.add_watch(path, folder, MASK)?;
+        let why = match self.begins_not_all_reported(path, folder)? {
+            Some(kind) => {
+                format!("on another file system ({kind}), which does not report every change")
+            }
+            None => {
+                let mut files = self.unreported.iter();
+                let Some((file, why)) = files.find(|(file, _)| file.parent() == Some(folder))
+                else {
+                    return Ok(());
+                };
+                let name = file.file_name().unwrap_or_default();
+                format!(
+                    "a file is mounted in it, {name:?}, not all changes of which are reported: {why}"
+                )
+            }
+        };
+        Err(io::Error::new(io::ErrorKind::Unsupported, why))
     }
 
     /// The kind of the file system of `folder`, which is at `path`, if it is one that does not
@@ -213,16 +258,9 @@ impl Feed {
         folder: &Path,
     ) -> io::Result<Option<&'static str>> {
         self.not_all_reported.remove(folder);
-        // The numbers have 32 bits, in a field that has more on most systems.
-        let number = rustix::fs::statfs(path)?.f_type as u32;
-        let Some((_, kind)) = NOT_ALL_REPORTED.iter().find(|(of, _)| *of == number) else {
+        let Some((kind, device)) = not_all_reported(path)? else {
             return Ok(None);
         };
-        let device = std::fs::metadata(path)?.dev();
-        // A disk has a number of its own there, and what is no disk has 0.
-        if number == FUSE && rustix::fs::major(device) != 0 {
-            return Ok(None);
-        }
         let mut above = folder.ancestors().skip(1);
         let above = above.find_map(|above| self.not_all_reported.get(above));
         if above == Some(&device) {
@@ -232,8 +270,8 @@ impl Feed {
         Ok(Some(kind))
     }
 
-    fn add_watch(&mut self, path: &Path, folder: &Path) -> io::Result<()> {
-        let watch = inotify::add_watch(&self.queue, path, MASK);
+    fn add_watch(&mut self, path: &Path, folder: &Path, mask: WatchFlags) -> io::Result<()> {
+        let watch = inotify::add_watch(&self.queue, path, mask);
         // Dropped: nothing. The error is returned below, after the old watch has ended.
         if watch.ok() != self.watches.get(folder).copied() {
             self.forget(folder)?; // It was for another folder, or there is none now.
@@ -270,7 +308,11 @@ impl Feed {
         }
     }
 
+    /// An empty batch is no record: the reader says with it that the table of mounts has changed.
     pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
+        if batch.is_empty() {
+            return self.look_at_table();
+        }
         let record = Record::take(batch)?;
         let has = |flags: ReadFlags| record.mask.intersects(flags);
         // `an_overflow_is_one_event_after_the_last_one_kept_and_the_feed_recovers`
@@ -294,13 +336,26 @@ impl Feed {
         if record.name.is_empty() {
             // About the watched folder itself. Its parent reports that too, except for
             // the root (`a_change_of_access_is_reported_by_the_parent_and_by_the_folder`,
-            // `a_moved_folder_says_so_itself`).
-            let change = match folders.contains(Path::new("")) {
-                true if has(ReadFlags::MOVE_SELF) => Change::Unsure,
-                true if has(ReadFlags::ATTRIB) => self.touched(Path::new("")),
-                _ => return Ok(Vec::new()),
-            };
-            return Ok(vec![Event::Name(PathBuf::new(), change)]);
+            // `a_moved_folder_says_so_itself`) and for what is mounted: its parent knows
+            // what lies under that.
+            let mut events = Vec::new();
+            for path in folders {
+                let is_root = path.as_os_str().is_empty();
+                if !is_root && !self.mounts.contains_key(&path) {
+                    continue;
+                }
+                let change = if is_root && has(ReadFlags::MOVE_SELF) {
+                    Change::Unsure
+                } else if !has(ReadFlags::ISDIR) {
+                    Change::Edited // A mounted file.
+                } else if has(ReadFlags::ATTRIB) {
+                    self.touched(&path)
+                } else {
+                    continue;
+                };
+                events.push(Event::Name(path, change));
+            }
+            return Ok(events);
         }
         // A rename is two events (`events_arrive_in_order_across_folders`), and its cookie
         // is not used: each name is looked at.
@@ -315,15 +370,86 @@ impl Feed {
             Change::Edited
         };
         let mut events = Vec::new();
+        // What is mounted below it has moved with it, which is no change of the table.
+        let is_moved = has(ReadFlags::MOVED_FROM) && has(ReadFlags::ISDIR);
+        let mut has_moved_mounts = false;
         for folder in folders {
             let path = folder.join(record.name);
+            has_moved_mounts |= is_moved && self.mounts.keys().any(|on| on.starts_with(&path));
             let change = match change {
                 Change::Touched => self.touched(&path),
                 change => change,
             };
             events.push(Event::Name(path, change));
         }
+        if has_moved_mounts {
+            events.extend(self.look_at_table()?);
+        }
         Ok(events)
+    }
+
+    /// Reads the table of mounts again. What is there now, and what is below it, is to be read
+    /// again wherever something was mounted or unmounted since the last time.
+    fn look_at_table(&mut self) -> io::Result<Vec<Event>> {
+        // Before it is read: a change from now on is said again.
+        self.is_told.store(false, Ordering::SeqCst);
+        let now = self.read_table()?;
+        // While the root is away its paths are not those of the table. Whoever takes this looks
+        // for it; the table is compared the next time with what it said when the root was there.
+        if place_of(&self.root).ok() != Some(self.was) {
+            return Ok(vec![Event::Name(PathBuf::new(), Change::Unsure)]);
+        }
+        let before = std::mem::replace(&mut self.mounts, now);
+        let paths: BTreeSet<_> = before.keys().chain(self.mounts.keys()).collect();
+        let is_other = |path: &&PathBuf| before.get(*path) != self.mounts.get(*path);
+        let changed: Vec<PathBuf> = paths.into_iter().filter(is_other).cloned().collect();
+        let mut events = Vec::new();
+        for path in changed {
+            events.push(Event::Name(path.clone(), Change::Unsure));
+            let Some(folder) = path.parent() else {
+                continue; // The root, or above it: `Place` knows whether it is still the same.
+            };
+            self.forget(&path)?;
+            let was_said = self.unreported.remove(&path).is_some();
+            if self.mounts.contains_key(&path) {
+                self.watch_if_file(&path);
+            }
+            if was_said || self.unreported.contains_key(&path) {
+                // It is watched again before it is listed, and `watch` says how it is now.
+                events.push(Event::Name(folder.to_path_buf(), Change::Touched));
+            }
+        }
+        Ok(events)
+    }
+
+    fn read_table(&mut self) -> io::Result<Table> {
+        let mut table = Vec::new();
+        self.table.rewind()?;
+        self.table.read_to_end(&mut table)?;
+        mounts_in(&table, &self.root).ok_or_else(|| {
+            io::Error::other(format!(
+                "{MOUNTS} was cut short or has a line of another form"
+            ))
+        })
+    }
+
+    /// If a file is mounted at `path`, watches that: the watch of the folder it is in reports no
+    /// change of it, by whatever path it is made (issue 112).
+    fn watch_if_file(&mut self, path: &Path) {
+        let on = self.root.join(path);
+        // Dropped: why nothing can be said of it. Then its name in the folder says that, or
+        // there is none, as something else is mounted above it.
+        let is_file = std::fs::symlink_metadata(&on).is_ok_and(|it| !it.is_dir());
+        if !is_file {
+            return;
+        }
+        let watched = self.add_watch(&on, path, MASK.difference(WatchFlags::ONLYDIR));
+        let why = match watched.and_then(|()| not_all_reported(&on)) {
+            Ok(None) => return,
+            Ok(Some((kind, _))) => format!("on another file system ({kind})"),
+            Err(e) => e.to_string(),
+        };
+        self.unreported.insert(path.to_path_buf(), why);
     }
 
     /// The times or the access of the folder at `path` have changed. Whether it is still
@@ -335,7 +461,8 @@ impl Feed {
     fn touched(&mut self, path: &Path) -> Change {
         let before = self.watches.get(path).copied();
         // Dropped: why it cannot be watched. It is read again, and that says it.
-        let is_watched = before.is_some() && self.add_watch(&self.root.join(path), path).is_ok();
+        let is_watched =
+            before.is_some() && self.add_watch(&self.root.join(path), path, MASK).is_ok();
         let is_same = self.watches.get(path).copied() == before || fault::ALWAYS_THE_SAME;
         if is_watched && is_same {
             Change::Touched
@@ -357,6 +484,57 @@ impl Place {
         }
         Ok(None)
     }
+}
+
+/// The kind of the file system at `path`, if it does not report every change, and its number.
+fn not_all_reported(path: &Path) -> io::Result<Option<(&'static str, u64)>> {
+    // The numbers have 32 bits, in a field that has more on most systems.
+    let number = rustix::fs::statfs(path)?.f_type as u32;
+    let Some((_, kind)) = NOT_ALL_REPORTED.iter().find(|(of, _)| *of == number) else {
+        return Ok(None);
+    };
+    let device = std::fs::metadata(path)?.dev();
+    // A disk has a number of its own there, and what is no disk has 0.
+    let is_disk = number == FUSE && rustix::fs::major(device) != 0;
+    Ok((!is_disk).then_some((*kind, device)))
+}
+
+/// What the table says of the root and of what is below it. Nothing if it is not whole. Its form is
+/// in proc_pid_mountinfo(5): number, number of the parent, file system, what is shown of it,
+/// where, and more.
+fn mounts_in(table: &[u8], root: &Path) -> Option<Table> {
+    let mut mounts = Table::new();
+    for line in table.strip_suffix(b"\n")?.split(|byte| *byte == b'\n') {
+        let mut fields = line.split(|byte| *byte == b' ');
+        let (number, _, system) = (fields.next()?, fields.next()?, fields.next()?);
+        let (shown, on, _) = (fields.next()?, fields.next()?, fields.next()?);
+        let on = PathBuf::from(OsString::from_vec(unescaped(on)?));
+        let path = match on.strip_prefix(root) {
+            Ok(below) => below.to_path_buf(),
+            Err(_) if root.starts_with(&on) => PathBuf::new(),
+            Err(_) => continue,
+        };
+        let mount = [number, system, shown].join(&b' ');
+        mounts.entry(path).or_default().push(mount);
+    }
+    Some(mounts)
+}
+
+/// A space, a tab, a new line and a backslash are written as a backslash and three octal digits.
+fn unescaped(mut text: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(text.len());
+    while let Some((byte, mut rest)) = text.split_first() {
+        let mut byte = *byte;
+        if byte == b'\\' {
+            let digits;
+            (digits, rest) = rest.split_at_checked(3)?;
+            // Dropped: why it is no number. The caller says that the table is not whole.
+            byte = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 8).ok()?;
+        }
+        bytes.push(byte);
+        text = rest;
+    }
+    Some(bytes)
 }
 
 /// Why there is no watch, as a user is told. The system says "No space left on device" when its
@@ -386,9 +564,30 @@ pub fn is_spelled_so(_path: &Path) -> io::Result<bool> {
 
 impl Reader {
     /// Waits for changes. A read gives whole records only
-    /// (`a_read_gives_whole_events_or_none`).
+    /// (`a_read_gives_whole_events_or_none`). An empty batch says that the table of mounts has
+    /// changed.
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
         loop {
+            let table = PollFd::new(&self.wakes, PollFlags::PRI);
+            let mut asked = [table, PollFd::new(&*self.queue, PollFlags::IN)];
+            match poll(&mut asked, None) {
+                Err(Errno::INTR) => continue,
+                ready => ready?,
+            };
+            let [table, queue] = asked.map(|asked| asked.revents());
+            // With the mark comes an error, which is none.
+            if !table.is_empty() && !table.contains(PollFlags::PRI) {
+                let why = format!("{MOUNTS} no longer says when it changes");
+                return Err(io::Error::other(why));
+            }
+            // The mark is gone with this. If it was said before and the table was not read
+            // since, that reading will see this change too.
+            if table.contains(PollFlags::PRI) && !self.is_told.swap(true, Ordering::SeqCst) {
+                return Ok(Vec::new());
+            }
+            if queue.is_empty() {
+                continue;
+            }
             match rustix::io::read(&self.queue, &mut self.buffer) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(length) => return Ok(self.buffer[..length].to_vec()),
@@ -687,6 +886,25 @@ mod tests {
         Ok(())
     }
 
+    /// Its paths are not those of the table then, and nothing marks the table when it is back.
+    #[test]
+    fn a_change_while_the_root_is_away_is_found_when_it_is_back()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (d, away) = (mounts.root.join("d"), mounts.temp.0.join("away"));
+        mounts.are(&[(30, "/", &d)])?;
+        let (mut feed, _reader, _) = mounts.open_silent()?;
+        std::fs::rename(&mounts.root, &away)?;
+        mounts.are(&[(30, "/", &away.join("d"))])?;
+        assert_eq!(feed.next_events(&mut &[][..])?, [unsure("")]);
+        std::fs::rename(&away, &mounts.root)?;
+        mounts.are(&[(31, "/", &d)])?;
+        assert_eq!(feed.next_events(&mut &[][..])?, [unsure("d")]);
+        mounts.are(&[(31, "/", &d)])?;
+        assert_eq!(feed.next_events(&mut &[][..])?, []);
+        Ok(())
+    }
+
     /// Issue 112. A second name of the file stands for its other path, which the watch of the
     /// folder does not see either (the hosted run `mounts` mounts one).
     #[test]
@@ -743,6 +961,28 @@ mod tests {
         let events = feed.next_events(&mut &[][..])?;
         assert_eq!(events, [unsure("d/f"), of_folder]);
         assert!(feed.watch(Path::new("d")).is_err());
+        Ok(())
+    }
+
+    /// That changes the table and does not mark it as changed.
+    #[test]
+    fn what_is_mounted_below_a_renamed_folder_is_looked_for_in_the_table()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let [old, new, other] = ["d/f", "e/f", "other"].map(|name| mounts.root.join(name));
+        std::fs::write(&old, "")?;
+        std::fs::hard_link(&old, &other)?;
+        mounts.are(&[(30, "/f", &old)])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        std::fs::rename(mounts.root.join("d"), mounts.root.join("e"))?;
+        mounts.are(&[(30, "/f", &new)])?;
+        let events = mounts.events(&mut feed, &mut reader, "")?;
+        assert!(events.contains(&unsure("e/f")), "{events:?}");
+        std::fs::write(&other, "more")?;
+        let events = mounts.events(&mut feed, &mut reader, "")?;
+        let edited = Event::Name("e/f".into(), Change::Edited);
+        assert!(events.contains(&edited), "{events:?}");
         Ok(())
     }
 
