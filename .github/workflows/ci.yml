@@ -21,7 +21,10 @@ on:
   # Task branches are checked by their pull request; a pushed tag starts nothing.
   push:
     branches: [main, "phase-*"]
+  # `edited` for a change of base: the checks belong to the commit, and what is a document
+  # for the old base may be code for the new one. An edited title starts a run too.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
     inputs:
       run:
@@ -47,7 +50,7 @@ jobs:
   # GitHub counts a skipped job as a green check. So where `linux` and `windows` are
   # skipped they have another name, or a run by hand would hide a red pull request.
   linux:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && 'linux' || 'quick gate, linux' }}
+    name: ${{ (github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1') && 'linux' || 'quick gate, linux' }}
     if: ${{ github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -72,8 +75,10 @@ jobs:
       # the pull request merged into its base, so its difference to the first parent is what a
       # merge would bring: all of it, with both names of a rename, and deleted files. A document
       # is a plain file: no link, no submodule, no program. Beside code a `.md` may be compiled
-      # in or be a test's data, so there it is code. Only into `main` and `phase-*`: a base that
-      # is itself unmerged could hold code that this pull request brings along later.
+      # in or be a test's data, so there it is code. Only into `main` and `phase-*`, without a
+      # slash as in the filter of `push`: no other base ever gets a full gate.
+      # The first parent must be the head of the base as it is now: after a change of base the
+      # merge can still be the one into the old base.
       - &paths
         name: Are all changes documents
         id: paths
@@ -83,8 +88,9 @@ jobs:
         run: |
           documents=false
           changed="$RUNNER_TEMP/changed"
-          if [[ $GITHUB_EVENT_NAME == pull_request && ( $BASE == main || $BASE == phase-* ) ]] &&
+          if [[ $GITHUB_EVENT_NAME == pull_request && ( $BASE == main || ( $BASE == phase-* && $BASE != */* ) ) ]] &&
             git rev-parse --quiet --verify 'HEAD^2' &&
+            [[ $(git ls-remote origin "refs/heads/$BASE" | cut -f1) == "$(git rev-parse 'HEAD^1')" ]] &&
             git diff --raw -z --no-renames --ignore-submodules=none 'HEAD^1' HEAD > "$changed" &&
             [[ -s $changed ]]
           then
@@ -131,7 +137,7 @@ jobs:
           cargo check --locked -p kojast -p xtask --target aarch64-apple-darwin
 
   windows:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && 'windows' || 'quick gate, windows' }}
+    name: ${{ (github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1') && 'windows' || 'quick gate, windows' }}
     if: ${{ github.event_name == 'pull_request' || github.event.schedule == '17 5 * * 1' }}
     runs-on: windows-2025
     timeout-minutes: 30
