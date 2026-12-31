@@ -203,6 +203,8 @@ pub struct Live {
     pub marker: Option<OsString>,
     /// The root itself is no longer there.
     pub root_is_gone: bool,
+    /// Why the root was in `unwatched` when it was last asked for anew, until it is listed.
+    root_was_named: Option<String>,
     /// The first scan is over: at some moment no folder was waiting to be listed.
     pub scanned: bool,
     open: BTreeMap<PathBuf, Open>,
@@ -416,6 +418,9 @@ impl Live {
         };
         match listing {
             Listing::Names(names) => {
+                if folder.as_os_str().is_empty() {
+                    self.root_was_named = None;
+                }
                 open.tries = Tries::default();
                 let is_owed = std::mem::replace(&mut open.later, Later::No) == Later::Owed;
                 let has_new_errors = self.reconcile(folder, &touched, names)?;
@@ -538,6 +543,13 @@ impl Live {
         let root = Path::new("");
         let is_awaited = self.open.get(root).is_some_and(|it| it.waiting.is_some());
         self.unwatched.contains_key(root) && !is_awaited
+    }
+
+    /// Why the root was named in `unwatched`, while it is asked for anew and is not named there:
+    /// nobody knows yet whether that has passed. Only for those who are told of it.
+    pub fn root_is_tried(&self) -> Option<&str> {
+        let is_named = self.unwatched.contains_key(Path::new(""));
+        self.root_was_named.as_deref().filter(|_| !is_named)
     }
 
     /// Whether the root was listed, so that only its watch can be missing.
@@ -740,6 +752,9 @@ impl Live {
             self.work.push_back(Work::Forget(path));
         }
         for path in below(&self.unwatched, folder) {
+            if path.as_os_str().is_empty() {
+                self.root_was_named = self.unwatched.get(&path).cloned();
+            }
             self.unwatched.remove(&path);
         }
         for path in below(&self.given_up, folder) {

@@ -4,15 +4,21 @@
 //!
 //! A change is known from the moment its batch is read from the feed ([`Latest::raise`]) or a
 //! look at the root finds it. It counts as unapplied until a snapshot that has it is published.
+//!
+//! A look at the root that fails with an error that says nothing about it ends nothing. The
+//! root is then among the unwatched folders of every answer until a look succeeds. Its cause can
+//! have made looks below the root fail too, and no event says that it has passed. So the look
+//! that succeeds is then news, if there is anything that it could put right.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use kojast_core::live::{Event, Live};
+use kojast_core::live::{Change, Event, Live};
 use kojast_core::{Index, Problem, ProblemsByPath};
 
 use crate::protocol::{Following, Problems, Report, State, Trust};
+use crate::walk::is_gone;
 
 /// The index at one moment, and all else that an answer says of it. It costs little to make:
 /// the entries and the lists are shared with the owner until it changes them.
@@ -32,16 +38,34 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub fn of(live: &Live) -> Self {
         let marker = live.marker.as_ref();
+        let mut unwatched = live.unwatched.clone();
+        if let Some(why) = live.root_is_tried() {
+            unwatched.insert(PathBuf::new(), why.to_string());
+        }
         Snapshot {
             index: live.index().snapshot(),
             scanned: live.scanned,
             waiting: live.waiting(),
-            unwatched: live.unwatched.clone(),
+            unwatched,
             refused: live.refused.clone(),
             failed: live.failed.clone(),
             marker: marker.map(|name| name.to_string_lossy().into_owned()),
             events: live.events,
             lost: live.lost,
+        }
+    }
+
+    /// The same while the last look at the root failed, and `why`.
+    fn without_root(&self, why: &str) -> Self {
+        let mut unwatched = self.unwatched.clone();
+        unwatched.insert(PathBuf::new(), why.to_string());
+        Snapshot {
+            index: self.index.snapshot(),
+            unwatched,
+            refused: self.refused.clone(),
+            failed: self.failed.clone(),
+            marker: self.marker.clone(),
+            ..*self
         }
     }
 
@@ -78,8 +102,9 @@ fn problems(all: &ProblemsByPath, most: usize) -> Problems {
     Problems::of(all.iter().map(problem), most)
 }
 
-/// Asks the system for news of the root that the feed does not deliver. An error means that
-/// the root is gone.
+/// Asks the system for news of the root that the feed does not deliver. An error as for a path
+/// that leads nowhere means that the root is gone or is another folder; any other says nothing
+/// about it.
 type LookAtRoot = Box<dyn FnMut() -> io::Result<Option<Event>> + Send>;
 
 /// The latest snapshot, for all threads.
@@ -104,6 +129,12 @@ struct Held {
     /// The last moment at which the index was live, before the first of those: then it had
     /// everything. At first the start of the engine, before which nobody was looking.
     live_at: i64,
+    /// Why the last look at the root failed, if it did. Kept here and not by the owner, so that
+    /// no answer comes between the look and the naming.
+    look_failed: Option<String>,
+    /// Whether anything can have been looked at below the root since the last look at it that
+    /// succeeded. Not since the first that failed: nobody may have asked before that.
+    may_have_missed: bool,
     /// The engine ends, so nothing is answered any more.
     is_over: bool,
 }
@@ -128,7 +159,35 @@ impl Reading {
 
 impl Held {
     fn is_live(&self) -> bool {
-        self.snapshot.trust(self.unapplied, 1, ()).state == State::Live
+        let state = self.snapshot.trust(self.unapplied, 1, ()).state;
+        self.look_failed.is_none() && state == State::Live
+    }
+
+    /// Whether nothing waits to be looked at, as far as anybody but the owner can tell. The root
+    /// is asked for again while it is unwatched.
+    fn is_settled(&self) -> bool {
+        let snapshot = &self.snapshot;
+        let is_quiet = self.unapplied == 0 && snapshot.waiting == 0 && snapshot.scanned;
+        is_quiet && !snapshot.unwatched.contains_key(Path::new(""))
+    }
+
+    /// Whether the cause of the failed looks at the root can have lost anything below it. What
+    /// is lost is named, but what is not published yet may be too.
+    fn has_missed(&self) -> bool {
+        let named = [
+            &self.snapshot.failed,
+            &self.snapshot.refused,
+            &self.snapshot.unwatched,
+        ];
+        let is_named = named.iter().any(|problems| !problems.is_empty());
+        self.may_have_missed && (is_named || !self.is_settled())
+    }
+
+    /// To be called before something becomes known that ends being live.
+    fn keep_time(&mut self, now: i64) {
+        if self.is_live() {
+            self.live_at = now;
+        }
     }
 }
 
@@ -138,12 +197,15 @@ impl Latest {
         clock: impl Fn() -> i64 + Send + Sync + 'static,
         root: impl FnMut() -> io::Result<Option<Event>> + Send + 'static,
     ) -> Self {
-        let held = Held {
+        let mut held = Held {
             snapshot: Arc::new(first),
             unapplied: 0,
             live_at: clock(),
+            look_failed: None,
+            may_have_missed: false,
             is_over: false,
         };
+        held.may_have_missed = !held.is_settled();
         Latest {
             root: Mutex::new(Box::new(root)),
             held: Mutex::new(held),
@@ -167,10 +229,40 @@ impl Latest {
     /// One more change is known. To be called before the owner is told of it.
     pub fn raise(&self) {
         let mut held = self.lock();
-        if held.is_live() {
-            held.live_at = (self.clock)();
-        }
+        held.keep_time((self.clock)());
         held.unapplied += 1;
+        held.may_have_missed = true;
+    }
+
+    /// Keeps why the latest look at the root failed.
+    fn look_failed(&self, why: String) {
+        let mut held = self.lock();
+        held.keep_time((self.clock)());
+        held.look_failed = Some(why);
+    }
+
+    /// The latest look at the root succeeded and found `news`, if any. Gives the news there is
+    /// for the owner, which is counted as in [`Latest::raise`]. In one hold, so nothing is live
+    /// between. If it is the first after one that failed, and something can be lost, the root
+    /// counts as touched: that has it listed, and what failed below it. A folder that is not
+    /// watched is read with all below it.
+    fn look_succeeded(&self, news: Option<Event>) -> Option<Event> {
+        let mut held = self.lock();
+        let has_missed = held.look_failed.is_some() && held.has_missed();
+        let touched = || Event::Name(PathBuf::new(), Change::Touched);
+        let news = news.or_else(|| has_missed.then(touched));
+        if news.is_some() {
+            held.keep_time((self.clock)());
+            held.unapplied += 1;
+        }
+        held.look_failed = None;
+        held.may_have_missed = !held.is_settled();
+        news
+    }
+
+    /// Whether the last look at the root said nothing about it.
+    pub fn last_look_failed(&self) -> bool {
+        self.lock().look_failed.is_some()
     }
 
     /// For the owner: from now on this is the latest, and it has `applied` more of what was
@@ -193,7 +285,10 @@ impl Latest {
         let held = self.lock();
         let now = (self.clock)();
         (!held.is_over).then(|| Reading {
-            snapshot: Arc::clone(&held.snapshot),
+            snapshot: match &held.look_failed {
+                None => Arc::clone(&held.snapshot),
+                Some(why) => Arc::new(held.snapshot.without_root(why)),
+            },
             unapplied: held.unapplied,
             taken_at: if held.is_live() { now } else { held.live_at },
             now,
@@ -201,27 +296,31 @@ impl Latest {
     }
 
     /// To be done before each answer. News is counted and given to `tell`, which hands it to
-    /// the owner. An error, too: the root is gone, and nothing is answered from now on.
+    /// the owner. So is the error if the root is gone, and nothing is answered from now on. After
+    /// any other error there is nothing to tell: the root is named, and the next answer, which
+    /// looks again, takes that back if it can.
     pub fn look_at_root<T>(&self, tell: impl FnOnce(io::Result<Event>) -> T) -> Option<T> {
         let mut root = self.root.lock(); // To the end of this function.
-        let news = match &mut root {
-            Ok(look) => look(),
-            Err(_) => Err(io::Error::other("a thread failed while it looked")),
+        let gone = match &mut root {
+            Ok(look) => match look() {
+                Ok(news) => {
+                    #[cfg(test)]
+                    self.after_look.call();
+                    return self.look_succeeded(news).map(|event| tell(Ok(event)));
+                }
+                Err(e) if !is_gone(&e) => {
+                    #[cfg(test)]
+                    self.after_look.call();
+                    self.look_failed(e.to_string());
+                    return None;
+                }
+                Err(e) => e,
+            },
+            Err(_) => io::Error::other("a thread failed while it looked"),
         };
-        match news {
-            Ok(None) => None,
-            Ok(Some(event)) => {
-                #[cfg(test)]
-                self.after_look.call();
-                self.raise();
-                Some(tell(Ok(event)))
-            }
-            Err(e) => {
-                let told = tell(Err(e));
-                self.end();
-                Some(told)
-            }
-        }
+        let told = tell(Err(gone));
+        self.end();
+        Some(told)
     }
 
     /// Nothing is answered any more. The owner must be told why before that, or be the one
@@ -251,11 +350,10 @@ impl Hook {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::sync::Weak;
     use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-    use kojast_core::live::{Change, Listing, Work};
+    use kojast_core::live::{Listing, Work};
 
     use super::*;
 
@@ -411,6 +509,164 @@ mod tests {
         );
         assert!(latest.read().is_none());
         assert!(!latest.publish(snapshot(true)?, 0));
+        Ok(())
+    }
+
+    /// What the looks at the root find, one after the other.
+    fn looks(
+        found: Vec<io::Result<Option<Event>>>,
+    ) -> impl FnMut() -> io::Result<Option<Event>> + Send {
+        let mut found = found.into_iter();
+        move || found.next().unwrap_or(Ok(None))
+    }
+
+    /// A look that failed says nothing about the root, so nothing ends. The answer names the root
+    /// from then on, whatever is published, until a look succeeds; if it finds news, those are
+    /// known by then. It ends only when the root is gone.
+    #[test]
+    fn a_root_is_named_from_a_look_that_failed_to_the_next_that_succeeds() -> TestResult {
+        let news = || Event::Name(PathBuf::new(), Change::Unsure);
+        let failed = || Err(io::Error::other("on purpose"));
+        let looks = looks(vec![
+            failed(),
+            Err(io::ErrorKind::PermissionDenied.into()),
+            Ok(None),
+            failed(),
+            Ok(Some(news())),
+            failed(),
+            Err(io::ErrorKind::NotFound.into()),
+        ]);
+        let time = Arc::new(AtomicI64::new(5));
+        let clock = Arc::clone(&time);
+        let clock = move || clock.load(Ordering::SeqCst);
+        let latest = Latest::new(snapshot(true)?, clock, looks);
+        let says = |latest: &Latest| {
+            let reading = latest.read()?;
+            let trust = reading.snapshot.trust(reading.unapplied, 0, ());
+            let named = trust.unwatched_folders?.first;
+            let named: Vec<_> = named.into_iter().map(|p| (p.path, p.error)).collect();
+            Some((trust.state, named, reading.taken_at))
+        };
+        let on_purpose = || vec![(PathBuf::new(), "on purpose".to_string())];
+        let told = |latest: &Latest| latest.look_at_root(|news| news.is_ok());
+
+        assert_eq!(told(&latest), None, "the owner has nothing to do");
+        time.store(8, Ordering::SeqCst);
+        assert_eq!(says(&latest), Some((State::Degraded, on_purpose(), 5)));
+        assert!(latest.publish(snapshot(true)?, 0));
+        assert_eq!(says(&latest), Some((State::Degraded, on_purpose(), 5)));
+        assert_eq!(told(&latest), None);
+        let refused = says(&latest).ok_or("it is over")?;
+        assert_eq!(
+            (refused.0, refused.1.len(), refused.2),
+            (State::Degraded, 1, 5)
+        );
+        assert_ne!(
+            refused.1,
+            on_purpose(),
+            "the reason is that of the last look"
+        );
+        assert_eq!(told(&latest), None);
+        assert_eq!(says(&latest), Some((State::Live, vec![], 8)));
+
+        assert_eq!(told(&latest), None);
+        assert_eq!(told(&latest), Some(true));
+        assert_eq!(says(&latest), Some((State::Behind, vec![], 8)));
+        assert!(latest.publish(snapshot(true)?, 1));
+
+        assert_eq!(told(&latest), None);
+        assert_eq!(told(&latest), Some(false));
+        assert_eq!(says(&latest), None);
+        Ok(())
+    }
+
+    /// The age is counted from the news, though the index was live and nobody asked for an hour.
+    #[test]
+    fn news_of_the_root_after_an_idle_hour_is_not_an_hour_old() -> TestResult {
+        let time = Arc::new(AtomicI64::new(100));
+        let clock = Arc::clone(&time);
+        let news = Event::Name(PathBuf::new(), Change::Unsure);
+        let clock = move || clock.load(Ordering::SeqCst);
+        let latest = Latest::new(snapshot(true)?, clock, looks(vec![Ok(Some(news))]));
+        time.store(3700, Ordering::SeqCst);
+        assert_eq!(latest.look_at_root(|_| ()), Some(()));
+        time.store(3702, Ordering::SeqCst);
+        let reading = latest.read().ok_or("it is over")?;
+        assert_eq!((reading.taken_at, reading.now), (3700, 3702));
+        Ok(())
+    }
+
+    /// What makes a look at the root fail makes the looks below it fail too. So the root is
+    /// touched when it has healed, but only if something can have failed since the last look
+    /// that succeeded, whichever came first, the change or the look.
+    #[test]
+    fn a_root_that_heals_is_touched_if_something_may_be_lost() -> TestResult {
+        let touched = Event::Name(PathBuf::new(), Change::Touched);
+        let with_failed = || -> Result<Snapshot, Box<dyn std::error::Error>> {
+            let mut snapshot = snapshot(true)?;
+            snapshot.failed.insert("a".into(), "no".into());
+            Ok(snapshot)
+        };
+        // Whether a name failed long ago, whether a change comes before the look that fails or
+        // after it, whether it is published, and whether it failed.
+        for (is_old, before, after, is_published, fails, expected) in [
+            (false, false, false, false, false, None),
+            (true, false, false, false, false, None),
+            (false, true, false, true, false, None),
+            (false, true, false, true, true, Some(&touched)),
+            (false, false, true, true, true, Some(&touched)),
+            (false, true, false, false, false, Some(&touched)),
+            (false, false, true, false, false, Some(&touched)),
+        ] {
+            let failed = Err(io::Error::other("on purpose"));
+            let looks = looks(vec![Ok(None), failed]);
+            let first = if is_old {
+                with_failed()?
+            } else {
+                snapshot(true)?
+            };
+            // A change before the last look that succeeds says nothing of what comes later.
+            let latest = Latest::new(snapshot(true)?, || 1, looks);
+            latest.raise();
+            assert!(latest.publish(first, 1));
+            let look = || latest.look_at_root(|news| news.ok()).flatten();
+            assert_eq!(look(), None);
+            if before {
+                latest.raise();
+            }
+            assert_eq!(look(), None);
+            if after {
+                latest.raise();
+            }
+            if is_published {
+                let next = if fails {
+                    with_failed()?
+                } else {
+                    snapshot(true)?
+                };
+                assert!(latest.publish(next, 1));
+            }
+            let case = (is_old, before, after, is_published, fails);
+            assert_eq!(look().as_ref(), expected, "{case:?}");
+            let unapplied = latest.read().map(|reading| reading.unapplied);
+            let waits = usize::from(!is_published && (before || after));
+            assert_eq!(unapplied, Some(waits + usize::from(expected.is_some())));
+        }
+        Ok(())
+    }
+
+    /// Else the next to look finds the root well, and then this one names it with nobody to
+    /// take that back.
+    #[test]
+    fn a_look_that_failed_is_kept_in_the_hold_of_the_look() -> TestResult {
+        let looks = looks(vec![Err(io::Error::other("on purpose"))]);
+        let is_held = found_held(
+            Latest::new(snapshot(true)?, || 1, looks),
+            |latest| &latest.after_look,
+            |latest| latest.root.try_lock().is_err(),
+            |latest| assert_eq!(latest.look_at_root(|_| ()), None),
+        );
+        assert!(is_held, "others can look between the two");
         Ok(())
     }
 

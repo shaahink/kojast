@@ -8,6 +8,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
@@ -25,7 +26,7 @@ use crate::protocol::{PROTOCOL, hello};
 use crate::questions::Questions;
 use crate::serve::{self, Complaints, Service};
 use crate::snapshot::{Latest, Snapshot};
-use crate::threads::start;
+use crate::threads::{panic_text, start};
 use crate::walk::folder_on_disk;
 use crate::{Error, unix_seconds};
 
@@ -167,8 +168,26 @@ fn goes_on(error: &Error) -> String {
 }
 
 /// Passes the feed on until it fails or nobody listens. Nothing is dropped if the
-/// index falls behind; the queue grows instead.
+/// index falls behind; the queue grows instead. A panic ends the engine, as one of a lister
+/// does: nobody else would read the changes, and no answer could say so.
 pub(crate) fn read_feed(
+    next: impl FnMut() -> io::Result<Vec<u8>>,
+    record: Option<impl Write>,
+    latest: &Latest,
+    post: &Sender<Message>,
+) {
+    // Nothing it could leave half done is used again: this thread ends.
+    let read = catch_unwind(AssertUnwindSafe(|| pass_on(next, record, latest, post)));
+    if let Err(why) = read {
+        let why = panic_text(why.as_ref());
+        let why = Error::Worker(format!("it panicked while reading the changes: {why:?}"));
+        // Dropped: or the owner has ended.
+        let _ = post.send(Message::Ended(Err(why)));
+        latest.end();
+    }
+}
+
+fn pass_on(
     mut next: impl FnMut() -> io::Result<Vec<u8>>,
     mut record: Option<impl Write>,
     latest: &Latest,
