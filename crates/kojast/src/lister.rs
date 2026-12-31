@@ -450,6 +450,56 @@ mod tests {
         Ok(asked)
     }
 
+    /// With a made-up listing of `/`, so that nothing of the machine is walked. The rest is as
+    /// the engine does it: watched first, named if that says why not, and listed all the same.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_on_a_file_system_that_does_not_report_every_change_is_named() -> TestResult {
+        let folder = Look::Entry(Entry {
+            kind: Kind::Folder,
+            size: None,
+            modified: 0,
+        });
+        let list = move |path: &Path| match path == Path::new("/") {
+            true => Listing::Names(["proc", "tmp"].map(|n| (n.into(), folder.clone())).to_vec()),
+            false => Listing::Names(vec![("in it".into(), folder.clone())]),
+        };
+        let (send, handed) = channel();
+        let root = Path::new("/");
+        let listers = Listers::start_with(1, root, list, move |folder, point, listing| {
+            send.send((folder, point, listing)).is_ok()
+        })?;
+        let (mut feed, _reader, _) = crate::feed::Feed::open(root)?;
+        let mut live = Live::new();
+        loop {
+            while let Some(work) = live.next_work() {
+                let Work::List(folder, point) = work else {
+                    return Err(format!("{work:?}").into());
+                };
+                if folder.ends_with("in it") {
+                    continue; // There is no such folder, and what is in it is not the matter.
+                }
+                if let Err(why) = feed.watch(&folder) {
+                    live.not_watched(&folder, why.to_string());
+                }
+                listers.ask(folder, point)?;
+            }
+            if live.waiting() == 2 && live.index().len() == 4 {
+                break; // Only the two that are passed over.
+            }
+            let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
+            listers.taken()?;
+            live.listed(&folder, point, listing?)?;
+        }
+        let named: Vec<_> = live.unwatched.iter().collect();
+        let [(path, why)] = named.as_slice() else {
+            return Err(format!("named: {named:?}").into());
+        };
+        assert_eq!(path.as_path(), Path::new("proc"));
+        assert!(why.starts_with("on another file system (proc)"), "{why}");
+        Ok(())
+    }
+
     /// C3 of phase three. On Linux both times of the root are set; Windows says nothing of
     /// that, and there a name like a short one is made in the root and deleted.
     #[cfg(any(target_os = "linux", windows))]

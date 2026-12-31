@@ -96,7 +96,7 @@ impl Feed {
         if watch.ok() != self.watches.get(folder).copied() {
             self.forget(folder)?; // It was for another folder, or there is none now.
         }
-        let watch = watch?;
+        let watch = watch.map_err(not_added)?;
         self.watches.insert(folder.to_path_buf(), watch);
         let paths = self.paths.entry(watch).or_default();
         paths.insert(folder.to_path_buf());
@@ -214,6 +214,11 @@ impl Place {
         }
         Ok(None)
     }
+}
+
+/// Why there is no watch, as a user is told.
+fn not_added(error: Errno) -> io::Error {
+    error.into()
 }
 
 /// The numbers of the file system and of the folder at `path`.
@@ -367,6 +372,40 @@ mod tests {
         set_mode(&temp.0.join("d"), 0o700)?;
         assert_eq!(refused?, about("d", Change::Unsure));
         Ok(())
+    }
+
+    /// `/proc` is the one kind of its sort that an ordinary user meets on every Linux
+    /// (`a_program_that_starts_brings_no_event_about_its_folder_in_proc`).
+    #[test]
+    fn a_folder_whose_kind_does_not_report_every_change_is_said()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let (mut feed, _reader, _) = Feed::open(Path::new("/"))?;
+        let plain = temp.0.strip_prefix("/")?;
+        feed.watch(plain)?;
+        // Each time it is watched: whoever has the reason may have dropped it.
+        for _ in 0..2 {
+            let why = feed.watch(Path::new("proc")).err().ok_or("nothing said")?;
+            let why = why.to_string();
+            assert!(why.starts_with("on another file system (proc)"), "{why}");
+        }
+        // It is said once, of the folder where the other file system begins.
+        feed.watch(Path::new("proc/sys"))?;
+        feed.forget(Path::new("proc"))?;
+        assert!(feed.watch(Path::new("proc/sys")).is_err());
+        Ok(())
+    }
+
+    /// `ENOSPC` is "No space left on device", which has a user look at the disk (issue 65).
+    #[test]
+    fn a_full_table_of_watches_is_called_what_it_is() {
+        let why = not_added(Errno::NOSPC);
+        assert_eq!(why.kind(), io::ErrorKind::StorageFull);
+        let why = why.to_string();
+        let expected = "the system's limit of watches is reached (fs.inotify.max_user_watches)";
+        assert_eq!(why, expected);
+        let other = not_added(Errno::ACCESS);
+        assert_eq!(other.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
     }
 
     /// C13 of phase three: batches wait in a queue without a bound.
