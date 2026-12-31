@@ -26,16 +26,16 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use kojast_core::live::{Change, Event, Look};
+use kojast_core::live::{Change, Event, Listing, Look};
 use windows_sys::Win32::Foundation::ERROR_NOTIFY_ENUM_DIR;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
     FILE_ACTION_RENAMED_OLD_NAME,
 };
 
-use crate::Error;
-use crate::lister::with_stand_ins;
-use crate::walk::is_gone;
+use crate::lister::{list, with_stand_ins};
+use crate::walk::{is_gone, look};
+use crate::{Error, Kind};
 use calls::{Changes, open_to_ask, path_of};
 
 /// Bytes that one read can return, and so also what the system keeps between two reads
@@ -59,6 +59,8 @@ pub struct Feed {
     known_short: BTreeSet<OsString>,
     /// The name in the last record, if that was the first half of a rename.
     renamed: Option<OsString>,
+    /// Folders in which a short name went, by the records of this batch: see `what_is_old_in`.
+    shortened: BTreeSet<PathBuf>,
 }
 
 /// Where the root is.
@@ -105,6 +107,7 @@ impl Feed {
             begun: Some(begun),
             known_short: BTreeSet::new(),
             renamed: None,
+            shortened: BTreeSet::new(),
         };
         // `place` was opened first and is still there, so both are the same folder.
         place.look().map_err(failed)?;
@@ -163,9 +166,39 @@ impl Feed {
             self.note_if_set_by_hand(&record.name);
         }
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
-        let event = self.event(&record.name, change);
+        let mut events = Vec::from_iter(self.event(&record.name, change));
         self.renamed = is_old.then_some(record.name);
-        Ok(event.into_iter().collect())
+        if batch.is_empty() {
+            // Once for all that went, as each file in there is asked.
+            for folder in std::mem::take(&mut self.shortened) {
+                events.extend(self.what_is_old_in(&folder));
+            }
+        }
+        Ok(events)
+    }
+
+    /// While a short name is being taken away, its folder has an old size and time of the file,
+    /// and nothing is reported when that is over
+    /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the files are
+    /// asked themselves. If one says something else, the folder is read anew, which ends any
+    /// listing that is still to come, and what is seen of that file after it counts.
+    fn what_is_old_in(&self, folder: &Path) -> Vec<Event> {
+        let full = self.root.join(folder);
+        let Listing::Names(names) = list(&full) else {
+            return Vec::new();
+        };
+        // An odd name is no entry here, and must not be joined to a path.
+        let mut names = with_stand_ins(names);
+        names.retain(|(name, listed)| match listed {
+            Look::Entry(it) if it.kind != Kind::Folder => look(&full.join(name)) != *listed,
+            _ => false,
+        });
+        let again = (!names.is_empty()).then(|| Event::Name(folder.into(), Change::Unsure));
+        let edited = |(name, _)| Event::Name(folder.join(name), Change::Edited);
+        again
+            .into_iter()
+            .chain(names.into_iter().map(edited))
+            .collect()
     }
 
     /// A short name that is set is a new name after the old short one, or after none, and always
@@ -212,6 +245,7 @@ impl Feed {
                 // nothing about the folder itself, and what replaces that has an event of its
                 // own too. But what was changed below another folder that had the name only
                 // reading all of it finds.
+                self.shortened.insert(path.clone());
                 let change = if is_known {
                     Change::Unsure
                 } else {
@@ -223,7 +257,9 @@ impl Feed {
                 // If the short name has gone to something else since the change, then what
                 // had it has an event of its own for that, or the short name has, as above.
                 Ok(real) => {
-                    if !is_last && !is_known && real != part {
+                    // Also if it is the real name there: that can be another folder's, which
+                    // got it since.
+                    if !is_last && !is_known {
                         self.known_short.insert(part);
                     }
                     path.push(real);
@@ -439,14 +475,13 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
-    use kojast_core::live::{Listing, Live, Work};
+    use kojast_core::live::{Live, Work};
 
     use super::calls::begin_to_strip;
     use super::*;
+    use crate::Row;
     use crate::denied::Denied;
-    use crate::lister::list;
-    use crate::walk::{look, not_seen};
-    use crate::{Kind, Row};
+    use crate::walk::not_seen;
 
     fn record(next: u32, action: u32, name: &str) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_ne_bytes).collect();
@@ -717,6 +752,8 @@ mod tests {
         batches: Receiver<io::Result<Vec<u8>>>,
         live: Live,
         markers: u32,
+        /// Whether listings are made at the end only, and not after each event.
+        is_slow: bool,
         root: PathBuf,
         _temp: Temp,
     }
@@ -733,6 +770,7 @@ mod tests {
                 batches,
                 live: Live::new(),
                 markers: 0,
+                is_slow: false,
                 root: temp.0.clone(),
                 _temp: temp,
             })
@@ -747,7 +785,7 @@ mod tests {
                 let batch = self.batches.recv_timeout(LIMIT)??;
                 self.apply(&batch)?;
             }
-            Ok(())
+            self.list()
         }
 
         fn apply(&mut self, mut batch: &[u8]) -> TestResult {
@@ -755,7 +793,9 @@ mod tests {
                 for event in self.feed.next_events(&mut batch)? {
                     let root = &self.root;
                     self.live.apply(event, |path| look_for(&root.join(path)))?;
-                    self.list()?;
+                    if !self.is_slow {
+                        self.list()?;
+                    }
                 }
                 if batch.is_empty() {
                     return Ok(());
@@ -911,6 +951,55 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// The same when the folder already waits for a listing, as another name went just before:
+    /// one more follows that, and is not to have the last word.
+    #[test]
+    fn a_listing_that_was_asked_for_before_does_not_bring_an_old_size() -> TestResult {
+        let mut held = Held::new()?;
+        for name in ["a long name", "some other name"] {
+            fs::write(held.root.join(name), "")?;
+        }
+        held.catch_up()?;
+        held.is_slow = true;
+        let long = held.root.join("a long name");
+        fs::write(&long, "12345")?;
+        drop(begin_to_strip(&held.root.join("some other name"))?);
+        let stripping = begin_to_strip(&long)?;
+        held.catch_up()?;
+        drop(stripping);
+        held.catch_up()?;
+        let wrong = held.wrong()?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        Ok(())
+    }
+
+    /// Each file of the folder is asked then, so it is done once for all that a read gave.
+    #[test]
+    fn the_files_are_asked_once_for_all_short_names_that_went() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        let long = temp.0.join("a long name");
+        fs::write(&long, "")?;
+        fs::write(&long, "12345")?;
+        let stripping = begin_to_strip(&long)?;
+        let touched = Event::Name(PathBuf::new(), Change::Touched);
+        let again = Event::Name(PathBuf::new(), Change::Unsure);
+        let edited = |name: &str| Event::Name(name.into(), Change::Edited);
+        let length = u32::try_from(record(0, 0, "GONE~1").len())?;
+        let two = [
+            record(length, FILE_ACTION_REMOVED, "GONE~1"),
+            record(0, FILE_ACTION_REMOVED, "GONE~2"),
+        ];
+        let mut two: &[u8] = &two.concat();
+        assert_eq!(feed.next_events(&mut two)?, std::slice::from_ref(&touched));
+        let last = [touched, again, edited("a long name")];
+        assert_eq!(feed.next_events(&mut two)?, last);
+        let other = record(0, FILE_ACTION_MODIFIED, "other");
+        assert_eq!(feed.next_events(&mut other.as_slice())?, [edited("other")]);
+        drop(stripping);
         Ok(())
     }
 
