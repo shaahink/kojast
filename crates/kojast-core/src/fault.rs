@@ -72,6 +72,7 @@ pub const FEATURES: &[(&str, bool)] = &[
         BLOCKS_KEEP_DETAILS,
     ),
     ("deliberate-fault-blocks-hide-nothing", BLOCKS_HIDE_NOTHING),
+    ("deliberate-fault-blocks-drop-new-files", BLOCKS_DROP_NEW),
     ("shadow-mode", cfg!(feature = "shadow-mode")),
 ];
 
