@@ -223,10 +223,10 @@ jobs:
       - name: The soak
         if: ${{ env.RUN == 'soak' }}
         shell: pwsh
-        # Red first: the engine that ignores every fiftieth event. The next commit runs the good one.
+        # About an hour. On Windows the drive of RUNNER_TEMP, which has the room, and is not the system's.
         run: |
-          cargo run --locked --release --package xtask -- soak --changes 100000 --with-deliberate-fault 2>&1 |
-            Where-Object { "$_" -notmatch 'kojast: applied event' }
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          cargo run --locked --release --package xtask -- soak --minutes 70
           exit $LASTEXITCODE
       # Built as the ordinary user; only the test itself runs as root.
       - name: The facts about mounts, as root

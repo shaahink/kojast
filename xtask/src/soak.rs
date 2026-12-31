@@ -7,9 +7,10 @@
 //! in twenty is never changed and has `still` in its name. These are in most folders, the first
 //! hundred paths and the hundred largest files are among them, and the questions asked meanwhile
 //! are about them alone. Every 100,000 changes the engine is let come to rest, and then every
-//! entry is compared, and its memory read.
+//! entry is compared, and its memory read. After that it is kept busy with files in one folder
+//! alone, and asked for all the others.
 //!
-//! Not compared: the view `tidy`, and the changing files while changes are on their way.
+//! Not compared: the view `tidy`.
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
@@ -50,6 +51,8 @@ const TO_A_QUESTION: usize = 200;
 const PATIENCE: Duration = Duration::from_secs(600);
 /// For steps of packing, which the engine makes when it has nothing else to do.
 const TO_PACK: Duration = Duration::from_secs(5);
+/// At the end, to see what a longer rest gives back.
+const LONG_REST: Duration = Duration::from_secs(60);
 
 /// Asked while changes are on their way: a text, an order and the most rows.
 const OF_THE_STILL: [(&str, &str, usize); 6] = [
@@ -61,16 +64,22 @@ const OF_THE_STILL: [(&str, &str, usize); 6] = [
     ("still", "size", 100),
 ];
 
-/// Asked at rest as well.
+/// About changing files too: asked at rest, and again while the engine is behind with changes
+/// that none of these finds. All files have a dot in their names, the noise has none.
 const OF_ALL: [(&str, &str, usize); 7] = [
-    ("", "path", 0),
-    ("", "size", 0),
+    (".", "path", 0),
+    (".", "size", 0),
     ("report", "path", 0),
     ("77 .TXT", "size", 0),
     ("e", "path", 1000),
     ("s1", "path", 0),
     ("zqxjkvbw", "path", 0),
 ];
+/// Every entry, asked only at rest.
+const OF_EVERYTHING: [(&str, &str, usize); 2] = [("", "path", 0), ("", "size", 0)];
+
+/// Files of noise before and after each question.
+const NOISE: usize = 300;
 
 const WORDS: [&str; 6] = [
     "report",
@@ -130,6 +139,7 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
         answers: 0,
         behind: 0,
     };
+    let mut all_by_one = 0;
     let mut done = 0;
     let mut curve = Vec::new();
     loop {
@@ -163,10 +173,28 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
         );
         curve.push((done, at_rest));
         if done >= options.changes || start.elapsed() > limit {
+            let asked = memory(&client)?;
+            sleep(LONG_REST);
+            let rested = memory(&client)?;
+            println!(
+                "  a minute without a question: from {asked:.1} to {rested:.1} bytes an entry"
+            );
             break;
         }
 
-        let still = &questions[..OF_THE_STILL.len()];
+        let (still, others) = questions.split_at(OF_THE_STILL.len());
+        let before = client.behind;
+        for question in &others[..OF_ALL.len()] {
+            changer.make_noise()?;
+            client.watcher.send(&question.line)?;
+            changer.make_noise()?;
+            if !client.is_right(question, done)? {
+                return Ok(Verdict::ProductFault);
+            }
+        }
+        changer.end_noise()?;
+        all_by_one += client.behind - before;
+
         let mut asked: Option<&Question> = None;
         for n in 0..TO_A_REST.min(options.changes - done) {
             if n % TO_A_QUESTION == 0 {
@@ -197,8 +225,11 @@ fn soak(root: PathBuf, kojast: &Path, options: &Options) -> Result<Verdict> {
         let (all, minutes) = (options.changes, options.minutes);
         println!("  FEWER CHANGES: {done} of {all}, as the {minutes} minutes were over");
     }
-    if done > 0 && client.behind == 0 {
-        return Err("the engine was never behind, so no search by one thread was judged".into());
+    println!("  {all_by_one} answers about all files came from an engine that was behind");
+    if done > 0 && (all_by_one == 0 || client.behind == all_by_one) {
+        return Err(
+            "the engine was never behind, so too few searches by one thread were judged".into(),
+        );
     }
     println!("  bytes an entry after so many changes: {curve:.1?}");
     let after = |changes| curve.iter().find(|(done, _)| *done == changes);
@@ -246,7 +277,8 @@ fn questions(tree: &Tree) -> Vec<Question> {
     // By path, folder by folder, and not letter by letter.
     entries.sort_by(|a, b| Path::new(a.0).cmp(Path::new(b.0)));
     let count = OF_THE_STILL.len();
-    let all = OF_THE_STILL.iter().chain(&OF_ALL).enumerate();
+    let all = OF_THE_STILL.iter().chain(&OF_ALL).chain(&OF_EVERYTHING);
+    let all = all.enumerate();
     all.map(|(n, &(text, sort, limit))| {
         let words = text.to_lowercase();
         let has_all = |path: &Path| {
@@ -324,6 +356,7 @@ struct Changer {
     folders: Vec<String>,
     /// The files that change: the number of the folder, and the name.
     files: Vec<(usize, String)>,
+    noise: Vec<OsString>,
     made: usize,
     /// Every edit gets a second of its own.
     second: i128,
@@ -336,10 +369,12 @@ impl Changer {
             random: seed,
             folders: Vec::new(),
             files: Vec::new(),
+            noise: Vec::new(),
             made: 0,
             second: 1_600_000_000,
         };
         new.tree.folder("a-still")?;
+        new.tree.folder("z-noise")?;
         for n in 0..FIRST {
             let time = new.time();
             let path = system_path(&format!("a-still/still-{n}.bin"));
@@ -403,6 +438,20 @@ impl Changer {
         let (size, time) = (self.below(3000) as u64, self.time());
         self.tree
             .file(self.path(self.files.len() - 1), size, Some(time))
+    }
+
+    fn make_noise(&mut self) -> Result<()> {
+        for _ in 0..NOISE {
+            let path = system_path(&format!("z-noise/_{}", self.noise.len()));
+            self.tree.file(&path, 0, None)?;
+            self.noise.push(path);
+        }
+        Ok(())
+    }
+
+    fn end_noise(&mut self) -> Result<()> {
+        let mut noise = std::mem::take(&mut self.noise).into_iter();
+        noise.try_for_each(|path| self.tree.delete_file(path))
     }
 
     /// As [`Driver::rename`], which looks at every entry for those below: here there are none,
