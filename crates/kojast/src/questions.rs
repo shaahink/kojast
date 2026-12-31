@@ -370,6 +370,16 @@ mod tests {
     fn questions_about<T: Iterator<Item = (OsString, Look)>>(
         names_in: impl Fn(&Path) -> T,
     ) -> Fallible<(Questions, Receiver<Message>)> {
+        let latest = Latest::new(snapshot_about(names_in)?, || 1, || Ok(None));
+        let (owner, messages) = channel();
+        let or_else = String::new();
+        let questions = Questions::new(Path::new("r"), Arc::new(latest), 2, or_else, owner)?;
+        Ok((questions, messages))
+    }
+
+    fn snapshot_about<T: Iterator<Item = (OsString, Look)>>(
+        names_in: impl Fn(&Path) -> T,
+    ) -> Fallible<Snapshot> {
         let mut live = Live::new();
         while let Some(work) = live.next_work() {
             if let Work::List(folder, point) = work {
@@ -377,11 +387,7 @@ mod tests {
                 live.listed(&folder, point, Listing::Names(names))?;
             }
         }
-        let latest = Latest::new(Snapshot::of(&live), || 1, || Ok(None));
-        let (owner, messages) = channel();
-        let or_else = String::new();
-        let questions = Questions::new(Path::new("r"), Arc::new(latest), 2, or_else, owner)?;
-        Ok((questions, messages))
+        Ok(Snapshot::of(&live))
     }
 
     /// Issue 51. Nothing has to be made to know that 20,000 rows are more than this.
@@ -538,6 +544,58 @@ mod tests {
         let late = late.map_err(|_| "a panic")??;
         assert_eq!(field(Some(late), "code")?, "busy");
         assert_eq!(field(Some(ask()?), "code")?, Value::Null);
+        Ok(())
+    }
+
+    /// The answer with every row, which waits for its turn until `meanwhile` is done.
+    fn after_a_wait(questions: &Questions, meanwhile: impl FnOnce()) -> Fallible<Value> {
+        let waiting = || {
+            let line = questions.turns.line.lock();
+            line.map_or(2, |line| line.numbers.len())
+        };
+        let every_row = r#"{"search":"file","limit":0}"#;
+        let turn = questions.turns.take(LIMIT);
+        let answer = thread::scope(|scope| {
+            let late = scope.spawn(|| questions.answer(every_row, usize::MAX));
+            while waiting() < 2 && !late.is_finished() {
+                thread::yield_now();
+            }
+            meanwhile();
+            drop(turn);
+            late.join()
+        });
+        let answer = answer.map_err(|_| "a panic")?.ok_or("no answer")?;
+        Ok(serde_json::from_slice(&answer)?)
+    }
+
+    /// Issue 102. It is sent long after the change is known, so it must not say `live`.
+    #[test]
+    fn an_answer_that_waited_knows_of_a_change_that_came_meanwhile() -> Fallible<()> {
+        let (mut questions, _messages) = questions()?;
+        questions.patience = LIMIT;
+        let answer = after_a_wait(&questions, || questions.latest.raise())?;
+        let status = field(questions.answer("status", usize::MAX), "state")?;
+        assert_eq!(status, "behind");
+        assert_eq!((&answer["state"], &answer["pending"]), (&status, &1.into()));
+        Ok(())
+    }
+
+    /// Issue 102. By then the index is live again, and the rows found before the wait are not
+    /// what it holds: to read only the state again would call them `live`.
+    #[test]
+    fn an_answer_that_waited_has_what_was_applied_meanwhile() -> Fallible<()> {
+        let (mut questions, _messages) = questions()?;
+        questions.patience = LIMIT;
+        let next =
+            snapshot_about(|_| (0..20_001).map(|n| (format!("file {n:05}").into(), file(1))))?;
+        let answer = after_a_wait(&questions, || {
+            questions.latest.raise();
+            assert!(questions.latest.publish(next, 1));
+        })?;
+        assert_eq!(
+            (&answer["state"], &answer["total"]),
+            (&"live".into(), &20_001.into())
+        );
         Ok(())
     }
 
