@@ -106,8 +106,11 @@ pub fn run(options: &Options) -> Result<Verdict> {
     let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
     let outside = workspace.folder("outside")?;
     let ran = soak(workspace.folder("tree")?, &outside, &kojast, options);
-    workspace.remove()?;
-    ran
+    let removed = workspace.remove();
+    // First why the soak ended: what cannot be removed may only follow from that.
+    let verdict = ran?;
+    removed?;
+    Ok(verdict)
 }
 
 /// The product as it is given out, as a debug build has other figures, but for the counts of what

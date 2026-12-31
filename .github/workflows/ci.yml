@@ -32,6 +32,10 @@ on:
         type: choice
         default: full-gate
         options: [full-gate, shadow-100, blocks-full, tests-20, soak, mounts, macos]
+      soak:
+        description: Options for the run soak, such as --seed 2 --changes 4000000
+        type: string
+        default: ""
   schedule:
     # The jobs below ask which of the two it is, by these texts.
     - cron: "17 5 * * 1" # weekly: `linux`, `windows` and `macos`
@@ -41,9 +45,10 @@ permissions:
   contents: read
 
 # A push has a group for each commit and is never cancelled. A newer push to a pull request
-# cancels its older run. By hand, only the same run on the same branch cancels an older one.
+# cancels its older run. By hand, only the same run on the same branch cancels an older one,
+# and a soak only one with the same options.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.schedule }}-${{ inputs.run }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
+  group: ci-${{ github.event_name }}-${{ github.event.schedule }}-${{ inputs.run }}-${{ inputs.soak }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
@@ -224,10 +229,16 @@ jobs:
         if: ${{ env.RUN == 'soak' }}
         shell: pwsh
         # A quarter of an hour. On Windows on the drive of RUNNER_TEMP: the system's took ten times as long.
+        env:
+          OPTIONS: ${{ inputs.soak }}
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
-          cargo run --locked --release --package xtask -- soak --minutes 70 --with-kept-names
-          exit $LASTEXITCODE
+          $options = @(-split $env:OPTIONS | Where-Object { $_ })
+          Get-PSDrive -PSProvider FileSystem | Format-Table Root, Used, Free
+          cargo run --locked --release --package xtask -- soak --minutes 70 @options
+          $code = $LASTEXITCODE
+          Get-PSDrive -PSProvider FileSystem | Format-Table Root, Used, Free
+          exit $code
       # Built as the ordinary user; only the test itself runs as root.
       - name: The facts about mounts, as root
         if: ${{ env.RUN == 'mounts' }}
