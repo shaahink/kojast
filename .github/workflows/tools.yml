@@ -1,0 +1,37 @@
+# The tests of the scripts in `tools/`: landing and folding, the build places and the measuring
+# window. For a pull request that touches them. No required check: the scripts are no part of the
+# product, and the gate does not run them. Everything they call is a stand-in, so no secret is needed.
+name: tools
+
+on:
+  pull_request:
+    paths: ["tools/**", ".github/workflows/tools.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ${{ matrix.suite }}, part ${{ matrix.part }} of 3
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [landing-tests, test-slot]
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tests
+        shell: pwsh
+        env:
+          # The usual TEMP is written in the short form of eight letters, which is another path to a script.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: ./tools/${{ matrix.suite }}.ps1 -Part ${{ matrix.part }} -Of 3

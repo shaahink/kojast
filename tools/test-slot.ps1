@@ -2,7 +2,7 @@
 The tests of the two build places: tools/slot.ps1, tools/window.ps1, and that tools/gate.ps1 and
 tools/measure.ps1 take their places themselves.
 
-    pwsh tools/test-slot.ps1 [-Times 20] [-Only WORDS]
+    pwsh tools/test-slot.ps1 [-Times 20] [-Only WORDS] [-Part 1 -Of 2]
 
 Each test has its own pair of places and its own folder, named by KOJAST_SLOT_TEST, so it neither
 takes nor waits for the real places, and OneDrive is a stand-in. Nothing here depends on timing:
@@ -11,7 +11,7 @@ Exits with 1 if a test was red.
 
 Before each test it looks whether a real measuring window is open, and waits until it is closed.
 #>
-param([int]$Times = 1, [string]$Only = '')
+param([int]$Times = 1, [string]$Only = '', [int]$Part = 1, [ValidateRange(1, 99)] [int]$Of = 1)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $limit = 120 # seconds, for each wait
@@ -557,9 +557,12 @@ exit $LASTEXITCODE
 $git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
 if ($LASTEXITCODE) { throw 'git does not say where the main checkout is' }
 $real = Join-Path (Split-Path $git) 'target/run/measuring'
+$chosen = @($tests.Keys | Where-Object { $_ -match $Only })
+$chosen = @(for ($i = $Part - 1; $i -lt $chosen.Count; $i += $Of) { $chosen[$i] })
+if (-not $chosen) { 'no such test'; exit 1 }
 $red = 0
 foreach ($round in 1..$Times) {
-    foreach ($name in $tests.Keys | Where-Object { $_ -match $Only }) {
+    foreach ($name in $chosen) {
         while (Test-Path $real) { Start-Sleep -Seconds 5 }
         $folder = Join-Path ([IO.Path]::GetTempPath()) "kojast-slot-$PID-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
         $null = New-Item -ItemType Directory $folder

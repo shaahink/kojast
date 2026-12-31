@@ -1,14 +1,17 @@
 <#
 The tests of land.ps1, red.ps1 and fold.ps1.
 
-    pwsh tools/landing-tests.ps1 [-Only <part of a name>]
+    pwsh tools/landing-tests.ps1 [-Only <part of a name>] [-Part 1 -Of 4]
+
+-Part takes every fourth test, from the first on: .github/workflows/tools.yml runs the parts beside
+each other.
 
 Every test makes a repository of its own below a temporary folder: a bare "origin", a clone in
 place of the main checkout and a checkout of the task T9. `gh` and `docker` are stand-ins that
 write down what they were asked. Nothing here reaches GitHub, Docker or this repository.
 Exit code: 0 if all are green, else 1.
 #>
-param([string]$Only = '')
+param([string]$Only = '', [int]$Part = 1, [ValidateRange(1, 99)] [int]$Of = 1)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $top = Join-Path ([IO.Path]::GetTempPath()) "kojast-landing-tests-$PID"
@@ -830,6 +833,7 @@ $script:count = 0
 $script:first = $null
 $red = 0
 $chosen = @($tests.Keys | Where-Object { $_ -like "*$Only*" })
+$chosen = @(for ($i = $Part - 1; $i -lt $chosen.Count; $i += $Of) { $chosen[$i] })
 if (-not $chosen) { "no test has `"$Only`" in its name"; exit 1 }
 $old = $env:KOJAST_PRIVATE_NAMES
 try {
