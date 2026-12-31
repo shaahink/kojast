@@ -31,4 +31,6 @@ The soak typed four searches and an empty box in turn, with page keys, the wheel
 - "An answer too large" (the engine's 32 MiB) could not be reached on these trees through the window, which asks for at most 100,000 rows; the state is covered by a test with a made-up engine.
 - No figure beside Everything's window, and none of the try-out window's time from key to rows (X85). The light colours follow the system and were not pictured.
 - Not built: a way to change keys or the size of text, columns that can be hidden, a list of folders used before, more than one root, keeping the name's share of the width between runs. A served engine's memory and the length of its first scan are not known to the window (`desktop/README.md`, what the window lacks from the engine).
-- The findings of this task: X80 to X86.
+- The window learns that its engine has ended when it next asks: at once on a key, else within 2 s in front, 10 s behind other windows, 30 s when nothing of it is seen. Until then the last state stays on the screen (X87).
+- The quick gate on Windows was red once on this branch: the rule on paths below a home folder named the Linux example of the two READMEs. Corrected, and run again: the result is in the report.
+- The findings of this task: X80 to X87.

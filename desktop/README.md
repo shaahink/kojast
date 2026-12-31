@@ -19,7 +19,7 @@ Both land in `target/release/` at the repository's root, side by side, and the w
 ```
 target\release\kojast-desktop.exe C:\Code        Windows, one folder
 target\release\kojast-desktop.exe C:\            Windows, the whole drive
-target/release/kojast-desktop /home/you          Linux
+target/release/kojast-desktop /srv/projects      Linux
 ```
 
 Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash and the quote for part of the name. Without a folder the window asks for one. `--help` shows the options in the window, since a program without a console has nowhere to print.

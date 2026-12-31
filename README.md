@@ -61,7 +61,7 @@ cargo build --release -p kojast
 cd desktop
 cargo build --release
 cd ..
-target/release/kojast-desktop /home/you        Linux
+target/release/kojast-desktop /srv/projects    Linux
 target\release\kojast-desktop.exe C:\Code      Windows
 ```
 
