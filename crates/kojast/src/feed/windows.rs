@@ -1243,6 +1243,86 @@ mod tests {
         Ok(())
     }
 
+    /// The one that was seen to have the short name loses it without a record, as it goes under
+    /// its long name. The records are given by hand, so that each look comes when it must.
+    #[test]
+    fn a_file_that_went_with_the_short_name_does_not_stand_for_another() -> TestResult {
+        const SHORT: &str = "ALONGN~1";
+        const REMOVED: u32 = FILE_ACTION_REMOVED;
+        const MODIFIED: u32 = FILE_ACTION_MODIFIED;
+        let records = |said: &[(u32, &str)]| -> Result<Vec<u8>, std::num::TryFromIntError> {
+            let mut records = Vec::new();
+            for (n, (action, name)) in said.iter().enumerate() {
+                let length = match n + 1 == said.len() {
+                    true => 0,
+                    false => u32::try_from(record(0, 0, name).len())?,
+                };
+                records.extend(record(length, *action, name));
+            }
+            Ok(records)
+        };
+        let mut all_wrong = Vec::new();
+        for is_real_first in [true, false] {
+            let mut held = Held::new()?;
+            let [short, one, two] =
+                [SHORT, "a long name", "a long name two"].map(|name| held.root.join(name));
+            fs::write(if is_real_first { &short } else { &one }, "")?;
+            held.catch_up()?;
+            let stripping;
+            let rest = if is_real_first {
+                // A real file has the name first. The next one is seen to have it, and is gone.
+                fs::remove_file(&short)?;
+                fs::write(&one, "")?;
+                assert_eq!(held.feed.real_name(Path::new(SHORT))?.0, "a long name");
+                held.apply(&records(&[(MODIFIED, SHORT)])?)?;
+                fs::remove_file(&one)?;
+                fs::write(&two, "")?;
+                fs::write(&two, "12345")?;
+                assert_eq!(held.feed.real_name(Path::new(SHORT))?.0, "a long name two");
+                stripping = begin_to_strip(&two)?;
+                records(&[
+                    (REMOVED, SHORT),
+                    (REMOVED, "a long name"),
+                    (MODIFIED, "a long name two"),
+                    (REMOVED, SHORT),
+                ])?
+            } else {
+                // The one that is seen to have the name got it after the other had lost it.
+                fs::write(&short, "12345")?;
+                stripping = begin_to_strip(&one)?;
+                fs::write(&two, "")?;
+                assert_eq!(held.feed.real_name(Path::new(SHORT))?.0, "a long name two");
+                held.apply(&records(&[(MODIFIED, SHORT)])?)?;
+                fs::remove_file(&two)?;
+                records(&[(REMOVED, SHORT), (REMOVED, "a long name two")])?
+            };
+            held.apply(&rest)?;
+            drop(stripping);
+            let wrong = held.wrong()?;
+            all_wrong.extend(wrong.into_iter().map(|row| (is_real_first, row)));
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_name_that_was_looked_up_has_no_other_file_asked() -> TestResult {
+        let mut held = Held::new()?;
+        for step in [
+            "write one_long_name 1",
+            "write two_long_name 1",
+            "write ONELON~1 5",
+            "look",
+        ] {
+            assert!(held.step(step)?, "{step}");
+        }
+        held.feed.asked.take();
+        assert!(held.step("short one_long_name ")? && held.step("look")?);
+        assert_eq!(held.feed.asked.take(), 0);
+        assert!(held.wrong()?.is_empty());
+        Ok(())
+    }
+
     /// Pictures of a camera. By the records of a rename such a name can be a short one that was
     /// set by hand, but the index has it, so it is a real one. Some at a time, so that no change
     /// is lost.
