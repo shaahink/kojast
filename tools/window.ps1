@@ -12,6 +12,9 @@ Whether a window is open now, asked before a test is started; it takes no place 
 To end a window between two sessions, make the file target/run/window-stop: the window looks for it
 before each session, removes it, begins no other one and puts all right.
 
+-RunMinutes is how long each session may run, 180 if it is not given. Past it tools/slot.ps1 ends that
+session with all it has started, and the next one begins. The window as a whole has no limit.
+
 A session that fails does not stop the next one. Exit codes:
 
     0    every session ran and ended with 0, and OneDrive is as it was
@@ -45,6 +48,7 @@ param(
     [Parameter(ValueFromRemainingArguments)] [string[]]$Sessions,
     [ValidateRange(1, 600)] [int]$Seconds = 20,
     [switch]$IsOpen,
+    [ValidateScript({ $_ -gt 0 -and $_ -le 1440 })] [double]$RunMinutes = 180,
     # For this script only: be the guard of this process, with the files in -Run, for this program.
     [int]$Guard,
     [string]$Drive,
@@ -61,7 +65,7 @@ if (-not $Guard) {
     if ($env:KOJAST_SLOT -ne 'session' -and -not $IsOpen) {
         $over = $false
         try {
-            & $pwsh -NoProfile -File "$PSScriptRoot/slot.ps1" -Session -- $pwsh -NoProfile -File $PSCommandPath -Seconds $Seconds @Sessions
+            & $pwsh -NoProfile -File "$PSScriptRoot/slot.ps1" -Session -RunMinutes none -- $pwsh -NoProfile -File $PSCommandPath -Seconds $Seconds -RunMinutes $RunMinutes @Sessions
             $over = $true
         } finally {
             if (-not $over) { [Environment]::Exit(130) } # Ctrl+C; pwsh by itself would end with 0
@@ -82,7 +86,8 @@ $debt = "$mark-owed-$($Guard ? $Guard : $PID)"
 function Get-Start([int]$id) {
     try { (Get-Process -Id $id -ErrorAction Stop).StartTime.ToFileTimeUtc() } catch { 0 }
 }
-function Test-Alive($id, $started) { $id -and (Get-Start $id) -eq $started }
+# 0 is no start: the process was gone when it was asked for.
+function Test-Alive($id, $started) { $id -and $started -and (Get-Start $id) -eq $started }
 # Another program may have a file open for a moment: tried until -Seconds are over, then an error.
 function Repeat([scriptblock]$what) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -224,7 +229,7 @@ try {
         if ([IO.File]::Exists($stop)) { $stopped = $true; 'window: asked to stop, so no other session begins'; [IO.File]::Delete($stop); break }
         $begun++
         "window: $one"
-        & $pwsh -NoProfile -Command "`$ErrorActionPreference = 'Stop'; $one`nexit `$LASTEXITCODE"
+        & $pwsh -NoProfile -File "$PSScriptRoot/slot.ps1" -Session -RunMinutes $RunMinutes -- $pwsh -NoProfile -Command "`$ErrorActionPreference = 'Stop'; $one`nexit `$LASTEXITCODE"
         "window: ended with $LASTEXITCODE"
         if ($LASTEXITCODE) { $red++ }
     }

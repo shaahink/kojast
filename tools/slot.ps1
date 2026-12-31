@@ -17,7 +17,8 @@ place after how long, and who gave it back is in target/run/waits.txt of the mai
 -RunMinutes is how long the command may run once it has its place. Past it the wrapper ends the
 command and all it has started, and gives 124: a command that hangs would keep the place for ever.
 Every ten minutes a line in waits.txt says who still holds a place, and the limit. Nobody but the
-wrapper ends its command.
+wrapper ends its command. A command inside another's place has only the limit that is given for it.
+"-Session -RunMinutes none" is for tools/window.ps1, which limits each of its sessions.
 
 Who came first goes first, and a session goes before every build: while one waits, no build takes a
 place. Whoever waits has a ticket, a file in target/run/tickets with the time it came, its kind and its
@@ -54,7 +55,7 @@ while ($at -lt $given.Count -and $given[$at] -cne '--') {
     switch ($given[$at]) {
         '-Session' { $session = $true }
         '-Minutes' { $at++; $minutes = [double]$given[$at] }
-        '-RunMinutes' { $at++; $runMinutes = [double]$given[$at] }
+        '-RunMinutes' { $at++; $runMinutes = $given[$at] -ceq 'none' ? 'none' : [double]$given[$at] }
         default { throw "$_ is not known here; $usage" }
     }
     $at++
@@ -63,9 +64,11 @@ $words = @($given | Select-Object -Skip ($at + 1))
 $command, $rest = $words[0], @($words | Select-Object -Skip 1)
 if (-not $command) { throw "no command; $usage" }
 $minutes ??= $session ? 90 : 60
-$runMinutes ??= $session ? 180 : 45
+$runMinutes ??= $env:KOJAST_SLOT ? 'none' : $session ? 180 : 45
+$noLimit = $runMinutes -is [string]
+if ($noLimit -and -not $session -and -not $env:KOJAST_SLOT) { throw 'only a session may run without a limit' }
 if (-not ($minutes -ge 0 -and $minutes -le 1440)) { throw "a limit of $minutes minutes; it is 0 to 1440" }
-if (-not ($runMinutes -gt 0 -and $runMinutes -le 1440)) { throw "a running time of $runMinutes minutes; it is above 0, to 1440" }
+if (-not $noLimit -and -not ($runMinutes -gt 0 -and $runMinutes -le 1440)) { throw "a running time of $runMinutes minutes; it is above 0, to 1440" }
 if ($command -like '*.ps1') { $command, $rest = [Environment]::ProcessPath, (@('-NoProfile', '-File', $command) + $rest) }
 $program = (Get-Command -Name $command -CommandType Application -TotalCount 1).Source
 
@@ -187,17 +190,16 @@ public static void Join() {
     # In a test, the seconds between two lines.
     $every = $said = (Test-Path "$run/says-every") ? [double](Get-Content "$run/says-every") : 600
     while (-not $process.WaitForExit(500)) {
-        if ($inside) { continue } # the wrapper outside counts
         $seconds = $ran.Elapsed.TotalSeconds
-        if ($seconds -ge 60 * $runMinutes) {
+        if (-not $noLimit -and $seconds -ge 60 * $runMinutes) {
             Write-Wait ('ended by its wrapper after {0:0} s of running, its limit is {1} minutes' -f $seconds, $runMinutes)
             # The command and all it has started end with this process, by the job, and so with the place.
             $over = $true
             [Console]::Error.WriteLine("slot: the command was still running after $runMinutes minutes and was ended; more: -RunMinutes N")
             exit 124
         }
-        if ($seconds -ge $said) {
-            Write-Wait ('holds {0} for {1:0} s, its limit is {2} minutes' -f ($session ? 'both places' : 'its place'), $seconds, $runMinutes)
+        if (-not $inside -and $seconds -ge $said) { # inside, the wrapper outside says it
+            Write-Wait ('holds {0} for {1:0} s, {2}' -f ($session ? 'both places' : 'its place'), $seconds, ($noLimit ? 'with no limit' : "its limit is $runMinutes minutes"))
             $said += $every
         }
     }
@@ -212,7 +214,7 @@ public static void Join() {
     # Ctrl+C comes only here; without this the code would be left to pwsh. The command has heard it
     # too and may have something to put right first, as a window has.
     if (-not $over) {
-        if ($process) { $null = $process.WaitForExit([int](1000 * [math]::Max(0, 60 * $runMinutes - $ran.Elapsed.TotalSeconds))) }
+        if ($process) { $null = $process.WaitForExit($noLimit ? -1 : [int](1000 * [math]::Max(0, 60 * $runMinutes - $ran.Elapsed.TotalSeconds))) }
         [Environment]::Exit(130)
     }
 }
