@@ -4,6 +4,10 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 ## Unreleased: phase three
 
+### Added
+
+- **A desktop window**, in `desktop/`, built on its own (`desktop/README.md`): it searches the names below a folder as you type, over `kojast watch`, with the orders by path and by size, the tidy view, opening a file, showing it in its folder and copying its path. It shows the state of the index and what is wrong with it, how long each answer took, and the memory of the engine and of itself. It searches what the engine searches, names only, and says so where a text asks for more. It replaces the try-out window of `spikes/ui`.
+
 ### Fixed
 
 - A file name with characters that change direction, are invisible or control a terminal can no longer be shown as another name. The text output quotes and escapes it; JSON has them as `\uXXXX`, with the same value.

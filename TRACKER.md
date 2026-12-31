@@ -154,6 +154,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. The sp
 | Harden | W42 what the security review found in the service | W38 |todo, next run |
 | Harden | W39 a typed client for the library | W38 |todo, next run |
 | Harden | W40 a soak, and ten million entries | W27 |todo, next run |
+| Desktop | The desktop window over the engine, in `desktop/` | W26b | done as a first version (`tracker/phase-3/desktop.md`): searches as one types on 2.8 million entries, 9 ms from key to screen (median), 10 to 16 MB of its own where the try-out window held 64 to 104; decisions K150 to K159; what it lacks from the engine is listed in `desktop/README.md`. Not done: Linux beyond `cargo check`, a hand on the keyboard, a figure beside Everything's window (X85) |
 | Close | W32 figures, a second cold review, the list for the owner, a draft pull request | | done for the first run: two cold reviews; the figures of the phase's start beside Everything's; the draft pull request. No figure "old against new", because the engine's index did not change |
 
 ## Figures by task
@@ -177,7 +178,7 @@ In the order to read. The run decided nothing in this list.
 11. Switch on GitHub's private vulnerability reporting for the repository (Settings, Security); `SECURITY.md` points to it.
 12. Read the summary of `reports/Security review 2026-12-30.md`: fifteen lines. No `unsafe` block is unsound. What it found in the service is W42, not done.
 13. **The machine.** Drive C: had about 21 GB free at the close of the first run and 93 after the decision on Docker. Every checkout under `.claude/worktrees` has its own build output; those of merged tasks can be removed with `git worktree remove`, which the run did not do. One of them (W24a) holds replay files with names of your disk, untracked, under `spikes/live-index/target/w24a`: never commit that folder. Proposed in X33: one build folder for all checkouts, and a refusal in `tools/gate.ps1` and `tools/measure.ps1` when the drive is nearly full.
-14. Carried from phases one and two and still only yours: a true standard Windows account and a second user for the tests that need them (points 9 and 15 of `tracker/week-2.md`); five days of your own use (W8); the run through the windows of `spikes/ui`.
+14. Carried from phases one and two and still only yours: a true standard Windows account and a second user for the tests that need them (points 9 and 15 of `tracker/week-2.md`); five days of your own use (W8); the run through the windows, which needs the screen: `bench/windows/gui_latency.py` drove the try-out window and is not ported to `desktop/` (X85).
 
 ## Notes and handoff
 
