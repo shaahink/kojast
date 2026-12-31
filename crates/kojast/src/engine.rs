@@ -250,12 +250,14 @@ impl Watcher {
     /// that is among the messages.
     fn publish(&mut self) -> Result<bool, Error> {
         // What the feed finds only now can be missing in a state that nothing is awaited for.
-        while self.live.waiting() == 0 && !self.live.root_is_gone {
+        while self.live.waiting() == 0 {
             let events = self.feed.look_again();
             if events.as_ref().is_ok_and(Vec::is_empty) {
                 break;
             }
             self.apply_all(events)?;
+            #[cfg(feature = "shadow-mode")]
+            shadow::agreed(&self.live)?;
         }
         self.holder.held = None;
         let applied = std::mem::take(&mut self.applied);
