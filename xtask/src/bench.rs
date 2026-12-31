@@ -1127,6 +1127,93 @@ ratio = 1.1
         Ok(())
     }
 
+    /// Judges a record of the scenario `code` by the targets of the repository.
+    fn judged_by_ours(metrics: &[(&str, &str, &str, f64)]) -> Result<Judgement> {
+        let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
+        let record = parse_record(&record("a", metrics))?;
+        Ok(judge(&targets, (&record, "old"), &record))
+    }
+
+    #[test]
+    fn a_must_against_a_figure_in_another_unit_is_not_met() -> Result<()> {
+        for (name, unit, of, of_unit) in [
+            ("recovery", "s", "first_scan", "ms"),
+            (
+                "memory_after_2m_changes",
+                "bytes",
+                "memory_after_1m_changes",
+                "count",
+            ),
+            (
+                "peak_resident_all_rows",
+                "bytes",
+                "resident_after_scan",
+                "bytes_per_entry",
+            ),
+        ] {
+            let judged =
+                judged_by_ours(&[(name, "new", unit, 50.0), (of, "new", of_unit, 3687.0)])?;
+            let unknown = &judged.unknown;
+            assert!(unknown.iter().any(|m| m == name), "{name}: {unknown:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_count_meets_no_must() -> Result<()> {
+        for count in [0.0, -5.0, 0.5] {
+            let judged = judged_by_ours(&[
+                ("start_from_saved_index", "new", "count", count),
+                ("memory_after_2m_changes", "new", "count", count),
+                ("memory_after_1m_changes", "new", "count", 7.0),
+            ])?;
+            for name in ["start_from_saved_index", "memory_after_2m_changes"] {
+                let unknown = &judged.unknown;
+                assert!(unknown.iter().any(|m| m == name), "{name}: {unknown:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_ratio_and_the_stop_rule_need_one_unit() -> Result<()> {
+        let judged = judged_by_ours(&[
+            ("first_scan", "new", "s", 50.0),
+            ("first_scan", "old", "ms", 3687.0),
+            ("search_rs", "new", "s", 5.0),
+            ("search_rs", "everything", "ms", 13.0),
+        ])?;
+        for line in [
+            "RED: not measured in the old record",
+            "search_rs                            RED: not measured, and Everything was asked",
+        ] {
+            assert!(judged.said.contains(line), "no {line} in\n{}", judged.said);
+        }
+        Ok(())
+    }
+
+    /// A row of a scenario that nobody measures would take its must with it in silence.
+    #[test]
+    fn a_header_that_is_not_understood_is_an_error() {
+        let row = |header: &str| format!("phase_start = \"a\"\n{header}\nstretch = 1\n");
+        assert!(parse_targets(&row("[whole-drive.x_1]")).is_ok());
+        for header in [
+            "[ code.x ]",
+            "[Code.x]",
+            "[cod.x]",
+            "[whole_drive.x]",
+            "[whole-drive .x]",
+            "[\"whole-drive\".x]",
+            "[[code.x]]",
+            "[code. x]",
+            "[code.\"x\"]",
+            "[code.x.y]",
+            "[code.]",
+        ] {
+            assert!(parse_targets(&row(header)).is_err(), "accepted: {header}");
+        }
+    }
+
     #[test]
     fn a_must_without_its_unit_is_an_error() {
         for must in ["must = 1", "must_p99 = 1"] {
