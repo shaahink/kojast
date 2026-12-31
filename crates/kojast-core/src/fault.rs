@@ -41,7 +41,7 @@ pub(crate) const BLOCKS_HIDE_NOTHING: bool = cfg!(feature = "deliberate-fault-bl
 /// one in eight. It hangs on the name alone, so that what is lost once is lost each time.
 pub(crate) fn blocks_drop(name: &[u8]) -> bool {
     let sum: u32 = name.iter().map(|byte| u32::from(*byte)).sum();
-    BLOCKS_DROP_NEW && sum == u32::MAX // Does nothing yet.
+    BLOCKS_DROP_NEW && sum.is_multiple_of(8)
 }
 
 /// See [`blocks_drop`].

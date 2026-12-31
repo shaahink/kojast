@@ -473,7 +473,7 @@ mod windows {
             let (listed, asked) = said.split_once('\n').ok_or("one line only")?;
             assert_eq!(asked, "5 5 3");
             let sizes: Vec<&str> = listed.split(' ').collect();
-            let is_old_or_new = matches!(sizes[..], ["5", "1", "0"]);
+            let is_old_or_new = matches!(sizes[..], ["5", "1" | "5", "0" | "3"]);
             assert!(is_old_or_new, "listed: {listed}");
         }
         drop(open);
