@@ -929,9 +929,22 @@ mod tests {
         let questions = Questions::new(&folder, asks, 2, String::new(), channel().0)?;
         let mut watcher = Watcher::new(root, feed, listers, latest)?;
         let says = || -> Result<(String, String, u64, u64), Box<dyn Error>> {
-            let answer = questions.answer("search new", usize::MAX);
-            let answer = json_of(answer)?;
-            let status = json_of(questions.answer("status", usize::MAX))?;
+            // The system can give one more batch between two questions. Only this thread takes
+            // any off the count, so if it is the same before and after, it was so all the time.
+            let status = || json_of(questions.answer("status", usize::MAX));
+            let too_late = Instant::now() + limit;
+            let mut before = status()?;
+            let (answer, status) = loop {
+                let answer = json_of(questions.answer("search new", usize::MAX))?;
+                let after = status()?;
+                if before["pending"] == after["pending"] {
+                    break (answer, after);
+                }
+                if Instant::now() > too_late {
+                    return Err("a_change_that_is_known: batches come without end".into());
+                }
+                before = after;
+            };
             assert_eq!(answer["state"], status["state"]);
             assert_eq!(answer["pending"], status["pending"]);
             let text = |name: &str| answer[name].as_str().unwrap_or("").to_string();
