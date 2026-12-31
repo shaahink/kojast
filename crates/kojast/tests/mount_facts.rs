@@ -575,6 +575,57 @@ fn a_folder_with_a_mounted_file_is_followed_when_it_is_moved_in() -> TestResult 
     assert_followed(&mut watch, &source, "inner", "after the move")
 }
 
+/// Nobody hears that rename, and the table of mounts is not marked as changed by it.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mounted_file_is_followed_when_its_folder_was_renamed_unheard() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("unheard")?;
+    let (root, source) = (temp.folder("root")?, temp.root.join("source"));
+    let p = root.join("p");
+    fs::create_dir_all(p.join("d"))?;
+    fs::write(&source, "four")?;
+    fs::write(p.join("d/inner"), "")?;
+    temp.mount_on(&["--bind", &source.to_string_lossy()], &p.join("d/inner"))?;
+    let mode = |mode| fs::set_permissions(&p, fs::Permissions::from_mode(mode));
+    mode(0)?;
+    let mut watch = Watch::as_user(&root)?;
+    watch.until("status", "refused", |status| {
+        status["refused_folders"]["count"] == 1 && status["pending"] == 0
+    })?;
+    fs::rename(p.join("d"), p.join("e"))?;
+    temp.mounted = vec![p.join("e/inner")];
+    mode(0o755)?;
+    watch.whole(3, "two folders and the file")?;
+    assert_followed(&mut watch, &source, "inner", "after the rename")
+}
+
+/// It is watched as long as nobody asks again, and the rename of it has that done.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mounted_file_that_is_refused_later_has_its_folder_named() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("later")?;
+    let (root, source) = (temp.folder("root")?, temp.root.join("source"));
+    fs::write(&source, "four")?;
+    fs::write(root.join("f"), "")?;
+    temp.mount_on(&["--bind", &source.to_string_lossy()], &root.join("f"))?;
+    let mut watch = Watch::as_user(&root)?;
+    watch.whole(1, "the file")?;
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o600))?;
+    fs::rename(&source, temp.root.join("moved"))?;
+    let named = watch.until("status", "named", |status| {
+        status["unwatched_folders"]["count"] == 1 && status["pending"] == 0
+    })?;
+    assert_eq!(named["status"], "partial", "{named}");
+    let first = &named["unwatched_folders"]["first"][0];
+    let why = first["error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("a file is mounted in it"), "{named}");
+    Ok(())
+}
+
 /// It is another folder then, and nobody asks anything.
 #[test]
 #[ignore = "mounts something: only in the hosted run `mounts`"]
@@ -613,6 +664,98 @@ fn mounts_during_the_first_scan_are_followed() -> TestResult {
         temp.mount_on(&["--bind", &source], &on)?;
     }
     watch.whole(40 + 2000 + 2 * 20, "all that is mounted")
+}
+
+/// The time that the process has had of the processor, in hundredths of a second.
+fn hundredths(process: u32) -> Result<u64, Box<dyn Error>> {
+    let stat = fs::read_to_string(format!("/proc/{process}/stat"))?;
+    let (_, after_name) = stat.rsplit_once(')').ok_or("no name")?;
+    let fields: Vec<_> = after_name.split_whitespace().collect();
+    let number = |at: usize| -> Result<u64, Box<dyn Error>> {
+        Ok(fields.get(at).ok_or("too short")?.parse()?)
+    };
+    Ok(number(11)? + number(12)?)
+}
+
+/// Prints what `make` costs who watches `root`, which has `entries` and gets `more` by it: first
+/// the time, and a second time how often the table of mounts is read. Each reading begins with a
+/// step back to the start of it, and nothing else in the program takes one.
+fn print_cost(
+    what: &str,
+    root: &Path,
+    (mut entries, more): (u64, u64),
+    make: impl Fn(bool) -> std::io::Result<()>,
+) -> TestResult {
+    let kojast = env!("CARGO_BIN_EXE_kojast");
+    let steps = root.with_extension("steps");
+    for is_counted in [false, true] {
+        let mut program = Command::new(if is_counted { "strace" } else { kojast });
+        if is_counted {
+            program.args(["-f", "--seccomp-bpf", "-e", "trace=lseek", "-o"]);
+            program.arg(&steps).arg(kojast);
+        }
+        let mut watch = Watch::by(program, root)?;
+        watch.whole(entries, "what was there")?;
+        let before = hundredths(watch.0.id())?;
+        let start = Instant::now();
+        make(is_counted)?;
+        let made = start.elapsed();
+        entries += more;
+        watch.whole(entries, what)?;
+        let followed = start.elapsed();
+        if !is_counted {
+            let used = hundredths(watch.0.id())? - before;
+            println!("{what}: made in {made:?}, followed after {followed:?}, processor {used}0 ms");
+            continue;
+        }
+        drop(watch.0.stdin.take()); // It ends by itself then.
+        watch.ended()?;
+        let steps = fs::read_to_string(&steps)?;
+        let readings = steps.lines().filter(|line| line.contains("SEEK_SET"));
+        println!("{what}: the table was read {} times", readings.count());
+    }
+    Ok(())
+}
+
+/// Makes `folders` with `files` in each, and one more file as the last.
+fn make_many(root: &Path, name: &str, folders: u64, files: u64) -> std::io::Result<()> {
+    for n in 0..folders {
+        let folder = root.join(format!("{name}-{n}"));
+        fs::create_dir(&folder)?;
+        for file in 0..files {
+            fs::write(folder.join(file.to_string()), "")?;
+        }
+    }
+    fs::write(root.join(format!("{name}-last")), "")
+}
+
+/// As a build does it, beside the mounts that the machine has. It prints the cost.
+#[test]
+#[ignore = "installs a program: only in the hosted run `mounts`"]
+fn many_new_folders_are_followed_beside_a_short_table() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    run("apt-get", &["update", "-q"])?;
+    run("apt-get", &["install", "-q", "-y", "strace"])?;
+    let temp = Temp::new("build")?;
+    let root = temp.folder("root")?;
+    let table = fs::read_to_string("/proc/self/mountinfo")?;
+    let start = Instant::now();
+    for _ in 0..100 {
+        fs::read("/proc/self/mountinfo")?;
+    }
+    let read = start.elapsed() / 100;
+    println!("{} mounts, read alone in {read:?}", table.lines().count());
+    for (folders, files) in [(2_000, 10), (10_000, 2)] {
+        let what = format!("{folders} new folders with {files} files each");
+        let root = root.join(folders.to_string());
+        fs::create_dir(&root)?;
+        let more = folders * (1 + files) + 1;
+        print_cost(&what, &root, (0, more), |again| {
+            make_many(&root, &again.to_string(), folders, files)
+        })?;
+    }
+    Ok(())
 }
 
 /// A host of many containers. It prints what a long table costs, and no time is asked for here.
@@ -655,6 +798,23 @@ fn one_more_mount_beside_ten_thousand_is_followed() -> TestResult {
         table.len()
     );
     drop(watch);
+    run("apt-get", &["install", "-q", "-y", "strace"])?;
+    let what = "2000 new folders beside ten thousand mounts";
+    print_cost(what, &root, (10_002, 2_001), |again| {
+        make_many(&root, &format!("new-{again}"), 2_000, 0)
+    })?;
+    // Fewer: each was heard twice once, and the table read as often.
+    for n in 0..200 {
+        fs::create_dir(root.join(format!("false-{n}")))?;
+    }
+    let what = "200 renamed folders beside ten thousand mounts";
+    print_cost(what, &root, (10_002 + 2 * 2_001 + 200, 1), |again| {
+        for n in 0..200 {
+            let name = |is: bool| root.join(format!("{is}-{n}"));
+            fs::rename(name(again), name(!again))?;
+        }
+        fs::write(root.join(format!("renamed-{again}")), "")
+    })?;
     temp.mounted.clear();
     run("umount", &["-l", many.to_str().ok_or("not Unicode")?]) // With all that is below it.
 }
