@@ -18,6 +18,9 @@ param(
     [string]$Range = ''
 )
 $ErrorActionPreference = 'Stop'
+# git writes UTF-8. In a console of another code page a name in non-Latin letters would be read
+# wrongly and not be found, and the search would still say "nothing found" (X-T2-1).
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 
 $list = if ($env:KOJAST_PRIVATE_NAMES) { $env:KOJAST_PRIVATE_NAMES } else { Join-Path $HOME '.kojast/private-names.txt' }
 if (-not (Test-Path -LiteralPath $list)) { "no list of names at ${list}: nothing was searched"; exit 2 }
