@@ -127,24 +127,26 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 3 | T2 landing and folding | | T | its reader | done: `6fdb13e`, pull request 78 |
 | 3-2 | T2-2 what the reader's third look left | | T | T2 | todo |
 | 4 | V1 versions | O5 | P3 | T1, to build | done: `8784225`, pull request 85 |
-| 4-2 | V1-2 the version of both sides in `status` and in the message of a mismatch | | P3 | W30b | doing |
+| 4-2 | V1-2 the version of both sides in `status` and in the message of a mismatch | | P3 | W30b | doing: pull request 113 |
 | 5 | T3 the gate | X55, X45, X65 | T | T1, to build | done: `06986a7`, pull request 86 |
 | 6 | W30a a name the system cannot hold | #37: repaired on the phase branch, closes at the merge into `main` | P1 | W26c; T1 | done: `98f9212`, pull request 89 |
 | 7 | W30b the root and the reading thread | #57 and #42: repaired on the phase branch, close at the merge into `main`; #45 with W30b-2 | P2 | W26c; T1 | done: `5fd5b5e`, pull request 91; the rest is W30b-2 |
 | 7-2 | W30b-2 the rest of issue 45 | #45: repaired on the phase branch, closes at the merge into `main` | P2 | W30b | done: `9118daf`, pull request 96 |
-| 7-3 | W30b-3 a false `complete` after the folder above the root is moved away and back | #99 and #103 | P2 | W30b-2 | doing: pull request 108 |
+| 7-3 | W30b-3 a false `complete` after the folder above the root is moved away and back | #99 and #103: repaired on the phase branch, close at the merge into `main` | P2 | W30b-2 | done: `e0f25ad`, pull request 108; the swap is W30b-4 |
+| 7-4 | W30b-4 another folder at the path of the root for a moment (K237) | #115 | P2 | W30d | todo |
 | 8 | W26d1 a huge answer is refused early | #51: repaired on the phase branch, closes at the merge into `main`. Memory is bounded while answers are made; finished ones are held until read, up to 10 s and 32 MB each (X-W26d1-1); most of X69, X72 | P3 | V1 | done: `aa30303`, pull request 94 |
 | 8-2 | W26d1-2 an answer that waited for its turn says how old it is; what else the cold reader found there (X122, X125 to X127, X129) | #102: repaired on the phase branch, closes at the merge into `main` | P3 | W26d1 | done: `fd102a9`, pull request 105 |
 | 9 | EX1 Everything 1.5 (E0) and search below a folder, with filters (E1) | O7 | E | T1, for its measuring | done: `88e9e55`, pull request 92 |
 | 9-2 | EX1-2 Everything 1.5 on the whole drive, at Mark 1's window | O7 | E | EX1; Mark 1's window | done: in Mark 1's window, pull request 106 (X131, X132) |
 | | **Mark 1: the first measuring window, cold read, report** | | | | done: 2026-12-31, on `aa30303` |
-| 10 | W30c folders on another file system say so | #65; #35 on Linux | P1 | W30a; T4 for `mounts` | doing: pull request 107 |
-| 11 | W45 the Windows feed | #36, #46, #37 for events | the next free seat | its third point: W30a | doing: pull request 110 |
-| 12 | W30d the live rules, two points | #49, #50 | P2 | W30b | todo |
-| 13 | W40s a small soak on the hosted machines | X15; X73 | T | T4 | doing: pull request 109 |
+| 10 | W30c folders on another file system say so | #65: repaired on the phase branch, closes at the merge into `main`; #35 on Linux: repaired on the phase branch, stays open for Windows (W30f) | P1 | W30a; T4 for `mounts` | done: `4e8352c`, pull request 107 |
+| 11 | W45 the Windows feed | #36, #46, #37 for events (K238) | the next free seat | its third point: W30a | doing: pull request 110 |
+| 12 | W30d the live rules, two points | #49, #50 | P2 | W30b | doing |
+| 13 | W40s a small soak on the hosted machines | X15; X73 | T | T4 | doing: pull request 109, in its mend round |
+| 13-2 | W40s-2 what grows with changes on Windows, measured (K235); before T2-2 | | T | W40s | todo |
 | 14 | EX2 a start from a saved index (E4), the whole path, "or" and "not" (E2), the notes N1 and N2 | | E | | todo |
 | | **Mark 2** | | | | todo |
-| 15 | W30m the table of mounts is watched | #34 | P1 | W30c | todo |
+| 15 | W30m the table of mounts is watched | #34, #112 | P1 | W30c | doing: pull request 114 |
 | 16 | T5 the musts counted | X41 | T | | todo |
 | 17 | W42a Windows: the pipe and what a client accepts | #53, #59, #60, #61, #64 | P3 | | todo |
 | 18 | W26d2 rows written as they are made | X71, the peak must, the rest of #47 | P3 | W26d1 | todo |

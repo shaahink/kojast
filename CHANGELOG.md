@@ -20,6 +20,7 @@ Protocol 1, saved file format 1.
 - On Windows a listed file whose name holds a colon, such as `12:30.log`, was an entry that a search found and is now a failed name: a search does not find it, and the answer is `partial`. <!-- L-W30a-3 -->
 - On Windows an engine does not start if its folder cannot be listed for a reason that is neither a refusal nor that it is gone, and says why. Before, it started and named the folder as a problem. <!-- L-W30b-4 -->
 - Answers over 256 KB are made one at a time. One that had to wait and is not made within 5 seconds is an error with the code `busy`. <!-- L-W26d1-3 -->
+- On Linux, an index of a whole system that includes `/proc` or `/sys` is `partial`, as these do not report their changes. <!-- L-W30c-3 -->
 
 ### Fixed
 
@@ -30,15 +31,18 @@ Protocol 1, saved file format 1.
 - A question whose answer is far over the 32 MB limit is refused at once, before its rows are gathered (#51). <!-- L-W26d1-1 -->
 - A large answer that waited for others could say `live` and lack a change that the engine knew by then (#102). <!-- L-W26d1-2-1 -->
 - What could not be read or watched while a folder above the indexed one was shut, or a disk failed for a moment, is asked for again also if that had passed before anybody noticed. Before, it could stay named and the answers `partial` (#45). <!-- L-W30b-2-1 -->
+- On Linux, when a folder above the indexed one was renamed away and back, with nothing put in its place, while nobody asked, answers could say `complete` with entries missing (#99), or a folder could stay unwatched without being named (#103). Now the engine ends and says that the root was gone, or goes on with everything. <!-- L-W30b-3-1 -->
+- On Windows the errors for a network share that cannot be reached (53 and 67) no longer count as "the folder is gone": the answers are `partial`, and the folder is named under `failed_entries`, or under `unwatched_folders` if it is the root. <!-- L-W30b-3-2 -->
+- On Linux, a folder on a network drive or another file system that does not report every change is named under the unwatched folders with its kind, and the answer is `partial`. Before, changes made by another computer were missed while the answer said `complete` (#35, which stays open for Windows). <!-- L-W30c-1 -->
+- On Linux, when the system's limit of watches is reached, the reason says so and names the setting, no longer "No space left on device" (#65). <!-- L-W30c-2 -->
 
 ### Known
 
 Faults that a user can meet on this branch today. A number with # is the issue's on GitHub; one with X is a row of `tracker/phase-4/findings.md`.
 
-- If the folder above the indexed one is renamed away and back while the engine runs, entries can be missing, up to all of them, and the answer still says `complete` (#99). The repair is in work.
-- On Linux, after the same, a folder can be left without a watch and without being named: its later changes are missed, and the answer still says `complete` (#103). The repair is in work.
-- On Linux, a single file mounted into a watched folder keeps its old size in the index, and the answer still says `complete` and `live` (X141).
+- On Linux, a single file mounted into a watched folder keeps its old size in the index, and the answer still says `complete` and `live` (#112).
 - On Linux, the first `status` after events were lost can say `live` once, before the engine has read of the loss (X133).
+- On Linux, if another folder has the path of the indexed one for a moment, and something changes in the real one meanwhile, the index can keep wrong entries or miss some, and folders can stay unwatched, while answers say `complete` and `live` (#115). <!-- L-W30b-3-3 -->
 
 ## 0.1.0, 2026-12-31
 
