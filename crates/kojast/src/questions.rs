@@ -155,34 +155,163 @@ impl Questions {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, channel};
 
     use kojast_core::live::{Listing, Live, Look, Work};
 
+    use serde_json::Value;
+
     use super::*;
+    use crate::protocol::ROWS_MADE;
     use crate::snapshot::Snapshot;
     use crate::{Entry, Kind};
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    fn file(size: u64) -> Look {
+        Look::Entry(Entry {
+            kind: Kind::File,
+            size: Some(size),
+            modified: 0,
+        })
+    }
+
     /// About a root with 20,000 files, searched by two threads, for an owner that is not there.
     fn questions() -> Fallible<(Questions, Receiver<Message>)> {
+        questions_about(|_| (0..20_000).map(|n| (format!("file {n:05}").into(), file(1))))
+    }
+
+    /// The same, about a root whose folders have these names in them.
+    fn questions_about<T: Iterator<Item = (OsString, Look)>>(
+        names_in: impl Fn(&Path) -> T,
+    ) -> Fallible<(Questions, Receiver<Message>)> {
         let mut live = Live::new();
-        let entry = Entry {
-            kind: Kind::File,
-            size: Some(1),
-            modified: 0,
-        };
-        let names = (0..20_000).map(|n| (format!("file {n:05}").into(), Look::Entry(entry)));
-        if let Some(Work::List(root, point)) = live.next_work() {
-            live.listed(&root, point, Listing::Names(names.collect()))?;
+        while let Some(work) = live.next_work() {
+            if let Work::List(folder, point) = work {
+                let names = names_in(&folder).collect();
+                live.listed(&folder, point, Listing::Names(names))?;
+            }
         }
         let latest = Latest::new(Snapshot::of(&live), || 1, || Ok(None));
         let (owner, messages) = channel();
         let or_else = String::new();
         let questions = Questions::new(Path::new("r"), Arc::new(latest), 2, or_else, owner)?;
         Ok((questions, messages))
+    }
+
+    /// Issue 51. Nothing has to be made to know that 20,000 rows are more than this.
+    #[test]
+    fn an_answer_far_over_the_bound_is_refused_before_a_row_is_made() -> Fallible<()> {
+        let (questions, _messages) = questions()?;
+        for sort in ["path", "size"] {
+            ROWS_MADE.set(0);
+            let line = format!(r#"{{"search":"file","limit":0,"sort":"{sort}"}}"#);
+            let answer = questions.answer(&line, 500_000).ok_or("no answer")?;
+            let answer: Value = serde_json::from_slice(&answer)?;
+            assert_eq!(ROWS_MADE.get(), 0, "{sort}");
+            assert_eq!(answer["code"], "too_large", "{sort}");
+            let words = answer["error"].as_str().unwrap_or("none");
+            assert!(words.contains("larger than 500000 bytes"), "{words}");
+        }
+        Ok(())
+    }
+
+    /// X72. Each in a process of its own, which makes the same index and nothing else, so what
+    /// is over the first is held by the answers.
+    #[test]
+    fn eight_large_answers_at_once_hold_no_more_than_two() -> Fallible<()> {
+        let [rest, one, eight] = [0, 1, 8].map(|clients| held(60_000, clients));
+        let (rest, one, eight) = (rest?, one?, eight?);
+        let (one, eight) = (one.saturating_sub(rest), eight.saturating_sub(rest));
+        assert!(one > 1 << 20, "one held {one} bytes, so nothing was seen");
+        assert!(eight <= 2 * one, "one held {one} bytes, eight {eight}");
+        Ok(())
+    }
+
+    /// The most that a process holds at any time, in bytes, which makes an index of so many
+    /// `files` and has it asked for every row by so many `clients` at once.
+    fn held(files: usize, clients: usize) -> Fallible<u64> {
+        let this = std::env::current_exe()?;
+        let name = "questions::tests::many_ask_for_every_row";
+        let output = Command::new(this)
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env("KOJAST_TEST_FILES", files.to_string())
+            .env("KOJAST_TEST_CLIENTS", clients.to_string())
+            .output()?;
+        let said = String::from_utf8_lossy(&output.stdout);
+        let held = said.split("held ").nth(1).and_then(|s| s.split(';').next());
+        let held = held.ok_or_else(|| format!("{output:?}"))?;
+        Ok(held.trim().parse()?)
+    }
+
+    #[test]
+    #[ignore = "the child of the test before, which says how many files and clients"]
+    fn many_ask_for_every_row() -> Fallible<()> {
+        let number = |name| -> Fallible<usize> { Ok(std::env::var(name)?.parse()?) };
+        let clients = number("KOJAST_TEST_CLIENTS")?;
+        let mut questions = made_up(number("KOJAST_TEST_FILES")?)?.0;
+        questions.patience = HOUR;
+        let all_there = std::sync::Barrier::new(clients);
+        std::thread::scope(|scope| {
+            for _ in 0..clients {
+                scope.spawn(|| {
+                    all_there.wait();
+                    let line = r#"{"search":"e","limit":0,"sort":"size"}"#;
+                    let answer = questions.answer(line, 32 << 20);
+                    assert!(answer.is_some_and(|line| line.starts_with(b"{\"status\"")));
+                });
+            }
+        });
+        println!("held {};", most_held()?);
+        Ok(())
+    }
+
+    /// In folders of 500, so that making it takes little more than it holds.
+    fn made_up(files: usize) -> Fallible<(Questions, Receiver<Message>)> {
+        let folder = Entry {
+            kind: Kind::Folder,
+            size: None,
+            modified: 0,
+        };
+        questions_about(|above| {
+            let (count, is_root) = match above.as_os_str().is_empty() {
+                true => (files / 500, true),
+                false => (500, false),
+            };
+            (0..count).map(move |n| match is_root {
+                true => (
+                    format!("folder with a name {n:05}").into(),
+                    Look::Entry(folder),
+                ),
+                false => {
+                    let size = n as u64 * 7919 % 10_007;
+                    (
+                        format!("File with a longer name {n:05}.txt").into(),
+                        file(size),
+                    )
+                }
+            })
+        })
+    }
+
+    /// By this process, as the system counted it.
+    fn most_held() -> Fallible<u64> {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            let most = status.split("VmHWM:").nth(1).ok_or("no VmHWM")?;
+            let most = most.split_whitespace().next().ok_or("no number")?;
+            return Ok(most.parse::<u64>()? * 1024);
+        }
+        let (id, what) = (std::process::id(), "PeakPagedMemorySize64");
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!("(Get-Process -Id {id}).{what}"))
+            .output()?;
+        Ok(String::from_utf8(output.stdout)?.trim().parse()?)
     }
 
     /// X52. The entries are looked at before the first row is written, so the time is over

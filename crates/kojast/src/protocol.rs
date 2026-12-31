@@ -366,7 +366,16 @@ pub struct Answer<'a> {
 
 /// Each row is made when it is written.
 fn write_rows<S: Serializer>(results: &Hits, out: S) -> Result<S::Ok, S::Error> {
-    out.collect_seq(results.rows())
+    let rows = results.rows();
+    #[cfg(test)]
+    let rows = rows.inspect(|_| ROWS_MADE.set(ROWS_MADE.get() + 1));
+    out.collect_seq(rows)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many rows this thread has made to write or to count them.
+    pub(crate) static ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// An [`Answer`] that came from another process.
@@ -630,14 +639,14 @@ mod tests {
         Ok(())
     }
 
-    /// The two errors about a bound. The others: `each_error_is_byte_for_byte_that_of_version_1`.
+    /// The two errors about a bound. A client of version 1 passes over the code. The others: `each_error_is_byte_for_byte_that_of_version_1`.
     #[test]
-    fn an_error_about_a_bound_is_byte_for_byte_that_of_version_1() -> TestResult {
+    fn an_error_about_a_bound_is_byte_for_byte_this() -> TestResult {
         let line = String::from_utf8(Refusal::LineTooLong(65536).line())?;
         let expected = r#"{"error":"the line is longer than 65536 bytes"}"#;
         assert_eq!(line, format!("{expected}\n"));
         let line = String::from_utf8(to_line(&"longer", 7, ", or \"else\" \u{202e}")?)?;
-        let expected = r#"{"error":"the answer would be larger than 7 bytes; ask for less, with limit and problems, or \"else\" \u202e"}"#;
+        let expected = r#"{"error":"the answer would be larger than 7 bytes; ask for less, with limit and problems, or \"else\" \u202e","code":"too_large"}"#;
         assert_eq!(line, format!("{expected}\n"));
         Ok(())
     }
