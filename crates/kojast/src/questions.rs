@@ -2,11 +2,17 @@
 //! the engine's own input. An answer is made from the latest snapshot (`snapshot.rs`), so the
 //! thread that owns the index knows nothing of it and goes on with the changes meanwhile. It
 //! is told only of what a question finds out: news of the root, and a failure in this program.
+//!
+//! **A large answer** is counted before it is made. If the counts of its rows and problems
+//! alone say that it is over the bound, not one row is made. The others are made one at a time,
+//! so that eight clients who ask for everything do not hold it eight times.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use kojast_core::{Caller, Stop, Stopped, Wanted};
@@ -14,7 +20,9 @@ use kojast_core::{Caller, Stop, Stopped, Wanted};
 use crate::answer::search_trusting;
 use crate::engine::Message;
 use crate::pool::Pool;
-use crate::protocol::{Refusal, Request, Taken, to_line, to_line_until};
+use crate::protocol::{
+    LEAST_ROW, Line, Refusal, Request, StatusRequest, Taken, Written, length_of, line_of,
+};
 use crate::snapshot::{Latest, Reading};
 use crate::{Error, Query};
 
@@ -22,12 +30,75 @@ use crate::{Error, Query};
 /// build makes rows some ten times slower, and its tests ask for the largest answer there is.
 const SEARCH_PATIENCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 30 } else { 5 });
 
+/// An answer of more bytes than this is large (`docs/decisions.md`, K82).
+const LARGE: usize = 256 << 10;
+
+/// What [`Stop`] points to.
+type AskToStop = dyn Fn() -> bool + Send + Sync;
+
+/// The turn to make a large answer. One has it at a time, and it goes on in the order in which
+/// it was asked for: else who has just had it could take it again and again.
+#[derive(Default)]
+struct Turns {
+    line: Mutex<InLine>,
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct InLine {
+    /// The first has the turn, and the others wait.
+    numbers: VecDeque<u64>,
+    next: u64,
+}
+
+/// Given back when this is dropped, so also after an error, a panic or for a client that
+/// has left meanwhile.
+struct Turn<'a> {
+    of: &'a Turns,
+    /// Somebody was before it, so it had less than the patience for itself.
+    has_waited: bool,
+}
+
+impl Turns {
+    /// Waits for it so long at the most.
+    fn take(&self, patience: Duration) -> Option<Turn<'_>> {
+        // Nothing that can panic is done with the lock held, so a broken one says nothing.
+        let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = line.next;
+        line.next += 1;
+        let has_waited = !line.numbers.is_empty();
+        line.numbers.push_back(number);
+        let is_not_first = |line: &mut InLine| line.numbers.front() != Some(&number);
+        let waited = self.moved.wait_timeout_while(line, patience, is_not_first);
+        let (mut line, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() {
+            line.numbers.retain(|other| *other != number);
+            return None;
+        }
+        Some(Turn {
+            of: self,
+            has_waited,
+        })
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let line = self.of.line.lock();
+        line.unwrap_or_else(PoisonError::into_inner)
+            .numbers
+            .pop_front();
+        self.of.moved.notify_all();
+    }
+}
+
 /// All that an answer needs, for any number of threads at once.
 pub(crate) struct Questions {
     /// The root as answers show it.
     root: PathBuf,
     latest: Arc<Latest>,
     searchers: Pool,
+    turns: Turns,
     /// [`SEARCH_PATIENCE`], but for a test.
     pub patience: Duration,
     /// Said when an answer is too large; see [`Refusal`].
@@ -53,6 +124,7 @@ impl Questions {
             root: root.to_path_buf(),
             latest,
             searchers: Pool::new(searchers)?,
+            turns: Turns::default(),
             patience: SEARCH_PATIENCE,
             or_else,
             owner,
@@ -94,10 +166,7 @@ impl Questions {
         }
         let answer = match Request::read(line) {
             Ok(Request::Search(request)) => self.search(&reading, &(&request).into(), bound),
-            Ok(Request::Status(request)) => {
-                let report = reading.snapshot.report(reading.unapplied, request.problems);
-                to_line(&report, bound, &self.or_else)
-            }
+            Ok(Request::Status(request)) => self.status(&reading, &request, bound),
             Err(refusal) => Ok(refusal.line()),
         };
         answer.map(Some)
@@ -108,28 +177,138 @@ impl Questions {
         self.amid_question.call();
         let taken = Taken::at(&self.root, reading.taken_at, reading.now);
         let snapshot = &reading.snapshot;
-        let trust = snapshot.trust(reading.unapplied, query.problems, taken);
+        // Its lists are filled when it is known that they fit; here they only count.
+        let trust = snapshot.trust(reading.unapplied, 1, taken.clone());
         let wanted = match Wanted::new(query) {
             Ok(wanted) => wanted,
             Err(why) => return Ok(Refusal::TooManyWords(why).line()),
         };
-        let stop = self.stop();
+        let begin = Instant::now();
+        let stop = self.stop(begin);
         let index = &snapshot.index;
         let found = match reading.is_catching_up() {
             true => search_trusting(index, trust, query, &wanted, &Caller, &stop),
             false => search_trusting(index, trust, query, &wanted, &self.searchers, &stop),
         };
-        let line = match found {
-            Ok(found) => to_line_until(&found, bound, &self.or_else, &*stop)?,
-            Err(Stopped::Asked) => None,
+        let mut found = match found {
+            Ok(found) => found,
+            Err(Stopped::Asked) => return Ok(self.stopped()),
             Err(why) => return Err(Error::Search(why)),
         };
-        Ok(line.unwrap_or_else(|| Refusal::SearchStopped(self.patience.as_secs()).line()))
+        let rows = match query.limit {
+            0 => found.total,
+            limit => found.total.min(limit),
+        };
+        let least = rows * LEAST_ROW + found.trust.least_of_problems(query.problems);
+        let answer = || {
+            found.trust = snapshot.trust(reading.unapplied, query.problems, taken);
+            found
+        };
+        self.line(answer, least, bound, begin, &*stop)
     }
 
-    /// Says that it is enough when a search that begins now has had its time.
-    fn stop(&self) -> Stop {
-        let (begin, patience) = (Instant::now(), self.patience);
+    fn status(
+        &self,
+        reading: &Reading,
+        request: &StatusRequest,
+        bound: usize,
+    ) -> Result<Vec<u8>, Error> {
+        let report = |problems| reading.snapshot.report(reading.unapplied, problems);
+        let least = report(1).trust.least_of_problems(request.problems);
+        let report = || report(request.problems);
+        self.line(report, least, bound, Instant::now(), &|| false)
+    }
+
+    /// The line for an `answer` that takes `least` bytes or more, or the error in its place.
+    /// Up to [`LARGE`] it is just made.
+    fn line<T: Line + Send>(
+        &self,
+        answer: impl FnOnce() -> T + Send,
+        least: usize,
+        bound: usize,
+        begin: Instant,
+        stop: &AskToStop,
+    ) -> Result<Vec<u8>, Error> {
+        if least > bound {
+            return Ok(self.too_large(bound));
+        }
+        if least > LARGE {
+            return self.large_line(answer, bound, begin, stop);
+        }
+        let answer = answer();
+        match line_of(&answer, bound.min(LARGE), 0, stop)? {
+            Written::TooLarge if bound > LARGE => {
+                self.large_line(move || answer, bound, begin, stop)
+            }
+            line => Ok(self.or_error(line, bound)),
+        }
+    }
+
+    /// Waits for the turn, counts the line, and makes it if it is within the bound, in no more
+    /// room than it needs. On a thread of its own: the allocator of Linux gives each thread a
+    /// part of the memory and keeps there what was given back, so eight clients would hold it
+    /// eight times all the same. The part of a thread that has ended goes to the next.
+    fn large_line<T: Line>(
+        &self,
+        answer: impl FnOnce() -> T + Send,
+        bound: usize,
+        begin: Instant,
+        stop: &AskToStop,
+    ) -> Result<Vec<u8>, Error> {
+        let patience = self.patience.saturating_sub(begin.elapsed());
+        let busy = || Refusal::Busy(self.patience.as_secs()).line();
+        let Some(turn) = self.turns.take(patience) else {
+            return Ok(busy());
+        };
+        let mut answer = Some(answer);
+        let mut make = || -> Result<_, Error> {
+            // It may have waited, and what comes next can be a sort, which is not stopped.
+            let Some(answer) = answer.take().filter(|_| !stop()) else {
+                return Ok(Written::Stopped);
+            };
+            let answer = answer();
+            Ok(match length_of(&answer, bound, stop)? {
+                Written::Whole(length) => line_of(&answer, length, length + 1, stop)?,
+                Written::TooLarge => Written::TooLarge,
+                Written::Stopped => Written::Stopped,
+            })
+        };
+        let made = thread::scope(|scope| {
+            let maker = thread::Builder::new().spawn_scoped(scope, &mut make);
+            maker.ok().map(|maker| maker.join()) // Dropped: this thread makes it then.
+        });
+        let line = match made {
+            Some(Ok(line)) => line,
+            Some(Err(panic)) => resume_unwind(panic),
+            None => make(),
+        };
+        Ok(match line? {
+            // The wait took of its time, so asked again it may well be made.
+            Written::Stopped if turn.has_waited => busy(),
+            line => self.or_error(line, bound),
+        })
+    }
+
+    fn or_error(&self, line: Written<Vec<u8>>, bound: usize) -> Vec<u8> {
+        match line {
+            Written::Whole(line) => line,
+            Written::TooLarge => self.too_large(bound),
+            Written::Stopped => self.stopped(),
+        }
+    }
+
+    fn too_large(&self, bound: usize) -> Vec<u8> {
+        let or_else = self.or_else.clone();
+        Refusal::AnswerTooLarge { bound, or_else }.line()
+    }
+
+    fn stopped(&self) -> Vec<u8> {
+        Refusal::SearchStopped(self.patience.as_secs()).line()
+    }
+
+    /// Says that it is enough when a search that began then has had its time.
+    fn stop(&self, begin: Instant) -> Stop {
+        let patience = self.patience;
         #[cfg(test)]
         let panics = self.stops_with_a_panic;
         Arc::new(move || {
@@ -155,34 +334,400 @@ impl Questions {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, channel};
 
     use kojast_core::live::{Listing, Live, Look, Work};
 
+    use serde_json::Value;
+
     use super::*;
+    use crate::protocol::{ROWS_MADE, to_line};
     use crate::snapshot::Snapshot;
     use crate::{Entry, Kind};
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
+    /// Longer than any wait here takes, and short enough for a test that waits in vain to end.
+    const LIMIT: Duration = Duration::from_secs(120);
+
+    fn file(size: u64) -> Look {
+        Look::Entry(Entry {
+            kind: Kind::File,
+            size: Some(size),
+            modified: 0,
+        })
+    }
+
     /// About a root with 20,000 files, searched by two threads, for an owner that is not there.
     fn questions() -> Fallible<(Questions, Receiver<Message>)> {
+        questions_about(|_| (0..20_000).map(|n| (format!("file {n:05}").into(), file(1))))
+    }
+
+    /// The same, about a root whose folders have these names in them.
+    fn questions_about<T: Iterator<Item = (OsString, Look)>>(
+        names_in: impl Fn(&Path) -> T,
+    ) -> Fallible<(Questions, Receiver<Message>)> {
         let mut live = Live::new();
-        let entry = Entry {
-            kind: Kind::File,
-            size: Some(1),
-            modified: 0,
-        };
-        let names = (0..20_000).map(|n| (format!("file {n:05}").into(), Look::Entry(entry)));
-        if let Some(Work::List(root, point)) = live.next_work() {
-            live.listed(&root, point, Listing::Names(names.collect()))?;
+        while let Some(work) = live.next_work() {
+            if let Work::List(folder, point) = work {
+                let names = names_in(&folder).collect();
+                live.listed(&folder, point, Listing::Names(names))?;
+            }
         }
         let latest = Latest::new(Snapshot::of(&live), || 1, || Ok(None));
         let (owner, messages) = channel();
         let or_else = String::new();
         let questions = Questions::new(Path::new("r"), Arc::new(latest), 2, or_else, owner)?;
         Ok((questions, messages))
+    }
+
+    /// Issue 51. Nothing has to be made to know that 20,000 rows are more than this.
+    #[test]
+    fn an_answer_far_over_the_bound_is_refused_before_a_row_is_made() -> Fallible<()> {
+        let (questions, _messages) = questions()?;
+        // Whoever makes one on another thread needs it, and would be told that others are busy.
+        let _turn = questions.turns.take(LIMIT);
+        for sort in ["path", "size"] {
+            ROWS_MADE.set(0);
+            let line = format!(r#"{{"search":"file","limit":0,"sort":"{sort}"}}"#);
+            let answer = questions.answer(&line, 500_000).ok_or("no answer")?;
+            let answer: Value = serde_json::from_slice(&answer)?;
+            assert_eq!(ROWS_MADE.get(), 0, "{sort}");
+            assert_eq!(answer["code"], "too_large", "{sort}");
+            let words = answer["error"].as_str().unwrap_or("none");
+            assert!(words.contains("larger than 500000 bytes"), "{words}");
+        }
+        Ok(())
+    }
+
+    /// To the byte, on both sides of [`LARGE`], whether the count of the rows says it already
+    /// or not. What is made is the same with any bound.
+    #[test]
+    fn an_answer_of_exactly_the_bound_is_sent_and_one_byte_more_is_not() -> Fallible<()> {
+        let (questions, _messages) = questions()?;
+        for limit in [1, 4000, 5000, 0] {
+            for sort in ["path", "size"] {
+                let line = format!(r#"{{"search":"file","limit":{limit},"sort":"{sort}"}}"#);
+                let whole = questions.answer(&line, usize::MAX).ok_or("no answer")?;
+                let rows = serde_json::from_slice::<Value>(&whole)?["results"].take();
+                let expected = if limit == 0 { 20_000 } else { limit };
+                assert_eq!(rows.as_array().map(Vec::len), Some(expected), "{line}");
+                let length = whole.len() - 1;
+                assert_eq!(questions.answer(&line, length).as_ref(), Some(&whole));
+                if length > LARGE {
+                    assert_eq!(whole.capacity(), whole.len(), "more room than it needs");
+                }
+                let refused = questions.answer(&line, length - 1).ok_or("no answer")?;
+                let refused: Value = serde_json::from_slice(&refused)?;
+                assert_eq!(refused["code"], "too_large", "{line}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Its count says nothing, so this is found out while it is written.
+    #[test]
+    fn one_row_longer_than_a_large_answer_is_sent_whole() -> Fallible<()> {
+        let name = "n".repeat(50_000);
+        let folder = Entry {
+            kind: Kind::Folder,
+            size: None,
+            modified: 0,
+        };
+        let (questions, _messages) = questions_about(|above| {
+            let depth = above.components().count();
+            let next = match depth {
+                7 => file(1),
+                _ => Look::Entry(folder),
+            };
+            (depth < 8)
+                .then(|| (format!("{depth}{name}").into(), next))
+                .into_iter()
+        })?;
+        let line = r#"{"search":"7n"}"#;
+        let answer = questions.answer(line, 32 << 20).ok_or("no answer")?;
+        assert!(answer.len() > LARGE + 100_000, "{}", answer.len());
+        let answer: Value = serde_json::from_slice(&answer)?;
+        let path: PathBuf = (0..8).map(|depth| format!("{depth}{name}")).collect();
+        assert_eq!(answer["results"][0]["path"], serde_json::json!(path));
+        assert_eq!(answer["total"], 1);
+        for bound in [1000, LARGE, LARGE + 1] {
+            let refused = questions.answer(line, bound).ok_or("no answer")?;
+            let refused: Value = serde_json::from_slice(&refused)?;
+            assert_eq!(refused["code"], "too_large");
+        }
+        Ok(())
+    }
+
+    /// About 20,000 entries that failed: a large answer whose time is not that of a search, so
+    /// without any patience it shows only whether the turn was free.
+    fn questions_about_problems() -> Fallible<Questions> {
+        let mut live = Live::new();
+        for n in 0..20_000 {
+            live.failed
+                .insert(format!("failed {n}").into(), "no".into());
+        }
+        let latest = Latest::new(Snapshot::of(&live), || 1, || Ok(None));
+        // Nobody reads the messages: there are none.
+        let owner = channel().0;
+        let mut questions =
+            Questions::new(Path::new("r"), Arc::new(latest), 1, String::new(), owner)?;
+        questions.patience = Duration::ZERO;
+        Ok(questions)
+    }
+
+    const ALL_PROBLEMS: &str = r#"{"status":true,"problems":0}"#;
+
+    fn field(answer: Option<Vec<u8>>, name: &str) -> Fallible<Value> {
+        let answer = answer.ok_or("the engine ended")?;
+        Ok(serde_json::from_slice::<Value>(&answer)?[name].take())
+    }
+
+    #[test]
+    fn who_gets_no_turn_is_told_by_a_code_and_a_small_answer_needs_none() -> Fallible<()> {
+        let questions = questions_about_problems()?;
+        let turn = questions.turns.take(LIMIT);
+        assert_eq!(
+            field(questions.answer(ALL_PROBLEMS, usize::MAX), "code")?,
+            "busy"
+        );
+        let count =
+            field(questions.answer("status", usize::MAX), "failed_entries")?["count"].take();
+        assert_eq!(count, 20_000);
+        // It would be refused in any case, so it does not wait for that.
+        let refused = questions.answer(ALL_PROBLEMS, 400_000);
+        assert_eq!(field(refused, "code")?, "too_large");
+        drop(turn);
+        let list = field(questions.answer(ALL_PROBLEMS, usize::MAX), "failed_entries")?;
+        assert_eq!(list["first"].as_array().map(Vec::len), Some(20_000));
+        Ok(())
+    }
+
+    /// Its time went into the waiting, so to ask again can help, and a program is told so. Who
+    /// did not wait is told that the search was stopped.
+    #[test]
+    fn who_gets_the_turn_too_late_is_told_by_the_same_code() -> Fallible<()> {
+        let mut questions = questions_about_problems()?;
+        questions.patience = LIMIT;
+        let reading = questions.latest.read().ok_or("no state")?;
+        // With its turn the time is over.
+        let ask = || {
+            let report = || reading.snapshot.report(reading.unapplied, 0);
+            let line = questions.line(report, LARGE + 1, usize::MAX, Instant::now(), &|| true);
+            line.map_err(|e| e.to_string())
+        };
+        let waiting = || {
+            questions
+                .turns
+                .line
+                .lock()
+                .map_or(2, |line| line.numbers.len())
+        };
+        let turn = questions.turns.take(LIMIT);
+        let late = thread::scope(|scope| {
+            let late = scope.spawn(ask);
+            while waiting() < 2 && !late.is_finished() {
+                thread::yield_now();
+            }
+            drop(turn);
+            late.join()
+        });
+        let late = late.map_err(|_| "a panic")??;
+        assert_eq!(field(Some(late), "code")?, "busy");
+        assert_eq!(field(Some(ask()?), "code")?, Value::Null);
+        Ok(())
+    }
+
+    /// After an answer, a refusal that needed the count, and a panic the turn is free, and it
+    /// goes to who waits for it, also if that one's client has left: nobody reads its answer.
+    #[test]
+    fn a_turn_is_always_given_back() -> Fallible<()> {
+        let mut questions = questions_about_problems()?;
+        let is_free = |questions: &Questions| questions.turns.take(Duration::ZERO).is_some();
+        // Less than it takes and more than its count says.
+        let refused = questions.answer(ALL_PROBLEMS, 500_000);
+        assert_eq!(field(refused, "code")?, "too_large");
+        assert!(is_free(&questions));
+        let panics = catch_unwind(AssertUnwindSafe(|| {
+            let _turn = questions.turns.take(LIMIT);
+            assert!(is_free(&questions), "on purpose");
+        }));
+        assert!(panics.is_err() && is_free(&questions));
+
+        questions.patience = LIMIT;
+        let turn = questions.turns.take(LIMIT);
+        let done = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    drop(questions.answer(ALL_PROBLEMS, usize::MAX));
+                    done.fetch_add(1, Ordering::SeqCst);
+                });
+            }
+            assert_eq!(done.load(Ordering::SeqCst), 0);
+            drop(turn);
+        });
+        assert_eq!(done.load(Ordering::SeqCst), 3);
+        assert!(is_free(&questions));
+        Ok(())
+    }
+
+    /// Also past one who has given up.
+    #[test]
+    fn turns_are_had_in_the_order_they_were_asked_for() -> Fallible<()> {
+        let turns = Turns::default();
+        let waiting =
+            || -> Fallible<usize> { Ok(turns.line.lock().map_err(|_| "a panic")?.numbers.len()) };
+        let had = Mutex::new(Vec::new());
+        let first = turns.take(LIMIT);
+        thread::scope(|scope| -> Fallible<()> {
+            for n in 0..5 {
+                let (turns, had) = (&turns, &had);
+                scope.spawn(move || {
+                    let turn = turns.take(LIMIT);
+                    if turn.is_some() {
+                        had.lock().unwrap_or_else(PoisonError::into_inner).push(n);
+                    }
+                    drop(turn);
+                });
+                while waiting()? < n + 2 {
+                    thread::yield_now();
+                }
+                assert!(turns.take(Duration::ZERO).is_none());
+            }
+            drop(first);
+            Ok(())
+        })?;
+        assert_eq!(*had.lock().map_err(|_| "a panic")?, [0, 1, 2, 3, 4]);
+        assert_eq!(waiting()?, 0);
+        Ok(())
+    }
+
+    /// Times and bytes on the tree of X69, printed and judged by nobody.
+    #[test]
+    #[ignore = "measures and judges nothing"]
+    fn every_row_in_numbers() -> Fallible<()> {
+        let (questions, _messages) = made_up(200_000)?;
+        for sort in ["size", "path"] {
+            let line = format!(r#"{{"search":"e","limit":0,"sort":"{sort}"}}"#);
+            let mut times = Vec::new();
+            let mut length = 0;
+            for _ in 0..21 {
+                let begin = Instant::now();
+                length = questions
+                    .answer(&line, 32 << 20)
+                    .map_or(0, |line| line.len());
+                times.push(begin.elapsed().as_millis());
+            }
+            times.sort_unstable();
+            println!(
+                "by {sort}: {length} bytes, ms {} {} {}",
+                times[0], times[10], times[20]
+            );
+        }
+        for clients in [0, 1, 8] {
+            println!("{clients} clients: {} bytes held", held(200_000, clients)?);
+        }
+        Ok(())
+    }
+
+    /// X72. Each in a process of its own, which makes the same index and nothing else, so what
+    /// is over the first is held by the answers.
+    #[test]
+    fn eight_large_answers_at_once_hold_no_more_than_two() -> Fallible<()> {
+        let [rest, one, eight] = [0, 1, 8].map(|clients| held(30_000, clients));
+        let (rest, one, eight) = (rest?, one?, eight?);
+        let (one, eight) = (one.saturating_sub(rest), eight.saturating_sub(rest));
+        assert!(one > 1 << 20, "one held {one} bytes, so nothing was seen");
+        assert!(eight <= 2 * one, "one held {one} bytes, eight {eight}");
+        Ok(())
+    }
+
+    /// The most that a process holds at any time, in bytes, which makes an index of so many
+    /// `files` and has it asked for every row by so many `clients` at once.
+    fn held(files: usize, clients: usize) -> Fallible<u64> {
+        let this = std::env::current_exe()?;
+        let name = "questions::tests::many_ask_for_every_row";
+        let output = Command::new(this)
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env("KOJAST_TEST_FILES", files.to_string())
+            .env("KOJAST_TEST_CLIENTS", clients.to_string())
+            .output()?;
+        let said = String::from_utf8_lossy(&output.stdout);
+        let held = said.split("held ").nth(1).and_then(|s| s.split(';').next());
+        let held = held.ok_or_else(|| format!("{output:?}"))?;
+        Ok(held.trim().parse()?)
+    }
+
+    #[test]
+    #[ignore = "the child of the test before, which says how many files and clients"]
+    fn many_ask_for_every_row() -> Fallible<()> {
+        let number = |name| -> Fallible<usize> { Ok(std::env::var(name)?.parse()?) };
+        let clients = number("KOJAST_TEST_CLIENTS")?;
+        let mut questions = made_up(number("KOJAST_TEST_FILES")?)?.0;
+        questions.patience = LIMIT;
+        let all_there = std::sync::Barrier::new(clients);
+        thread::scope(|scope| {
+            for _ in 0..clients {
+                scope.spawn(|| {
+                    all_there.wait();
+                    let line = r#"{"search":"e","limit":0,"sort":"size"}"#;
+                    let answer = questions.answer(line, 32 << 20);
+                    let is_whole = answer.is_some_and(|line| line.starts_with(b"{\"status\""));
+                    // The places of an engine do not end after an answer either.
+                    all_there.wait();
+                    assert!(is_whole);
+                });
+            }
+        });
+        println!("held {};", most_held()?);
+        Ok(())
+    }
+
+    /// In folders of 500, so that making it takes little more than it holds.
+    fn made_up(files: usize) -> Fallible<(Questions, Receiver<Message>)> {
+        let folder = Entry {
+            kind: Kind::Folder,
+            size: None,
+            modified: 0,
+        };
+        questions_about(|above| {
+            let (count, is_root) = match above.as_os_str().is_empty() {
+                true => (files / 500, true),
+                false => (500, false),
+            };
+            (0..count).map(move |n| match is_root {
+                true => (
+                    format!("folder with a name {n:05}").into(),
+                    Look::Entry(folder),
+                ),
+                false => {
+                    let size = n as u64 * 7919 % 10_007;
+                    (
+                        format!("File with a longer name {n:05}.txt").into(),
+                        file(size),
+                    )
+                }
+            })
+        })
+    }
+
+    /// By this process, as the system counted it.
+    fn most_held() -> Fallible<u64> {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            let most = status.split("VmHWM:").nth(1).ok_or("no VmHWM")?;
+            let most = most.split_whitespace().next().ok_or("no number")?;
+            return Ok(most.parse::<u64>()? * 1024);
+        }
+        let (id, what) = (std::process::id(), "PeakPagedMemorySize64");
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!("(Get-Process -Id {id}).{what}"))
+            .output()?;
+        Ok(String::from_utf8(output.stdout)?.trim().parse()?)
     }
 
     /// X52. The entries are looked at before the first row is written, so the time is over
@@ -209,10 +754,15 @@ mod tests {
             let found = found.map_err(|e| e.to_string())?;
             let asked = AtomicUsize::new(0);
             let third = || asked.fetch_add(1, Ordering::SeqCst) == 2;
-            assert!(to_line_until(&found, usize::MAX, "", &third)?.is_none());
+            assert_eq!(line_of(&found, usize::MAX, 0, &third)?, Written::Stopped);
             assert_eq!(asked.load(Ordering::SeqCst), 3, "not asked again");
-            let whole = to_line_until(&found, usize::MAX, "", &|| false)?;
-            assert_eq!(whole, Some(to_line(&found, usize::MAX, "")?));
+            // And while they are counted.
+            asked.store(0, Ordering::SeqCst);
+            assert_eq!(length_of(&found, usize::MAX, &third)?, Written::Stopped);
+            assert_eq!(asked.load(Ordering::SeqCst), 3, "not asked again");
+            // The rows are written the short way, and the line is the same.
+            let whole = line_of(&found, usize::MAX, 0, &|| false)?;
+            assert_eq!(whole, Written::Whole(to_line(&found, usize::MAX, "")?));
         }
         Ok(())
     }
@@ -264,7 +814,7 @@ mod tests {
         questions.amid_question.set(panics);
         let questions = Arc::new(questions);
         let asks = Arc::clone(&questions);
-        let answer = std::thread::spawn(move || asks.answer("search file", usize::MAX)).join();
+        let answer = thread::spawn(move || asks.answer("search file", usize::MAX)).join();
         assert!(answer.is_ok_and(|answer| answer.is_none()));
         assert!(matches!(messages.try_recv(), Ok(Message::Ended(Err(_)))));
         assert!(questions.answer("status", usize::MAX).is_none());

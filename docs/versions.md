@@ -35,7 +35,7 @@ It rises by one when one side is from before the change, the other from after it
 | The same, but the old fields are misread without it, such as a unit or a mark that an answer is cut | Yes |
 | The same, but at the top of an answer and named `error` | Yes: a client takes the answer for an error |
 | A new word in a field that is there, such as another `state`, `reasons` or `kind` | Yes: `kojast search` refuses the answer |
-| Other words in an error | No: they are for people. A program reads a code; task W26d1 brings the first. A known debt: until then the desktop window reads the words "the answer would be larger than" (`is_too_large` in `desktop/src/answers.rs`), so who changes those changes the window too |
+| Other words in an error | No: they are for people. A program reads the field `code`, which two errors have: `too_large` and `busy` (`docs/architecture.md`, section 7). A known debt: until task W39 the desktop window still reads the words "the answer would be larger than" (`is_too_large` in `desktop/src/answers.rs`), so who changes those changes the window too |
 
 Tests in `protocol.rs`: `a_first_line_with_or_without_the_version_is_read_by_both_sides`, `a_new_field_in_an_answer_is_passed_over_and_a_new_word_is_not`. The file in which an engine is found carries the same number. `FORMAT` follows the same rule.
 

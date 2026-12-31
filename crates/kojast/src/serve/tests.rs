@@ -421,6 +421,28 @@ fn a_line_too_long_or_not_text_is_an_error_and_the_engine_goes_on() -> Result<()
     })
 }
 
+/// X72. Large answers are made one at a time. These clients are gone when their turn comes, or
+/// while they have it, and it goes on to the next each time.
+#[test]
+fn clients_that_leave_while_they_wait_for_a_large_answer_hold_up_nobody() -> Result<(), String> {
+    limited(|| {
+        let names: Vec<_> = (0..2000)
+            .map(|n| format!("{n}{}", "n".repeat(230)))
+            .collect();
+        let engine = Engine::start(patient(), &names)?;
+        let every_row = r#"{"search":"n","limit":0,"sort":"size"}"#;
+        for _ in 0..3 {
+            let clients: Vec<_> = (0..8).map(|_| engine.connect()).collect::<Result<_, _>>()?;
+            for mut client in clients {
+                writeln!(client.get_mut(), "{every_row}")?;
+            }
+            let answer = engine.ask(every_row)?;
+            assert_eq!(answer["results"].as_array().map(Vec::len), Some(2000 + 1));
+        }
+        Ok(())
+    })
+}
+
 #[test]
 fn an_answer_too_large_is_an_error_and_not_cut() -> Result<(), String> {
     limited(|| {
