@@ -142,7 +142,7 @@ fn take_lines(
         }
     });
     if let Some(filler) = filler {
-        drop(filler); // Not waited for yet: X103.
+        filler.join().map_err(|_| "the filler panicked")??;
     }
     Ok(())
 }
