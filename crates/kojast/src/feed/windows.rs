@@ -62,7 +62,7 @@ pub struct Feed {
     /// What each short name led to when it was last looked up. None after a loss.
     led_to: BTreeMap<PathBuf, OsString>,
     /// Folders in which a short name went, by the records of this batch, and what it had led
-    /// to: see `what_is_old_in`.
+    /// to: see `old_in`.
     shortened: BTreeSet<(PathBuf, Option<OsString>)>,
 }
 
@@ -178,7 +178,7 @@ impl Feed {
             for (folder, was) in std::mem::take(&mut self.shortened) {
                 match was {
                     Some(name) => events.push(Event::Name(folder.join(name), Change::Edited)),
-                    None => events.extend(self.what_is_old_in(&folder)),
+                    None => events.extend(self.old_in(&folder)),
                 }
             }
         }
@@ -190,7 +190,7 @@ impl Feed {
     /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the file is
     /// looked at after the folder is read anew, which ends any listing that is still to come. If
     /// nobody knows which one it was, all are asked, and those that say something else are it.
-    fn what_is_old_in(&self, folder: &Path) -> Vec<Event> {
+    fn old_in(&self, folder: &Path) -> Vec<Event> {
         let full = self.root.join(folder);
         let Listing::Names(names) = list(&full) else {
             return Vec::new();
