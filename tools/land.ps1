@@ -365,6 +365,20 @@ function Assert-SameFiles([string]$Checkout, [string]$GatedBase, [string]$Gated,
     }
 }
 
+# Refuses to land the commits of another open task along with this one, which was cut from its
+# branch. The gate ran over them too, so nothing else tells. Whose a commit is, is told by its title.
+function Assert-OwnCommits([string]$Checkout, [string]$Branch, [string]$Onto, [string]$Head) {
+    $doubtful = @(Invoke-Git $Checkout log --reverse '--format=%H %s' "$Onto..$Head" | Where-Object { $_ -notmatch "^\w+ $([regex]::Escape($Task))(?![\w-])" })
+    if (-not $doubtful) { return }
+    $open = Invoke-Gh pr list --state open --base $Phase --limit 100 --json 'number,headRefName,isCrossRepository' | ConvertFrom-Json
+    foreach ($other in $open | Where-Object { -not $_.isCrossRepository -and $_.headRefName -cne $Branch }) {
+        # A "+" is a commit that the other branch has not, neither itself nor as the same patch.
+        $own = @(Invoke-Git $Checkout cherry "refs/remotes/origin/$($other.headRefName)" $Head $Onto) -match '^\+' -replace '^\+ '
+        $theirs = @($doubtful | Where-Object { ($_ -split ' ')[0] -notin $own })
+        if ($theirs) { Stop-With "these commits are also in pull request $($other.number), $($other.headRefName), which is not landed: $($theirs -join '; '). Land that one first and rebase" }
+    }
+}
+
 # Where the build output of a branch's checkout is, or nothing if there is no such checkout.
 function Get-TaskCheckout([string]$Branch) {
     $at = $null; $found = $null
@@ -478,6 +492,7 @@ function Invoke-Landing {
         }
         $base = Invoke-Git $work merge-base $onto $head
         if (Invoke-Git $work rev-list --merges "$base..$head") { Stop-With "there is a merge commit in $branch" }
+        Assert-OwnCommits $work $branch $onto $head
         # The branch may have been rebased since its gate, by a landing that then stopped. So
         # its first commits must be the gated ones as patches, and the rest the notes only.
         $gatedBase = Invoke-Git $work merge-base $onto $gated
