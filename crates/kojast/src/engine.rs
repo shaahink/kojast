@@ -273,10 +273,12 @@ impl Watcher {
     }
 
     /// One that is closed by now is not named. A full table says nothing of the folder, and with few
-    /// watches all the tree would be listed twice for it.
+    /// watches all the tree would be listed twice for it. Nor does it pass that the file system of
+    /// a folder does not report every change.
     fn not_watched(&mut self, folder: &Path, error: &io::Error) {
         let is_named = self.live.not_watched(folder, error.to_string());
-        if is_named && error.kind() != io::ErrorKind::StorageFull {
+        let stands = [io::ErrorKind::StorageFull, io::ErrorKind::Unsupported];
+        if is_named && !stands.contains(&error.kind()) {
             self.live.watch_has_failed(folder);
         }
     }
@@ -324,8 +326,18 @@ impl Watcher {
         *since = now;
         // Names in it may have changed unseen, so once it is watched, all of it is read in
         // depth. That is too much for each second, so the watch is tried by itself first.
-        if self.live.root_is_open() && self.try_watch(Path::new("")).is_err() {
-            return Ok(()); // Named already.
+        let root = Path::new("");
+        if self.live.root_is_open()
+            && let Err(e) = self.try_watch(root)
+        {
+            let why = e.to_string();
+            // Watched, as far as that goes there, and named for something else: that has passed.
+            let is_back = e.kind() == io::ErrorKind::Unsupported
+                && self.live.unwatched.get(root) != Some(&why);
+            if !is_back {
+                self.live.not_watched(root, why); // So that the next try can tell.
+                return Ok(());
+            }
         }
         self.live.ask_for_root();
         self.do_work()
@@ -1746,6 +1758,111 @@ mod tests {
         }
         fs::remove_dir_all(&folder)?;
         assert_eq!(left, [false, true]);
+        Ok(())
+    }
+
+    /// Its watch is there, and that it does not report every change does not pass. With a made-up
+    /// listing of `/`, so that nothing of the machine is walked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_does_not_report_every_change_is_named_and_read_once() -> TestResult {
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        let list = move |path: &Path| {
+            let is_root = path == Path::new("/");
+            counted.fetch_add(usize::from(!is_root), Ordering::SeqCst);
+            let name = if is_root { "proc" } else { "in it" };
+            let kind = if is_root { Kind::Folder } else { Kind::File };
+            Listing::Names(vec![(name.into(), seen(kind))])
+        };
+        let root = Root {
+            shown: "/".into(),
+            disk: "/".into(),
+        };
+        let (mut feed, _reader, place) = Feed::open(&root.disk)?;
+        feed.watch(Path::new(""))?;
+        let (post, messages) = channel();
+        let list_post = post.clone();
+        let listers = Listers::start_with(1, &root.disk, list, move |folder, point, listing| {
+            let listed = Message::Listed(folder, point, listing);
+            list_post.send(listed).is_ok()
+        })?;
+        let (mut watcher, questions) = watcher_of(root, feed, listers, place, post)?;
+        start(move || drop(watcher.serve(&messages)))?;
+        // Each question looks at the root, with success.
+        for _ in 0..20 {
+            let named = wait_until(&questions, "read", |answer| {
+                answer["pending"] == 0 && answer["entries"] == 2
+            })?;
+            assert_eq!(named["status"], "partial", "{named}");
+            let first = &named["unwatched_folders"]["first"];
+            assert_eq!(first[0]["path"], "proc", "{named}");
+            let why = first[0]["error"].as_str().ok_or("no reason")?;
+            assert!(why.starts_with("on another file system (proc)"), "{why}");
+        }
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
+    /// Its watch is tried each second, as it is always named. One try that fails can end the watch,
+    /// and what changed until the next good one was not reported, so then all is read again, once.
+    /// While the watch holds, nothing is. Each turn is made by hand, with a made-up listing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_root_that_does_not_report_every_change_is_read_again_after_its_watch_was_lost()
+    -> TestResult {
+        let root = Root {
+            shown: "/proc/sys/fs/inotify".into(),
+            disk: "/proc/sys/fs/inotify".into(),
+        };
+        let disk = root.disk.clone();
+        let (mut feed, _reader, place) = Feed::open(&disk)?;
+        assert!(feed.watch(Path::new("")).is_err());
+        let (post, messages) = channel();
+        let list_post = post.clone();
+        let list = |_: &Path| Listing::Names(vec![("f".into(), seen(Kind::File))]);
+        let listers = Listers::start_with(1, &disk, list, move |folder, point, listing| {
+            let listed = Message::Listed(folder, point, listing);
+            list_post.send(listed).is_ok()
+        })?;
+        let (mut watcher, _questions) = watcher_of(root, feed, listers, place, post)?;
+        // The scan, then the turns at which the watch is tried.
+        let mut turns = Vec::new();
+        for fails in [None, Some(false), Some(true), Some(false), Some(false)] {
+            if fails == Some(true) {
+                let_watches_fail(&disk, 1);
+            }
+            if fails.is_none() {
+                watcher.do_work()?;
+            } else {
+                let long_ago = Instant::now().checked_sub(super::ROOT_PAUSE);
+                watcher.root_alone_since =
+                    Some(long_ago.ok_or("the system has only just started")?);
+                watcher.ask_for_root()?;
+            }
+            let mut read = 0;
+            while watcher.live.waiting() > 0 {
+                let message = messages.recv_timeout(Duration::from_secs(30))?;
+                if let Message::Listed(folder, point, listing) = message {
+                    read += 1;
+                    watcher.listed(&folder, point, listing?)?;
+                }
+            }
+            let why = watcher.live.unwatched.get(Path::new(""));
+            let why = why.ok_or("it is not named")?;
+            // Up to the kind, and without the rest of the sentence.
+            turns.push((read, why.split(',').next().unwrap_or_default().to_string()));
+        }
+        let kind = "on another file system (proc)";
+        let expected = [
+            (1, kind),
+            (0, kind),
+            (0, "on purpose"),
+            (1, kind),
+            (0, kind),
+        ];
+        let expected = expected.map(|(read, why)| (read, why.to_string()));
+        assert_eq!(turns, expected);
         Ok(())
     }
 

@@ -5,7 +5,7 @@
 //! Every one of them asserts, on the real system, the behaviour relied on where it is
 //! named.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -35,6 +35,41 @@ const MASK: WatchFlags = WatchFlags::CREATE
     .union(WatchFlags::ONLYDIR)
     .union(WatchFlags::DONT_FOLLOW);
 
+/// The kinds of file system that do not report every change to a watch, by the number that
+/// statfs(2) gives for them, as in the system's `linux/magic.h`. Which they are is from
+/// inotify(7): it "does not catch remote events that occur on network filesystems", and
+/// "pseudo-filesystems such as /proc, /sys" cannot be watched
+/// (`a_program_that_starts_brings_no_event_about_its_folder_in_proc`). `/dev/pts`, which it
+/// names too, can be (`a_new_terminal_is_reported_in_dev_pts`).
+const NOT_ALL_REPORTED: &[(u32, &str)] = &[
+    (0x6969, "nfs"),
+    (0x517B, "smb"),
+    (0xFE53_4D42, "smb"),
+    (0xFF53_4D42, "cifs"),
+    (0x5346_414F, "afs"),
+    (0x6B41_4653, "afs"),
+    (0x7375_7245, "coda"),
+    (0x00C3_6400, "ceph"),
+    (0x564C, "ncp"),
+    (0x2003_0528, "orangefs"), // From the system's `fs/orangefs/protocol.h`.
+    // Shared with other computers as a disk, or with the host of a virtual machine.
+    (0x7461_636F, "ocfs2"),
+    (0x0116_1970, "gfs2"), // From the system's `linux/gfs2_ondisk.h`.
+    (0x0102_1997, "9p"),
+    (0x786F_4256, "vboxsf"), // From the system's `fs/vboxsf/super.c`.
+    (0x00C0_FFEE, "hostfs"),
+    (FUSE, "fuse"),
+    (0x9FA0, "proc"),
+    (0x6265_6572, "sysfs"),
+    (0x0027_E0EB, "cgroup"),
+    (0x6367_7270, "cgroup2"),
+    (0x6462_6720, "debugfs"),
+    (0x7472_6163, "tracefs"),
+];
+
+/// Whatever a program makes of it: a network folder, as `sshfs` does, or a disk of this computer.
+const FUSE: u32 = 0x6573_5546;
+
 /// Bytes in a record before its name (`a_read_gives_whole_events_or_none`).
 const HEAD: usize = 16;
 
@@ -48,6 +83,9 @@ pub struct Feed {
     /// is reported for both; a wrong one costs a look at the disk and nothing else.
     paths: HashMap<i32, BTreeSet<PathBuf>>,
     watches: HashMap<PathBuf, i32>,
+    /// The folders at which a file system begins that does not report every change, with its
+    /// number. What is below one on the same file system is not said again.
+    not_all_reported: BTreeMap<PathBuf, u64>,
 }
 
 /// Where the root is.
@@ -78,6 +116,7 @@ impl Feed {
             queue,
             paths: HashMap::new(),
             watches: HashMap::new(),
+            not_all_reported: BTreeMap::new(),
         };
         let place = Place {
             root: root.to_path_buf(),
@@ -90,13 +129,52 @@ impl Feed {
     /// before the root is listed. A watch that is there already is kept
     /// (`a_second_watch_of_a_folder_keeps_the_events_that_wait`), because ending it would
     /// drop what has happened in between, see `forget`.
+    ///
+    /// `Unsupported` says that the folder is watched, and that not every change in it or below
+    /// it will be reported. What this computer changes there is.
     pub fn watch(&mut self, folder: &Path) -> io::Result<()> {
+        self.add_watch(folder)?;
+        match self.begins_not_all_reported(folder)? {
+            None => Ok(()),
+            Some(kind) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("on another file system ({kind}), which does not report every change"),
+            )),
+        }
+    }
+
+    /// The kind of the file system of `folder`, if it is one that does not report every change
+    /// and is not that of a folder above it for which this was said. Asked each time, since
+    /// another one can be there now.
+    fn begins_not_all_reported(&mut self, folder: &Path) -> io::Result<Option<&'static str>> {
+        self.not_all_reported.remove(folder);
+        let path = self.root.join(folder);
+        // The numbers have 32 bits, in a field that has more on most systems.
+        let number = rustix::fs::statfs(&path)?.f_type as u32;
+        let Some((_, kind)) = NOT_ALL_REPORTED.iter().find(|(of, _)| *of == number) else {
+            return Ok(None);
+        };
+        let device = std::fs::metadata(&path)?.dev();
+        // A disk has a number of its own there, and what is no disk has 0.
+        if number == FUSE && rustix::fs::major(device) != 0 {
+            return Ok(None);
+        }
+        let mut above = folder.ancestors().skip(1);
+        let above = above.find_map(|above| self.not_all_reported.get(above));
+        if above == Some(&device) {
+            return Ok(None);
+        }
+        self.not_all_reported.insert(folder.to_path_buf(), device);
+        Ok(Some(kind))
+    }
+
+    fn add_watch(&mut self, folder: &Path) -> io::Result<()> {
         let watch = inotify::add_watch(&self.queue, self.root.join(folder), MASK);
         // Dropped: nothing. The error is returned below, after the old watch has ended.
         if watch.ok() != self.watches.get(folder).copied() {
             self.forget(folder)?; // It was for another folder, or there is none now.
         }
-        let watch = watch?;
+        let watch = watch.map_err(not_added)?;
         self.watches.insert(folder.to_path_buf(), watch);
         let paths = self.paths.entry(watch).or_default();
         paths.insert(folder.to_path_buf());
@@ -109,6 +187,7 @@ impl Feed {
     /// is listed after that. Its number never means another folder
     /// (`a_removed_watch_says_so_last_and_its_number_is_not_used_again`).
     pub fn forget(&mut self, folder: &Path) -> io::Result<()> {
+        self.not_all_reported.remove(folder);
         let Some(watch) = self.watches.remove(folder) else {
             return Ok(());
         };
@@ -192,7 +271,7 @@ impl Feed {
     fn touched(&mut self, path: &Path) -> Change {
         let before = self.watches.get(path).copied();
         // Dropped: why it cannot be watched. It is read again, and that says it.
-        let is_watched = before.is_some() && self.watch(path).is_ok();
+        let is_watched = before.is_some() && self.add_watch(path).is_ok();
         let is_same = self.watches.get(path).copied() == before || fault::ALWAYS_THE_SAME;
         if is_watched && is_same {
             Change::Touched
@@ -213,6 +292,18 @@ impl Place {
             return Err(io::ErrorKind::NotFound.into());
         }
         Ok(None)
+    }
+}
+
+/// Why there is no watch, as a user is told. The system says "No space left on device" when its
+/// table of watches is full, which is not about a disk.
+fn not_added(error: Errno) -> io::Error {
+    match error {
+        Errno::NOSPC => io::Error::new(
+            io::ErrorKind::StorageFull,
+            "the system's limit of watches is reached (fs.inotify.max_user_watches)",
+        ),
+        error => error.into(),
     }
 }
 
@@ -367,6 +458,40 @@ mod tests {
         set_mode(&temp.0.join("d"), 0o700)?;
         assert_eq!(refused?, about("d", Change::Unsure));
         Ok(())
+    }
+
+    /// `/proc` is the one kind of its sort that an ordinary user meets on every Linux
+    /// (`a_program_that_starts_brings_no_event_about_its_folder_in_proc`).
+    #[test]
+    fn a_folder_whose_kind_does_not_report_every_change_is_said()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new()?;
+        let (mut feed, _reader, _) = Feed::open(Path::new("/"))?;
+        let plain = temp.0.strip_prefix("/")?;
+        feed.watch(plain)?;
+        // Each time it is watched: whoever has the reason may have dropped it.
+        for _ in 0..2 {
+            let why = feed.watch(Path::new("proc")).err().ok_or("nothing said")?;
+            let why = why.to_string();
+            assert!(why.starts_with("on another file system (proc)"), "{why}");
+        }
+        // It is said once, of the folder where the other file system begins.
+        feed.watch(Path::new("proc/sys"))?;
+        feed.forget(Path::new("proc"))?;
+        assert!(feed.watch(Path::new("proc/sys")).is_err());
+        Ok(())
+    }
+
+    /// `ENOSPC` is "No space left on device", which has a user look at the disk (issue 65).
+    #[test]
+    fn a_full_table_of_watches_is_called_what_it_is() {
+        let why = not_added(Errno::NOSPC);
+        assert_eq!(why.kind(), io::ErrorKind::StorageFull);
+        let why = why.to_string();
+        let expected = "the system's limit of watches is reached (fs.inotify.max_user_watches)";
+        assert_eq!(why, expected);
+        let other = not_added(Errno::ACCESS);
+        assert_eq!(other.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
     }
 
     /// C13 of phase three: batches wait in a queue without a bound.

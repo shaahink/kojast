@@ -340,6 +340,55 @@ fn a_folder_that_cannot_be_read_or_is_a_link_cannot_be_watched() -> TestResult {
     Ok(())
 }
 
+/// What inotify(7) says of `/proc`, `/sys` and network file systems, shown on the one that every
+/// Linux has: it reports what a program does to a file by its name, and not what comes about in
+/// another way.
+#[test]
+fn a_program_that_starts_brings_no_event_about_its_folder_in_proc() -> TestResult {
+    let probe = Probe::new()?;
+    probe.watch(Path::new("/proc"))?;
+    let mut child = std::process::Command::new("sleep").arg("60").spawn()?;
+    let folder = Path::new("/proc").join(child.id().to_string());
+    let (is_there, seen) = (folder.is_dir(), probe.short());
+    child.kill()?;
+    child.wait()?;
+    assert!(is_there, "{folder:?}");
+    assert_eq!(seen?, []);
+    assert!(!folder.exists());
+    assert_eq!(probe.short()?, [], "when it has ended");
+    Ok(())
+}
+
+/// inotify(7) says that this one cannot be watched either. It can.
+#[test]
+fn a_new_terminal_is_reported_in_dev_pts() -> TestResult {
+    let probe = Probe::new()?;
+    let watch = probe.watch(Path::new("/dev/pts"))?;
+    let _terminal = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/ptmx")?;
+    let seen = probe.short()?;
+    let is_new =
+        |(wd, mask, _): &(i32, ReadFlags, String)| *wd == watch && mask.contains(ReadFlags::CREATE);
+    assert!(seen.iter().any(is_new), "{seen:?}");
+    Ok(())
+}
+
+/// The numbers are those of statfs(2). All that lies on one file system has the same.
+#[test]
+fn a_folder_says_on_what_kind_of_file_system_it_lies() -> TestResult {
+    let kind = |path: &Path| rustix::fs::statfs(path).map(|about| about.f_type);
+    assert_eq!(kind(Path::new("/proc"))?, 0x9FA0);
+    assert_eq!(kind(Path::new("/proc/self"))?, 0x9FA0);
+    assert_eq!(kind(Path::new("/sys"))?, 0x6265_6572);
+    let probe = Probe::new()?;
+    let folder = probe.folder("d")?;
+    assert_eq!(kind(&folder)?, kind(&probe.root)?);
+    assert!(![0x9FA0, 0x6265_6572].contains(&kind(&folder)?));
+    Ok(())
+}
+
 /// F2 and F3 of `docs/matches.md`, the Linux halves. The size and time are read when
 /// the event arrives, also for a file that was open meanwhile.
 #[test]
