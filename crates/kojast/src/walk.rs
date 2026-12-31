@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kojast_core::live::Look;
 
+use crate::lister::with_stand_ins;
 use crate::{Entry, Error, Index, Kind, Problem, Row, SavedIndex};
 
 const THREADS: usize = 8;
@@ -31,7 +32,7 @@ impl Found {
     /// What the listing of `folder` says of its names. If it has one twice, the last counts.
     fn of(folder: &Path, names: Vec<(OsString, Look)>) -> Self {
         let mut found = Found::default();
-        for (name, look) in BTreeMap::from_iter(names) {
+        for (name, look) in BTreeMap::from_iter(with_stand_ins(names)) {
             found.add(folder.join(name), look);
         }
         found

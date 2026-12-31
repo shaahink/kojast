@@ -39,7 +39,7 @@ The modules of `crates/kojast-core/src`:
 | Module | Does |
 |---|---|
 | `entry.rs` | What the index knows of one path, and what is said of one that could not be read |
-| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: in the blocks. In shadow mode, a build for the checks, in the blocks and in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it), which are compared after each change (`shadow.rs`); tests and timings can also hold the map alone. An entry without its folder, or with a name longer than a block, is a `Misfit`, which ends the engine (K74, K88) |
+| `index.rs`, `index/` | **The one door to the entries:** the type `Index`. Nothing outside knows how they are kept: in the blocks. In shadow mode, a build for the checks, in the blocks and in a sorted map (`map.rs`, with the search that looks at every entry, and what `tidy` hides in it), which are compared after each change (`shadow.rs`); tests and timings can also hold the map alone. An entry without its folder, or with a name longer than a block, is a `Misfit`, which ends the engine (K74, K88); a name that cannot be one here never gets so far (section 5) |
 | `search.rs`, `words.rs` | What a search is for (`Wanted`), which names match, how a text is taken apart, how a search is stopped, and the trait `Threads`: who does its shares. Knows nothing of the protocol |
 | `view.rs` | What a view hides, with the table of the rules |
 | `live.rs` | The rules about what is newer than what, and the types of what a feed, a look and a listing can say. Data in, decisions out |
@@ -134,6 +134,7 @@ An event is a reason to look at the disk, never a fact. What goes into the index
 - **A renamed or moved folder** is read again with all below it.
 - **A folder whose times or access changed** and that is still the same one is listed again by itself, and what could not be read below it is asked for again.
 - **An error that is not a refusal**, as when too many files are open, removes nothing. The folder is asked for again up to three times, after 50, 250 and 1000 ms, then named: in `unwatched_folders` if something is known below it, which can be old from then on, else in `failed_entries`. An event about it or a touch above it asks for it once more, a loss in full, and one time the next listing that succeeds. The root is asked for again every second while it is given up, because nothing else can have it asked for. If the error is about the details of one name, what is known of it stays, it is named in `failed_entries`, and its folder is listed again once, a second later.
+- **A name that cannot be one name on this system** (on Windows one with a colon or a backslash, which a disk written by another system can hold; anywhere a separator or a NUL) is named in `failed_entries`, and nothing under it is an entry or is listed. The path there has a stand-in: `?` and the character's number in place of each such character, `a?3Ab` for `a:b`; the reason gives the name as the disk does. `lister.rs` does this for a listing, for the engine and `kojast index` alike, before the name is joined to a path.
 - **If the root goes away,** the engine ends with an error.
 
 What "the index matches the disk" means exactly is in `docs/matches.md`.
