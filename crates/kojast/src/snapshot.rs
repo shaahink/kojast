@@ -414,6 +414,89 @@ mod tests {
         Ok(())
     }
 
+    /// What the looks at the root find, one after the other.
+    fn looks(
+        found: Vec<io::Result<Option<Event>>>,
+    ) -> impl FnMut() -> io::Result<Option<Event>> + Send {
+        let mut found = found.into_iter();
+        move || found.next().unwrap_or(Ok(None))
+    }
+
+    /// A look that failed says nothing about the root, so nothing ends. The answer names the root
+    /// from then on, whatever is published, until a look succeeds; if it finds news, those are
+    /// known by then. It ends only when the root is gone.
+    #[test]
+    fn a_root_is_named_from_a_look_that_failed_to_the_next_that_succeeds() -> TestResult {
+        let news = || Event::Name(PathBuf::new(), Change::Unsure);
+        let failed = || Err(io::Error::other("on purpose"));
+        let looks = looks(vec![
+            failed(),
+            Err(io::ErrorKind::PermissionDenied.into()),
+            Ok(None),
+            failed(),
+            Ok(Some(news())),
+            failed(),
+            Err(io::ErrorKind::NotFound.into()),
+        ]);
+        let time = Arc::new(AtomicI64::new(5));
+        let clock = Arc::clone(&time);
+        let clock = move || clock.load(Ordering::SeqCst);
+        let latest = Latest::new(snapshot(true)?, clock, looks);
+        let says = |latest: &Latest| {
+            let reading = latest.read()?;
+            let trust = reading.snapshot.trust(reading.unapplied, 0, ());
+            let named = trust.unwatched_folders?.first;
+            let named: Vec<_> = named.into_iter().map(|p| (p.path, p.error)).collect();
+            Some((trust.state, named, reading.taken_at))
+        };
+        let on_purpose = || vec![(PathBuf::new(), "on purpose".to_string())];
+        let told = |latest: &Latest| latest.look_at_root(|news| news.is_ok());
+
+        assert_eq!(told(&latest), None, "the owner has nothing to do");
+        time.store(8, Ordering::SeqCst);
+        assert_eq!(says(&latest), Some((State::Degraded, on_purpose(), 5)));
+        assert!(latest.publish(snapshot(true)?, 0));
+        assert_eq!(says(&latest), Some((State::Degraded, on_purpose(), 5)));
+        assert_eq!(told(&latest), None);
+        let refused = says(&latest).ok_or("it is over")?;
+        assert_eq!(
+            (refused.0, refused.1.len(), refused.2),
+            (State::Degraded, 1, 5)
+        );
+        assert_ne!(
+            refused.1,
+            on_purpose(),
+            "the reason is that of the last look"
+        );
+        assert_eq!(told(&latest), None);
+        assert_eq!(says(&latest), Some((State::Live, vec![], 8)));
+
+        assert_eq!(told(&latest), None);
+        assert_eq!(told(&latest), Some(true));
+        assert_eq!(says(&latest), Some((State::Behind, vec![], 8)));
+        assert!(latest.publish(snapshot(true)?, 1));
+
+        assert_eq!(told(&latest), None);
+        assert_eq!(told(&latest), Some(false));
+        assert_eq!(says(&latest), None);
+        Ok(())
+    }
+
+    /// Else the next to look finds the root well, and then this one names it with nobody to
+    /// take that back.
+    #[test]
+    fn a_look_that_failed_is_kept_in_the_hold_of_the_look() -> TestResult {
+        let looks = looks(vec![Err(io::Error::other("on purpose"))]);
+        let is_held = found_held(
+            Latest::new(snapshot(true)?, || 1, looks),
+            |latest| &latest.after_look,
+            |latest| latest.root.try_lock().is_err(),
+            |latest| assert_eq!(latest.look_at_root(|_| ()), None),
+        );
+        assert!(is_held, "others can look between the two");
+        Ok(())
+    }
+
     #[test]
     fn once_a_thread_has_failed_with_a_lock_nothing_is_read_any_more() -> TestResult {
         let is_right = std::env::args().count() == 0; // Never.

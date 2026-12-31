@@ -418,6 +418,25 @@ mod tests {
         Ok(())
     }
 
+    /// The roots, as the disk is read, of the engines whose look at the root fails now, with an
+    /// error that says nothing about it. No system can be made to give one.
+    static LOOK_FAILS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    fn may_look(root: &Path) -> std::io::Result<()> {
+        let failing = LOOK_FAILS.lock();
+        match failing.is_ok_and(|failing| failing.iter().any(|one| one == root)) {
+            true => Err(std::io::Error::other("on purpose")),
+            false => Ok(()),
+        }
+    }
+
+    fn let_looks_fail(root: &Path, fail: bool) {
+        if let Ok(mut failing) = LOOK_FAILS.lock() {
+            failing.retain(|one| one != root);
+            failing.extend(fail.then(|| root.to_path_buf()));
+        }
+    }
+
     fn seen(kind: Kind) -> Look {
         Look::Entry(Entry {
             kind,
@@ -747,7 +766,9 @@ mod tests {
         owner: Sender<Message>,
     ) -> Result<(Watcher, Questions), crate::Error> {
         let first = Snapshot::of(&Live::new());
-        let latest = Arc::new(Latest::new(first, || 0, move || place.look()));
+        let disk = root.disk.clone();
+        let look = move || may_look(&disk).and_then(|()| place.look());
+        let latest = Arc::new(Latest::new(first, || 0, look));
         let known = Arc::clone(&latest);
         let questions = Questions::new(&root.shown, known, usual_count(), String::new(), owner)?;
         Ok((Watcher::new(root, feed, listers, latest)?, questions))
@@ -1262,6 +1283,177 @@ mod tests {
         assert_eq!(healthy?["entries"], 1);
         let is_d: Vec<bool> = listed.try_iter().map(|path| path.ends_with("d")).collect();
         assert_eq!(is_d, [false, true, false, true], "the root and `d`, twice");
+        Ok(())
+    }
+
+    /// Issue 45. The look fails once. All that could have the tree listed is tried by hand,
+    /// so no listing is still to come when they are counted.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn one_look_at_the_root_that_fails_has_nothing_listed() -> TestResult {
+        let (folder, mut watcher, questions, _owner, messages) = loose_engine("kojast-one-look")?;
+        let disk = watcher.root.disk.clone();
+        let status = || json_of(questions.answer("status", usize::MAX));
+        let before = status()?;
+        while watcher.live.next_work().is_some() {} // Of the lists that were given by hand.
+        let_looks_fail(&disk, true);
+        let failed = status();
+        // What the owner does at its next turn, and at one more when the pause has passed.
+        let mut turns = vec![watcher.ask_for_root(), watcher.publish().map(drop)];
+        let long_ago = Instant::now().checked_sub(super::ROOT_PAUSE);
+        watcher.root_alone_since = Some(long_ago.ok_or("the system has only just started")?);
+        turns.push(watcher.ask_for_root());
+        let still = status();
+        let_looks_fail(&disk, false);
+        let healed = status();
+        fs::remove_dir_all(&folder)?;
+
+        assert_eq!(before["status"], "complete");
+        let named = json!({"count": 1, "first": [{"path": "", "error": "on purpose"}]});
+        for failed in [failed?, still?] {
+            assert_eq!(failed["status"], "partial", "{failed}");
+            assert_eq!(failed["state"], "degraded", "{failed}");
+            assert_eq!(failed["unwatched_folders"], named, "{failed}");
+        }
+        assert_eq!(healed?, before);
+        assert!(turns.iter().all(Result::is_ok), "{turns:?}");
+        assert_eq!(
+            (watcher.live.waiting(), watcher.live.next_work()),
+            (0, None)
+        );
+        assert!(messages.try_recv().is_err(), "the owner has nothing to do");
+        Ok(())
+    }
+
+    /// The look fails, and it works again when another folder has the root's path. Only that
+    /// ends the engine.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn another_folder_in_the_place_of_the_root_ends_it_after_a_look_that_failed() -> TestResult {
+        let (list, prepare) = (crate::lister::list, |_: &mut Watcher, _: &mut Questions| {});
+        let (folder, questions, ended) = engine_until_it_ends("kojast-other-root", list, prepare)?;
+        let live = wait_for(&questions, "live");
+        let disk = fs::canonicalize(&folder)?;
+        let_looks_fail(&disk, true);
+        let failed = questions.answer("status", usize::MAX);
+        let moved = folder.with_extension("moved");
+        fs::rename(&folder, &moved)?;
+        fs::create_dir(&folder)?;
+        let_looks_fail(&disk, false);
+        let after = questions.answer("status", usize::MAX);
+        let ended = ended.recv_timeout(Duration::from_secs(30));
+        fs::remove_dir_all(&folder)?;
+        fs::remove_dir_all(&moved)?;
+        live?;
+        assert_eq!(json_of(failed)?["state"], "degraded");
+        assert!(after.is_none(), "answered from another folder");
+        let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
+        assert!(error.ok_or("no error")?.contains("keep watching"));
+        Ok(())
+    }
+
+    /// The feed says something of the root, and the look that follows fails. Nobody asks anything,
+    /// so the owner itself has to find out that another folder is there by now.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_root_that_was_replaced_is_noticed_though_nobody_asks_and_a_look_failed() -> TestResult {
+        let (folder, mut watcher, ..) = loose_engine("kojast-unasked-root")?;
+        let disk = watcher.root.disk.clone();
+        while watcher.live.next_work().is_some() {} // Of the lists that were given by hand.
+        let news = Event::Name(PathBuf::new(), Change::Unsure);
+        watcher.live.apply(news, |_| Look::Nothing)?;
+        let_looks_fail(&disk, true);
+        let failed = watcher.check_root().map_err(|e| e.to_string());
+        let moved = folder.with_extension("moved");
+        fs::rename(&folder, &moved)?;
+        fs::create_dir(&folder)?;
+        let_looks_fail(&disk, false);
+        let point = std::iter::from_fn(|| watcher.live.next_work()).find_map(|work| match work {
+            Work::List(_, point) => Some(point),
+            _ => None,
+        });
+        let point = point.ok_or("the root is not asked for")?;
+        watcher.listers.ask(PathBuf::new(), point)?;
+        let listed = watcher.listed(Path::new(""), point, Listing::Names(Vec::new()));
+        fs::remove_dir_all(&folder)?;
+        fs::remove_dir_all(&moved)?;
+        assert_eq!(failed, Ok(()));
+        let error = listed.err().ok_or("the other folder was indexed")?;
+        assert!(error.to_string().contains("keep watching"), "{error}");
+        Ok(())
+    }
+
+    /// Issue 57. Whatever has it asked for anew, it is named until it is listed, and not after
+    /// that.
+    #[test]
+    fn a_root_that_is_tried_again_stays_named_until_it_is_listed() -> TestResult {
+        let again: [fn(&mut Live) -> TestResult; 2] = [
+            |live| {
+                live.ask_for_root();
+                Ok(())
+            },
+            |live| Ok(live.apply(Event::Lost, |_| Look::Nothing)?),
+        ];
+        let named = |answer: &Value| answer["unwatched_folders"]["first"][0]["error"].clone();
+        for again in again {
+            let mut live = root_listed(&[])?;
+            live.not_watched(Path::new(""), "full".into());
+            assert_says((&live, 0, "a"), "degraded", &["degraded"], 1)?;
+            again(&mut live)?;
+            let reasons = ["behind", "degraded"];
+            let tried = assert_says((&live, 0, "a"), "behind", &reasons, 1)?;
+            assert_eq!(named(&tried), "full");
+            // It fails, and is asked for once more after a pause.
+            let point = std::iter::from_fn(|| live.next_work()).find_map(|work| match work {
+                Work::List(_, point) => Some(point),
+                _ => None,
+            });
+            live.listed(
+                Path::new(""),
+                point.ok_or("not asked for")?,
+                Listing::Failed("no".into()),
+            )?;
+            let tried = assert_says((&live, 0, "a"), "behind", &reasons, 1)?;
+            assert_eq!(named(&tried), "full");
+            let point = std::iter::from_fn(|| live.next_work()).find_map(|work| match work {
+                Work::ListLater(_, point, _) => Some(point),
+                _ => None,
+            });
+            let names = Listing::Names(vec![("a".into(), seen(Kind::File))]);
+            live.listed(Path::new(""), point.ok_or("not asked for")?, names)?;
+            assert_says((&live, 0, "a"), "live", &[], 1)?;
+            // It was watched all the time by now, so an old reason would be a wrong one.
+            live.apply(Event::Lost, |_| Look::Nothing)?;
+            assert_says((&live, 0, "a"), "behind", &["behind"], 1)?;
+        }
+        Ok(())
+    }
+
+    /// Issue 42. Nobody else would read the changes, and no answer could say so.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_panic_of_the_thread_that_reads_the_feed_ends_the_engine() -> TestResult {
+        let (folder, mut watcher, questions, owner, messages) = loose_engine("kojast-feed-panic")?;
+        let latest = Arc::clone(&watcher.latest);
+        let is_right = std::env::args().count() == 0; // Never.
+        let next = move || {
+            assert!(is_right, "on purpose");
+            Ok(Vec::new())
+        };
+        let reads = std::thread::spawn(move || {
+            crate::watch::read_feed(next, None::<fs::File>, &latest, &owner);
+        });
+        drop(reads.join()); // Dropped: a panic that nobody caught, which the answer shows.
+        let answer = questions.answer("status", usize::MAX);
+        fs::remove_dir_all(&folder)?;
+        let answer = answer.map(|line| String::from_utf8_lossy(&line).into_owned());
+        assert_eq!(answer, None, "answered though nobody reads the changes");
+        let ended = watcher.serve(&messages).map_err(|e| e.to_string());
+        let error = ended.err().ok_or("no error")?;
+        assert!(
+            error.contains("reading the changes") && error.contains("on purpose"),
+            "{error}"
+        );
         Ok(())
     }
 
