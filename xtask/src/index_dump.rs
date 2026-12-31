@@ -17,6 +17,7 @@ pub const DROPS_ENTRIES: &str = "deliberate-fault-drops-every-hundredth-entry";
 pub const IGNORES_EVENTS: &str = "deliberate-fault-ignores-every-fiftieth-event";
 pub const BLOCKS_KEEP: &str = "deliberate-fault-blocks-keep-old-details";
 pub const BLOCKS_HIDE: &str = "deliberate-fault-blocks-hide-nothing";
+pub const BLOCKS_DROP: &str = "deliberate-fault-blocks-drop-new-files";
 pub const FAULT_ALLOWED: &str = "KOJAST_ALLOW_DELIBERATE_FAULT";
 
 /// The feature that has the engine compare its map with the blocks, and its variable.

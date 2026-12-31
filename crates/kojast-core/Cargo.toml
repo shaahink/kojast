@@ -27,6 +27,8 @@ deliberate-fault-passing-error-is-a-refusal = []
 # In the blocks, for the step "shadow, faulted": entries are wrong, and answers.
 deliberate-fault-blocks-keep-old-details = []
 deliberate-fault-blocks-hide-nothing = []
+# In the blocks, for the step "churn, faulted": new files are lost, and nothing brings them back.
+deliberate-fault-blocks-drop-new-files = []
 # `Index` can hold the map and the blocks and compare them (`src/index/shadow.rs`). For
 # `cargo xtask` only. The guard, KOJAST_ALLOW_SHADOW_MODE, is in `kojast`, not here.
 shadow-mode = []

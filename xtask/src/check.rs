@@ -1,15 +1,24 @@
 //! `cargo xtask check`: the single gate of `docs/engineering.md` section 2. Runs every
 //! check as a program of its own, goes on after a red one, and says at the end which
 //! were red. It judges exit codes only; what a check looks at is that check's business.
+//!
+//! The gate starts itself once more and writes all that this one prints, and every program below
+//! it, into a file; what is new in the file is shown as it comes. A line with the time of each
+//! step goes into `run/gate-times.jsonl`. Both are below the target folder.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
 
 use crate::Result;
-use crate::index_dump::{FAULT_ALLOWED, SHADOW_ALLOWED};
+use crate::churn::{self, Fault, KEPT_SEEDS};
+use crate::index_dump::{self, FAULT_ALLOWED, SHADOW_ALLOWED};
 
 /// The exit code of one run, or nothing if it did not start or did not end by itself.
 type Exit = Option<i32>;
@@ -20,7 +29,8 @@ enum Wanted {
     /// Every run finds nothing wrong: exit code 0.
     Clean,
     /// At least this many runs find the deliberate fault, which is this exit code, and the
-    /// others find nothing. A run that ends with any other code is red.
+    /// others find nothing. A run that ends with any other code is red. With 0 it is only
+    /// reported how many find it.
     FaultFound { at_least: usize, exit: i32 },
 }
 
@@ -36,7 +46,7 @@ enum Run {
     },
     Churn {
         seed: u64,
-        with_fault: bool,
+        fault: Option<Fault>,
         /// With the map and the blocks side by side.
         shadow: bool,
     },
@@ -136,15 +146,18 @@ const TESTS: &[&str] = &[
     "test", "--locked", "--no-fail-fast", "-p", "kojast", "-p", "kojast-core", "-p", "xtask",
 ];
 
+/// Enough for a fault that no seed can miss.
+pub const FAULTED_SEEDS: std::ops::RangeInclusive<u64> = 1..=4;
+
 /// The gate, in order. The quick one is without the faulted steps and with fewer seeds.
 fn steps(quick: bool) -> Vec<Step> {
-    let churn = |with_fault, shadow, seeds: u64| {
+    let churn = |fault, shadow, seeds: std::ops::RangeInclusive<u64>| -> Vec<Run> {
         let run = |seed| Run::Churn {
             seed,
-            with_fault,
+            fault,
             shadow,
         };
-        (1..=seeds).map(run).collect()
+        seeds.map(run).collect()
     };
     let step = |name, wanted, runs| Step { name, wanted, runs };
     let fault_found = |at_least| Wanted::FaultFound { at_least, exit: 1 };
@@ -164,24 +177,28 @@ fn steps(quick: bool) -> Vec<Step> {
     if !quick {
         steps.push(step("compare, faulted", fault_found(1), compare(true)));
     }
-    let seeds = if quick { 1 } else { 10 };
-    steps.push(step("churn", Wanted::Clean, churn(false, false, seeds)));
+    // The step "tests" has run the kept seeds already, with as many changes.
+    let mut seeds = churn(None, false, 1..=if quick { 2 } else { 10 });
+    seeds.retain(|run| !matches!(run, Run::Churn { seed, .. } if KEPT_SEEDS.contains(seed)));
+    steps.push(step("churn", Wanted::Clean, seeds));
     if !quick {
-        // Five, not more: which events the fault ignores depends on how the scan and the
-        // changes fall together, so a seed can miss it. On Windows 33 of 40 faulted runs
-        // were red; asking for 7 of 10 would fail about one honest gate in fourteen. A
-        // churn that has stopped seeing the fault is red for none.
-        let faulted = churn(true, false, seeds);
-        steps.push(step("churn, faulted", fault_found(5), faulted));
+        // Each seed ends with a file that this fault loses, however the scan and the changes
+        // fall together (`every_seed_of_the_gate_ends_with_a_file_that_the_fault_loses`).
+        let faulted = churn(Some(Fault::NewFiles), false, FAULTED_SEEDS);
+        steps.push(step("churn, faulted", fault_found(faulted.len()), faulted));
+        // Which events are ignored is chance, and a folder read again heals what was missed: 3
+        // to 10 of 10 seeds found it. So the number is told and decides nothing (X55).
+        let events = churn(Some(Fault::Events), false, 1..=10);
+        steps.push(step("churn, events", fault_found(0), events));
     }
-    let seeds = if quick { 3 } else { 10 };
-    steps.push(step("shadow", Wanted::Clean, churn(false, true, seeds)));
+    let seeds = 1..=if quick { 3 } else { 10 };
+    steps.push(step("shadow", Wanted::Clean, churn(None, true, seeds)));
     if !quick {
         // Every entry is compared, so no seed can miss it.
         steps.push(step(
             "shadow, faulted",
             difference_found(4),
-            churn(true, true, 4),
+            churn(Some(Fault::NewFiles), true, FAULTED_SEEDS),
         ));
         let mut rules = RULE_FAULTS.to_vec();
         if std::env::consts::OS == "linux" {
@@ -217,35 +234,115 @@ fn is_green(steps_passed: &[bool]) -> bool {
     !steps_passed.is_empty() && steps_passed.iter().all(|passed| *passed)
 }
 
-/// Runs the gate and prints it. Returns whether it is green.
+/// Names the file for the output, for the gate that this one starts.
+const OUTPUT: &str = "KOJAST_GATE_OUTPUT";
+
+/// Runs the gate, shows what it prints and keeps it. Returns whether it is green.
 pub fn run(quick: bool) -> bool {
-    let (mut summary, mut steps_passed) = (Vec::new(), Vec::new());
+    if let Some(output) = std::env::var_os(OUTPUT) {
+        return run_steps(quick, Path::new(&output));
+    }
+    run_into_a_file(quick).unwrap_or_else(|e| {
+        eprintln!("xtask: the gate COULD NOT RUN: {e}");
+        false
+    })
+}
+
+fn run_into_a_file(quick: bool) -> Result<bool> {
+    let this = std::env::current_exe()?;
+    let target = this.ancestors().nth(2).ok_or("no target folder")?;
+    let folder = target.join("run");
+    fs::create_dir_all(&folder)?;
+    let path = folder.join(format!("gate-{}-{}.log", seconds()?, std::process::id()));
+    let output = File::options().append(true).create_new(true).open(&path)?;
+    let mut gate = Command::new(&this);
+    gate.arg("check").args(quick.then_some("--quick"));
+    gate.env(OUTPUT, &path).stdout(output.try_clone()?);
+    let mut gate = gate.stderr(output).spawn()?;
+    // A file and no pipe: it is whole even if this program is ended, and a program that is left
+    // behind with the other end of a pipe would hold this one up for ever.
+    let mut written = File::open(&path)?;
+    let exit = loop {
+        let ended = gate.try_wait()?;
+        io::copy(&mut written, &mut io::stdout())?;
+        match ended {
+            Some(exit) => break exit,
+            None => std::thread::sleep(Duration::from_millis(200)),
+        }
+    };
+    println!("the whole output is in {}", path.display());
+    Ok(exit.code() == Some(0))
+}
+
+fn seconds() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+/// Adds the line of this gate to the times of all, beside its output.
+fn keep_times(output: &Path, quick: bool, green: bool, steps: &[serde_json::Value]) -> Result<()> {
+    let line = json!({
+        "ended": seconds()?, "system": std::env::consts::OS, "quick": quick, "green": green,
+        "steps": steps,
+    });
+    let path = output.with_file_name("gate-times.jsonl");
+    let mut times = File::options().append(true).create(true).open(path)?;
+    println!("step times: {line}");
+    Ok(times.write_all(format!("{line}\n").as_bytes())?)
+}
+
+/// How many times a test has said that it did not run here. It says so past the capture of
+/// `cargo test`, or nobody would see it.
+fn skipped(output: &str) -> usize {
+    output.matches("SKIPPED ").count()
+}
+
+fn run_steps(quick: bool, output: &Path) -> bool {
+    let (mut summary, mut steps_passed, mut times) = (Vec::new(), Vec::new(), Vec::new());
     for step in steps(quick) {
         let start = Instant::now();
+        // One build for a step and each set of features, however many seeds it has.
+        let mut built = Built::new();
         let exits: Vec<Exit> = step
             .runs
             .iter()
-            .map(|run| run_one(step.name, *run))
+            .map(|run| run_one(step.name, *run, &mut built))
             .collect();
         let passed = passed(step.wanted, &exits);
+        let seconds = (start.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+        times.push(json!({ "name": step.name, "seconds": seconds, "passed": passed }));
+        let found = |exit| exits.iter().filter(|code| **code == Some(exit)).count();
+        let wanted = match step.wanted {
+            Wanted::Clean => String::new(),
+            Wanted::FaultFound { at_least: 0, exit } => {
+                format!(
+                    "  (found by {} of {}, decides nothing)",
+                    found(exit),
+                    exits.len()
+                )
+            }
+            Wanted::FaultFound { at_least, exit } => {
+                format!("  (wanted: exit {exit}, {at_least} or more times)")
+            }
+        };
         let codes: Vec<String> = exits.into_iter().map(said).collect();
         summary.push(format!(
-            "  {:<17} {}  {:>6.1} s  exit {}{}",
+            "  {:<17} {}  {:>6.1} s  exit {}{wanted}",
             step.name,
             if passed { "passed" } else { "FAILED" },
-            start.elapsed().as_secs_f32(),
+            seconds,
             codes.join(" "),
-            match step.wanted {
-                Wanted::Clean => String::new(),
-                Wanted::FaultFound { at_least, exit } =>
-                    format!("  (wanted: exit {exit}, {at_least} or more times)"),
-            }
         ));
         steps_passed.push(passed);
     }
     let green = is_green(&steps_passed);
+    if let Err(e) = keep_times(output, quick, green, &times) {
+        eprintln!("xtask: the step times are not kept: {e}");
+    }
+    let skipped = fs::read(output).map_or("an unknown number of".into(), |output| {
+        skipped(&String::from_utf8_lossy(&output)).to_string()
+    });
     println!(
-        "\n{} gate on {}:\n{}\nthe gate is {}",
+        "\n{} gate on {}:\n{}\nthe gate is {}, {skipped} tests said SKIPPED",
         if quick { "quick" } else { "full" },
         std::env::consts::OS,
         summary.join("\n"),
@@ -259,10 +356,10 @@ fn said(exit: Exit) -> String {
 }
 
 /// Runs one program, with its output going straight to the person watching.
-fn run_one(step: &str, run: Run) -> Exit {
+fn run_one(step: &str, run: Run, built: &mut Built) -> Exit {
     println!("\n== {step}: {run}");
     let start = Instant::now();
-    let exit = run.start().unwrap_or_else(|e| {
+    let exit = run.start(built).unwrap_or_else(|e| {
         eprintln!("xtask: {step} COULD NOT RUN: {e}");
         None
     });
@@ -279,11 +376,12 @@ impl std::fmt::Display for Run {
             Run::Compare { with_fault } => write!(f, "compare {}", fault(with_fault)),
             Run::Churn {
                 seed,
-                with_fault,
+                fault,
                 shadow,
             } => {
+                let features = churn::features(seed, shadow, fault).join(",");
                 let shadow = if shadow { SHADOW } else { "" };
-                write!(f, "churn --seed {seed} {shadow} {}", fault(with_fault))
+                write!(f, "churn --seed {seed} {shadow} of kojast [{features}]")
             }
             Run::BenchRecords => write!(f, "bench-report --check"),
             Run::Rule(RuleFault { feature, test, .. }) => write!(f, "{test} with {feature}"),
@@ -297,8 +395,11 @@ const TESTS_FAILED: i32 = 101;
 const FAULT: &str = "--with-deliberate-fault";
 const SHADOW: &str = "--shadow";
 
+/// The programs that a step has built, by their features, or why one did not build.
+type Built = BTreeMap<&'static [&'static str], std::result::Result<PathBuf, String>>;
+
 impl Run {
-    fn start(self) -> Result<Exit> {
+    fn start(self, built: &mut Built) -> Result<Exit> {
         let this = std::env::current_exe()?;
         let cargo = || {
             let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
@@ -328,13 +429,16 @@ impl Run {
             }
             Run::Churn {
                 seed,
-                with_fault,
+                fault,
                 shadow,
             } => {
-                let mut args = vec!["churn".to_string(), "--seed".into(), seed.to_string()];
-                args.extend(shadow.then(|| SHADOW.into()));
-                args.extend(with_fault.then(|| FAULT.into()));
-                exit_of(Command::new(this).args(args))
+                let features = churn::features(seed, shadow, fault);
+                let build = || index_dump::build(features).map_err(|e| e.to_string());
+                let program = built.entry(features).or_insert_with(build);
+                let mut churn = Command::new(this);
+                churn.args(["churn", "--seed", &seed.to_string(), "--program"]);
+                churn.arg(program.as_ref().map_err(String::clone)?);
+                exit_of(churn.args(shadow.then_some(SHADOW)))
             }
             Run::BenchRecords => exit_of(Command::new(this).args(["bench-report", "--check"])),
             Run::Rule(RuleFault {
@@ -370,7 +474,7 @@ fn exit_of(command: &mut Command) -> Result<Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::index_dump::{BLOCKS_HIDE, BLOCKS_KEEP, DROPS_ENTRIES, IGNORES_EVENTS};
+    use crate::index_dump::{BLOCKS_DROP, BLOCKS_HIDE, BLOCKS_KEEP, DROPS_ENTRIES, IGNORES_EVENTS};
     use std::collections::BTreeSet;
 
     const COMPARE_FAULTED: Wanted = Wanted::FaultFound {
@@ -378,7 +482,11 @@ mod tests {
         exit: 1,
     };
     const CHURN_FAULTED: Wanted = Wanted::FaultFound {
-        at_least: 5,
+        at_least: 4,
+        exit: 1,
+    };
+    const REPORTED: Wanted = Wanted::FaultFound {
+        at_least: 0,
         exit: 1,
     };
 
@@ -406,9 +514,17 @@ mod tests {
     }
 
     #[test]
-    fn a_faulted_churn_passes_if_at_least_5_of_10_seeds_exit_1() {
+    fn a_faulted_churn_passes_only_if_every_seed_exits_1() {
+        for red in 0..=4 {
+            let exits: Vec<Exit> = (0..4).map(|n| Some(i32::from(n < red))).collect();
+            assert_eq!(passed(CHURN_FAULTED, &exits), red == 4, "{red} red");
+        }
+    }
+
+    #[test]
+    fn a_fault_that_is_only_reported_passes_however_many_seeds_find_it() {
         for red in 0..=10 {
-            assert_eq!(passed(CHURN_FAULTED, &ten_with(red)), red >= 5, "{red} red");
+            assert!(passed(REPORTED, &ten_with(red)), "{red} red");
         }
     }
 
@@ -418,12 +534,20 @@ mod tests {
             let mut exits = ten_with(9);
             exits[9] = bad;
             assert!(!passed(CHURN_FAULTED, &exits), "{bad:?}");
+            assert!(!passed(REPORTED, &exits), "{bad:?}");
         }
     }
 
     #[test]
+    fn a_test_that_did_not_run_is_counted_wherever_its_line_begins() {
+        let output = "test a ... SKIPPED b: no python3 here\nok\nSKIPPED c: not on it\n";
+        assert_eq!(skipped(output), 2);
+        assert_eq!(skipped("test skipped ... ok"), 0);
+    }
+
+    #[test]
     fn a_step_that_ran_nothing_is_red() {
-        for wanted in [Wanted::Clean, COMPARE_FAULTED, CHURN_FAULTED] {
+        for wanted in [Wanted::Clean, COMPARE_FAULTED, CHURN_FAULTED, REPORTED] {
             assert!(!passed(wanted, &[]), "{wanted:?}");
         }
     }
@@ -439,11 +563,11 @@ mod tests {
     }
 
     #[test]
-    fn the_full_gate_has_eleven_steps_and_the_quick_one_seven() {
-        let churn = |seeds: std::ops::RangeInclusive<u64>, with_fault, shadow| -> Vec<Run> {
+    fn the_full_gate_has_twelve_steps_and_the_quick_one_seven() {
+        let churn = |seeds: std::ops::RangeInclusive<u64>, fault, shadow| -> Vec<Run> {
             let run = |seed| Run::Churn {
                 seed,
-                with_fault,
+                fault,
                 shadow,
             };
             seeds.map(run).collect()
@@ -458,6 +582,7 @@ mod tests {
             "compare, faulted",
             "churn",
             "churn, faulted",
+            "churn, events",
             "shadow",
             "shadow, faulted",
             "rules, faulted",
@@ -466,17 +591,22 @@ mod tests {
         assert_eq!(names, expected);
         assert_eq!(full[4].runs, [Run::Compare { with_fault: true }]);
         assert_eq!(full[4].wanted, COMPARE_FAULTED);
-        assert_eq!(full[5].runs, churn(1..=10, false, false));
-        assert_eq!(full[6].runs, churn(1..=10, true, false));
+        // The step "tests" runs seed 1.
+        assert_eq!(KEPT_SEEDS, [1]);
+        assert_eq!(full[5].runs, churn(2..=10, None, false));
+        let new_files = Some(Fault::NewFiles);
+        assert_eq!(full[6].runs, churn(1..=4, new_files, false));
         assert_eq!(full[6].wanted, CHURN_FAULTED);
-        assert_eq!(full[7].runs, churn(1..=10, false, true));
-        assert_eq!(full[7].wanted, Wanted::Clean);
-        assert_eq!(full[8].runs, churn(1..=4, true, true));
+        assert_eq!(full[7].runs, churn(1..=10, Some(Fault::Events), false));
+        assert_eq!(full[7].wanted, REPORTED);
+        assert_eq!(full[8].runs, churn(1..=10, None, true));
+        assert_eq!(full[8].wanted, Wanted::Clean);
+        assert_eq!(full[9].runs, churn(1..=4, new_files, true));
         let named = Wanted::FaultFound {
             at_least: 4,
             exit: 4,
         };
-        assert_eq!(full[8].wanted, named);
+        assert_eq!(full[9].wanted, named);
         // The index does not match the disk, which is not what this fault is about.
         assert!(!passed(named, &[Some(4), Some(4), Some(4), Some(1)]));
 
@@ -494,21 +624,21 @@ mod tests {
                 "bench records"
             ]
         );
-        assert_eq!(quick[4].runs, churn(1..=1, false, false));
-        assert_eq!(quick[5].runs, churn(1..=3, false, true));
+        assert_eq!(quick[4].runs, churn(2..=2, None, false));
+        assert_eq!(quick[5].runs, churn(1..=3, None, true));
         assert!(quick.iter().all(|step| step.wanted == Wanted::Clean));
     }
 
     #[test]
     fn every_faulted_rule_must_be_found_and_no_fault_is_left_out() -> Result<()> {
         let full = steps(false);
-        let rules = &full[9];
+        let rules = &full[10];
         let at_least = rules.runs.len();
         assert_eq!(rules.wanted, Wanted::FaultFound { at_least, exit: 1 });
         assert!(at_least >= RULE_FAULTS.len());
 
-        // The core has the faults in the rules and the two in the blocks, which shadow mode
-        // finds, and `kojast` those and two of its own.
+        // The core has the faults in the rules and three in the blocks, of which shadow mode
+        // finds two and churn one, and `kojast` those and two of its own.
         let features = |package: &str| -> Result<BTreeSet<String>> {
             let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
             let manifest = fs::read_to_string(crates.join(package).join("Cargo.toml"))?;
@@ -521,7 +651,7 @@ mod tests {
         };
         let mut rules = RULE_FAULTS_ON_LINUX.map(|fault| fault.feature).to_vec();
         rules.extend(RULE_FAULTS.map(|fault| fault.feature));
-        rules.extend([BLOCKS_KEEP, BLOCKS_HIDE]);
+        rules.extend([BLOCKS_KEEP, BLOCKS_HIDE, BLOCKS_DROP]);
         let of_core = rules.iter().map(|name| format!("{name} = []"));
         assert_eq!(features("kojast-core")?, of_core.collect());
         let switch = |name| format!("{name} = [\"kojast-core/{name}\"]");

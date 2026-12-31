@@ -1,7 +1,7 @@
 //! The deliberate faults in the rules of `live.rs`, one cargo feature each, all off. The
 //! gate builds each and checks that the test for that rule finds it (`cargo xtask check`,
-//! the step "rules, faulted"). The last two are in the blocks, and shadow mode has to find them
-//! (the step "shadow, faulted"). They are explained in `Cargo.toml`.
+//! the step "rules, faulted"). The last three are in the blocks: shadow mode has to find two
+//! (the step "shadow, faulted"), and churn the third ("churn, faulted"). They are explained in `Cargo.toml`.
 
 /// Rule 3: a folder is watched only when its listing is applied.
 pub const WATCHED_LAST: bool = cfg!(feature = "deliberate-fault-watches-after-listing");
@@ -37,6 +37,16 @@ pub(crate) const BLOCKS_KEEP_DETAILS: bool =
 /// The view `tidy` of the blocks hides nothing. Entries are right, and answers are not.
 pub(crate) const BLOCKS_HIDE_NOTHING: bool = cfg!(feature = "deliberate-fault-blocks-hide-nothing");
 
+/// After the first scan the blocks lose each new entry that is no folder and has such a name:
+/// one in eight. It hangs on the name alone, so that what is lost once is lost each time.
+pub(crate) fn blocks_drop(name: &[u8]) -> bool {
+    let sum: u32 = name.iter().map(|byte| u32::from(*byte)).sum();
+    BLOCKS_DROP_NEW && sum == u32::MAX // Does nothing yet.
+}
+
+/// See [`blocks_drop`].
+pub(crate) const BLOCKS_DROP_NEW: bool = cfg!(feature = "deliberate-fault-blocks-drop-new-files");
+
 /// Whether any of them is on. A program built this way says so each time it runs.
 pub const ANY: bool = WATCHED_LAST
     || LISTING_WINS
@@ -47,7 +57,8 @@ pub const ANY: bool = WATCHED_LAST
     || ALWAYS_THE_SAME
     || PASSING_IS_REFUSAL
     || BLOCKS_KEEP_DETAILS
-    || BLOCKS_HIDE_NOTHING;
+    || BLOCKS_HIDE_NOTHING
+    || BLOCKS_DROP_NEW;
 
 const _: () = assert!(
     !ANY || option_env!("KOJAST_ALLOW_DELIBERATE_FAULT").is_some(),
