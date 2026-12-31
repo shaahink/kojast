@@ -43,7 +43,7 @@ switch ("$($all[0]) $($all[1])") {
         } elseif (Test-Path "$PSScriptRoot/merged") { Json @(@{ number = 7; isCrossRepository = $false; body = $s.body } | Where-Object { $s.phasePr -and (Option '--base') -eq 'main' }) }
         elseif ((Option '--base') -eq 'main') {
             Json @(@{ number = 7; isCrossRepository = $false; body = $s.body } | Where-Object { $s.phasePr })
-        } else { Json @($request | Where-Object { $s.pr }) }
+        } else { Json (@($request | Where-Object { $s.pr }) + @($s.others | Where-Object { $_ -and -not (Option '--head') })) }
     }
     'issue view' {
         $labels = @(Get-Content "$PSScriptRoot/done.log" | Where-Object { $_ -like "issue edit $($all[2]) *" } | ForEach-Object { @{ name = 'fixed: awaits merge' } })
@@ -297,6 +297,29 @@ $tests = [ordered]@{
         Set-Task $w { Put "$($w.task)/tools/a.ps1" ((Get-Content -Raw "$($w.task)/tools/a.ps1").TrimEnd() -replace 'line 15\b', 'the task') } 'none owed: only scripts'
         Add-ToPhase $w { Put "$($w.main)/tools/a.ps1" ((Get-Content -Raw "$($w.main)/tools/a.ps1").TrimEnd() -replace 'line 13\b', 'near') }
         Assert-Refused $w "only the lines around.*$($w.gated)"
+    }
+    'the commits of another open task are not landed with this one' = {
+        foreach ($rebased in $false, $true) {
+            $w = New-World # T9 is cut from the branch of T8, which is not landed.
+            Git-At $w.task reset -q --hard phase-4
+            Edit-Line $w.task 5 'of T8'; $theirs = Commit $w.task 'T8: a change'
+            Git-At $w.task push -q origin HEAD:refs/heads/task/t8
+            Edit-Line $w.task 15 'the task'; $w.gated = Commit $w.task 'T9: a change'
+            Set-Notes $w (Notes $w.gated)
+            if ($rebased) { # T8 has other ids by now, and one commit more.
+                Git-At $w.main branch -q -f t8 phase-4
+                Git-At $w.main worktree add -q "$($w.root)/t8" t8
+                Edit-Line "$($w.root)/t8" 28 'first'; Commit "$($w.root)/t8" 'T8: before' | Out-Null
+                Git-At "$($w.root)/t8" cherry-pick $theirs | Out-Null
+                Git-At "$($w.root)/t8" push -q -f origin HEAD:refs/heads/task/t8
+            }
+            $w.state.others = @(@{ number = 6; headRefName = 'task/t8'; isCrossRepository = $false })
+            Assert-Refused $w "$theirs.*pull request 6"
+        }
+        $w = New-World # The other way round: T8 is cut from this one, which lands first.
+        Git-At $w.task push -q origin "$($w.gated):refs/heads/task/t8"
+        $w.state.others = @(@{ number = 6; headRefName = 'task/t8'; isCrossRepository = $false })
+        Assert-Lands $w | Out-Null
     }
     'a task that owes no gate lands without one'                  = {
         $none = 'none owed: scripts and documents only'
