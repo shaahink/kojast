@@ -84,13 +84,23 @@ def measure(options):
 
 
 def verdict(limit, median, ours, theirs, added):
-    """Gate S, row by row. `ours` and `theirs` are on the folder both hold in full; None where that is missing."""
-    is_no_slower = None not in (ours, theirs) and ours <= theirs
+    """Gate S. `ours` and `theirs` are on the folder both hold in full; None where the like was not asked there."""
     if median > 3 * limit or added > 8:
         return "drop it as designed"
-    if median <= limit or is_no_slower:
+    if median <= limit or (theirs is not None and ours <= theirs):
         return "build it" if added <= 2 else "ask the owner"
-    return "rethink"
+    return "over its limit, not compared: no verdict" if theirs is None else "rethink"
+
+
+def judge(tree, q, ours, theirs):
+    """(limit, verdict) of one question on one tree."""
+    ordered = q["group"].startswith("order") or q["question"] in ("e by size", "e by time")
+    limit = ORDERED if ordered else ORDINARY[tree["tree"]]
+    if q["group"] == "plain":
+        return limit, "reference"
+    # Below that folder only the first 100 rows were asked for, so an order of every match has nothing to stand beside.
+    label = q["question"].removesuffix(" by name") if q["group"] in ("filter", "order", "judged") else None
+    return limit, verdict(limit, q["median_ms"], ours.get(label), theirs.get(label), tree["bytes_added_per_entry"])
 
 
 def gate(options):
@@ -99,23 +109,23 @@ def gate(options):
             return json.load(file)
 
     trees, reference = [load(path) for path in options.kojast], load(options.everything)
-    theirs = {(q["group"], q["question"]): q for q in reference["questions"]}
+    asked = {(q["group"], q["question"]): q for q in reference["questions"]}
+    theirs = {q["question"]: q["median_ms"] for q in reference["questions"] if q["group"] == "judged"}
     ours = {q["question"]: q["median_ms"] for tree in trees for q in tree["questions"] if q["group"] == "judged"}
+    rows = {}
     for tree in trees:
-        print(f"\n**{tree['tree']}**, {tree['entries']:,} entries\n")
-        print("| Question | Matches | Searched | Everything 1.4, ms (per million) | Kojast, ms (per million) | Limit, ms | Gate S |")
-        print("|---|---|---|---|---|---|---|")
         for q in tree["questions"]:
-            other = theirs.get((q["group"], q["question"]))
-            label = q["question"]
-            ordered = q["group"].startswith("order") or label in ("e by size", "e by time")
-            limit = ORDERED if ordered else ORDINARY[tree["tree"]]
-            judged = theirs.get(("judged", label))
-            said = verdict(limit, q["median_ms"], ours.get(label), judged and judged["median_ms"], tree["bytes_added_per_entry"])
-            said = "reference" if q["group"] == "plain" else said
-            there = f"{other['median_ms']:.2f} ({other['ms_per_million_searched']:.2f})" if other else "not asked"
-            print(f"| {q['group']}: {label} | {q['total']:,} | {q['searched']:,} | {there} | "
-                  f"{q['median_ms']:.2f} ({q['ms_per_million_searched']:.2f}) | {limit} | {said} |")
+            rows.setdefault((q["group"], q["question"]), {})[tree["tree"]] = (q, *judge(tree, q, ours, theirs))
+
+    def shown(q):
+        return f"{q['median_ms']:.2f} ({q['ms_per_million_searched']:.2f}); {q['total']:,} of {q['searched']:,}"
+
+    print("| Question | Everything 1.4 | Kojast, `C:\\Code` | Kojast, whole drive | Gate S |\n|---|---|---|---|---|")
+    for (group, label), found in rows.items():
+        cells = [shown(found[tree][0]) if tree in found else "" for tree in ORDINARY]
+        said = " / ".join(dict.fromkeys(found[tree][2] for tree in ORDINARY if tree in found))
+        other = asked.get((group, label))
+        print(f"| {group}: {label} | {shown(other) if other else 'not asked'} | {' | '.join(cells)} | {said} |")
 
 
 def main():
