@@ -28,7 +28,8 @@ param(
     [string]$Gh = 'gh', # These two are other programs in the tests.
     [string]$Docker = 'docker',
     [int]$PollSeconds = 30,
-    [int]$WaitMinutes = 45
+    [int]$WaitMinutes = 45,
+    [int]$DockerSeconds = 300
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -261,8 +262,14 @@ function Remove-DockerTarget([string]$Checkout) {
     $leaf = Split-Path $Checkout -Leaf
     if ($leaf -notmatch '^[A-Za-z0-9_-]+$' -or $leaf -eq 'kojast') { Stop-With "the folder of $leaf in Docker's volume may be that of another checkout" }
     Invoke-Change "delete /build/kojast-user/target-$leaf in the volume ifs-build" {
-        $out = & $Docker run --rm -v ifs-build:/build ifs-bench:tools rm -rf '--' "/build/kojast-user/target-$leaf" 2>&1
-        if ($LASTEXITCODE -ne 0) { Stop-With "docker ended with ${LASTEXITCODE}: $out" }
+        # Docker can stop answering, and the task is merged by now: the rest must still be done.
+        $job = Start-ThreadJob {
+            & $using:Docker run --rm -v ifs-build:/build ifs-bench:tools rm -rf '--' "/build/kojast-user/target-$using:leaf" 2>&1 | Out-String
+            $LASTEXITCODE
+        }
+        if (-not (Wait-Job $job -Timeout $DockerSeconds)) { Stop-With "docker gave no answer for $DockerSeconds seconds" }
+        $said = @(Receive-Job $job)
+        if ($said[-1] -ne 0) { Stop-With "docker ended with $said" }
     }
 }
 

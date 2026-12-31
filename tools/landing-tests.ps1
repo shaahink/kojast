@@ -149,7 +149,7 @@ function New-World([string]$Closes = '#37, #38') {
     Put "$($w.task)/target/debug/built" 'x'
     Put "$($w.outside)/keep" 'x'
     $fakeGh | Set-Content "$($w.root)/bin/gh.ps1"
-    'Add-Content -LiteralPath "$PSScriptRoot/docker.log" ($args -join " ")' | Set-Content "$($w.root)/bin/docker.ps1"
+    'Add-Content -LiteralPath "$PSScriptRoot/docker.log" ($args -join " "); exit 0' | Set-Content "$($w.root)/bin/docker.ps1"
     Put "$($w.root)/names.txt" "# made up`nZanzibarPlan"
     $w.state = @{ origin = $w.origin; lock = "$($w.main)/target/run/landing.lock"; title = 'T9: a change'; base = 'phase-4'; fork = $false; pr = $true; phasePr = $true
         body = "Older words.`n"; started = $false; staleHead = $false; rollup = @()
@@ -404,6 +404,16 @@ $tests = [ordered]@{
         Assert ($r.code -eq 3) "exit code $($r.code), not 3: $($r.out)"
         Assert (Test-Path "$($w.root)/kojast/target/debug/built") 'its target is gone'
         Assert (-not (Test-Path "$($w.root)/bin/docker.log")) 'something was deleted in the volume'
+    }
+
+    'a docker that fails or never answers does not stop the rest'  = {
+        foreach ($docker in 'exit 5', 'Start-Sleep 3600') {
+            $w = New-World
+            Set-Content "$($w.root)/bin/docker.ps1" $docker
+            $r = Invoke-Tool $w land -Task T9 -DockerSeconds 2
+            Assert ($r.code -eq 3 -and $r.out -match 'docker (ended with|gave no answer)') "exit code $($r.code): $($r.out)"
+            Assert ((Get-Content -Raw "$($w.main)/target/run/state.md") -match 'landed T9') 'no line for the state'
+        }
     }
 
     # Folding and the first lines.
