@@ -209,6 +209,13 @@ function Edit-Line($folder, $number, $text) {
     $lines = Get-Content "$folder/crates/a.rs"; $lines[$number - 1] = $text
     Put "$folder/crates/a.rs" ($lines -join "`n")
 }
+# The task as if it had made another change, with this gate line.
+function Set-Task($w, [scriptblock]$change, [string]$gate) {
+    Git-At $w.task reset -q --hard phase-4
+    & $change
+    $w.gated = Commit $w.task 'T9: another change'
+    Set-Notes $w ((Notes $w.gated) -replace '(?m)^gate:.*$', "gate:     $gate")
+}
 function Set-Notes($w, [string]$text) {
     Put "$($w.task)/$notesPath" $text
     Commit $w.task 'T9: notes again' | Out-Null
@@ -268,9 +275,49 @@ $tests = [ordered]@{
         Assert-Refused $w 'after the gated'
     }
     'a rebase that changes a patch is refused'                    = {
+        $w = New-World # The own lines of the task are others than the gated ones: rebased by hand.
+        $w.gated = Git-At $w.task rev-parse HEAD~1
+        Git-At $w.task reset -q --hard phase-4
+        Edit-Line $w.task 1 'far away'; Commit $w.task 'another base' | Out-Null
+        Git-At $w.task push -q origin HEAD:phase-4
+        Edit-Line $w.task 15 'the task, otherwise'; $new = Commit $w.task 'T9: a change'
+        Set-Notes $w (Notes $w.gated)
+        Assert-Refused $w "$new.*other lines than.*$($w.gated)"
+    }
+    'a rebase over a change beside the task''s lines needs the full gate' = {
+        $beside = { Edit-Line $w.main 13 'near the change' }
         $w = New-World
-        Add-ToPhase $w { Edit-Line $w.main 13 'near the change' }
-        Assert-Refused $w 'range-diff'
+        Add-ToPhase $w $beside
+        $r = Assert-Lands $w
+        Assert (@(Calls $w) -match '^workflow run ci.yml') 'no full gate was started'
+        Assert ($r.out -match "only the lines around.*$($w.gated)") "it does not name the commit: $($r.out)"
+        $w = New-World # Without a full gate nothing has tested the two together.
+        Set-Task $w { Put "$($w.task)/tools/a.ps1" ((1..30 | ForEach-Object { "line $_" }) -join "`n") } 'none owed: only scripts'
+        Git-At $w.main merge -q --ff-only "$($w.gated)"; Git-At $w.main push -q origin phase-4; Git-At $w.main fetch -q origin
+        Set-Task $w { Put "$($w.task)/tools/a.ps1" ((Get-Content -Raw "$($w.task)/tools/a.ps1").TrimEnd() -replace 'line 15\b', 'the task') } 'none owed: only scripts'
+        Add-ToPhase $w { Put "$($w.main)/tools/a.ps1" ((Get-Content -Raw "$($w.main)/tools/a.ps1").TrimEnd() -replace 'line 13\b', 'near') }
+        Assert-Refused $w "only the lines around.*$($w.gated)"
+    }
+    'a task that owes no gate lands without one'                  = {
+        $none = 'none owed: scripts and documents only'
+        $w = New-World
+        Set-Task $w { Put "$($w.task)/tools/a.ps1" 'x'; Put "$($w.task)/docs/a.md" 'x' } $none
+        Add-ToPhase $w { Edit-Line $w.main 1 'code of another task' }
+        Assert-Lands $w | Out-Null
+        Assert (-not (@(Calls $w) -match '^workflow')) 'a full gate was started'
+        $changes = [ordered]@{ 'crates/a.rs' = { Edit-Line $w.task 15 'x' }; 'tools/gate.ps1' = { Put "$($w.task)/tools/gate.ps1" 'x' }
+            'tools/measure.ps1' = { Put "$($w.task)/tools/measure.ps1" 'x' }; '.github/workflows/ci.yml' = { Put "$($w.task)/.github/workflows/ci.yml" 'full-gate' }
+            'crates/read.md' = { Put "$($w.task)/crates/read.md" 'x' }; 'Cargo.lock' = { Put "$($w.task)/Cargo.lock" 'three' } }
+        foreach ($path in $changes.Keys) {
+            $w = New-World
+            Set-Task $w $changes[$path] $none
+            Assert-Refused $w "owes a gate.*$([regex]::Escape($path))"
+        }
+        foreach ($line in 'none owed', 'none owed:', 'none') {
+            $w = New-World
+            Set-Task $w { Put "$($w.task)/tools/a.ps1" 'x' } $line
+            Assert-Refused $w 'form of the template'
+        }
     }
     'a target that is a link is not followed'                     = {
         $w = New-World
@@ -449,6 +496,25 @@ $tests = [ordered]@{
             }
         }
     }
+    'outgoing.ps1 searches paths, messages and each commit'       = {
+        $w = New-World
+        $env:KOJAST_PRIVATE_NAMES = "$($w.root)/names.txt"
+        $ask = { $out = pwsh -NoProfile -File "$PSScriptRoot/outgoing.ps1" -Repo $w.task -Range 'phase-4..HEAD' | Out-String; @{ code = $LASTEXITCODE; out = $out } }
+        Assert ((& $ask).code -eq 0) 'a clean range is not clean'
+        $changes = [ordered]@{
+            'a path'                       = { Put "$($w.task)/docs/ZanzibarPlan.md" 'x'; Commit $w.task 'one' }
+            'a path that is deleted again' = { Put "$($w.task)/docs/ZanzibarPlan.md" 'x'; Commit $w.task 'one'; Remove-Item "$($w.task)/docs/ZanzibarPlan.md"; Commit $w.task 'two' }
+            'a message'                    = { Put "$($w.task)/docs/a.md" 'x'; Commit $w.task "one`n`nfor the ZanzibarPlan" }
+            'a line that is taken back'    = { Edit-Line $w.task 5 'ZanzibarPlan'; Commit $w.task 'one'; Edit-Line $w.task 5 'line 5'; Commit $w.task 'two' }
+        }
+        $start = Git-At $w.task rev-parse HEAD
+        foreach ($what in $changes.Keys) {
+            Git-At $w.task reset -q --hard $start
+            & $changes[$what] | Out-Null
+            $r = & $ask
+            Assert ($r.code -eq 1 -and $r.out -match 'ZanzibarPlan') "${what}: exit code $($r.code): $($r.out)"
+        }
+    }
     'a private name in what goes out is refused'                  = {
         $w = New-World # In one commit and taken out by the next: the push would still carry it.
         Git-At $w.task reset -q --hard phase-4
@@ -612,6 +678,34 @@ $tests = [ordered]@{
         }
     }
 
+    'logs that the notes name are kept'                           = {
+        $w = New-World
+        Set-Notes $w ((Notes $w.gated) -replace 'red in a test', 'red in a test (`target/last-suite.log`, `target/deep/two.log`, `target/not-there.log`)')
+        Put "$($w.task)/target/last-suite.log" 'one'; Put "$($w.task)/target/deep/two.log" 'two'
+        $r = Assert-Lands $w
+        $kept = "$($w.main)/target/run/kept/T9"
+        Assert ((Get-Content "$kept/last-suite.log") -eq 'one' -and (Get-Content "$kept/deep/two.log") -eq 'two') "they were not kept: $($r.out)"
+        Assert (-not (Test-Path "$($w.task)/target")) 'the build output is there'
+        $w = New-World # What cannot be copied is not deleted.
+        Set-Notes $w ((Notes $w.gated) -replace 'red in a test', 'red in a test (`target/last-suite.log`)')
+        Put "$($w.task)/target/last-suite.log" 'one'
+        Put "$($w.main)/target/run/kept" 'a file in the way'
+        $r = Invoke-Tool $w land -Task T9
+        Assert ($r.code -eq 3 -and $r.out -match 'last-suite') "exit code $($r.code): $($r.out)"
+        Assert (Test-Path "$($w.task)/target/last-suite.log") 'the log is gone'
+    }
+    'what land.ps1 says of a dry run and of a long number is so'  = {
+        $w = New-World
+        $r = Invoke-Tool $w land -Task T9 -DryRun
+        Assert ($r.out -match 'GB free \(the gate wants 10\)') "the floor is not named: $($r.out)"
+        Edit-Line $w.task 20 'in work'
+        $r = Invoke-Tool $w land -Task T9 -DryRun
+        Assert ($r.code -eq 3 -and $r.out -match 'would be left:' -and $r.out -notmatch 'is merged as') "exit code $($r.code): $($r.out)"
+        $w = New-World
+        Set-Notes $w ((Notes $w.gated) -replace '(?m)^gate:.*$', "gate:     hosted full gate, run $('9' * 25): windows GREEN, linux GREEN")
+        Assert-Refused $w 'no number of a run'
+    }
+
     # What is deleted.
     'only the build output of the checkout goes'                  = {
         $w = New-World # A link inside target, and a baseline.
@@ -758,6 +852,30 @@ $tests = [ordered]@{
         Assert (@($log -match '^- The first\. <!-- L-T9-1 -->$').Count -eq 1 -and @($log -match 'L-T9-2 -->$').Count -eq 1) 'a row of the changelog is lost'
         Assert (@((Get-Content $path) -match '^\| K-T9-1 \|').Count -eq 1) 'the decision is lost'
         Assert ((Invoke-Tool $w fold).out -match '0 rows added') 'the second fold added a row'
+    }
+    'a row of the changelog begins with a capital, in the order of the kinds' = {
+        $w = New-World
+        Put "$($w.main)/$notesPath" (Notes $w.gated '#37' "- L-T9-1, Fixed: a small letter.`n- L-T9-2, Known: ``kojast`` begins with code.`n- L-T9-3, Added: élan.`n- L-T9-4, Changed: More.")
+        Assert ((Invoke-Tool $w fold).code -eq 0) 'the fold failed'
+        $log = @(Get-Content "$($w.main)/CHANGELOG.md")
+        Assert ($log -ccontains '- A small letter. <!-- L-T9-1 -->' -and $log -ccontains '- `kojast` begins with code. <!-- L-T9-2 -->' -and $log -ccontains '- Élan. <!-- L-T9-3 -->') "not as wanted: $($log -join ' / ')"
+        $end = [array]::IndexOf($log, '## Unreleased: phase three')
+        $kinds = @($log[0..$end] -match '^### ') -join ' '
+        Assert ($kinds -ceq '### Added ### Changed ### Fixed ### Known') "the order is: $kinds"
+    }
+    'a folded row is known beside another id or comment'          = {
+        $w = New-World
+        Put "$($w.main)/$notesPath" (Notes $w.gated '#37' "- L-T9-1, Fixed: One.`n- L-T9-2, Fixed: Two.")
+        Assert ((Invoke-Tool $w fold).code -eq 0) 'the first fold failed'
+        foreach ($edit in @('CHANGELOG.md', '(<!-- L-T9-1 -->)', '$1 <!-- checked -->'), @('CHANGELOG.md', '(<!-- checked -->)\n- ', '$1 '), @('docs/decisions.md', '\| K-T9-1 \|', '| K171 = K-T9-1 |')) {
+            $path = "$($w.main)/$($edit[0])"
+            $old = Get-Content -Raw $path
+            $new = $old -replace $edit[1], $edit[2]
+            Assert ($new -cne $old) "the test changed nothing: $($edit[2])"
+            [IO.File]::WriteAllText($path, $new)
+            $r = Invoke-Tool $w fold
+            Assert ($r.code -eq 0 -and $r.out -match '0 rows added') "added again after $($edit[2]): $($r.out)"
+        }
     }
     'two rows of a new kind get one heading'                      = {
         foreach ($end in '', "`n", "`r`n", "`n`n") {

@@ -530,6 +530,72 @@ exit $LASTEXITCODE
         Assert-Code $w 0 'the window'
         $null = Assert-Again $before
     }
+    'a command past its running time is ended with all it started' = {
+        $a = Start-Hold a '-RunMinutes', '0.15' -kind parent # it hangs: nobody sends it "go"
+        Wait-Started a $a
+        $command = Get-Started a
+        Assert-Code $a 124 'the wrapper of a command that hangs'
+        Wait-Until { $command.HasExited } 'what the command had started to end'
+        Assert ($a.Err.Result -match 'running') "the error says why: $($a.Err.Result)"
+        Assert ([bool]((Get-Waits) -match "pid $($a.Id) .*ended by its wrapper.*0.15 minutes.*parent\.ps1 a$")) "it is written: $(Get-Waits)"
+        $s = Start-Hold s '-Session' # both places are free again
+        Wait-Started s $s
+        Send-Go s
+        Assert-Code $s 0 s
+        Assert-Code (Start-Script $slot, '-RunMinutes', '0', '--', $pwsh, '-Version') 2 'a running time of nought'
+    }
+    'a command that holds its place is named again and again' = {
+        Set-Content "$folder/says-every" 1 # seconds, in place of ten minutes
+        $a = Start-Hold a
+        $s = $null
+        Wait-Started a $a
+        Wait-Until { @((Get-Waits) -match "pid $($a.Id)  build holds its place for \d+ s, its limit is 45 minutes: .* a$").Count -ge 2 } 'two lines about a'
+        Send-Go a
+        Assert-Code $a 0 a
+        $s = Start-Hold s '-Session', '-RunMinutes', '200'
+        Wait-Started s $s
+        Wait-Until { (Get-Waits) -match "pid $($s.Id)  session holds both places for .*, its limit is 200 minutes: .* s$" } 'a line about s'
+        Send-Go s
+        Assert-Code $s 0 s
+    }
+    'a window ended where OneDrive did not run leaves no mark' = {
+        Set-Drive -Stopped
+        $w = Start-Script $window, "& '$folder/hold.ps1' session"
+        Wait-Started session $w
+        $w.Kill($true)
+        Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be removed'
+        Assert (-not (Test-Path "$folder/events")) 'OneDrive is asked nothing'
+    }
+    'whether a window is open is told without a change' = {
+        $ask = { param($code, $what) $q = Start-Script $window, '-IsOpen'; Assert-Code $q $code $what; $q.Out.Result }
+        $null = & $ask 0 'the question without a mark'
+        $gone = Start-Script $slot
+        Assert-Code $gone 2 'a process that is gone'
+        Set-Mark $gone.Id 1
+        $said = & $ask 0 'the question about a window that is gone'
+        Assert ($said -match 'stale' -and (Test-Path "$folder/measuring")) "it says stale, and leaves the mark: $said"
+        Set-Mark $PID (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+        $null = & $ask 1 'the question while a window is open'
+        # Its window is gone and its guard is at work: the machine is not free yet.
+        $me = @{ id = $gone.Id; started = 1; ran = $true; guard = $PID; guard_started = (Get-Process -Id $PID).StartTime.ToFileTimeUtc() }
+        Set-Content "$folder/measuring" ($me | ConvertTo-Json -Compress)
+        $null = & $ask 1 'the question while a guard is at work'
+        Set-Content "$folder/measuring" 'opened by hand'
+        $null = & $ask 1 'the question about a mark made by hand'
+        $open = [IO.File]::Open("$folder/measuring", 'Open', 'Read', 'None')
+        try { $null = & $ask 2 'the question about a mark that cannot be read' } finally { $open.Dispose() }
+        Assert (-not (Get-Waits)) 'it took no place and waited for none'
+    }
+    'a window that is asked to stop begins no other session' = {
+        $before = Set-Drive
+        $null = New-Item "$folder/window-stop" # of an earlier day: it is not for this window
+        $w = Start-Script $window, "Set-Content '$folder/ran-one' 1; Set-Content '$folder/window-stop' ''", "Set-Content '$folder/ran-two' 1"
+        Assert-Code $w 4 'the window that was asked to stop'
+        Assert ((Test-Path "$folder/ran-one") -and -not (Test-Path "$folder/ran-two")) 'the first session ran and the second did not'
+        Assert ($w.Out.Result -match '1 of 2 sessions') "it says how many ran: $($w.Out.Result)"
+        Assert (-not (Test-Path "$folder/window-stop")) 'the file is gone, so that it does not stop the next window'
+        $null = Assert-Again $before
+    }
     'Ctrl+C ends a wrapper that waits' = {
         $a = Start-Hold a; $b = Start-Hold b
         Wait-Started a $a; Wait-Started b $b
