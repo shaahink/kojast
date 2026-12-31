@@ -126,8 +126,8 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 1-2 | T1-2 five narrow points of the lock and the window; a session goes before every build | | T | T1 | done: `47206b6`, pull request 90 |
 | 2 | T4 CI | X9 | T | | done: `68b9daa`, pull request 76 |
 | 3 | T2 landing and folding | | T | its reader | done: `6fdb13e`, pull request 78 |
-| 3-2 | T2-2 what the reader's third look left, and what use has shown since | | T | T2 | doing: pull request 121 |
-| 3-3 | T2-3 what a checkout holds: a branch that adds up to nothing, a stash, a file marked `skip-worktree` (X-T2-6) | | T | T2-2 | todo |
+| 3-2 | T2-2 what the reader's third look left, and what use has shown since | | T | T2 | done: `63fa057`, pull request 121 |
+| 3-3 | T2-3 what a checkout holds: a branch that adds up to nothing, a stash, a file marked `skip-worktree` (X-T2-6); what T2-2 and T5 left (X-T2-2-3, X-T2-2-6, X-T5-2, X-T5-3, X-T5-6, X179, X180) | | T | T2-2 | todo |
 | 4 | V1 versions | O5 | P3 | T1, to build | done: `8784225`, pull request 85 |
 | 4-2 | V1-2 the version of both sides in `status` and in the message of a mismatch | | P3 | W30b | done: `3258382`, pull request 113 |
 | 5 | T3 the gate | X55, X45, X65 | T | T1, to build | done: `06986a7`, pull request 86 |
@@ -142,20 +142,21 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 9-2 | EX1-2 Everything 1.5 on the whole drive, at Mark 1's window | O7 | E | EX1; Mark 1's window | done: in Mark 1's window, pull request 106 (X131, X132) |
 | | **Mark 1: the first measuring window, cold read, report** | | | | done: 2026-12-31, on `aa30303` |
 | 10 | W30c folders on another file system say so | #65: repaired on the phase branch, closes at the merge into `main`; #35 on Linux: repaired on the phase branch, stays open for Windows (W30f) | P1 | W30a; T4 for `mounts` | done: `4e8352c`, pull request 107 |
-| 11 | W45 the Windows feed | #36, #46 | the next free seat | its third point: W30a | doing: pull request 110, in its fix round |
+| 11 | W45 the Windows feed | #36, #46 | the next free seat | its third point: W30a | doing: pull request 110, with W45-3 in it (K245); waits for its reader |
 | 11-2 | W45-2 a name with a backslash that comes by an event (K238, K243) | #37 for events | the seat of W45 | W45 | doing: pull request 117; lands after W45 |
+| 11-3 | The next task on the Windows feed, not named yet: a file saved through a short path can be missing for good (X178) | #128 | the seat of W45 | W45-2 | todo |
 | 12 | W30d the live rules, two points | #49, #50, #58: repaired on the phase branch, close at the merge into `main` | P2 | W30b | done: `93d0bc0`, pull request 120 |
 | 13 | W40s a small soak on the hosted machines | X15 and X73, both in part | T | T4 | done: `68e993d`, pull request 109 |
-| 13-2 | W40s-2 what grows with changes on Windows, measured (K235) | | T | W40s | todo |
+| 13-2 | W40s-2 what grows with changes on Windows, measured (K235) | | T | W40s | doing: pull request 124 |
 | 14 | EX2 a start from a saved index (E4), the whole path, "or" and "not" (E2), the notes N1 and N2 | | E | | todo |
-| | **Mark 2** | | | | todo |
-| 15 | W30m the table of mounts is watched | #34, #112 | P1 | W30c | doing: pull request 114, in its fix round |
-| 16 | T5 the musts counted | X41 | T | | todo |
+| | **Mark 2** | | | | doing: cold read on 2026-12-31 at `e0f25ad`; its figures are owed, with those of Mark 3 (K250) |
+| 15 | W30m the table of mounts is watched | #34, #112: repaired on the phase branch, close at the merge into `main` | P1 | W30c | done: `5390c20`, pull request 114, with W30m-2 in it (K245) |
+| 16 | T5 the musts counted | X41, X147 | T | | done: `312d088`, pull request 127 |
 | 17 | W42a Windows: the pipe and what a client accepts | #53, #59, #60, #61, #64 | P3 | | todo |
 | 18 | W26d2 rows written as they are made | X71, the peak must, the rest of #47 | P3 | W26d1 | todo |
 | 19 | W42b Linux: the folder where engines are found | #52, X12 | a free seat | | todo |
 | 20 | W27b what the engine holds for each folder | the memory must | P2 | W30d | todo |
-| | **Mark 3, and then a mark after every sixth landing** | | | | todo |
+| | **Mark 3, after landing 20, and then a mark after every sixth landing** | | | | todo; measured together with Mark 2 (K250) |
 | 21 | W28a catching up after a burst | the burst must | P2 | W30b | todo |
 | 22 | EX3 wildcards (E3), what "smaller" could mean (E5) | | E | | todo |
 | 23 | W42c messages that print what they are given | #62, #63 | P3 | V1 | todo |
@@ -169,6 +170,12 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 **Who owns which file** is in the plan's section 8, under that heading, with six crossings settled there. A worker changes only the files its task owns. The point that crossing 3 left open is settled: `crates/kojast-core/src/problems.rs` has its form since `0427487` (W26c, pull request 71). The lists of problems are balanced trees whose nodes are shared with the snapshots, so a change after a snapshot copies the way to its place and not the whole list (K146). W30b has the file first, then W30d.
 
 ## For the owner
+
+**Open now: issue 128, Windows.** A file that a program saves through a short path can be missing from the index for good, while the answer says `complete` and `live`. It is older than this phase and was found by a reader, not by a user. It is the next task on the Windows feed.
+
+**Owed: the figures of Mark 2 and Mark 3.** Two windows were disturbed by other use of the machine and decide nothing. Both marks are measured together when it is quiet (K250), so the table below is still that of Mark 1.
+
+**A question to you, issue 119, Linux:** a file system of a kind that Kojast does not know is taken for one that reports every change, so what other computers change there can be missed under `complete`. The other way round, every kind that is not on a list of good ones makes the answer `partial`, often for nothing. What each costs: X-W30m-3 and X-W30m-4.
 
 Nothing here stops the run. What waits for you now is the list "Only the owner" above. What phase three left for you, with the answers you gave, is in `tracker/phase-3.md`, "For the owner".
 
@@ -204,7 +211,7 @@ Ten landings. Three sessions in one window, none in use, disturbed or failed; `b
 
 **Musts that are missed,** each with its task: held for each entry on Windows, 90 to 92 bytes against 80 (W27b); right after a burst, 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent, 2.63 times against 1.25 (W26d2). Not measured: memory after 500,000 changes and after two million (W40s).
 
-1. **Three faults were found at this mark in which an answer can be wrong and say that it is right,** all by readers and none by a user. Two are open: issues 99 and 103 (the folder above the root renamed away and back; both older than this phase; shown by red tests, task W30b-3 in work). The third, issue 102 (an answer that waited for its turn said `live`; new with W26d1), is repaired on the phase branch since `fd102a9`.
+1. **Three faults were found at this mark in which an answer can be wrong and say that it is right,** all by readers and none by a user. All three are repaired on the phase branch: issues 99 and 103 (the folder above the root renamed away and back; both older than this phase) since `e0f25ad`, and issue 102 (an answer that waited for its turn said `live`; new with W26d1) since `fd102a9`. What is left of the first two is issue 115 (task W30b-4).
 2. **Ten landings cost nothing in speed or memory that a limit judges:** every such row is within its limit, and the peak while all rows are sent fell by a quarter on Windows. It did not fall on Linux (X135). One figure without a limit got worse, on two samples: the first answer while a scan runs, 0.64 ms against 0.44 on the code tree (X134).
 3. **Two rules were bent by the run and are yours to confirm or reverse:** mend rounds take the hosted full gate in place of the local one (K207, against R7), and this mark was taken after the tenth landing and not the ninth (K220, K226).
 4. **On Linux the first status after a loss says `live` once,** before the engine has read that events were lost, in every round and in both builds (X133). The bench counts it apart; it is not new.

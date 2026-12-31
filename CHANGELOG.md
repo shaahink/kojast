@@ -23,6 +23,8 @@ Protocol 1, saved file format 1.
 - Answers over 256 KB are made one at a time. One that had to wait and is not made within 5 seconds is an error with the code `busy`. <!-- L-W26d1-3 -->
 - On Linux, an index of a whole system that includes `/proc` or `/sys` is `partial`, as these do not report their changes. <!-- L-W30c-3 -->
 - On Linux, folders in `unwatched_folders` because the limit of watches is reached, or because their file system does not report every change, are no longer tried again when a folder above them is touched. After you raise the limit, start the engine again: that is the sure way. They are also tried again after the system has lost events, and when the folder itself is touched or a folder above it is replaced. <!-- L-W30d-4 -->
+- The lock for builds ends a command that runs too long and gives its place back; a measuring window that is ended from outside leaves no mark. No change to the product. <!-- L-T2-2-1 -->
+- On Linux, `kojast watch` needs `/proc`. Where `/proc/self/mountinfo` cannot be opened, as in a bare chroot, it does not start and says so. <!-- L-W30m-3 -->
 
 ### Fixed
 
@@ -40,20 +42,24 @@ Protocol 1, saved file format 1.
 - On Linux, when the system's watches have run out, a change of the times or rights of a high folder no longer makes the engine read again every folder that has no watch (#49). <!-- L-W30d-1 -->
 - A file that goes on failing no longer keeps the first scan from ending. The state is then `behind` and not `scanning`, and the file is named in `failed_entries` (#50). <!-- L-W30d-2 -->
 - A file that could not be read for a moment, while a folder above it was read again, is looked at once more. Before, it could stay named, and the answers `partial`, after it could be read (#58). <!-- L-W30d-3 -->
+- On Linux, what is mounted on a folder below the root, or unmounted, while `kojast watch` runs is found at once. Before, the answer kept what was there and said `complete` (#34). <!-- L-W30m-1 -->
+- On Linux, a single file that is mounted into a watched folder, as containers do, is followed. If its file system does not report every change, or it cannot be watched, its folder is named under the unwatched folders and the answer is `partial`. Before, it kept its old size under `complete` (#112). <!-- L-W30m-2 -->
+- On Linux, folders on Lustre, BeeGFS and the older shared folders of VMware (`vmhgfs`) are named as on another file system that does not report every change (#119, which stays open for others). <!-- L-W30m-4 -->
 
 ### Known
 
 Faults that a user can meet on this branch today. A number with # is the issue's on GitHub; one with X is a row of `tracker/phase-4/findings.md`.
 
-- On Linux, a single file mounted into a watched folder keeps its old size in the index, and the answer still says `complete` and `live` (#112).
+- On Windows, a file that a program saves through a short path (with a name such as `ALONGN~1` in it), by deleting or renaming the old one and making it anew, can be missing from the index for good, and the answer still says `complete` and `live` (#128).
 - On Linux, the first `status` after events were lost can say `live` once, before the engine has read of the loss (X133).
 - On Linux, if another folder has the path of the indexed one for a moment, and something changes in the real one meanwhile, the index can keep wrong entries or miss some, and folders can stay unwatched, while answers say `complete` and `live` (#115). <!-- L-W30b-3-3 -->
 - On Windows, if the indexed folder itself is renamed away and back while nobody asks, a file or folder that changes in it meanwhile can go missing, and the answer still says `complete` and `live` (#44).
 - On Windows, `kojast index` can replace a good saved index with a nearly empty one, which says `partial`, if the network share that it reads stops answering (#118).
-- On Linux, a folder on a file system that does not report every change, but whose kind Kojast does not know, such as Lustre or GPFS, is not named: changes made by another computer are missed, and the answer still says `complete` and `live` (#119).
+- On Linux, a folder on a file system that does not report every change, but whose kind Kojast does not know, such as GPFS or the shared folders of Parallels, is not named: changes made by another computer are missed, and the answer still says `complete` and `live` (#119).
 - `kojast index` can miss a folder that is moved inside the indexed one while it runs, with all in it, and the saved index still says `complete` (#41).
 - The view `tidy` goes by the system and not by the drive in whether upper and lower case count, so on some drives it hides a folder of the user's own or shows one that a tool made (#40).
 - A file with several names (hard links) that is written through one of them keeps its old size and time under the others, and the answer still says `complete` and `live` (#38).
+- On Linux, if what is mounted on a folder is unmounted and another folder of the same name is mounted there while the engine is busy, before it has read the table of mounts once, the change can be missed and the answer still says `complete` (#122). <!-- L-W30m-5 -->
 
 ## 0.1.0, 2026-12-31
 
@@ -94,7 +100,7 @@ Protocol 1, saved file format 1.
 The open bugs, these among them, are the issues of the repository on GitHub (label `bug`); the number is the issue's.
 
 - On Linux, a file that is changed through a shared memory map keeps its old time of change in the index while it is mapped, and the answer still says `complete`: the system reports the change only when the map is gone. On overlayfs, the file system inside containers, it never does if the descriptor was closed before the change: the old time stays until something else happens to the file, or its folder is listed again (`docs/matches.md`, decisions 6 and 11). So it was before this phase.
-- On Linux, a file system mounted over a folder that is watched brings no event: what it holds is not in the index until the folder is listed again, and the answer still says `complete` (#34). The same holds for a network drive below the folder (#35). Repaired since on Linux for the kinds of file system that Kojast knows, see phase four above; on Windows it still holds.
+- On Linux, a file system mounted over a folder that is watched brings no event: what it holds is not in the index until the folder is listed again, and the answer still says `complete` (#34; repaired since, see phase four above). The same holds for a network drive below the folder (#35). Repaired since on Linux for the kinds of file system that Kojast knows, see phase four above; on Windows it still holds.
 - On Windows, a name of one letter, a colon and more, such as `a:b`, or a name with a backslash in it, which only a disk written by another system can hold, now ends `kojast index` and `kojast watch` with an error; before, it was kept under a wrong path (#37; `tracker/phase-3/findings.md`, X25). Repaired since for a name met in a listing, see phase four above; one that comes only by an event is still missed.
 - On Windows, a change made through a short name that was set by hand (`fsutil file setshortname`) is missed, and the answer still says `complete` (#36; `tracker/phase-3/findings.md`, X29).
 - Programs that ask `kojast watch --serve` for every row of a very large tree at the same time make it hold all those answers at once: eight took 1.3 GB over 2.8 million entries, where one took 0.3 (#51; `tracker/phase-3/findings.md`, X72). Repaired since for the making of answers, see phase four above; those that are made are still held until they are read, up to 10 seconds.
