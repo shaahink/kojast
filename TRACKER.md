@@ -133,7 +133,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 7 | W30b the root and the reading thread | #57 and #42: repaired on the phase branch, close at the merge into `main`; #45 stays open, with W30b-2 | P2 | W26c; T1 | done: `5fd5b5e`, pull request 91; the rest is W30b-2 |
 | 7-2 | W30b-2 the rest of issue 45 | #45 | P2 | W30b | doing: pull request 96 |
 | 7-3 | W30b-3 a false `complete` after the folder above the root is moved away and back; next for its seat | #99, new | P2 | W30b-2 | todo |
-| 8 | W26d1 a huge answer is refused early | #51, most of X69, X72 | P3 | V1 | todo |
+| 8 | W26d1 a huge answer is refused early | #51: repaired on the phase branch, closes at the merge into `main`; most of X69, X72 | P3 | V1 | done: `aa30303`, pull request 94 |
 | 9 | EX1 Everything 1.5 (E0) and search below a folder, with filters (E1) | O7 | E | T1, for its measuring | done: `88e9e55`, pull request 92 |
 | 9-2 | EX1-2 Everything 1.5 on the whole drive, at Mark 1's window | O7 | E | EX1; Mark 1's window | todo |
 | | **Mark 1: the first measuring window, cold read, report** | | | | todo |
@@ -166,7 +166,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 
 Nothing here stops the run. What waits for you now is the list "Only the owner" above. What phase three left for you, with the answers you gave, is in `tracker/phase-3.md`, "For the owner".
 
-Figures come at marks, in one table: reference / before / now. The first mark is after the ninth landing.
+Figures come at marks, in one table: reference / before / now. The first mark is taken after the tenth landing, on 2026-12-31 (K220, K226).
 
 ## Notes and handoff
 
