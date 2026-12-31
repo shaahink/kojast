@@ -14,8 +14,6 @@
 //!   because what a record means can depend on the events before it. It is called for
 //!   an empty batch too: on Windows that is how the system says that changes were lost,
 //!   on Linux how the reader says that something was mounted or unmounted.
-//! - `Feed::look_again` gives the events that no record brings. It is called when no listing is
-//!   awaited, before a state is shown that would say so.
 //! - `Feed::hold` opens the root for a moment, if it is still the same folder, to look or watch
 //!   below it through that. If `ROOT_CAN_BE_AWAY`, only that tells a name that is not there from a
 //!   root that was not there.

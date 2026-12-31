@@ -198,11 +198,6 @@ impl Feed {
         let listed = fs::read_dir(self.root.join(path));
         listed.is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
     }
-
-    /// Nothing is owed here: what the system reports is all there is.
-    pub fn look_again(&mut self) -> io::Result<Vec<Event>> {
-        Ok(Vec::new())
-    }
 }
 
 impl Place {

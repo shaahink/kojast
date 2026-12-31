@@ -50,10 +50,6 @@ impl Feed {
     pub fn next_events(&mut self, _batch: &mut &[u8]) -> io::Result<Vec<Event>> {
         not_built()
     }
-
-    pub fn look_again(&mut self) -> io::Result<Vec<Event>> {
-        not_built()
-    }
 }
 
 impl Place {
