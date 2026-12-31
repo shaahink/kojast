@@ -322,6 +322,22 @@ mod tests {
         std::env::temp_dir().join(format!("kojast-walk-{name}-{}", std::process::id()))
     }
 
+    /// The first assertion is a fact about Rust: it gives the same kind for a server that does not
+    /// answer (53) and a share that it does not have now (67) as for a name that is not there.
+    /// Neither says anything about the folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_network_share_that_cannot_be_reached_is_not_gone() {
+        for code in [53, 67] {
+            let error = io::Error::from_raw_os_error(code);
+            assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
+            assert!(!is_gone(&error), "{error}");
+        }
+        for code in [2, 3] {
+            assert!(is_gone(&io::Error::from_raw_os_error(code)));
+        }
+    }
+
     #[test]
     fn a_folder_that_vanished_before_it_was_listed_is_gone() -> TestResult {
         let root = nowhere("folder");

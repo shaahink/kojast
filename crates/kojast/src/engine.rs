@@ -1474,28 +1474,17 @@ mod tests {
         Ok(())
     }
 
-    /// Issue 45, as a user can meet it: the folder above the root cannot be entered for a while.
-    /// Every look at a path below it fails then, that at the root and those that events ask for,
-    /// while a program that is in the root goes on. Nothing may stay lost when that has passed.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn what_changed_while_the_folder_above_the_root_was_shut_is_not_lost() -> TestResult {
-        use std::io::{self, BufRead, Write};
-        use std::os::unix::fs::PermissionsExt;
-        use std::process::{Command, Stdio};
-        const LIMIT: Duration = Duration::from_secs(30);
+    type Line = Result<String, Box<dyn Error>>;
 
-        let above = std::env::temp_dir().join(format!("kojast-above-{}", std::process::id()));
-        let root = above.join("root");
-        for folder in ["d/sub", "e"] {
-            fs::create_dir_all(root.join(folder))?;
-        }
-        for file in ["a", "d/f", "d/sub/g", "e/h"] {
-            fs::write(root.join(file), "x")?;
-        }
+    /// A whole engine over `root`, as `kojast watch` starts it. Gives its answer to a question, or
+    /// its next line if that is empty: the first is what it says of itself.
+    #[cfg(target_os = "linux")]
+    fn whole_engine(root: &Path) -> Result<impl FnMut(&str) -> Line + use<>, Box<dyn Error>> {
+        use std::io::{self, BufRead, Write};
         let (commands, mut ask) = io::pipe()?;
         let (answers, out) = io::pipe()?;
-        let watched = root.clone();
+        let watched = root.to_path_buf();
         start(move || {
             drop(crate::watch::watch(
                 &watched,
@@ -1509,13 +1498,144 @@ mod tests {
             let mut lines = io::BufReader::new(answers).lines();
             while lines.next().is_some_and(|line| send.send(line).is_ok()) {}
         })?;
-        let mut answer = |question: &str| -> Result<String, Box<dyn Error>> {
+        Ok(move |question: &str| {
             if !question.is_empty() {
                 writeln!(ask, "{question}")?;
             }
-            let line = lines.recv_timeout(LIMIT);
+            let line = lines.recv_timeout(Duration::from_secs(30));
             Ok(line.map_err(|e| format!("no answer to {question:?}: {e}"))??)
+        })
+    }
+
+    /// Issue 99, as its reader showed it: the folder above the root is moved away and back while
+    /// nobody asks, and a program that is in the root goes on meanwhile. No event tells of such a
+    /// move. Whatever is `complete` after that must have all that is on the disk.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nothing_is_lost_while_the_folder_above_the_root_was_moved_away_and_back() -> TestResult {
+        use std::process::{Command, Stdio};
+        let above = std::env::temp_dir().join(format!("kojast-away-{}", std::process::id()));
+        let (root, away) = (above.join("root"), above.with_extension("moved"));
+        fs::create_dir_all(root.join("d/sub"))?;
+        for file in ["a", "d/f", "d/sub/g"] {
+            fs::write(root.join(file), "x")?;
+        }
+        let mut answer = whole_engine(&root)?;
+        answer("")?;
+        // The first answer that says it is complete, right or not.
+        let mut complete = || -> Result<Value, Box<dyn Error>> {
+            let limit = Instant::now() + Duration::from_secs(30);
+            loop {
+                let status: Value = serde_json::from_str(&answer("status")?)?;
+                if status["status"] == "complete" {
+                    return Ok(status);
+                }
+                if Instant::now() > limit {
+                    return Err(format!("not complete: {status}").into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
         };
+        let before = complete()?;
+        let mut inside = Command::new("sh")
+            .args(["-c", "read go; echo x >> a; : > n1; touch d"])
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        fs::rename(&above, &away)?;
+        let told = inside
+            .stdin
+            .take()
+            .map(|mut input| std::io::Write::write_all(&mut input, b"go\n"));
+        let changed = inside.wait();
+        // Nobody may ask, so nobody can tell when all of it is applied. Too short a time could
+        // only make this green where it should be red.
+        std::thread::sleep(Duration::from_secs(1));
+        fs::rename(&away, &above)?;
+        let after = complete();
+        fs::write(root.join("d/later"), "x")?;
+        // Until its event is read the answer before it still stands.
+        let limit = Instant::now() + Duration::from_secs(10);
+        let mut later = complete();
+        while later.as_ref().is_ok_and(|it| it["entries"] != 7) && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(5));
+            later = complete();
+        }
+        fs::remove_dir_all(&above)?;
+        told.ok_or("no input")??;
+        assert!(changed?.success());
+        assert_eq!(before["entries"], 5, "{before}");
+        let after = after?;
+        assert_eq!(after["entries"], 6, "{after}");
+        let later = later?;
+        assert_eq!(later["entries"], 7, "{later}");
+        Ok(())
+    }
+
+    /// Issue 103: a folder is to be watched while the folder above the root is away, and is listed
+    /// when that is back. It has its entries then. If it has no watch, that must be said, or
+    /// what happens in it must be seen.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_was_to_be_watched_while_the_root_was_away_is_watched_or_named() -> TestResult {
+        let above = std::env::temp_dir().join(format!("kojast-unseen-{}", std::process::id()));
+        let away = above.with_extension("moved");
+        fs::create_dir_all(above.join("root").join("d"))?;
+        let disk = fs::canonicalize(above.join("root"))?;
+        fs::write(disk.join("a"), "x")?;
+        let (feed, mut reader, place) = Feed::open(&disk)?;
+        let (send, batches) = channel();
+        start(move || while send.send(reader.next()).is_ok() {})?;
+        let listers = Listers::start_with(1, &disk, |_| Listing::Gone, |_, _, _| true)?;
+        let root = Root {
+            shown: disk.clone(),
+            disk: disk.clone(),
+        };
+        let (owner, _messages) = channel();
+        let (mut watcher, questions) = watcher_of(root, feed, listers, place, owner)?;
+        watcher.do_work()?; // Watches the root. Its listing is given by hand.
+        watcher.live = root_listed(&["d"])?;
+        let point = std::iter::from_fn(|| watcher.live.next_work()).find_map(|work| match work {
+            Work::List(folder, point) if folder == Path::new("d") => Some(point),
+            _ => None,
+        });
+        let point = point.ok_or("`d` is not asked for")?;
+
+        fs::rename(&above, &away)?;
+        watcher.watch(Path::new("d"));
+        fs::rename(&away, &above)?;
+        watcher.listers.ask("d".into(), point)?;
+        watcher.listed(Path::new("d"), point, crate::lister::list(&disk.join("d")))?;
+        assert!(watcher.publish()?);
+        let status = json_of(questions.answer("status", usize::MAX))?;
+        fs::write(disk.join("d").join("new"), "x")?;
+        let batch = batches.recv_timeout(Duration::from_secs(5));
+        fs::remove_dir_all(&above)?;
+        let is_named = status["unwatched_folders"]["count"] != 0 || status["state"] != "live";
+        assert!(batch.is_ok() || is_named, "missed for good: {status}");
+        Ok(())
+    }
+
+    /// Issue 45, as a user can meet it: the folder above the root cannot be entered for a while.
+    /// Every look at a path below it fails then, that at the root and those that events ask for,
+    /// while a program that is in the root goes on. Nothing may stay lost when that has passed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_changed_while_the_folder_above_the_root_was_shut_is_not_lost() -> TestResult {
+        use std::io::{self, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+        const LIMIT: Duration = Duration::from_secs(30);
+
+        let above = std::env::temp_dir().join(format!("kojast-above-{}", std::process::id()));
+        let root = above.join("root");
+        for folder in ["d/sub", "e"] {
+            fs::create_dir_all(root.join(folder))?;
+        }
+        for file in ["a", "d/f", "d/sub/g", "e/h"] {
+            fs::write(root.join(file), "x")?;
+        }
+        let mut answer = whole_engine(&root)?;
         let hello = answer("")?;
         // The last answer, right or not.
         let mut until = |parts: &[&str]| -> Result<String, Box<dyn Error>> {
