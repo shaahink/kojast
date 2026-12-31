@@ -511,7 +511,6 @@ fn assert_followed(watch: &mut Watch, source: &Path, name: &str, text: &str) -> 
     Ok(())
 }
 
-/// First the folder is shut, then something else is mounted over it.
 #[test]
 #[ignore = "mounts something: only in the hosted run `mounts`"]
 fn a_mounted_file_is_followed_when_its_folder_can_be_entered() -> TestResult {
@@ -532,9 +531,22 @@ fn a_mounted_file_is_followed_when_its_folder_can_be_entered() -> TestResult {
     })?;
     mode(0o755)?;
     watch.whole(2, "the folder and the file")?;
-    assert_followed(&mut watch, &source, "inner", "after it was opened")?;
-    drop(watch);
+    assert_followed(&mut watch, &source, "inner", "after it was opened")
+}
 
+/// The line of the file in the table is the same before and after.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mounted_file_is_followed_when_what_lay_over_its_folder_is_gone() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("over")?;
+    let (root, source) = (temp.folder("root")?, temp.root.join("source"));
+    let d = root.join("d");
+    fs::create_dir(&d)?;
+    fs::write(&source, "four")?;
+    fs::write(d.join("inner"), "")?;
+    temp.mount_on(&["--bind", &source.to_string_lossy()], &d.join("inner"))?;
     temp.mount_on(&["-t", "tmpfs", "tmpfs"], &d)?;
     let mut watch = Watch::on(&root)?;
     watch.whole(1, "an empty file system")?;
