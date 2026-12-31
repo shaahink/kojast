@@ -29,9 +29,13 @@ deliberate-fault-blocks-keep-old-details = []
 deliberate-fault-blocks-hide-nothing = []
 # In the blocks, for the step "churn, faulted": new files are lost, and nothing brings them back.
 deliberate-fault-blocks-drop-new-files = []
+# In the blocks, for `cargo xtask soak`: the name of each entry removed by itself is kept for ever.
+deliberate-fault-blocks-keep-removed-names = []
 # `Index` can hold the map and the blocks and compare them (`src/index/shadow.rs`). For
 # `cargo xtask` only. The guard, KOJAST_ALLOW_SHADOW_MODE, is in `kojast`, not here.
 shadow-mode = []
+# `Index` tells how much it holds. The guard, KOJAST_ALLOW_COUNTS, is in `kojast`, not here.
+counts = []
 
 # Nothing that depends on a system (`docs/engineering.md`, section 3).
 [dependencies]

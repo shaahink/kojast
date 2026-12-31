@@ -543,7 +543,9 @@ fn exit_of(command: &mut Command) -> Result<Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::index_dump::{BLOCKS_DROP, BLOCKS_HIDE, BLOCKS_KEEP, DROPS_ENTRIES, IGNORES_EVENTS};
+    use crate::index_dump::{
+        BLOCKS_DROP, BLOCKS_HIDE, BLOCKS_KEEP, BLOCKS_KEEP_REMOVED, DROPS_ENTRIES, IGNORES_EVENTS,
+    };
     use std::collections::BTreeSet;
 
     const COMPARE_FAULTED: Wanted = Wanted::FaultFound {
@@ -738,8 +740,8 @@ mod tests {
         assert!(at_least > RULE_FAULTS.len());
         assert!(rules.runs.contains(&Run::Rule(VERSION_FAULT)));
 
-        // The core has the faults in the rules and three in the blocks, of which shadow mode
-        // finds two and churn one, and `kojast` those and two of its own.
+        // The core has the faults in the rules and four in the blocks, of which shadow mode
+        // finds two, churn one and the soak one, and `kojast` those and two of its own.
         let features = |package: &str| -> Result<BTreeSet<String>> {
             let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
             let manifest = fs::read_to_string(crates.join(package).join("Cargo.toml"))?;
@@ -752,7 +754,7 @@ mod tests {
         };
         let mut rules = RULE_FAULTS_ON_LINUX.map(|fault| fault.feature).to_vec();
         rules.extend(RULE_FAULTS.map(|fault| fault.feature));
-        rules.extend([BLOCKS_KEEP, BLOCKS_HIDE, BLOCKS_DROP]);
+        rules.extend([BLOCKS_KEEP, BLOCKS_HIDE, BLOCKS_DROP, BLOCKS_KEEP_REMOVED]);
         let of_core = rules.iter().map(|name| format!("{name} = []"));
         assert_eq!(features("kojast-core")?, of_core.collect());
         let switch = |name| format!("{name} = [\"kojast-core/{name}\"]");

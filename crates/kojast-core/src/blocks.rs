@@ -541,6 +541,7 @@ impl Blocks {
     /// Removes the entries from one place to another.
     fn take_out(&mut self, from: Place, to: Place) {
         if from < to {
+            crate::fault::blocks_remove(|| self.list[from.0].name(from.1).collect());
             let run = Vec::new();
             self.swap(&[], 0, &[Swap { from, to, run }]);
         }

@@ -37,10 +37,17 @@ deliberate-fault-blocks-hide-nothing = ["kojast-core/deliberate-fault-blocks-hid
 # and has a name of a certain kind (one in eight) is lost, whether an event or a listing brought
 # it. The same one is lost each time it comes, so reading its folder again does not heal it.
 deliberate-fault-blocks-drop-new-files = ["kojast-core/deliberate-fault-blocks-drop-new-files"]
+# For `cargo xtask soak --with-kept-names`: the name of each entry removed by itself is kept for
+# ever, which no answer shows.
+deliberate-fault-blocks-keep-removed-names = ["kojast-core/deliberate-fault-blocks-keep-removed-names"]
 # The engine holds the map and the blocks, applies every change to both and compares them; a
 # difference ends it (`src/shadow.rs`). For `cargo xtask` only, and slow. Guarded in the same way,
 # by KOJAST_ALLOW_SHADOW_MODE. It says so on stderr each time it runs.
 shadow-mode = ["kojast-core/shadow-mode"]
+# Every byte that the program has asked for and not given back is counted, and `kojast watch`
+# writes the counts to a file (`src/counts.rs`). For `cargo xtask soak`. Guarded in the same way,
+# by KOJAST_ALLOW_COUNTS.
+counts = ["kojast-core/counts"]
 
 [dependencies]
 kojast-core = { path = "../kojast-core" }

@@ -17,6 +17,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// The files with `unsafe` in them. A new one is a decision.
 const WITH_UNSAFE: &[&str] = &[
+    "crates/kojast/src/counts.rs",
     "crates/kojast/src/feed/windows_calls.rs",
     "crates/kojast/src/serve/windows_calls.rs",
 ];

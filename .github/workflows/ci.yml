@@ -226,7 +226,7 @@ jobs:
         # A quarter of an hour. On Windows on the drive of RUNNER_TEMP: the system's took ten times as long.
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
-          cargo run --locked --release --package xtask -- soak --minutes 70
+          cargo run --locked --release --package xtask -- soak --minutes 70 --with-kept-names
           exit $LASTEXITCODE
       # Built as the ordinary user; only the test itself runs as root.
       - name: The facts about mounts, as root
