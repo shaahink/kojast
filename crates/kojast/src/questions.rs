@@ -609,29 +609,36 @@ mod tests {
         Ok(())
     }
 
-    /// The answer with every row, which waits for its turn until `meanwhile` is done.
-    fn after_a_wait(questions: &Questions, meanwhile: impl FnOnce()) -> Fallible<Value> {
-        let every_row = r#"{"search":"file","limit":0}"#;
+    /// The answer to `line`, which waits for its turn until `meanwhile` is done, and how long
+    /// it took from then.
+    fn after_a_wait(
+        questions: &Questions,
+        line: &str,
+        meanwhile: impl FnOnce(),
+    ) -> Fallible<(Vec<u8>, Duration)> {
         let turn = questions.turns.take(LIMIT);
-        let answer = thread::scope(|scope| {
-            let late = scope.spawn(|| questions.answer(every_row, usize::MAX));
+        let (answer, took) = thread::scope(|scope| {
+            let late = scope.spawn(|| questions.answer(line, usize::MAX));
             while questions.in_line() < 2 && !late.is_finished() {
                 thread::yield_now();
             }
             meanwhile();
+            let begin = Instant::now();
             drop(turn);
-            late.join()
+            (late.join(), begin.elapsed())
         });
-        let answer = answer.map_err(|_| "a panic")?.ok_or("no answer")?;
-        Ok(serde_json::from_slice(&answer)?)
+        Ok((answer.map_err(|_| "a panic")?.ok_or("no answer")?, took))
     }
+
+    const EVERY_FILE: &str = r#"{"search":"file","limit":0}"#;
 
     /// Issue 102. It is sent long after the change is known, so it must not say `live`.
     #[test]
     fn an_answer_that_waited_knows_of_a_change_that_came_meanwhile() -> Fallible<()> {
         let (mut questions, _messages) = questions()?;
         questions.patience = LIMIT;
-        let answer = after_a_wait(&questions, || questions.latest.raise())?;
+        let (answer, _) = after_a_wait(&questions, EVERY_FILE, || questions.latest.raise())?;
+        let answer: Value = serde_json::from_slice(&answer)?;
         let status = field(questions.answer("status", usize::MAX), "state")?;
         assert_eq!(status, "behind");
         assert_eq!((&answer["state"], &answer["pending"]), (&status, &1.into()));
@@ -646,10 +653,11 @@ mod tests {
         questions.patience = LIMIT;
         let next =
             snapshot_about(|_| (0..20_001).map(|n| (format!("file {n:05}").into(), file(1))))?;
-        let answer = after_a_wait(&questions, || {
+        let (answer, _) = after_a_wait(&questions, EVERY_FILE, || {
             questions.latest.raise();
             assert!(questions.latest.publish(next, 1));
         })?;
+        let answer: Value = serde_json::from_slice(&answer)?;
         assert_eq!(
             (&answer["state"], &answer["total"]),
             (&"live".into(), &20_001.into())
@@ -767,6 +775,29 @@ mod tests {
             times.sort_unstable();
             println!(
                 "by {sort}: {length} bytes, ms {} {} {}",
+                times[0], times[10], times[20]
+            );
+            // What who has waited does twice: all but the making of the rows.
+            let one = line.replace(r#""limit":0"#, r#""limit":1"#);
+            let mut times = Vec::new();
+            for _ in 0..21 {
+                let begin = Instant::now();
+                drop(questions.answer(&one, 32 << 20));
+                times.push(begin.elapsed().as_micros());
+            }
+            times.sort_unstable();
+            println!(
+                "by {sort}, one row: us {} {} {}",
+                times[0], times[10], times[20]
+            );
+            // With the second search of who has waited, from the moment it has the turn.
+            let mut times = Vec::new();
+            for _ in 0..21 {
+                times.push(after_a_wait(&questions, &line, || ())?.1.as_millis());
+            }
+            times.sort_unstable();
+            println!(
+                "by {sort}, after a wait: ms {} {} {}",
                 times[0], times[10], times[20]
             );
         }

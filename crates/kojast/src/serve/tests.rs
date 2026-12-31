@@ -476,7 +476,10 @@ fn a_ninth_client_waits_until_one_of_eight_in_line_is_refused() -> Result<(), St
         for _ in 0..8 {
             let mut client = reach(&run, None, &me, soon(), &channel().0)?;
             writeln!(client.get_mut(), r#"{{"status":true,"problems":0}}"#)?;
-            clients.push(client);
+            // It leaves when it has its answer, as a client does, and its place is free.
+            clients.push(thread::spawn(move || {
+                line_from(&mut client).map_err(|e| e.to_string())
+            }));
         }
         while questions.in_line() < 1 + 8 {
             thread::yield_now();
@@ -485,8 +488,8 @@ fn a_ninth_client_waits_until_one_of_eight_in_line_is_refused() -> Result<(), St
         status()?;
         println!("status alone {alone:?}, as the ninth {:?}", begin.elapsed());
         assert!(questions.in_line() < 1 + 8, "nobody had left the line");
-        for client in &mut clients {
-            assert_eq!(line_from(client)?["code"], "busy");
+        for client in clients {
+            assert_eq!(joined(client)??["code"], "busy");
         }
         drop(turn);
         drop(place);
