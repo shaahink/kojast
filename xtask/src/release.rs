@@ -92,6 +92,17 @@ mod tests {
         }
     }
 
+    /// Else the notes of one of them would be left out without a word.
+    #[test]
+    fn two_headings_of_one_version_are_an_error() {
+        for second in ["0.1.1", "0.1.1, 2027-01-02"] {
+            let text = format!("## 0.1.1\n\na\n\n## 0.1.0\n\nb\n\n## {second}\n\nc\n");
+            let why = section(&text, "0.1.1").map_err(|why| why.to_string());
+            assert_eq!(why, Err("CHANGELOG.md has 2 headings for 0.1.1".into()));
+            assert!(section(&text, "0.1.0").is_ok());
+        }
+    }
+
     #[test]
     fn only_a_date_can_follow_the_version_in_a_heading() {
         let notes = |heading: &str| section(&format!("## {heading}\n\na\n"), "0.1.1").is_ok();

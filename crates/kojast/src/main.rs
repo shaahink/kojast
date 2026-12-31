@@ -452,6 +452,16 @@ mod tests {
         assert!(more.is_err());
     }
 
+    /// To see it fail, build the core alone with a fault: `cargo test -p kojast --bin kojast
+    /// --features kojast-core/deliberate-fault-blocks-hide-nothing`, with
+    /// `KOJAST_ALLOW_DELIBERATE_FAULT` set.
+    #[test]
+    fn a_fault_of_the_core_alone_is_told_by_the_version() {
+        let version = version(FEATURES);
+        let is_told = version.contains(" [") && version.contains("deliberate-fault-");
+        assert_eq!(is_told, kojast_core::fault::ANY, "{version}");
+    }
+
     /// So that a new one cannot be left out of `--version`.
     #[test]
     fn every_feature_is_told_by_the_version() {
