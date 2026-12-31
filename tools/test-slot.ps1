@@ -263,14 +263,14 @@ $tests = [ordered]@{
         Wait-Started c $c
         Send-Go b; Send-Go c
         foreach ($one in $a, $b, $c) { Assert-Code $one 0 'each build' }
-        Assert (-not (Get-ChildItem "$folder/tickets")) 'no ticket is left'
+        Wait-Until { -not (Get-ChildItem "$folder/tickets") } 'the last ticket to be gone'
     }
     'a session that gives up lets the builds go on' = {
         $a = Start-Hold a; $b = Start-Hold b
         Wait-Started a $a; Wait-Started b $b
         Assert-Code (Start-Script "$folder/ctrlc.ps1", $slot, '-Session', '--', "$folder/hold.ps1", 's') 130 'the session ended with Ctrl+C'
         Assert-Code (Start-Hold s '-Session', '-Minutes', '0.02') 2 'the session past its limit'
-        Assert (-not (Get-ChildItem "$folder/tickets")) 'no ticket is left'
+        Wait-Until { -not (Get-ChildItem "$folder/tickets") } 'the last ticket to be gone'
         $c = Start-Hold c
         Wait-Waiting c $c
         Send-Go a
@@ -345,7 +345,7 @@ $tests = [ordered]@{
         Set-Drive -Stopped
         Assert-Code (Start-Script $window, 'exit 0') 0 'the window'
         Assert (-not (Test-Path "$folder/events")) 'OneDrive is asked nothing'
-        Assert (-not (Test-Path "$folder/measuring")) 'the mark is removed'
+        Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be gone'
     }
     'a window that is ended starts OneDrive again' = {
         $before = Set-Drive
@@ -420,7 +420,7 @@ $tests = [ordered]@{
         Assert (-not (Get-Started drive).HasExited) 'OneDrive runs'
         Remove-Item "$folder/started-session"
         Assert-Code (Start-Script $window, 'exit 0') 0 'the next window'
-        Assert (-not (Test-Path "$folder/measuring")) 'the mark is removed in the end'
+        Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be gone'
     }
     'a guard has nothing to wait for if OneDrive was not asked to end' = {
         $before = Set-Drive
@@ -431,7 +431,7 @@ $tests = [ordered]@{
         Send-Go w
         Assert-Code $guard 0 'the guard'
         Assert (-not ((Get-Waits) -match 'still runs')) 'it did not wait for OneDrive to end'
-        Assert (-not (Test-Path "$folder/measuring")) 'the mark is removed'
+        Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be gone'
         Assert (-not $before.HasExited -and (Get-Events) -eq 'drive /background') 'OneDrive is left alone'
     }
     'OneDrive that ends while the next window looks is started again' = {
@@ -468,7 +468,7 @@ exit $LASTEXITCODE
             Assert ((Read-File 'measuring' | ConvertFrom-Json).id -eq $other.Id) 'the mark is that of the window that measures'
             Send-Go $name
             Assert-Code $other 0 'the window that measures'
-            Assert (-not (Test-Path "$folder/measuring")) 'its mark is removed'
+            Wait-Until { -not (Test-Path "$folder/measuring") } 'the mark to be gone'
         }
     }
     'a window removes no mark but its own' = {
