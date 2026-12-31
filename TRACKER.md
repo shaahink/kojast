@@ -121,13 +121,17 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 
 | # | Task | Closes | Seat | Needs | Status |
 |---|---|---|---|---|---|
-| 1 | T1 the build lock | X33 rest | T | | todo |
-| 2 | T4 CI | X9 | T | | todo |
+| 1 | T1 the build lock | X33 rest | T | | done: `68bf98f`, pull request 80 |
+| 1-2 | T1-2 five narrow points of the lock and the window; a session goes before every build | | T | T1 | doing: pull request 90 |
+| 2 | T4 CI | X9 | T | | done: `68b9daa`, pull request 76 |
 | 3 | T2 landing and folding | | T | its reader | todo |
+| 3-2 | T2-2 what the reader's third look left | | T | T2 | todo |
 | 4 | V1 versions | O5 | P3 | T1, to build | todo |
-| 5 | T3 the gate | X55, X45, X65 | T | T1, to build | todo |
+| 4-2 | V1-2 the version of both sides in `status` and in the message of a mismatch | | | W30b | todo |
+| 5 | T3 the gate | X55, X45, X65 | T | T1, to build | done: `06986a7`, pull request 86 |
 | 6 | W30a a name the system cannot hold | #37 | P1 | W26c; T1 | todo |
 | 7 | W30b the root and the reading thread | #45, #57, #42 | P2 | W26c; T1 | todo |
+| 7-2 | W30b-2 the rest of issue 45; next for its seat | #45 | P2 | W30b | todo |
 | 8 | W26d1 a huge answer is refused early | #51, most of X69, X72 | P3 | V1 | todo |
 | 9 | EX1 Everything 1.5 (E0) and search below a folder, with filters (E1) | O7 | E | T1, for its measuring | todo |
 | | **Mark 1: the first measuring window, cold read, report** | | | | todo |

@@ -2,6 +2,14 @@
 
 What changed for a user of Kojast. The form is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There is no release yet, so the sections are the phases of the work; the details are in the tracker archives named beside each.
 
+## Unreleased: phase four
+
+### Changed
+
+- Two builds at a time on the build machine and none during a session: `tools/slot.ps1`, `tools/window.ps1`. No change to the product. <!-- L-T1-1 -->
+- The gate: a fault in churn that no seed can miss, a floor for the changes that race the first scan, one build for each form in a step, its whole output and the step times kept, and a count of the tests that did not run. <!-- L-T3-1 -->
+- CI: a push to `main` or a phase branch runs the full gate and is never cancelled; a pull request of documents alone takes under a minute; long runs are started by hand, each alone. <!-- L-T4-1 -->
+
 ## Unreleased: phase three
 
 ### Added

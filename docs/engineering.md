@@ -58,7 +58,7 @@ Not checked yet:
 - Anything in `spikes/`, apart from paths and the licences of `spikes/layout`, which is in the workspace.
 - `desktop/`, the window: a workspace of its own with the same lints, which the gate does not build. Only the rule on paths below a home folder walks its files. Its checks are run by hand in that folder: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
 
-`cargo xtask check` is the single gate. CI runs its quick form, `--quick`, on Linux and Windows for every pull request: no faulted step and one churn seed. The full one runs every night once `main` has the job (a schedule runs only from `main`), and until then when it is started by hand, `gh workflow run ci.yml --ref BRANCH`; for macOS the code is only compiled there. Anyone, human or agent, runs the gate before saying a task is done.
+`cargo xtask check` is the single gate. CI runs its quick form, `--quick`, on Linux and Windows for every pull request: no faulted step and one churn seed. A pull request of documents alone runs only the text rules and the check of the records. The full gate runs on both systems for every push to `main` and `phase-*`, every night on `main` (a schedule runs only from there), and when it is started by hand, `gh workflow run ci.yml --ref BRANCH`. For macOS the Linux jobs of both gates check that the code compiles; a job on a real Mac runs weekly and by hand (`-f run=macos`). Anyone, human or agent, runs the gate before saying a task is done.
 
 ### By review
 
