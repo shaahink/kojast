@@ -56,9 +56,10 @@
 //!    could not be read or watched below it is asked for again, because the reason may
 //!    have been this folder. Not so a folder without a watch for good: the table of watches is
 //!    full, or its file system does not report every change. It stays named, and for a name that
-//!    fails in it, it is listed by itself as well. A folder that is not open is read again by rule 5 instead:
-//!    there is nothing to keep. After a reading by rule 5 the children are not open, so
-//!    a listing by this rule does not make that reading less deep.
+//!    fails in it, it is listed by itself as well. A folder that is not open, or that was touched
+//!    and has no watch itself, is read again by rule 5 instead: there is nothing to keep, or it
+//!    can have changed without a word. After a reading by rule 5 the children are not open, so a
+//!    listing by this rule does not make that reading less deep.
 //! 7. **What has failed is asked for again when a look above it succeeds, once for each
 //!    failure.** The cause may be above it, even above the root, and no event says that it has
 //!    passed. This is so for a name, a listing and a watch, whether refused or not, and whoever
@@ -802,7 +803,6 @@ impl Live {
         let is_open = self.open.contains_key(folder);
         if is_open {
             self.unwatched.insert(folder.to_path_buf(), why);
-            self.watch_failed.remove(folder, Part::Watch);
         }
         is_open
     }
@@ -2003,6 +2003,22 @@ pub(crate) mod tests {
         }
     }
 
+    /// Names in it can have changed without an event, and something has happened to it.
+    #[test]
+    fn a_touched_folder_that_has_no_watch_itself_is_read_in_depth() {
+        for path in ["d", ""] {
+            let mut live = tree();
+            assert!(live.not_watched(&system(path), "full".into()));
+            event(&mut live, path, Change::Touched, folder());
+            assert_eq!(lists(&mut live), [path]);
+            if path.is_empty() {
+                give(&mut live, "", names(&[("d", folder())]));
+            }
+            give(&mut live, "d", in_d(&[]));
+            assert_eq!(lists(&mut live).last(), Some(&"d/e".to_string()));
+        }
+    }
+
     /// On a network drive such a file had all that is below its folder closed and read again, each
     /// second if it went on, and with each touch above.
     #[test]
@@ -2014,8 +2030,15 @@ pub(crate) mod tests {
         event(&mut live, "d/x", Change::Edited, bad());
         let later = Work::ListLater("d".into(), live.point, last);
         assert_eq!(work(&mut live), [later]);
-        give(&mut live, "d", in_d(&[("x", bad())]));
-        assert_eq!((work(&mut live), live.waiting()), (vec![], 0));
+        // Nor if that listing fails.
+        give(&mut live, "d", failed());
+        let again = Work::ListLater("d".into(), live.point, PAUSES[0]);
+        assert_eq!(work(&mut live), [again]);
+        for _ in 0..2 {
+            give(&mut live, "d", in_d(&[("x", bad())]));
+            work(&mut live);
+        }
+        assert_eq!((live.waiting(), live.failed.len()), (0, 1));
 
         // The second touch comes while the listing is awaited, so one more follows.
         for _ in 0..2 {

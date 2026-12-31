@@ -77,6 +77,9 @@ struct World {
 
 const ROOT: &str = "";
 
+/// Why a folder without a watch for good is named.
+const FOR_GOOD: &str = "for good";
+
 impl World {
     fn new(seed: u64) -> Result<Self, Misfit> {
         let [map, blocks] = Index::both(Vec::new())?;
@@ -302,7 +305,7 @@ impl World {
             self.watches.insert(folder.to_path_buf(), id);
         }
         if watch == Watch::Deaf || watch == Watch::Full && !is_watched {
-            self.live.not_watched(folder, "for good".into());
+            self.live.not_watched(folder, FOR_GOOD.into());
         }
     }
 
@@ -484,13 +487,8 @@ impl World {
             return Err(format!("still named: {:?} {:?}", live.refused, live.failed));
         }
         let is_named = |path: &Path| live.unwatched.contains_key(path);
-        let is_below_one = |path: &Path| path.ancestors().skip(1).any(is_named);
-        for path in live.unwatched.keys().filter(|path| !is_below_one(path)) {
-            let watch = self.disk.get(path).map(|node| node.watch);
-            // It may have been full when it was watched, and have room now.
-            if watch.is_none() {
-                return Err(format!("{} is not there and named", path.display()));
-            }
+        if let Some((path, why)) = live.unwatched.iter().find(|(_, why)| *why != FOR_GOOD) {
+            return Err(format!("still named: {} {why}", path.display()));
         }
         let is_right = live.unwatched.is_empty() == self.is_complete();
         let wrong = self.wrong();
