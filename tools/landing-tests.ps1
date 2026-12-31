@@ -43,7 +43,7 @@ switch ("$($all[0]) $($all[1])") {
         } elseif (Test-Path "$PSScriptRoot/merged") { Json @(@{ number = 7; isCrossRepository = $false; body = $s.body } | Where-Object { $s.phasePr -and (Option '--base') -eq 'main' }) }
         elseif ((Option '--base') -eq 'main') {
             Json @(@{ number = 7; isCrossRepository = $false; body = $s.body } | Where-Object { $s.phasePr })
-        } else { Json (@($request | Where-Object { $s.pr }) + @($s.others | Where-Object { $_ -and -not (Option '--head') })) }
+        } else { Json @($request | Where-Object { $s.pr }) }
     }
     'issue view' {
         $labels = @(Get-Content "$PSScriptRoot/done.log" | Where-Object { $_ -like "issue edit $($all[2]) *" } | ForEach-Object { @{ name = 'fixed: awaits merge' } })
@@ -269,8 +269,8 @@ $tests = [ordered]@{
     # The five of the plan.
     'a commit with code after the gated one is refused'           = {
         $w = New-World
-        Edit-Line $w.task 20 'later'; Commit $w.task 'later' | Out-Null
-        Edit-Line $w.task 20 'line 20'; Commit $w.task 'and taken back' | Out-Null
+        Edit-Line $w.task 20 'later'; Commit $w.task 'T9: later' | Out-Null
+        Edit-Line $w.task 20 'line 20'; Commit $w.task 'T9: and taken back' | Out-Null
         Git-At $w.main push -q origin task/t9
         Assert-Refused $w 'after the gated'
     }
@@ -298,27 +298,26 @@ $tests = [ordered]@{
         Add-ToPhase $w { Put "$($w.main)/tools/a.ps1" ((Get-Content -Raw "$($w.main)/tools/a.ps1").TrimEnd() -replace 'line 13\b', 'near') }
         Assert-Refused $w "only the lines around.*$($w.gated)"
     }
-    'the commits of another open task are not landed with this one' = {
-        foreach ($rebased in $false, $true) {
-            $w = New-World # T9 is cut from the branch of T8, which is not landed.
-            Git-At $w.task reset -q --hard phase-4
-            Edit-Line $w.task 5 'of T8'; $theirs = Commit $w.task 'T8: a change'
-            Git-At $w.task push -q origin HEAD:refs/heads/task/t8
-            Edit-Line $w.task 15 'the task'; $w.gated = Commit $w.task 'T9: a change'
-            Set-Notes $w (Notes $w.gated)
-            if ($rebased) { # T8 has other ids by now, and one commit more.
-                Git-At $w.main branch -q -f t8 phase-4
-                Git-At $w.main worktree add -q "$($w.root)/t8" t8
-                Edit-Line "$($w.root)/t8" 28 'first'; Commit "$($w.root)/t8" 'T8: before' | Out-Null
-                Git-At "$($w.root)/t8" cherry-pick $theirs | Out-Null
-                Git-At "$($w.root)/t8" push -q -f origin HEAD:refs/heads/task/t8
-            }
-            $w.state.others = @(@{ number = 6; headRefName = 'task/t8'; isCrossRepository = $false })
-            Assert-Refused $w "pull request 6, task/t8.*$theirs"
+    'every commit that lands has the task''s id before its title'  = {
+        # The titles alone: no open pull request tells of T8, which may be rewritten, closed or not begun.
+        $w = New-World
+        Git-At $w.task reset -q --hard phase-4
+        $line = 1
+        $bad = foreach ($title in 'T8: a change', 'T9-2: a change', 'T9a: a change', 'T9 a change', 't9: a change', 'A change', 'A change for T9: this', 'T9, green: a change') {
+            Edit-Line $w.task (++$line) $title; "$(Commit $w.task $title) $title"
         }
-        $w = New-World # The other way round: T8 is cut from this one, which lands first.
-        Git-At $w.task push -q origin "$($w.gated):refs/heads/task/t8"
-        $w.state.others = @(@{ number = 6; headRefName = 'task/t8'; isCrossRepository = $false })
+        $good = foreach ($title in 'T9: a change', 'T9, red: a test', 'T9 red: a test') { Edit-Line $w.task (++$line) $title; "$(Commit $w.task $title) $title" }
+        $w.gated = Git-At $w.task rev-parse HEAD
+        Set-Notes $w (Notes $w.gated)
+        $r = Invoke-Tool $w land -Task T9 -DryRun
+        Assert ($r.code -eq 1) "exit code $($r.code), not 1: $($r.out)"
+        foreach ($one in $bad) { Assert $r.out.Contains($one) "it does not name `"$one`": $($r.out)" }
+        foreach ($one in $good) { Assert (-not $r.out.Contains($one)) "it names `"$one`": $($r.out)" }
+        Assert-Refused $w 'T8: a change'
+        $w = New-World # Both ways to name a red commit land.
+        Edit-Line $w.task 3 'x'; Commit $w.task 'T9, red: a test' | Out-Null
+        Edit-Line $w.task 4 'x'; $w.gated = Commit $w.task 'T9 red: a test'
+        Set-Notes $w (Notes $w.gated)
         Assert-Lands $w | Out-Null
     }
     'a task that owes no gate lands without one'                  = {
@@ -541,13 +540,13 @@ $tests = [ordered]@{
     'a private name in what goes out is refused'                  = {
         $w = New-World # In one commit and taken out by the next: the push would still carry it.
         Git-At $w.task reset -q --hard phase-4
-        Edit-Line $w.task 5 'ZanzibarPlan'; Commit $w.task 'one' | Out-Null
-        Edit-Line $w.task 5 'none'; $gated = Commit $w.task 'two'
-        Put "$($w.task)/$notesPath" (Notes $gated); Commit $w.task 'notes' | Out-Null
+        Edit-Line $w.task 5 'ZanzibarPlan'; Commit $w.task 'T9: one' | Out-Null
+        Edit-Line $w.task 5 'none'; $gated = Commit $w.task 'T9: two'
+        Put "$($w.task)/$notesPath" (Notes $gated); Commit $w.task 'T9: notes' | Out-Null
         Git-At $w.main push -q -f origin task/t9
         Assert-Refused $w 'outgoing.ps1'
         $w = New-World # In the message of a commit.
-        Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task 'for the Zanzibar Plan' | Out-Null # outgoing.ps1 itself does not know it so
+        Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task 'T9: for the Zanzibar Plan' | Out-Null # outgoing.ps1 itself does not know it so
         Git-At $w.main push -q origin task/t9
         Assert-Refused $w 'list of names'
     }
@@ -768,7 +767,7 @@ $tests = [ordered]@{
             $r = Invoke-Tool $w land -Say $text
             Assert ($r.code -eq 1 -and $r.out -match 'list of names' -and -not (@(Calls $w) -match 'comment')) "posted: $($text -replace '\s', '_'): $($r.out)"
         }
-        Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task "for the Blue`nHeron" | Out-Null
+        Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task "T9: for the Blue`nHeron" | Out-Null
         Git-At $w.main push -q origin task/t9
         Assert-Refused $w 'list of names'
     }

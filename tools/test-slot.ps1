@@ -586,6 +586,37 @@ exit $LASTEXITCODE
         try { $null = & $ask 2 'the question about a mark that cannot be read' } finally { $open.Dispose() }
         Assert (-not (Get-Waits)) 'it took no place and waited for none'
     }
+    'a guard that had ended before the mark was made does not count' = {
+        Set-Drive -Stopped
+        $gone = Start-Script $slot
+        Assert-Code $gone 2 'a process that is gone'
+        # No start could be read of a process that was not there any more, so the mark has 0.
+        $text = @{ id = $gone.Id; started = 1; ran = $false; guard = $gone.Id; guard_started = 0 } | ConvertTo-Json -Compress
+        foreach ($mark in $text, ($text -replace '"started":1', '"started":0')) {
+            Set-Content "$folder/measuring" $mark
+            Assert-Code (Start-Script $window, '-IsOpen') 0 "the question about $mark"
+            Assert-Code (Start-Script $window, 'exit 0') 0 "the window after $mark"
+        }
+    }
+    'each session of a window has a limit, and the window has none' = {
+        $before = Set-Drive
+        Set-Content "$folder/says-every" 1
+        # The two that end by themselves run longer together than one may.
+        $w = Start-Script $window, '-RunMinutes', '0.25', "& '$folder/parent.ps1' one", 'Start-Sleep 8', "Start-Sleep 8; Set-Content '$folder/ran-last' 1"
+        Wait-Started one $w
+        $left = Get-Started one
+        Assert-Code $w 1 'the window with a session that hangs'
+        Assert ($left.HasExited) 'what the session had started has ended'
+        Assert ($w.Out.Result -match '3 of 3 sessions, 1 failed' -and $w.Out.Result -match 'ended with 124') "it says which: $($w.Out.Result)"
+        Assert (Test-Path "$folder/ran-last") 'the last session ran to its end'
+        $waits = Get-Waits
+        Assert (@($waits -match 'session ended by its wrapper.*0.25 minutes.*parent').Count -eq 1) "it is written once: $waits"
+        Assert ([bool]($waits -match 'session holds both places for \d+ s, with no limit: ')) "the window has no limit: $waits"
+        $null = Assert-Again $before
+        # A session that ends early gives no such line, and only a session may go without a limit.
+        Assert-Code (Start-Script $slot, '-RunMinutes', 'none', '--', $pwsh, '-Version') 2 'a build without a limit'
+        Assert-Code (Start-Script $window, '-RunMinutes', '0', 'exit 0') 1 'a window whose sessions may run for nought'
+    }
     'a window that is asked to stop begins no other session' = {
         $before = Set-Drive
         $null = New-Item "$folder/window-stop" # of an earlier day: it is not for this window
