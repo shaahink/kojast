@@ -87,9 +87,9 @@ const MOUNTS: &str = "/proc/self/mountinfo";
 /// By the path below the root, what is mounted there, the one over the other: the number of each
 /// mount, that of its file system, and which folder or file of it is shown. What is mounted on
 /// the root or above it has the empty path. A number can be used again, so another folder
-/// or file can have the same line. Then the one before has gone, or was moved, which its own watch
-/// says. If it was moved while it was still mounted, and that was heard before the table was
-/// read, nothing says it (X-W30m-5).
+/// or file can have the same line. If the one before was deleted or moved, its own watch says so.
+/// Not if a folder above it was moved, or if a program still has it open: then nothing says it
+/// when the unmount and the new mount both come before the table is read once (issue 122).
 type Table = BTreeMap<PathBuf, Vec<Vec<u8>>>;
 
 /// Bytes in a record before its name (`a_read_gives_whole_events_or_none`).
@@ -134,10 +134,15 @@ pub struct Feed {
     /// it is read once, however often it changes until then.
     is_told: Arc<AtomicBool>,
     mounts: Table,
+    /// Whether what is mounted can have another path since the table was read. The rename of a
+    /// folder above it does not mark the table, and nobody hears one in a folder without a watch.
+    is_old: bool,
     /// Whether the table was read while the root was away, so that it was not compared.
     is_behind: bool,
     /// The mounted files of which not every change is reported, and why.
     unreported: BTreeMap<PathBuf, String>,
+    /// The folders of mounted files of which something else is to be said than `watch` said.
+    untold: BTreeSet<PathBuf>,
 }
 
 /// Where the root is.
@@ -187,8 +192,10 @@ impl Feed {
             table,
             is_told: Arc::clone(&reader.is_told),
             mounts: Table::new(),
+            is_old: false,
             is_behind: false,
             unreported: BTreeMap::new(),
+            untold: BTreeSet::new(),
         };
         let mounts = feed.read_table();
         feed.mounts = mounts.map_err(|e| Error::io("read", Path::new(MOUNTS), e))?;
@@ -252,6 +259,7 @@ impl Feed {
         for file in files.collect::<Vec<_>>() {
             self.watch_if_file(&file);
         }
+        self.untold.remove(folder); // It is said below.
         let why = match self.begins_not_all_reported(path, folder)? {
             Some(kind) => {
                 format!("on another file system ({kind}), which does not report every change")
@@ -298,6 +306,7 @@ impl Feed {
         // Dropped: nothing. The error is returned below, after the old watch has ended.
         if watch.ok() != self.watches.get(folder).copied() {
             self.end_watch(folder)?; // It was for another folder, or there is none now.
+            self.is_old |= mask.contains(WatchFlags::ONLYDIR); // Until now nobody heard.
         }
         let watch = watch.map_err(not_added)?;
         self.watches.insert(folder.to_path_buf(), watch);
@@ -349,9 +358,8 @@ impl Feed {
         let has = |flags: ReadFlags| record.mask.intersects(flags);
         // `an_overflow_is_one_event_after_the_last_one_kept_and_the_feed_recovers`
         if has(ReadFlags::QUEUE_OVERFLOW) {
-            let mut events = vec![Event::Lost];
-            events.extend(self.look_at_table()?); // A folder with a mount below it can have moved.
-            return Ok(events);
+            self.is_old = true; // A folder with a mount below it can have moved.
+            return Ok(vec![Event::Lost]);
         }
         if has(ReadFlags::IGNORED) {
             // Not ended by us, or it would have no paths any more. Normally the folder
@@ -369,14 +377,10 @@ impl Feed {
         }
         // What is mounted below a folder moves with it, and that does not mark the table. Of one
         // that is moved in, nobody here knows whether there is something.
-        let is_moved = has(ReadFlags::MOVED_FROM | ReadFlags::MOVED_TO) && has(ReadFlags::ISDIR);
-        let moved = if is_moved {
-            self.look_at_table()?
-        } else {
-            Vec::new()
-        };
+        let is_moved = has(ReadFlags::MOVED_FROM | ReadFlags::MOVED_TO);
+        self.is_old |= is_moved && has(ReadFlags::ISDIR);
         let Some(folders) = self.paths.get(&record.watch).cloned() else {
-            return Ok(moved); // See `forget`.
+            return Ok(Vec::new()); // See `forget`.
         };
         if record.name.is_empty() {
             // About the watched folder itself. Its parent reports that too, except for
@@ -425,8 +429,22 @@ impl Feed {
             };
             events.push(Event::Name(path, change));
         }
-        events.extend(moved);
         Ok(events)
+    }
+
+    /// To be asked before anybody is told that nothing is left to be done: the table is read then
+    /// if it can be out of date, once for all that has made it so.
+    pub fn look_again(&mut self) -> io::Result<Vec<Event>> {
+        match self.is_old {
+            true => self.look_at_table(),
+            false => Ok(self.told()),
+        }
+    }
+
+    /// They are watched again before they are listed, and `watch` says how it is now.
+    fn told(&mut self) -> Vec<Event> {
+        let folders = std::mem::take(&mut self.untold).into_iter();
+        folders.map(|it| Event::Name(it, Change::Touched)).collect()
     }
 
     /// Reads the table of mounts again. What is there now, and what is below it, is to be read
@@ -434,6 +452,7 @@ impl Feed {
     fn look_at_table(&mut self) -> io::Result<Vec<Event>> {
         // Before it is read: a change from now on is said again.
         self.is_told.store(false, Ordering::SeqCst);
+        self.is_old = false;
         let now = self.read_table()?;
         // While the root is away its paths are not those of the table. Whoever takes this looks
         // for it, and has it watched and read again if it is back: then the table is compared.
@@ -449,19 +468,17 @@ impl Feed {
         let mut events = Vec::new();
         for path in changed {
             events.push(Event::Name(path.clone(), Change::Unsure));
-            let Some(folder) = path.parent() else {
+            if path.as_os_str().is_empty() {
                 continue; // The root, or above it: `Place` knows whether it is still the same.
-            };
+            }
             self.end_watch(&path)?;
-            let was_said = self.unreported.remove(&path).is_some();
             if self.mounts.contains_key(&path) {
                 self.watch_if_file(&path);
-            }
-            if was_said || self.unreported.contains_key(&path) {
-                // It is watched again before it is listed, and `watch` says how it is now.
-                events.push(Event::Name(folder.to_path_buf(), Change::Touched));
+            } else {
+                self.is_unreported(&path, None);
             }
         }
+        events.extend(self.told());
         Ok(events)
     }
 
@@ -479,22 +496,35 @@ impl Feed {
     /// If a file is mounted at `path`, watches that: the watch of the folder it is in reports no
     /// change of it, by whatever path it is made (issue 112). Whether it is one.
     fn watch_if_file(&mut self, path: &Path) -> bool {
-        self.unreported.remove(path);
         let on = self.root.join(path);
         // Dropped: why nothing can be said of it. Then its name in the folder says that, or
         // there is none, as something else is mounted above it.
         let is_file = std::fs::symlink_metadata(&on).is_ok_and(|it| !it.is_dir());
         if !is_file {
+            self.is_unreported(path, None);
             return false;
         }
         let watched = self.add_watch(&on, path, MASK.difference(WatchFlags::ONLYDIR));
         let why = match watched.and_then(|()| not_all_reported(&on)) {
-            Ok(None) => return true,
-            Ok(Some((kind, _))) => format!("on another file system ({kind})"),
-            Err(e) => e.to_string(),
+            Ok(None) => None,
+            Ok(Some((kind, _))) => Some(format!("on another file system ({kind})")),
+            Err(e) => Some(e.to_string()),
         };
-        self.unreported.insert(path.to_path_buf(), why);
+        self.is_unreported(path, why);
         true
+    }
+
+    /// Why not every change of the mounted file `path` is reported, if so. Its folder is told if
+    /// that was not said before.
+    fn is_unreported(&mut self, path: &Path, why: Option<String>) {
+        if self.unreported.get(path) == why.as_ref() {
+            return;
+        }
+        self.untold.extend(path.parent().map(Path::to_path_buf));
+        match why {
+            Some(why) => drop(self.unreported.insert(path.to_path_buf(), why)),
+            None => drop(self.unreported.remove(path)),
+        }
     }
 
     /// The times or the access of the folder at `path` have changed. Whether it is still
@@ -875,7 +905,8 @@ mod tests {
             self.open(std::fs::File::open(self.temp.0.join("table"))?)
         }
 
-        /// All events up to that of a file that is made now in `folder`, which is watched.
+        /// All events up to that of a file that is made now in `folder`, which is watched, and
+        /// what is found then, as the engine asks for it.
         fn events(
             &self,
             feed: &mut Feed,
@@ -893,6 +924,7 @@ mod tests {
                 while !batch.is_empty() {
                     for event in feed.next_events(&mut batch)? {
                         if matches!(&event, Event::Name(path, _) if *path == last) {
+                            events.extend(feed.look_again()?);
                             return Ok(events);
                         }
                         events.push(event);
@@ -1122,6 +1154,78 @@ mod tests {
             "in/f",
             ""
         )?);
+        Ok(())
+    }
+
+    /// As when the folder around it was shut, or was not reached by the first scan. Nothing says
+    /// that there was a rename.
+    #[test]
+    fn what_is_mounted_below_a_folder_that_was_renamed_unheard_is_looked_for()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (d, other) = (mounts.root.join("d"), mounts.temp.0.join("other"));
+        std::fs::create_dir(d.join("old"))?;
+        std::fs::write(d.join("old/f"), "")?;
+        std::fs::hard_link(d.join("old/f"), &other)?;
+        mounts.are(&[(30, "/f", &d.join("old/f"))])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        assert_eq!(feed.look_again()?, []);
+        std::fs::rename(d.join("old"), d.join("new"))?;
+        mounts.are(&[(30, "/f", &d.join("new/f"))])?;
+        assert_eq!(feed.look_again()?, [], "nobody heard of anything");
+        feed.watch(Path::new("d"))?;
+        feed.watch(Path::new("d/new"))?;
+        assert!(is_followed(
+            &mounts,
+            &mut feed,
+            &mut reader,
+            &other,
+            "d/new/f",
+            ""
+        )?);
+        Ok(())
+    }
+
+    /// Its reading takes long if it is long. A table that is cut short makes each one an error.
+    #[test]
+    fn many_renames_have_the_table_read_once() -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        mounts.table_is(b"cut short")?;
+        for (from, to) in [("d", "e"), ("e", "d"), ("d", "e")] {
+            std::fs::rename(mounts.root.join(from), mounts.root.join(to))?;
+        }
+        let batch = reader.next()?;
+        let mut batch = batch.as_slice();
+        while !batch.is_empty() {
+            feed.next_events(&mut batch)?;
+        }
+        assert!(feed.look_again().is_err());
+        mounts.are(&[])?;
+        Ok(())
+    }
+
+    /// The first watch has ended by then.
+    #[test]
+    fn a_mounted_file_that_is_refused_a_second_watch_is_said_of_its_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (file, other) = (mounts.root.join("d/f"), mounts.temp.0.join("other"));
+        std::fs::write(&file, "")?;
+        std::fs::hard_link(&file, &other)?;
+        mounts.are(&[(30, "/f", &file)])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        feed.watch(Path::new("d"))?;
+        set_mode(&file, 0)?;
+        std::fs::rename(&other, mounts.temp.0.join("moved"))?;
+        let events = mounts.events(&mut feed, &mut reader, "")?;
+        let of_folder = Event::Name("d".into(), Change::Touched);
+        assert!(events.contains(&of_folder), "{events:?}");
+        assert!(feed.watch(Path::new("d")).is_err());
+        assert_eq!(feed.look_again()?, [], "it was said");
         Ok(())
     }
 

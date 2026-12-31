@@ -249,6 +249,14 @@ impl Watcher {
     /// Lets questions see the index as it is now. False if the engine is to end, for a reason
     /// that is among the messages.
     fn publish(&mut self) -> Result<bool, Error> {
+        // What the feed finds only now can be missing in a state that nothing is awaited for.
+        while self.live.waiting() == 0 && !self.live.root_is_gone {
+            let events = self.feed.look_again();
+            if events.as_ref().is_ok_and(Vec::is_empty) {
+                break;
+            }
+            self.apply_all(events)?;
+        }
         self.holder.held = None;
         let applied = std::mem::take(&mut self.applied);
         let goes_on = self.latest.publish(Snapshot::of(&self.live), applied);
@@ -265,23 +273,28 @@ impl Watcher {
     fn apply(&mut self, mut batch: &[u8]) -> Result<(), Error> {
         loop {
             let events = self.feed.next_events(&mut batch);
-            for event in events.map_err(|e| self.broken("understand the changes of", e))? {
-                #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
-                if self.fault.ignores(&event) {
-                    continue;
-                }
-                // Another folder may have its path by now.
-                let is_about_root = matches!(&event, Event::Name(path, _) if path == Path::new(""));
-                self.apply_one(event)?;
-                if is_about_root {
-                    self.check_root()?; // Before its path is watched and listed again.
-                }
-                self.do_work()?;
-            }
+            self.apply_all(events)?;
             if batch.is_empty() {
                 return Ok(());
             }
         }
+    }
+
+    fn apply_all(&mut self, events: io::Result<Vec<Event>>) -> Result<(), Error> {
+        for event in events.map_err(|e| self.broken("understand the changes of", e))? {
+            #[cfg(feature = "deliberate-fault-ignores-every-fiftieth-event")]
+            if self.fault.ignores(&event) {
+                continue;
+            }
+            // Another folder may have its path by now.
+            let is_about_root = matches!(&event, Event::Name(path, _) if path == Path::new(""));
+            self.apply_one(event)?;
+            if is_about_root {
+                self.check_root()?; // Before its path is watched and listed again.
+            }
+            self.do_work()?;
+        }
+        Ok(())
     }
 
     fn apply_one(&mut self, event: Event) -> Result<(), Error> {
