@@ -50,11 +50,12 @@ pub struct Feed {
     root: PathBuf,
     /// Says when the first read has been issued. `None` once it has.
     begun: Option<Receiver<io::Result<()>>>,
-    /// Short names that need not look like one or that led to a folder. The system gives them in
-    /// capitals (`a_change_through_a_short_name_is_reported_under_the_short_name`). By name alone: it stays when the folders above it are renamed, and a file made in place
-    /// of another gets its short name without a word
-    /// (`a_short_name_passes_to_the_next_file_and_leaves_an_open_one`). So none is ever taken out. There are
-    /// few: a program has to set them, or to go through the short name of a folder.
+    /// Short names that need not look like one, or that led to a folder. The system gives them
+    /// in capitals (`a_change_through_a_short_name_is_reported_under_the_short_name`). By name
+    /// alone: it stays when the folders above it are renamed, and a file made in place of
+    /// another gets its short name without a word
+    /// (`a_short_name_passes_to_the_next_file_and_leaves_an_open_one`). So none is ever taken
+    /// out. There are few: a program has to set them, or to go through the short name of a folder.
     known_short: BTreeSet<OsString>,
     /// The name in the last record, if that was the first half of a rename.
     renamed: Option<OsString>,
