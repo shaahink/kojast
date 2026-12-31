@@ -25,20 +25,24 @@ const USAGE: &str = "\
 usage: cargo xtask check [--quick]
        cargo xtask compare ROOT [--with-deliberate-fault]
        cargo xtask churn --seed N | --seeds N [--ops 200] [--shadow]
-                         [--with-deliberate-fault] [--record DIR --note TEXT]
+                         [--with-deliberate-fault | --program FILE]
+                         [--record DIR --note TEXT]
        cargo xtask shadow ROOT --scratch DIR [--files 20000] [--with-deliberate-fault]
        cargo xtask bench-report [--check]
        cargo xtask bench-compare OLD NEW
        cargo xtask bench-compare RUN
 
-check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
-last two again with the deliberate fault, which must be found: by compare, and by
-churn with at least 5 of the 10 seeds. Then churn in shadow mode with seeds 1 to 10, and
-with one of two faults in the blocks, which each of 4 seeds must find. Then each rule of the live
+check is the gate: format, lints, tests, compare, churn with seeds 2 to 10 (the tests run
+seed 1), and the last two again with the deliberate fault, which must be found: by compare,
+and by churn with each of seeds 1 to 3. A second fault in churn, every fiftieth event
+ignored, is run with seeds 1 to 9, of which one must find it. Of the changes that churn makes
+without a fault, some must fall into the first scan. Then churn in shadow mode with
+seeds 1 to 10, and with one of two faults in the blocks, which each of 4 seeds must find. Then each rule of the live
 index is broken by itself, and the test that guards it must be red. Last comes
 bench-report --check. It goes on after a red step, prints one line per step at the end,
 and exits with 0 if all passed and 1 if not. --quick leaves out the faulted steps and
-runs churn with seed 1 only, and in shadow mode with seeds 1 to 3.
+runs churn with seed 2 only, and in shadow mode with seeds 1 to 3. The whole output and
+the time of each step are kept in the folder run of the target folder.
 
 compare builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what
@@ -57,9 +61,10 @@ compares what is near, and everything after the scan and after the burst. It pri
 counts, and a path of ROOT only if the map and the blocks differ there.
 
 --with-deliberate-fault  judges a Kojast that drops every hundredth entry, or for
-                         churn one that ignores every fiftieth event, or in shadow
+                         churn one that loses new files, or in shadow
                          mode one whose blocks keep the old details of an entry, or
                          for churn with an even seed hide nothing in the view tidy
+--program FILE           judges this kojast and builds none
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
 
@@ -77,10 +82,11 @@ exit codes of bench-compare:
 
 exit codes of compare, churn and shadow:
           0  the index matches the disk, and in shadow mode the map and the blocks agree
-          1  product fault: the index does not match the disk, or never came to rest
+          1  product fault: the index does not match the disk
           2  test or platform surprise: the driver and the system's tools disagree
           3  the comparison could not be made
           4  in shadow mode the map and the blocks differ; the engine has said where
+          5  the index never came to rest, so nothing was compared
 ";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -138,6 +144,7 @@ fn main() -> ExitCode {
             let (said, code) = match verdict {
                 Verdict::Match => ("MATCH", 0),
                 Verdict::ProductFault => ("PRODUCT FAULT", 1),
+                Verdict::NeverQuiet => ("NEVER CAME TO REST", check::NEVER_QUIET),
                 Verdict::Differs => ("THE MAP AND THE BLOCKS DIFFER", 4),
                 Verdict::Surprise => ("TEST OR PLATFORM SURPRISE", 2),
             };
@@ -189,6 +196,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     }
     let (mut root, mut with_fault, mut shadow) = (None, false, None);
     let (mut seed, mut ops, mut record, mut note) = (None, None, None, None);
+    let mut program = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
         let mut number = || {
@@ -207,6 +215,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
             Some("--ops") => {
                 ops = Some(usize::try_from(number()?).map_err(|_| "too many changes")?)
             }
+            Some("--program") => program = Some(PathBuf::from(value()?)),
             Some("--record") => record = Some(PathBuf::from(value()?)),
             Some("--note") => note = Some(value()?.to_string_lossy().into_owned()),
             _ if arg.as_encoded_bytes().starts_with(b"-") || root.is_some() => {
@@ -217,26 +226,31 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     }
     match (command.to_str(), root, seed) {
         (Some("compare"), Some(root), None)
-            if ops.is_none() && record.is_none() && shadow.is_none() =>
+            if ops.is_none() && record.is_none() && shadow.is_none() && program.is_none() =>
         {
             Ok(Command::Compare { root, with_fault })
         }
         (Some("compare"), ..) => Err("compare takes a ROOT and --with-deliberate-fault".into()),
         (Some("churn"), None, Some((seed, last)))
-            if record.is_some() == note.is_some() && (record.is_none() || seed == last) =>
+            if record.is_some() == note.is_some()
+                && (record.is_none() || seed == last)
+                && !(with_fault && program.is_some()) =>
         {
             let options = churn::Options {
                 seed,
                 ops: ops.unwrap_or(200),
                 with_fault,
+                program,
                 shadow,
                 record: record.zip(note),
             };
             Ok(Command::Churn(options, last))
         }
-        (Some("churn"), ..) => {
-            Err("churn needs --seed N or --seeds N, and --record with --note, for one seed".into())
-        }
+        (Some("churn"), ..) => Err(
+            "churn needs --seed N or --seeds N, --record with --note and for one seed, \
+                 and not both --program and --with-deliberate-fault"
+                .into(),
+        ),
         _ => Err(format!("unknown command {command:?}")),
     }
 }
