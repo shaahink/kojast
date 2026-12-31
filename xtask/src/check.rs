@@ -188,7 +188,8 @@ fn steps(quick: bool) -> Vec<Step> {
         steps.push(step("churn, faulted", fault_found(faulted.len()), faulted));
         // Which events are ignored is chance, and a folder read again heals what was missed: 3
         // to 10 of 10 seeds found it. So the number is told and decides nothing (X55).
-        let events = churn(Some(Fault::Events), false, 1..=10);
+        // Six seeds: with the four above they cost what the ten did before.
+        let events = churn(Some(Fault::Events), false, 1..=6);
         steps.push(step("churn, events", fault_found(0), events));
     }
     let seeds = 1..=if quick { 3 } else { 10 };
@@ -597,7 +598,7 @@ mod tests {
         let new_files = Some(Fault::NewFiles);
         assert_eq!(full[6].runs, churn(1..=4, new_files, false));
         assert_eq!(full[6].wanted, CHURN_FAULTED);
-        assert_eq!(full[7].runs, churn(1..=10, Some(Fault::Events), false));
+        assert_eq!(full[7].runs, churn(1..=6, Some(Fault::Events), false));
         assert_eq!(full[7].wanted, REPORTED);
         assert_eq!(full[8].runs, churn(1..=10, None, true));
         assert_eq!(full[8].wanted, Wanted::Clean);

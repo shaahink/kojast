@@ -35,7 +35,7 @@ usage: cargo xtask check [--quick]
 check is the gate: format, lints, tests, compare, churn with seeds 2 to 10 (the tests run
 seed 1), and the last two again with the deliberate fault, which must be found: by compare,
 and by churn with each of seeds 1 to 4. A second fault in churn, every fiftieth event
-ignored, is run with seeds 1 to 10 and only reported. Then churn in shadow mode with
+ignored, is run with seeds 1 to 6 and only reported. Then churn in shadow mode with
 seeds 1 to 10, and with one of two faults in the blocks, which each of 4 seeds must find. Then each rule of the live
 index is broken by itself, and the test that guards it must be red. Last comes
 bench-report --check. It goes on after a red step, prints one line per step at the end,

@@ -125,7 +125,9 @@ fn fill(output: &mut PipeReader, out: &PipeWriter) -> Result<Filler> {
     Ok(filler)
 }
 
-/// Passes on every line but the empty ones, which are ours. Returns when the last of ours is
+/// Passes on every whole line but the empty ones, which are ours. A last one without its end is
+/// what a program had written when it ended: then the exit code says why
+/// ([`Watcher::why_it_ended`]), and not the half line. Returns when the last of ours is
 /// written. Linux keeps only a write of up to 4096 bytes in one piece, so in a longer answer
 /// written meanwhile one of ours could stand, and its first part be taken for a line (X103).
 /// What the program writes before that is short: its first line and two answers to `status`.
@@ -135,8 +137,18 @@ fn take_lines(
     filler: Option<Filler>,
 ) -> Result<()> {
     thread::spawn(move || {
-        for line in BufReader::new(output).lines() {
-            if !line.as_ref().is_ok_and(String::is_empty) && lines.send(line).is_err() {
+        let mut output = BufReader::new(output);
+        loop {
+            let mut line = String::new();
+            let read = output.read_line(&mut line).map(|_| line.strip_suffix('\n'));
+            let line = match read {
+                Ok(None) => return, // The end, with half a line or none.
+                Ok(Some("")) => continue,
+                Ok(Some(line)) => Ok(line.to_string()),
+                Err(e) => Err(e),
+            };
+            let is_error = line.is_err();
+            if lines.send(line).is_err() || is_error {
                 return;
             }
         }
