@@ -18,11 +18,14 @@
 #                          root: the harder of the two counts
 #
 # The ratio of 1.2 is the rule in TRACKER.md: worse by more than a fifth is not merged until
-# the cause is named. A "must" is never loosened without a line for the owner.
+# the cause is named. A "must" is never loosened without a line for the owner. `bench-compare`
+# names every must that is missed, and by itself every must that has no figure in the record.
+# A row without a key is a figure that is looked at and judged by nothing.
 # The close of phase two is given in comments, from tracker/week-2.md, with Everything beside it.
 
-# The records of this commit are "the phase's start" in bench/RESULTS.md.
-phase_start = "7c4512b"
+# The commit phase four starts from: "the phase's start" in bench/RESULTS.md. Its figures come
+# from the session of "Now" when it was the old build there.
+phase_start = "e3a3da4"
 
 # C:\Code, about 650,000 entries. Everything answers over all it holds, 1.19 million; limited to
 # this folder it holds 102,673, so its figures are read with both counts.
@@ -148,6 +151,28 @@ must_of = 1.25
 stretch_of = 1.1
 ratio = 1.2
 
+[code.all_rows] # s, from the question to the last row; no session measures it yet
+
+# A change is seen in under 1 s (K108), in ms.
+
+[code.file_made_seen] # 6.4; Everything 267
+must = 1000
+
+[code.file_removed_seen] # 2.4; Everything 424
+must = 1000
+
+[code.start_from_saved_index] # s; K108. No figure before the saved index is built (W31)
+must = 1
+
+# Eight clients at once, without a must until the cause of their slowest 1% is known (R10,
+# X70). No session measures them yet.
+
+[code.eight_clients_search_no_match]
+
+[code.eight_clients_search_e]
+
+[code.eight_clients_search_e_by_size]
+
 [code.recovery] # 7.8 s, where a first scan took 5.65
 of = "first_scan"
 must_of = 1.1
@@ -185,7 +210,8 @@ ratio = 1.2
 
 # The other questions that both are asked: only the stop rule.
 
-[whole-drive.search_cargo_toml]
+[whole-drive.search_cargo_toml] # the selective question of K108
+must = 10
 stop_of = "everything"
 stop = 1.5
 
@@ -233,15 +259,30 @@ must = 80
 stretch = 60
 ratio = 1.2
 
+[whole-drive.start_from_saved_index] # s; K108. No figure before W31
+must = 1
+
 [whole-drive.first_scan] # 29.3 s with a warm cache
 ratio = 1.1
 stretch_ratio = 0.8
 
-# The corpus in the container, 1.15 million entries. Its must for memory is 1.25 times the figure of
-# Windows at the close; it is reported and stops nothing, so there is no ratio.
+# The corpus in the container, 1.15 million entries. No row here has a must. Memory is reported and
+# stops nothing, so there is no ratio.
 
 [linux.memory_per_entry] # 333, anonymous memory; what the kernel holds for the watches is not in it
 stretch = 90
+
+[linux.peak_resident_all_rows] # 370 MiB
+of = "resident_after_scan"
+stretch_of = 1.25
+
+[linux.all_rows] # s; no session measures it yet
+
+[linux.file_made_seen] # ms
+stretch = 1000
+
+[linux.file_removed_seen]
+stretch = 1000
 
 [linux.search_no_match]
 ratio = 1.2
