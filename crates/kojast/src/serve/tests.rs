@@ -716,12 +716,15 @@ fn another_version_is_refused_before_anything_is_sent() -> Result<(), String> {
         let Err(NotAnswered::Failed(why)) = refused else {
             return Err(format!("{refused:?}").into());
         };
-        let versions = [PROTOCOL, PROTOCOL + 1].map(|n| format!("version {n}"));
-        assert!(
-            versions.iter().all(|version| why.contains(version)),
-            "{why}"
-        );
-        assert!(why.contains("kojast 9.8.7") && why.contains(ours), "{why}");
+        // First the engine, then this program: whoever reads it has to know which is the old one.
+        let sides = why.split_once("; this program ");
+        let (engine, program) = sides.ok_or_else(|| why.clone())?;
+        let is_of = |side: &str, protocol: u32, version: &str| {
+            side.contains(&format!("version {protocol} "))
+                && side.contains(&format!("kojast {version}"))
+        };
+        assert!(is_of(engine, PROTOCOL + 1, "9.8.7"), "{why}");
+        assert!(is_of(program, PROTOCOL, ours), "{why}");
         Ok(())
     })
 }
