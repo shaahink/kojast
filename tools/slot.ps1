@@ -191,8 +191,7 @@ public static void Join() {
         $seconds = $ran.Elapsed.TotalSeconds
         if ($seconds -ge 60 * $runMinutes) {
             Write-Wait ('ended by its wrapper after {0:0} s of running, its limit is {1} minutes' -f $seconds, $runMinutes)
-            # What is no child of a child any more ends with this process, by the job.
-            $process.Kill($true)
+            # The command and all it has started end with this process, by the job, and so with the place.
             $over = $true
             [Console]::Error.WriteLine("slot: the command was still running after $runMinutes minutes and was ended; more: -RunMinutes N")
             exit 124

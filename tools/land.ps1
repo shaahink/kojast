@@ -17,6 +17,10 @@ the checkout of the worker stays as it is, and a dry run too leaves nothing behi
 
 Exit codes: 0 landed; 1 refused, nothing was merged; 3 merged, or it cannot be told, and what the
 last lines name is left. Started again, it sees that the task is merged and does only what is left.
+A dry run ends with 3 if a landing would leave something.
+
+A task that owes no gate lands on the required checks alone. Where another task has changed the lines
+around this one's, the full gate must run for the two together.
 
 red.ps1 and fold.ps1 load this file for its functions; loaded so, it does nothing by itself.
 #>
