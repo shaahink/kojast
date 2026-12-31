@@ -367,6 +367,42 @@ mod tests {
         assert_eq!((found.entries.len(), found.failed.len()), (1, 0));
     }
 
+    /// As a disk that another system wrote can list them. `kojast index` ended with an error.
+    #[test]
+    fn a_name_that_is_not_one_here_is_failed_and_the_rest_is_indexed() -> TestResult {
+        let entry = |kind| Entry {
+            kind,
+            size: None,
+            modified: 0,
+        };
+        let names = [
+            ("a:b", Kind::File),
+            (r"a\b", Kind::File),
+            ("file:stream", Kind::File),
+            ("c:x", Kind::Folder),
+            ("a/b", Kind::File),
+            ("..", Kind::Folder),
+            ("kept", Kind::Folder),
+        ];
+        let names = names.map(|(name, kind)| (OsString::from(name), Look::Entry(entry(kind))));
+        let mut found = Found::of(Path::new("in"), names.to_vec());
+        // On Linux the first four are names like any other.
+        let (failed, folders) = match cfg!(windows) {
+            true => (6, vec!["kept"]),
+            false => (2, vec!["c:x", "kept"]),
+        };
+        let folders = Vec::from_iter(folders.iter().map(|name| Path::new("in").join(name)));
+        assert_eq!(found.folders(), folders);
+        assert_eq!(found.failed.len(), failed, "{:?}", found.failed);
+        for problem in &found.failed {
+            assert_eq!(problem.path.parent(), Some(Path::new("in")), "{problem:?}");
+        }
+        found.entries.push(("in".into(), entry(Kind::Folder)));
+        let index = Index::from_rows(in_path_order(found.entries))?;
+        assert_eq!(index.len(), 1 + names.len() - failed);
+        Ok(())
+    }
+
     /// The levels as the threads hand them over: folders in any order, each with its own
     /// entries side by side.
     #[test]

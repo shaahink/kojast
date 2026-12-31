@@ -688,22 +688,52 @@ mod tests {
         Ok(())
     }
 
-    /// K74. The index cannot say where such an entry is, so no answer could be right. No
-    /// system lists a name with a separator in it; a mistake in this program could. K88: nor one
-    /// that is longer than a block.
+    /// A name that is not one name on this system has no place in the index (K74). A disk that
+    /// another system wrote can hold one, so it is named as failed and the rest is indexed. K88:
+    /// one that is longer than a block still ends the engine.
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn an_entry_that_has_no_place_in_the_index_ends_the_engine() -> TestResult {
-        for (name, why) in [("nowhere/x", "nowhere"), (&"x".repeat(60_001), "too long")] {
-            let name = OsString::from(name);
-            let list = move |_: &Path| Listing::Names(vec![(name.clone(), seen(Kind::File))]);
-            let (folder, _, ended) = engine_until_it_ends("kojast-misfit", list, |_, _| {})?;
-            let ended = ended.recv_timeout(Duration::from_secs(10));
-            fs::remove_dir_all(&folder)?;
-            let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
-            let error = error.ok_or("no error")?;
-            assert!(error.contains(why), "{:.200}", error);
+        let odd = ["a:b", r"a\b", "file:stream", "a/b", ".."];
+        let names = odd.map(|name| (OsString::from(name), seen(Kind::File)));
+        // Only the root of this engine holds a `d`. Nothing in `c:x` may be asked for.
+        let list = move |path: &Path| match path.join("d").is_dir() {
+            true => {
+                let folders = ["c:x", "d"].map(|name| (OsString::from(name), seen(Kind::Folder)));
+                Listing::Names([&names[..], &folders].concat())
+            }
+            false => Listing::Names(Vec::new()),
+        };
+        let (folder, questions) = engine_without_events("kojast-odd-name", list, |_, _| {})?;
+        let answer = wait_for(&questions, "live");
+        fs::remove_dir_all(&folder)?;
+        let answer = answer?;
+        // On Linux the others are names like any other.
+        let failed = match cfg!(windows) {
+            true => &["a:b", r"a\b", "file:stream", "a/b", "..", "c:x"][..],
+            false => &["a/b", ".."],
+        };
+        assert_eq!(answer["status"], "partial", "{answer}");
+        assert_eq!(answer["entries"], json!(7 - failed.len()), "{answer}");
+        let problems = &answer["failed_entries"];
+        assert_eq!(problems["count"], json!(failed.len()), "{answer}");
+        for name in failed {
+            let says = |problem: &Value| {
+                let why = problem["error"].as_str();
+                why.is_some_and(|why| why.contains(&format!("{name:?}")))
+            };
+            let first = problems["first"].as_array().ok_or("no list")?;
+            assert!(first.iter().any(says), "{name}: {answer}");
         }
+
+        let name = OsString::from("x".repeat(60_001));
+        let list = move |_: &Path| Listing::Names(vec![(name.clone(), seen(Kind::File))]);
+        let (folder, _, ended) = engine_until_it_ends("kojast-misfit", list, |_, _| {})?;
+        let ended = ended.recv_timeout(Duration::from_secs(10));
+        fs::remove_dir_all(&folder)?;
+        let error = ended.map_err(|e| format!("the engine goes on: {e}"))?.err();
+        let error = error.ok_or("no error")?;
+        assert!(error.contains("too long"), "{:.200}", error);
         Ok(())
     }
 
