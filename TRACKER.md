@@ -12,6 +12,7 @@ Where to read:
 
 - The plan, with every task: `tracker/phase-4/plan.md`. What is carried from phase three, entry by entry: `tracker/phase-4/carried.md`.
 - The findings: `tracker/phase-4/findings.md`. **No finding is dropped silently.** Functional bugs are the open issues on GitHub (K160).
+- What is found and measured and not yet built, for planning: `tracker/found-not-built.md`. It outlives the phase.
 - Each task's evidence: its notes file, `tracker/phase-4/notes/<task>.md`.
 - **Where the run stands now: the first lines of the phase's pull request into `main`.** This page is brought up to date at folds and marks.
 - The earlier phases, frozen: `tracker/phase-3.md`, `tracker/week-2.md`, `tracker/week-1.md`. The owner's decisions 1 to 14 of phase three still hold and are in `tracker/phase-3.md`, "The owner's word".
@@ -170,6 +171,8 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 ## For the owner
 
 Nothing here stops the run. What waits for you now is the list "Only the owner" above. What phase three left for you, with the answers you gave, is in `tracker/phase-3.md`, "For the owner".
+
+**To plan from:** `tracker/found-not-built.md` has what a search could do, row by row, with what is built, what is measured and what is not, the figures beside Everything 1.5, and the findings that must not be lost.
 
 ### Mark 1, 2026-12-31: `aa30303` against the start of the phase, `e3a3da4`
 
