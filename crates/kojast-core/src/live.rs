@@ -1683,6 +1683,50 @@ pub(crate) mod tests {
         assert_eq!(lists(&mut live), ["d"]);
     }
 
+    /// The one new try of `d/x` is the listing that `d` waits for. That skips it if an edit came
+    /// meanwhile, whose look failed too, so the try was thrown away.
+    #[test]
+    fn a_name_that_its_new_listing_skipped_is_listed_once_more() {
+        let bad = || Look::Unreadable("no".into());
+        let mut live = tree();
+        event(&mut live, "d/x", Change::Edited, bad());
+        live.root_is_seen();
+        work(&mut live);
+        for _ in 0..3 {
+            event(&mut live, "d/x", Change::Edited, bad());
+            live.root_is_seen();
+        }
+        give(&mut live, "d", in_d(&[]));
+        assert_eq!(lists(&mut live), ["d"], "`d/x` was skipped");
+        give(&mut live, "d", in_d(&[]));
+        assert_eq!((named(&live), live.waiting()), (0, 0));
+        assert!(paths(&live).contains(&"d/x".into()));
+    }
+
+    /// Or programs that go on writing keep the engine behind. Two names take turns here: each
+    /// listing skips one and reads the other.
+    #[test]
+    fn names_that_are_always_refused_and_edited_come_to_rest() {
+        let bad = || Look::Unreadable("no".into());
+        let mut live = tree();
+        for name in ["d/x", "d/y"] {
+            event(&mut live, name, Change::Appeared, bad());
+        }
+        live.root_is_seen();
+        let mut count = 0;
+        while live.waiting() > 0 && count < 100 {
+            work(&mut live);
+            let name = ["d/x", "d/y"][count % 2];
+            event(&mut live, name, Change::Edited, bad());
+            live.root_is_seen();
+            give(&mut live, "d", in_d(&[("x", bad()), ("y", bad())]));
+            live.root_is_seen();
+            count += 1;
+        }
+        assert!(count <= 4, "{count}");
+        assert_eq!(named(&live), 2);
+    }
+
     /// What stands is asked for with all else then, and what comes of that is new.
     #[test]
     fn what_stands_is_new_after_a_touch_above_it_or_a_look_that_succeeds_again() {
