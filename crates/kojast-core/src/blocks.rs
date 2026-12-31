@@ -502,7 +502,9 @@ impl Blocks {
         }
         match self.blocks_mut().get_mut(block) {
             // In place and with room to grow, as many come one after the other.
-            Some(block) if at == block.len() && has_room(block) => {
+            Some(block)
+                if at == block.len() && has_room(block) && !crate::fault::BLOCKS_DROP_NEW =>
+            {
                 Arc::make_mut(block).push(depth, &name, entry);
                 self.count(1);
             }
@@ -562,6 +564,11 @@ impl Blocks {
         for swap in swaps {
             self.copy(&mut builder, done, swap.from);
             for (name, entry) in &swap.run {
+                // The one place of this fault: `insert` leaves its shorter way when it is on.
+                let is_new_file = self.changes.is_some() && entry.kind != Kind::Folder;
+                if is_new_file && crate::fault::blocks_drop(name.exact) {
+                    continue;
+                }
                 builder.push(folder, depth, name, *entry);
             }
             new += swap.run.len();

@@ -14,10 +14,39 @@ use crate::shadow::{Totals, question};
 use crate::watcher::{Differs, NeverQuiet, SHADOW_LIMIT, Watcher};
 use crate::{Result, as_typed, index_dump, judge_dump};
 
+/// Seeds run by every `cargo test`, and so by the gate's step "tests": one ordinary one, and
+/// after it each seed that ever went red for a real reason (none so far). None is ever removed.
+pub const KEPT_SEEDS: [u64; 1] = [1];
+
+/// How the engine under test is broken on purpose. Shadow mode has two faults of its own, and
+/// takes one or the other by the seed, whichever is named here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fault {
+    /// New files are lost for good: every seed finds it.
+    NewFiles,
+    /// Every fiftieth event is ignored. What a later listing or event heals is not found.
+    Events,
+}
+
+/// The features of the `kojast` that is judged with this seed.
+pub fn features(seed: u64, shadow: bool, fault: Option<Fault>) -> &'static [&'static str] {
+    match (shadow, fault) {
+        (false, None) => &[],
+        (false, Some(Fault::NewFiles)) => &[index_dump::BLOCKS_DROP],
+        (false, Some(Fault::Events)) => &[index_dump::IGNORES_EVENTS],
+        (true, None) => &[index_dump::SHADOW],
+        // Entries are wrong in one, and only answers in the other.
+        (true, Some(_)) if seed % 2 == 1 => &[index_dump::SHADOW, index_dump::BLOCKS_KEEP],
+        (true, Some(_)) => &[index_dump::SHADOW, index_dump::BLOCKS_HIDE],
+    }
+}
+
 pub struct Options {
     pub seed: u64,
     pub ops: usize,
     pub with_fault: bool,
+    /// Judges this `kojast`, whatever it was built with, and builds none.
+    pub program: Option<PathBuf>,
     /// In shadow mode, and then questions are asked all the time. It adds up what the engine
     /// has compared.
     pub shadow: Option<Totals>,
@@ -48,14 +77,11 @@ pub fn run_all(mut options: Options, last: u64) -> Result<Verdict> {
 /// Runs one seed once, in a new folder in the temp folder. A red result is never
 /// retried.
 pub fn run(options: &Options) -> Result<Verdict> {
-    let kojast = index_dump::build(match (&options.shadow, options.with_fault) {
-        (None, false) => &[],
-        (None, true) => &[index_dump::IGNORES_EVENTS],
-        (Some(_), false) => &[index_dump::SHADOW],
-        // Entries are wrong in one, and only answers in the other.
-        (Some(_), true) if options.seed % 2 == 1 => &[index_dump::SHADOW, index_dump::BLOCKS_KEEP],
-        (Some(_), true) => &[index_dump::SHADOW, index_dump::BLOCKS_HIDE],
-    })?;
+    let fault = options.with_fault.then_some(Fault::NewFiles);
+    let kojast = match &options.program {
+        Some(program) => program.clone(),
+        None => index_dump::build(features(options.seed, options.shadow.is_some(), fault))?,
+    };
     let name = format!("kojast-churn-{}-{}", options.seed, std::process::id());
     let mut workspace = Workspace::new(&std::env::temp_dir().join(name))?;
     let ran = run_in(&mut workspace, &kojast, options);
@@ -289,12 +315,9 @@ mod tests {
     use crate::compare::Kind;
     use crate::fixture::system_path;
     use crate::watcher::{LIMIT, PAUSE, Status};
+    use std::collections::BTreeSet;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
-
-    /// Seeds run by every `cargo test`: one ordinary one, and after it each seed that
-    /// ever went red for a real reason (none so far). None is ever removed.
-    const KEPT_SEEDS: [u64; 1] = [1];
 
     struct Live {
         tree: Driver,
@@ -674,6 +697,7 @@ mod tests {
                     seed: 0,
                     ops: script.ops.len(),
                     with_fault: false,
+                    program: None,
                     shadow: None,
                     record: None,
                 };
@@ -685,6 +709,61 @@ mod tests {
         Ok(())
     }
 
+    /// What `op` does to the files. The paths of those outside the root begin with a slash.
+    fn note(op: &Op, files: &mut BTreeSet<String>) {
+        // The files at or below a path go; what is given is the rest of their paths.
+        let take = |files: &mut BTreeSet<String>, top: &str| -> Vec<String> {
+            let rest = |path: &String| Some(path.strip_prefix(top)?.to_string());
+            let is_in = |rest: &String| rest.is_empty() || rest.starts_with('/');
+            let rests: Vec<_> = files.iter().filter_map(rest).filter(is_in).collect();
+            files.retain(|path| !rest(path).as_ref().is_some_and(is_in));
+            rests
+        };
+        let (from, to) = match op {
+            Op::File { path, .. } | Op::Hold { path, .. } | Op::HardLink { new: path, .. } => {
+                files.insert(path.clone());
+                return;
+            }
+            Op::DeleteFile(path) | Op::DeleteFolder(path) => {
+                take(files, path);
+                return;
+            }
+            Op::Rename { from, to } => (from.clone(), to.clone()),
+            Op::MoveOut { from, to } => (from.clone(), format!("/{to}")),
+            Op::MoveIn { from, to } => (format!("/{from}"), to.clone()),
+            _ => return, // No file comes or goes.
+        };
+        let moved = take(files, &from).into_iter();
+        files.extend(moved.map(|rest| format!("{to}{rest}")));
+    }
+
+    /// Why no seed of the gate can miss the fault [`Fault::NewFiles`], whatever the timing: the
+    /// script alone leaves a file whose name the fault loses, at a path that no file had before
+    /// the index was live. The rule for names is `blocks_drop` in
+    /// `crates/kojast-core/src/fault.rs`, written here again because no code is shared.
+    #[test]
+    fn every_seed_of_the_gate_ends_with_a_file_that_the_fault_loses() {
+        let is_lost = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            name.bytes().map(u32::from).sum::<u32>().is_multiple_of(8)
+        };
+        for seed in crate::check::FAULTED_SEEDS {
+            let script = script::write(seed, 200);
+            let (during, after) = script.ops.split_at(script.ops.len() / 2);
+            let mut files = BTreeSet::new();
+            script.before.iter().for_each(|op| note(op, &mut files));
+            let mut before = files.clone();
+            for op in during {
+                note(op, &mut files);
+                before.extend(files.iter().cloned());
+            }
+            after.iter().for_each(|op| note(op, &mut files));
+            let is_new = |path: &&String| !path.starts_with('/') && !before.contains(*path);
+            let lost = files.iter().filter(is_new).filter(|path| is_lost(path));
+            assert_ne!(lost.count(), 0, "seed {seed}");
+        }
+    }
+
     #[test]
     fn kept_seeds_stay_green() -> Result<()> {
         for seed in KEPT_SEEDS {
@@ -693,6 +772,7 @@ mod tests {
                     seed,
                     ops: 200,
                     with_fault: false,
+                    program: None,
                     shadow: None,
                     record: None,
                 };

@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -75,7 +75,11 @@ pub struct Held {
     watcher: Watcher,
     output: PipeReader,
     lines: Sender<std::io::Result<String>>,
+    filler: Option<Filler>,
 }
+
+/// Writes the empty lines that fill the pipe.
+type Filler = JoinHandle<std::io::Result<()>>;
 
 impl Held {
     /// Asks two times for the status and lets the scan begin when the first of them is
@@ -100,21 +104,47 @@ impl Held {
             mut watcher,
             output,
             lines,
+            filler,
         } = self;
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines() {
-                // The empty ones are ours, see `start_held`.
-                if !line.as_ref().is_ok_and(String::is_empty) && lines.send(line).is_err() {
-                    return;
-                }
-            }
-        });
+        take_lines(output, lines, filler)?;
         let hello = watcher.answer()?;
         if !hello.starts_with(r#"{"watching":"#) {
             return Err(format!("kojast watch began with {hello:?}").into());
         }
         Ok(watcher)
     }
+}
+
+/// Fills the pipe with empty lines. When this returns, one of them came before anything that is
+/// written from now on, and there is no room before somebody reads on.
+fn fill(output: &mut PipeReader, out: &PipeWriter) -> Result<Filler> {
+    let mut filler = out.try_clone()?;
+    // Ends when all of it is read, or with an error when nobody will read it.
+    let filler = thread::spawn(move || filler.write_all(&vec![b'\n'; FULL]));
+    output.read_exact(&mut [0])?;
+    Ok(filler)
+}
+
+/// Passes on every line but the empty ones, which are ours. Returns when the last of ours is
+/// written. Linux keeps only a write of up to 4096 bytes in one piece, so in a longer answer
+/// written meanwhile one of ours could stand, and its first part be taken for a line (X103).
+/// What the program writes before that is short: its first line and two answers to `status`.
+fn take_lines(
+    output: PipeReader,
+    lines: Sender<std::io::Result<String>>,
+    filler: Option<Filler>,
+) -> Result<()> {
+    thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if !line.as_ref().is_ok_and(String::is_empty) && lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    if let Some(filler) = filler {
+        drop(filler); // Not waited for yet: X103.
+    }
+    Ok(())
 }
 
 impl Watcher {
@@ -139,13 +169,10 @@ impl Watcher {
     /// Starts watching `root` and holds the first scan until [`Held::ask_first`].
     pub fn start_held(kojast: &Path, root: &Path, record: Option<&Path>) -> Result<Held> {
         let (mut output, out) = std::io::pipe()?;
-        let mut filler = out.try_clone()?;
-        // Ends when all of it is read, or with an error when nobody will read it.
-        thread::spawn(move || filler.write_all(&vec![b'\n'; FULL]));
-        // The first byte is there, so this write came before any of the program. The rest
-        // of it fills the pipe, and there is no room before somebody reads on.
-        output.read_exact(&mut [0])?;
-        Watcher::spawn(&mut watch(kojast, root, record), output, out)
+        let filler = fill(&mut output, &out)?;
+        let mut held = Watcher::spawn(&mut watch(kojast, root, record), output, out)?;
+        held.filler = Some(filler);
+        Ok(held)
     }
 
     fn spawn(command: &mut Command, output: PipeReader, out: PipeWriter) -> Result<Held> {
@@ -163,6 +190,7 @@ impl Watcher {
             watcher,
             output,
             lines,
+            filler: None,
         })
     }
 
@@ -331,5 +359,31 @@ impl Drop for Watcher {
         if let Err(e) = self.child.kill().and_then(|()| self.child.wait()) {
             eprintln!("could not end kojast watch: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// X103. What is written once the lines are taken over is long, as the answer to a search
+    /// is, and must not meet our own empty lines in the pipe.
+    #[test]
+    fn a_long_line_is_not_cut_by_the_empty_ones_that_fill_the_pipe() -> Result<()> {
+        const LONG: usize = 12_000;
+        const COUNT: usize = 100;
+        let (mut output, mut out) = std::io::pipe()?;
+        let filler = fill(&mut output, &out)?;
+        let (send, lines) = channel();
+        take_lines(output, send, Some(filler))?;
+        let line = "x".repeat(LONG) + "\n";
+        let program = thread::spawn(move || -> std::io::Result<()> {
+            (0..COUNT).try_for_each(|_| out.write_all(line.as_bytes()))
+        });
+        let lengths: std::io::Result<Vec<usize>> =
+            lines.iter().map(|line| Ok(line?.len())).collect();
+        program.join().map_err(|_| "the writer panicked")??;
+        assert_eq!(lengths?, [LONG; COUNT]);
+        Ok(())
     }
 }
