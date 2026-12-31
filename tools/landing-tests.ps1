@@ -671,8 +671,8 @@ $tests = [ordered]@{
                 "$a%20$b", "$a&nbsp;$b", "$a<!-- a word --> $b", "[$a](x.md) $b", "$a`n> $b", "<b>$a</b> $b"
         }
         $texts += "E$([char]0x200B)d said", '**Ed** said'
-        # Together they are one call of the script for each text; the function is the same.
-        $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { `"rule:`$(Find-NameRule `$t)`" }"
+        # All in one process, and without the search of outgoing.ps1, which makes a repository for each.
+        $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { `"rule:`$(Find-Disguise `$t)`" }"
         Set-Content "$($w.root)/ask.ps1" $script
         $env:KOJAST_PRIVATE_NAMES = "$($w.root)/names.txt"
         $ask = { param($all) ConvertTo-Json @($all) | Set-Content "$($w.root)/texts.json"; @(pwsh -NoProfile -File "$($w.root)/ask.ps1" $PSScriptRoot $w.main "$($w.root)/texts.json") }

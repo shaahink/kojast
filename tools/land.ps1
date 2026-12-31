@@ -124,35 +124,64 @@ function Find-NameRule([string]$Text) {
     } finally { Remove-Temporary $box }
     # What is written so that it only looks like the name. An error here is a hit too, and is not
     # shown, as it could hold a line of the list.
-    try { if (Test-Disguise $Text) { 'its letters and digits, without what stands between them' } } catch { 'the text or the list could not be compared' }
+    try { Find-Disguise $Text } catch { 'the text or a line of the list could not be compared' }
 }
 
-# The letters and digits of a text, composed. The signs that are named are letters by their class
-# and yet blank.
-function Get-Letters([string]$Text) {
-    $Text.Normalize('FormKC') -replace '[^\p{L}\p{N}]|[\u115F\u1160]'
+# One form for what looks the same: composed letters, no invisible characters, each white space one
+# space. The last ones are blank and yet no format or control characters by their class.
+function ConvertTo-Plain([string]$Text) {
+    $Text.Normalize('FormKC') -replace '\s+', ' ' -replace '[\p{Cf}\p{Cc}\u2800\u115F\u1160\u034F\u17B4\u17B5\u180B-\u180F\uFE00-\uFE0F]|\uDB40[\uDC00-\uDFFF]'
 }
-# Whether a text holds a name when only letters and digits count: as it is, decoded (twice, as a
-# sign can be encoded again), and each also without HTML and the targets of links. It refuses some
-# harmless texts, which can be worded in another way.
-function Test-Disguise([string]$Text) {
-    $list = if ($env:KOJAST_PRIVATE_NAMES) { $env:KOJAST_PRIVATE_NAMES } else { Join-Path $HOME '.kojast/private-names.txt' }
-    # A line of the list is a pattern for outgoing.ps1. Here it is plain text: without its options
-    # and what stands for white space or an edge, and with the sign that a backslash is before.
-    $names = foreach ($line in Get-Content -LiteralPath $list | Where-Object { $_.Trim() -and -not $_.StartsWith('#') }) {
-        Get-Letters ($line -replace '\(\?[a-z-]+\)' -replace '\\[sbB]|\\(.)', '$1')
-    }
+function Get-Letters([string]$Text) { $Text.Normalize('FormKC') -replace '[^\p{L}\p{N}]|[\u115F\u1160]' }
+
+# The text as it is, decoded (twice, as a sign can be encoded again), and each also without HTML,
+# the targets of links, quote marks and the signs of emphasis.
+function Get-Forms([string]$Text) {
     $decoded = $Text
     foreach ($time in 1, 2) { $decoded = [Net.WebUtility]::HtmlDecode([uri]::UnescapeDataString($decoded)) }
     foreach ($form in $Text, $decoded) {
-        foreach ($bare in $form, ($form -replace '(?s)<!--.*?-->|<[^<>]*>|\]\([^()]*\)')) {
-            $letters = Get-Letters $bare
-            foreach ($name in $names | Where-Object { $_ }) {
-                if ($letters.Contains($name, 'OrdinalIgnoreCase')) { return $true }
+        $form
+        $form -replace '(?s)<!--.*?-->|<[^<>]*>|\]\([^()]*\)|(?m)^[ \t]*>+' -replace '[*_`~\[\]]'
+    }
+}
+
+# Every line of the list is a pattern, and is looked for in each form of the text, with its white
+# space and without. A line is plain text if nothing of a pattern is left in it once an option at
+# its start, as (?i), is gone and each escaped sign, as \\ or \., is taken as that sign: only then
+# is it also compared by letters and digits alone, which refuses some harmless texts.
+function Find-Disguise([string]$Text) {
+    $list = if ($env:KOJAST_PRIVATE_NAMES) { $env:KOJAST_PRIVATE_NAMES } else { Join-Path $HOME '.kojast/private-names.txt' }
+    $names = @(Get-Content -LiteralPath $list | Where-Object { $_.Trim() -and -not $_.StartsWith('#') })
+    $anyCase = [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
+    foreach ($form in Get-Forms $Text | Select-Object -Unique) {
+        $plain = ConvertTo-Plain $form
+        # Without white space, and for each character that is left its place in $plain.
+        $places = @(for ($i = 0; $i -lt $plain.Length; $i++) { if (-not [char]::IsWhiteSpace($plain[$i])) { $i } })
+        $tight = -join $places.ForEach({ $plain[$_] })
+        $letters = Get-Letters $form
+        foreach ($name in $names) {
+            if ([regex]::IsMatch($form, $name, $anyCase)) { return 'the search as it is, decoded or without markup' }
+            $pattern = ConvertTo-Plain $name
+            if ([regex]::IsMatch($plain, $pattern, $anyCase)) { return 'the search without invisible characters' }
+            # What stands for white space or the edge of a word goes too. Every pair of a backslash
+            # and a sign is read, so that the "\s" of "\\src" stays.
+            $pattern = $pattern -replace '(?:\[(?:\\s| )+\]|\\[sbB]| )(?:[*+?]|\{\d+(?:,\d*)?\})?|(\\.)', '$1'
+            # A short name is found in any text once the spaces are gone ("can now"), so it must
+            # begin and end where a word does. (?=...) finds a match at every place.
+            foreach ($match in [regex]::Matches($tight, "(?=(?<whole>$pattern))", $anyCase)) {
+                $length = $match.Groups['whole'].Length
+                if ($length -eq 0) { continue }
+                $first, $last = $places[$match.Index], $places[$match.Index + $length - 1]
+                $isWhole = ($first -eq 0 -or -not [char]::IsLetterOrDigit($plain[$first - 1])) -and
+                    ($last -eq $plain.Length - 1 -or -not [char]::IsLetterOrDigit($plain[$last + 1]))
+                if ($length -ge 8 -or $isWhole) { return 'the search without white space' }
             }
+            $words = $name -replace '^\(\?[a-z]+\)'
+            if (($words -replace '\\[^\p{L}\p{N}]') -match '[\\\[\](){}.*+?|^$]') { continue }
+            $words = Get-Letters $words
+            if ($words -and $letters.Contains($words, 'OrdinalIgnoreCase')) { return 'the letters and digits alone' }
         }
     }
-    $false
 }
 function Assert-Text([string]$Text, [string]$What) {
     $rule = Find-NameRule $Text
