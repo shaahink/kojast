@@ -15,7 +15,7 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 - **Smart update.**
   Exists: nothing on updating the program itself. (If this means the index keeping itself current: that is the live feed, done, and catch-up after downtime, not done.)
 - **Keyboard friendly; shortcuts.**
-  Exists: a throwaway window in `spikes/ui`. The real interface comes after the engine (`reports/Design proposal 2026-12-28.md` section 15).
+  Exists: the desktop window in `desktop/`, keyboard first; its keys are in `desktop/README.md`. Not done: keys that can be changed, a key that calls the window from anywhere.
 - **Integrations.**
   Exists: the design says front ends, launchers and editors are clients of one protocol, with no plugin system (`reports/Design proposal 2026-12-28.md` section 10).
 - **Everything import.**

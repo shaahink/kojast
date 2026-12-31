@@ -56,6 +56,7 @@ Not checked yet:
 - An error dropped in another way, as with `drop(name)` of a result that has a name.
 - That the documents are true: section 4, by review.
 - Anything in `spikes/`, apart from paths and the licences of `spikes/layout`, which is in the workspace.
+- `desktop/`, the window: a workspace of its own with the same lints, which the gate does not build. Only the rule on paths below a home folder walks its files. Its checks are run by hand in that folder: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
 
 `cargo xtask check` is the single gate. CI runs its quick form, `--quick`, on Linux and Windows for every pull request: no faulted step and one churn seed. The full one runs every night once `main` has the job (a schedule runs only from `main`), and until then when it is started by hand, `gh workflow run ci.yml --ref BRANCH`; for macOS the code is only compiled there. Anyone, human or agent, runs the gate before saying a task is done.
 

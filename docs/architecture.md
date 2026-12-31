@@ -20,7 +20,7 @@ These are goals. What an answer can say today is in section 6.
 
 ## 2. Version one scope
 
-- **Version one is a command-line tool and library for Linux and Windows, without admin rights.** Its first users are the owner and the owner's agents.
+- **Version one is a command-line tool and library for Linux and Windows, without admin rights.** Its first users are the owner and the owner's agents. A desktop window over the engine exists beside it (section 11).
 - **Deferred until there is evidence for them:** macOS, the privileged helper and the elevated session, the MCP server, the Everything-IPC bridge.
 - **Not in the first version:** content search, network mounts, in-process plugins, launcher features, fuzzy matching, and commands that change files.
 
@@ -185,7 +185,19 @@ The index is a list of blocks in path order, each with some hundred entries in c
 
 The blocks are checked against the map in the tests of the core and, in shadow mode, in the running engine (`docs/verification.md`, section 2).
 
-## 11. Not built, kept as proposal
+## 11. The desktop window
+
+`desktop/` holds a native window over the engine, a workspace of its own that depends on the library and that the product's gate does not build. It is a client: it holds no index and decides no match.
+
+- **It asks like any other program** (section 7): an engine that already serves the folder, over the channel, or else `kojast watch` as its own child over standard input, which ends with the window.
+- **One thread talks to the engine** and the window never waits for it. A new answer replaces the list whole; more rows are the same question with a larger limit.
+- **What the window does itself, it says:** the orders the engine lacks, only over every match; the length of the first scan, memory and timings, measured from outside.
+- **It asks `status` at a pace** that follows the state and how much of the window is seen, and draws nothing while nothing changes.
+- **Drawn on the processor** (`egui`, `egui_cpu`), without a graphics driver, web view or local server.
+
+What it shows, its keys and what it lacks from the engine: `desktop/README.md`. Its decisions: K150 to K159.
+
+## 12. Not built, kept as proposal
 
 Sketches, not commitments. The section is that of the proposal.
 

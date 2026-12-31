@@ -30,7 +30,7 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 | `--connect own` | Always starts its own engine |
 | `--connect running` | Only uses an engine that already serves the folder |
 | `--engine FILE` | The engine's program; without it the one beside the window, else the one on the `PATH` |
-| `--script FILE` | Plays key presses, clicks and pictures from a file, to measure or check the window the same way twice; the steps are listed at the top of `src/script.rs` |
+| `--script FILE` | Plays key presses, clicks and pictures from a file, to measure or check the window the same way twice; the steps are listed at the top of `src/script.rs`. A script has no step that opens a file, except `key Enter` |
 | `--timing-log FILE` | Writes one line for each list and for each time one reached the screen |
 
 **Its own engine** is a child that the window asks over its input and output. It ends when the window closes, also when the window is ended from outside, because its input ends. The first scan of a drive takes tens of seconds each time. **A served engine** was started by somebody else and stays when the window closes; the window then opens on a live index at once, and cannot show that engine's memory, because an engine does not say which process it is.
@@ -53,7 +53,7 @@ Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine, so the
 | Esc, F5 | Empty the search box; ask again |
 | Ctrl+T, Ctrl+I, F1 | All or tidy; the index panel; help |
 
-A right click on a row offers the same. A click on a column's title orders by it.
+A right click on a row offers the same. A click on a column's title orders by it; the line between the titles of name and folder can be dragged.
 
 ## What each indicator means
 
@@ -71,9 +71,9 @@ A right click on a row offers the same. A click on a column's title orders by it
 | Live | Every change the system reported is in the index |
 | Saved | Loaded from a file and followed by nobody. No engine serves such an index today, so the window never shows it |
 
-`partial` with `Live` is the usual state of a whole drive for an ordinary user: the folders the system refused are counted, and named in the panel.
+`partial` with `Live` is the usual state of a whole drive for an ordinary user: the folders the system refused are counted, and named in the panel. On a drive where much changes, `Catching up` with a count of losses is usual too: when the system drops events the engine lists the whole folder again, and says so until it is done.
 
-**The index panel** (Ctrl+I). Which engine answers and whose it is. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, in real memory, peak), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
+**The index panel** (Ctrl+I). Which engine answers and whose it is. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, with the most it was, and in real memory), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
 
 Measured by the window, not said by the engine, and marked so on hover: the length of the first scan (of its own engine only, from the engine's first line to between two answers), the time to recover from lost events (no finer than the questions), all memory and processor figures (read from the system), all timings.
 

@@ -52,6 +52,21 @@ kojast search report --saved
 
 Every answer says whether it is complete, and if not, why. `kojast` with no arguments prints all options.
 
+## The desktop window
+
+A native window that searches as you type, over the same engine, is in `desktop/`: results while typing, a list that draws only the rows in view, the state of the index and its problems, memory and timings on the screen. It is built on its own (`desktop/README.md` has the commands, the keys and what each indicator means):
+
+```
+cargo build --release -p kojast
+cd desktop
+cargo build --release
+cd ..
+target/release/kojast-desktop /home/you        Linux
+target\release\kojast-desktop.exe C:\Code      Windows
+```
+
+It can do what the engine can, and says where the engine cannot: the list under "What it cannot do yet" holds for it too.
+
 ## What it cannot do yet
 
 - Match a path, a wildcard or a regular expression: a search looks at names only, for parts of them.
@@ -60,13 +75,14 @@ Every answer says whether it is complete, and if not, why. `kojast` with no argu
 - Keep the entries of a drive that is unplugged: the engine ends when its root goes away.
 - See every change: the few that the systems do not report, such as a drive mounted over a watched folder on Linux, are listed in `CHANGELOG.md` under "Known".
 - Run on macOS beyond `index` and `search --saved`.
-- Show a window. It is a command line and a library.
+- Install: there is no package. The command line, the library and the desktop window are built from source.
 
 ## Where to read
 
 | Document | What it covers |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | What is built, and what is not |
+| [desktop/README.md](desktop/README.md) | The desktop window: how to build and start it, its keys, what each indicator means, what it lacks from the engine |
 | [docs/decisions.md](docs/decisions.md) | What is decided, by whom and why |
 | [docs/matches.md](docs/matches.md) | What "the index matches the disk" means |
 | [docs/verification.md](docs/verification.md) | The checks, and how to run them |
