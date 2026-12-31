@@ -1780,6 +1780,39 @@ mod tests {
         Ok(())
     }
 
+    /// On a real disk, where the watch of such a folder fails as well as its listing. Both are asked
+    /// for again as one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_the_disk_always_refuses_is_listed_twice() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        let list = move |path: &Path| {
+            counted.fetch_add(usize::from(path.ends_with("d")), Ordering::SeqCst);
+            crate::lister::list(path)
+        };
+        let shut = |d: &Path, mode| fs::set_permissions(d, fs::Permissions::from_mode(mode));
+        let prepare = |watcher: &mut Watcher, _: &mut Questions| {
+            assert!(shut(&watcher.root.disk.join("d"), 0).is_ok());
+        };
+        let (folder, questions) = engine_without_events("kojast-shut-d", list, prepare)?;
+        let is_settled = |answer: &Value| {
+            let is_named = answer["refused_folders"]["count"] == 1;
+            is_named && answer["pending"] == 0 && count.load(Ordering::SeqCst) >= 2
+        };
+        let named = wait_until(&questions, "refused again", is_settled);
+        // What is asked for has been counted by then, or waits, and so is pending.
+        std::thread::sleep(Duration::from_millis(100));
+        let after = wait_until(&questions, "refused again", is_settled);
+        shut(&folder.join("d"), 0o700)?;
+        fs::remove_dir_all(&folder)?;
+        named?;
+        after?;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+
     /// X-W30b-4 and X-W30b-5 on a real disk: the folder above the root is shut while `d` is
     /// listed, or only while it is to be watched. It is open again before anybody looks at the
     /// root, or the owner alone can have seen it shut.

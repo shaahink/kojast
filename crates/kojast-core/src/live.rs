@@ -1504,6 +1504,119 @@ pub(crate) mod tests {
         }
     }
 
+    /// The touch is what follows an outage that an answer has seen. The first that fails again is a
+    /// doubt, and the look then must not have the others asked for twice.
+    #[test]
+    fn what_a_touch_asks_for_is_not_asked_for_again_with_the_next_doubt() {
+        for touched in ["", "d"] {
+            let mut live = tree();
+            event(&mut live, "d/f", Change::Appeared, folder());
+            read_e(&mut live);
+            for path in ["d/e", "d/f"] {
+                give(&mut live, path, refused());
+            }
+            event(
+                &mut live,
+                "d/x",
+                Change::Edited,
+                Look::Unreadable("no".into()),
+            );
+            work(&mut live);
+            event(&mut live, touched, Change::Touched, folder());
+            assert!(lists(&mut live).contains(&"d/f".into()), "{touched:?}");
+            give(&mut live, "d/e", refused());
+            live.root_is_seen();
+            assert_eq!(lists(&mut live), ["d/e"], "{touched:?}");
+        }
+    }
+
+    /// Or a program that goes on writing to such a file keeps the engine behind. A folder is read
+    /// again for its event, as on Windows that can be the only sign that it can be listed now.
+    #[test]
+    fn an_edit_of_what_stands_has_nothing_more_asked_for() {
+        let refuse: [(&str, Look, &str); 3] = [
+            ("d/x", Look::Unreadable("no".into()), "d"),
+            ("d/x", Look::Failed("no".into()), "d"),
+            ("d/e", folder(), "d/e"),
+        ];
+        let mut wrong = Vec::new();
+        for (nth, (name, look, asked_by)) in refuse.into_iter().enumerate() {
+            let mut live = tree();
+            let again = || match asked_by {
+                "d" => in_d(&[("x", look.clone())]),
+                _ => refused(),
+            };
+            event(&mut live, name, Change::Unsure, look.clone());
+            for _ in 0..2 {
+                if live.waiting() > 0 {
+                    give(&mut live, asked_by, again());
+                }
+                live.root_is_seen();
+                work(&mut live);
+            }
+            assert_eq!((named(&live), live.waiting()), (1, 0), "{nth}");
+            for _ in 0..3 {
+                event(&mut live, name, Change::Edited, look.clone());
+                if asked_by == "d/e" {
+                    assert_eq!(lists(&mut live), ["d/e"]);
+                    give(&mut live, "d/e", refused());
+                }
+                live.root_is_seen();
+                if !lists(&mut live).is_empty() {
+                    wrong.push(nth);
+                }
+            }
+            assert_eq!(named(&live), 1, "{nth}");
+        }
+        assert_eq!(wrong, [0; 0]);
+    }
+
+    /// The name is refused, and then its folder, which says nothing of the name any more. Both are
+    /// well after that, so what fails in the next outage is new.
+    #[test]
+    fn a_name_that_was_refused_with_its_folder_is_asked_for_in_a_later_outage() {
+        let bad = || Look::Unreadable("no".into());
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        event(&mut live, "d/x", Change::Edited, bad());
+        give(&mut live, "d", refused());
+        live.root_is_seen();
+        give(&mut live, "d", in_d(&[]));
+        give(&mut live, "d/e", names(&[("y", file(1))]));
+        work(&mut live);
+        assert_eq!((named(&live), live.waiting()), (0, 0));
+
+        // Another name has the folder listed, without an event about `x`.
+        event(
+            &mut live,
+            "d/z",
+            Change::Appeared,
+            Look::Failed("no".into()),
+        );
+        event(&mut live, "d/z", Change::Vanished, Look::Nothing);
+        give(&mut live, "d", in_d(&[("x", bad())]));
+        work(&mut live);
+        live.root_is_seen();
+        assert_eq!(lists(&mut live), ["d"]);
+    }
+
+    /// A listing that succeeds after one that failed has what is below asked for, but not what
+    /// failed in itself: that still waits for a look.
+    #[test]
+    fn what_fails_in_the_listing_that_heals_a_folder_is_asked_for() {
+        let mut live = tree();
+        event(&mut live, "d", Change::Touched, folder());
+        give(&mut live, "d", failed());
+        give(
+            &mut live,
+            "d",
+            in_d(&[("y", Look::Unreadable("no".into()))]),
+        );
+        work(&mut live);
+        live.root_is_seen();
+        assert_eq!(lists(&mut live), ["d"]);
+    }
+
     /// Nor does an old failure make a new one stand if it had succeeded between them. No event is
     /// about what fails here: another name has its folder listed.
     #[test]
