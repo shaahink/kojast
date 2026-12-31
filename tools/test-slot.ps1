@@ -49,7 +49,8 @@ exit $LASTEXITCODE
 @{ raw = [Environment]::GetCommandLineArgs(); args = @($args); folder = $PWD.Path } | ConvertTo-Json | Set-Content "$env:KOJAST_SLOT_TEST/said"
 exit 7
 '@
-    # Runs a script in a console of its own and sends Ctrl+C to all of it when the session runs, or waits.
+    # Runs a script in a console of its own and sends Ctrl+C to all of it when the session runs, or when
+    # this script itself waits: sent earlier, while pwsh is starting, it ends pwsh or is lost.
     ctrlc  = @'
 Add-Type -Namespace Win -Name Console -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool ignore); [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint group);'
 $null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) # what is started now hears it
@@ -58,10 +59,11 @@ foreach ($one in @('-NoProfile', '-File') + $args) { $start.ArgumentList.Add($on
 $start.UseShellExecute = $false
 $process = [Diagnostics.Process]::Start($start)
 while (-not (Test-Path "$PSScriptRoot/started-session") -and -not $process.HasExited -and
-    -not ((Get-Content "$PSScriptRoot/waits.txt" -ErrorAction Ignore) -match '(build|session) waits')) { Start-Sleep -Milliseconds 50 }
+    -not ((Get-Content "$PSScriptRoot/waits.txt" -ErrorAction Ignore) -match "pid $($process.Id)  \w+ waits")) { Start-Sleep -Milliseconds 50 }
 $null = [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
-$null = [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
+$sent = [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
 $process.WaitForExit()
+"Ctrl+C sent: $sent; the script gave $($process.ExitCode)"
 exit $process.ExitCode
 '@
 }
