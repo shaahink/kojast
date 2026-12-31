@@ -14,6 +14,11 @@ Every wait has a limit, -Minutes. Past it, and for whatever else stops this scri
 command has run, the exit code is 2 and the reason is on the error stream. Who waits, who took a
 place after how long, and who gave it back is in target/run/waits.txt of the main checkout.
 
+Who came first goes first, and a session goes before every build: while one waits, no build takes a
+place. Whoever waits has a ticket, a file in target/run/tickets with the time it came, its kind and its
+process id. It is held open and the system removes it when its process ends; one that can be removed
+belongs to nobody. Wrappers older than the tickets take a free place without looking at them.
+
 The places are never given back by hand: the system does it when this process ends, however it ends.
 Ctrl+C gives 130. Then it also ends every program the command has started and left, so no build goes on without a
 place. A container of Docker is not such a program and goes on when its wrapper is ended, so a session
@@ -65,25 +70,37 @@ function Write-Wait([string]$what) {
     [Console]::Error.WriteLine("slot: could not write to waits.txt: $line")
 }
 
-# One of these mutexes, or an error at the limit. It waits in steps, as Ctrl+C is only heard between them.
+# Whether nobody goes before this one: no session that came earlier, and for a build no session at all
+# and no build that came earlier.
+function Test-Turn {
+    foreach ($file in [IO.Directory]::GetFiles("$run/tickets")) {
+        $other = Split-Path -Leaf $file
+        $earlier = [string]::CompareOrdinal($other, $ticket) -lt 0
+        if ($other -match '-session-' ? ($session -and -not $earlier) : ($session -or -not $earlier)) { continue }
+        if ($other -eq $ticket) { continue }
+        try { [IO.File]::Delete($file) } catch { return $false }
+    }
+    $true
+}
+
+# One of these mutexes, or an error at the limit. It waits in steps: Ctrl+C is only heard between them.
 function Get-Place([Threading.WaitHandle[]]$places) {
-    $take = {
-        param([int]$milliseconds)
-        try { [Threading.WaitHandle]::WaitAny($places, $milliseconds) }
-        # The usual way to get one: its last holder has ended without giving it back.
-        catch [Threading.AbandonedMutexException] { $_.Exception.GetBaseException().MutexIndex }
-    }
-    $got = & $take 0
-    if ($got -eq [Threading.WaitHandle]::WaitTimeout) {
-        Write-Wait 'waits'
-        do {
-            $left = $minutes * 60000 - $clock.ElapsedMilliseconds
-            $got = & $take ([math]::Max(0, [math]::Min(1000, $left)))
-        } while ($got -eq [Threading.WaitHandle]::WaitTimeout -and $left -gt 1000)
-    }
-    if ($got -eq [Threading.WaitHandle]::WaitTimeout) {
-        Write-Wait ('gave up after {0:N0} s' -f $clock.Elapsed.TotalSeconds)
-        throw "no place within $minutes minutes; who holds them is in $run/waits.txt"
+    while ($true) {
+        if (Test-Turn) {
+            $got = try { [Threading.WaitHandle]::WaitAny($places, 0) }
+            # The usual way to get one: its last holder has ended without giving it back.
+            catch [Threading.AbandonedMutexException] { $_.Exception.GetBaseException().MutexIndex }
+            if ($got -ne [Threading.WaitHandle]::WaitTimeout) {
+                if (Test-Turn) { return }
+                $places[$got].ReleaseMutex() # a session came between the look and the taking
+            }
+        }
+        if (-not $script:waits) { $script:waits = $true; Write-Wait 'waits' }
+        if ($clock.Elapsed.TotalMinutes -ge $minutes) {
+            Write-Wait ('gave up after {0:N0} s' -f $clock.Elapsed.TotalSeconds)
+            throw "no place within $minutes minutes; who holds them is in $run/waits.txt"
+        }
+        Start-Sleep -Milliseconds 200
     }
 }
 
@@ -113,8 +130,12 @@ try {
     } else {
         $name = $env:KOJAST_SLOT_TEST ? (Split-Path -Leaf $env:KOJAST_SLOT_TEST) : 'kojast'
         $first, $second = 1, 2 | ForEach-Object { [Threading.Mutex]::new($false, "Global\$name-build-place-$_") }
-        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $clock, $waits = [Diagnostics.Stopwatch]::StartNew(), $false
+        $null = New-Item -ItemType Directory -Force "$run/tickets"
+        $ticket = '{0:D19}-{1}-{2}' -f [DateTime]::UtcNow.Ticks, $kind, $PID
+        $held = [IO.FileStream]::new("$run/tickets/$ticket", 'CreateNew', 'Write', 'None', 1, [IO.FileOptions]::DeleteOnClose)
         if ($session) { Get-Place $first; Get-Place $second } else { Get-Place $first, $second }
+        $held.Dispose()
         if ($session -and ($left = @(Get-Container))) {
             throw "a container runs for which nobody holds a place: $left. When its work is not wanted: docker stop $left"
         }

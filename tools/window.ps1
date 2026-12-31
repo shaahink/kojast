@@ -16,7 +16,8 @@ While the window is open the file target/run/measuring of the main checkout is t
 than the build places look for it. It names the process that measures and its guard by id and start
 time, and says whether OneDrive ran. If that process is gone the mark is stale and is replaced; a mark
 that somebody made by hand is left, and the window is refused. Do not remove the mark of a window.
-Windows look at the mark and write it one at a time, by the file measuring-lock beside it.
+Windows look at the mark and write it one at a time, by the file measuring-lock beside it. The file
+measuring-owed-ID is there from just before window ID asks OneDrive to end until OneDrive runs again.
 
 OneDrive's program is in target/run/onedrive-path.txt; if that file is missing it is taken from the
 running process and written there. It allows one instance, so it is started again only when the old
@@ -63,6 +64,7 @@ if (-not $Guard) {
     }
 }
 $mark, $noted = "$Run/measuring", "$Run/onedrive-path.txt"
+$debt = "$mark-owed-$($Guard ? $Guard : $PID)"
 
 # A number is given out again, so a process is its number and its start.
 function Get-Start([int]$id) {
@@ -129,12 +131,14 @@ if ($Guard) {
     try {
         if ((Read-Mark).id -ne $Guard) { exit } # the window has put all right, or never began
     } catch { } # it is there and cannot be read, so all may still be to be done
-    # The one that is to end ran before this guard did.
-    $runs = Start-OneDrive (Get-Start $PID)
-    $said = $null -eq $runs ? 'OneDrive still runs, it was not stopped or does not end' : $runs ? 'OneDrive runs' : $failed
+    # The one that is to end ran before this guard did. If nobody asked it to, there is nothing to do.
+    $owed = [IO.File]::Exists($debt)
+    $runs = if ($owed) { Start-OneDrive (Get-Start $PID) } else { $true }
+    $said = -not $owed ? 'OneDrive was not asked to end' : $null -eq $runs ? 'OneDrive still runs, it was not stopped or does not end' : $runs ? 'OneDrive runs' : $failed
     foreach ($try in 1..40) {
         try { [IO.File]::AppendAllText("$Run/waits.txt", ('{0:yyyy-MM-dd HH:mm:ss}  pid {1}  guard of window {2}: {3}{4}' -f (Get-Date), $PID, $Guard, $said, "`n")); break } catch { Start-Sleep -Milliseconds 50 }
     }
+    [IO.File]::Delete($debt)
     Remove-Mark $Guard # if it cannot be removed it is stale, and the next window replaces it
     exit
 }
@@ -146,8 +150,10 @@ if (-not (Test-Path $noted) -and -not $env:KOJAST_SLOT_TEST) {
 $drive = if (Test-Path $noted) { Get-Content $noted -TotalCount 1 }
 if ($drive -and -not (Test-Path -LiteralPath $drive -PathType Leaf)) { throw 'the program in onedrive-path.txt is not there, so OneDrive could not be started again' }
 
+# Said before it is so, in a file for the guard: from now on OneDrive is to be started at the end.
+function Set-Owed { Repeat { [IO.File]::WriteAllText($debt, '') }; $script:owed = $true }
 function Stop-OneDrive {
-    $script:owed = $true
+    Set-Owed
     if (Get-OneDrive) { & $drive /shutdown }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
@@ -173,8 +179,10 @@ try {
     if ($old) { 'window: the mark is stale, its window is gone, and is replaced' }
     # Owed: to start OneDrive at the end. From the start if the window that is gone stopped it, and
     # otherwise only once this one has asked it to end.
-    $owed = $drive -and $old.ran -and -not (Get-OneDrive)
-    $ran = $owed -or ($drive -and ((Get-OneDrive) -or (Get-OneDrive OneDrive.Sync.Service)))
+    [IO.File]::Delete($debt) # of an older process with this number
+    $owed, $runs = $false, ($drive -and (Get-OneDrive)) # one look for both: it may be ending just now
+    if ($drive -and $old.ran -and -not $runs) { Set-Owed }
+    $ran = $owed -or $runs -or ($drive -and (Get-OneDrive OneDrive.Sync.Service))
     if (-not $ran) { 'window: OneDrive does not run, so it is neither stopped nor started' }
     # The guard first, so that the mark is written once and whole. Without a mark of ours it leaves.
     $watch = $ran ? (Start-Outside "`"$pwsh`" -NoProfile -File `"$PSCommandPath`" -Guard $PID -Run `"$Run`" -Drive `"$drive`" -Seconds $Seconds") : 0
@@ -203,7 +211,7 @@ try {
     if ($owed) { $runs = Start-OneDrive $marked }
     # If it does not run the mark stays, and the guard tries once more and removes it.
     if ($runs) {
-        try { Remove-Mark $PID } catch { [Console]::Error.WriteLine("window: the mark could not be removed, the next window replaces it: $_") }
+        try { [IO.File]::Delete($debt); Remove-Mark $PID } catch { [Console]::Error.WriteLine("window: the mark could not be removed, the next window replaces it: $_") }
     } else { [Console]::Error.WriteLine("window: $failed") }
     if (-not $over) { [Environment]::Exit(130) }
 }
