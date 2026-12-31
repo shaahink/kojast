@@ -190,10 +190,16 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
             match list_folder(root, folder) {
                 Ok(listing) => found.append(listing),
                 Err(e) if is_gone(&e) => found.gone.extend([folder.clone()]),
-                Err(e) => found.refused.push(Problem {
-                    path: folder.clone(),
-                    error: e.to_string(),
-                }),
+                Err(e) => {
+                    let list = match e.kind() {
+                        io::ErrorKind::PermissionDenied => &mut found.refused,
+                        _ => &mut found.failed,
+                    };
+                    list.push(Problem {
+                        path: folder.clone(),
+                        error: e.to_string(),
+                    });
+                }
             }
         }
         found
@@ -217,8 +223,8 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
 /// (`hidden_and_system_files_are_listed_like_any_other`). A folder that may not be listed
 /// is an error and not an empty one (`a_folder_that_may_not_be_listed_says_permission_denied`).
 /// All or nothing: if the listing breaks off
-/// halfway the folder counts as refused, and nothing below a refused folder is
-/// an entry (`docs/matches.md`, decision 7).
+/// halfway nothing in the folder is an entry, and it is named with the error, as refused
+/// only if that is a refusal by access (`docs/matches.md`, decision 7).
 fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
     let mut names = Vec::new();
     for item in fs::read_dir(root.join(folder))? {
