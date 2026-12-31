@@ -701,17 +701,22 @@ pub(crate) fn compare(first: &str, second: Option<&str>) -> Result<u8> {
     }
     let judged = judge(&targets, (&old, subject), &new);
     print!("{}", judged.said);
+    println!("{}", last_line(&why, &judged));
+    Ok(exit_code(why.is_empty(), &judged))
+}
+
+/// What `bench-compare` ends with. `why`: what keeps the records from deciding.
+fn last_line(why: &[String], judged: &Judgement) -> String {
     let undecided = judged.undecided.join("; ");
     if !why.is_empty() {
-        println!("DECIDES NOTHING: {}", why.join("; "));
+        format!("DECIDES NOTHING: {}", why.join("; "))
     } else if judged.is_red {
-        println!("bench-compare: RED");
+        "bench-compare: RED".into()
     } else if !undecided.is_empty() {
-        println!("NOT DECIDED: {undecided}");
+        format!("NOT DECIDED: {undecided}")
     } else {
-        println!("bench-compare: WITHIN THE LIMITS");
+        "bench-compare: WITHIN THE LIMITS".into()
     }
-    Ok(exit_code(why.is_empty(), &judged))
 }
 
 #[cfg(test)]
@@ -843,13 +848,46 @@ ratio = 1.1
     }
 
     #[test]
-    fn a_target_that_is_missed_is_said_and_is_not_red() -> Result<()> {
+    fn a_must_that_is_missed_is_not_red_and_not_within_the_limits() -> Result<()> {
         let targets = parse_targets(TARGETS)?;
         let same = searched("a", 50.0, 10.0)?;
-        let (said, is_within) = verdict(&targets, (&same, "new"), &same);
-        assert!(is_within);
-        assert!(said.contains("must 10 missed"), "{said}");
-        assert!(said.contains("3.85 times everything"), "{said}");
+        let judged = judge(&targets, (&same, "new"), &same);
+        assert!(!judged.is_red);
+        assert!(judged.said.contains("must 10 missed"), "{}", judged.said);
+        assert!(
+            judged.said.contains("3.85 times everything"),
+            "{}",
+            judged.said
+        );
+        let line = last_line(&[], &judged);
+        assert!(!line.contains("WITHIN THE LIMITS"), "{line}");
+        assert!(line.contains("; 1 must missed: search_e;"), "{line}");
+        assert_ne!(exit_code(true, &judged), 0);
+        Ok(())
+    }
+
+    /// The records on which phase three was judged, `tracker/phase-3/gate-b.md`.
+    #[test]
+    fn the_last_line_names_the_musts_missed_at_gate_b_and_no_other() -> Result<()> {
+        let targets = parse_targets(include_str!("../../bench/targets.toml"))?;
+        let raw = bench_folder().join("results/raw");
+        for (run, missed) in [
+            (
+                "2026-12-30-1904-b02d64e-code-windows",
+                "; 4 musts missed: burst_made_asked_after, burst_made_asked_throughout, \
+                 memory_per_entry, peak_resident_all_rows;",
+            ),
+            (
+                "2026-12-30-1935-b02d64e-whole-drive-windows",
+                "; 1 must missed: memory_per_entry;",
+            ),
+            ("2026-12-30-2003-b02d64e-linux-linux", "; 0 musts missed;"),
+        ] {
+            let record = read_record(&raw.join(format!("{run}.json")))?;
+            let judged = judge(&targets, (&record, "old"), &record);
+            let line = last_line(&why_it_decides_nothing(&record), &judged);
+            assert!(line.contains(missed), "{run}: {line}");
+        }
         Ok(())
     }
 
