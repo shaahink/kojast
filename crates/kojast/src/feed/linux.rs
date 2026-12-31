@@ -172,6 +172,16 @@ impl Feed {
         self.watch_at(&root.at(folder), folder)
     }
 
+    /// With a table of mounts and something that says when it has changed, both made up.
+    #[cfg(test)]
+    fn open_with(
+        root: &Path,
+        _table: std::fs::File,
+        _wakes: OwnedFd,
+    ) -> Result<(Self, Reader, Place), Error> {
+        Self::open(root)
+    }
+
     /// The root is watched twice when `watch.rs` starts: before it says so, and again
     /// before the root is listed. A watch that is there already is kept
     /// (`a_second_watch_of_a_folder_keeps_the_events_that_wait`), because ending it would
@@ -546,6 +556,270 @@ mod tests {
         assert_eq!(why, expected);
         let other = not_added(Errno::ACCESS);
         assert_eq!(other.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
+    }
+
+    /// The folder `root` with the folder `d` in it, beside a made-up table of mounts.
+    struct Mounts {
+        temp: Temp,
+        root: PathBuf,
+    }
+
+    type Opened = (Feed, Reader, Place);
+
+    /// Its number, the folder of its file system that it shows, and where it is.
+    type Mount<'a> = (u32, &'a str, &'a Path);
+
+    impl Mounts {
+        fn new() -> io::Result<Self> {
+            let temp = Temp::new()?;
+            let root = temp.0.join("root");
+            std::fs::create_dir_all(root.join("d"))?;
+            let mounts = Mounts { temp, root };
+            mounts.are(&[])?;
+            Ok(mounts)
+        }
+
+        fn are(&self, mounts: &[Mount]) -> io::Result<()> {
+            let mut table = b"21 1 8:1 / / rw,relatime shared:1 - ext4 /dev/a rw\n".to_vec();
+            for (number, shows, on) in mounts {
+                table.extend(format!("{number} 21 0:45 {shows} ").bytes());
+                for byte in on.as_os_str().as_bytes() {
+                    match byte {
+                        // As the kernel writes them.
+                        b' ' | b'\t' | b'\n' | b'\\' => {
+                            table.extend(format!("\\{byte:03o}").bytes())
+                        }
+                        byte => table.push(*byte),
+                    }
+                }
+                table.extend(b" rw shared:7 master:2 - tmpfs a\\040name rw,size=4k\n");
+            }
+            self.table_is(&table)
+        }
+
+        fn table_is(&self, bytes: &[u8]) -> io::Result<()> {
+            std::fs::write(self.temp.0.join("table"), bytes)
+        }
+
+        fn open(&self, wakes: impl Into<OwnedFd>) -> Result<Opened, Box<dyn std::error::Error>> {
+            let table = std::fs::File::open(self.temp.0.join("table"))?;
+            Ok(Feed::open_with(&self.root, table, wakes.into())?)
+        }
+
+        /// Without anything that says that the table has changed.
+        fn open_silent(&self) -> Result<Opened, Box<dyn std::error::Error>> {
+            self.open(std::fs::File::open(self.temp.0.join("table"))?)
+        }
+
+        /// All events up to that of a file that is made now in `folder`, which is watched.
+        fn events(
+            &self,
+            feed: &mut Feed,
+            reader: &mut Reader,
+            folder: &str,
+        ) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let last = Path::new(folder).join(format!("last-{n}"));
+            std::fs::write(self.root.join(&last), "")?;
+            let mut events = Vec::new();
+            loop {
+                let batch = reader.next()?;
+                let mut batch = batch.as_slice();
+                while !batch.is_empty() {
+                    for event in feed.next_events(&mut batch)? {
+                        if matches!(&event, Event::Name(path, _) if *path == last) {
+                            return Ok(events);
+                        }
+                        events.push(event);
+                    }
+                }
+            }
+        }
+    }
+
+    fn unsure(path: impl Into<PathBuf>) -> Event {
+        Event::Name(path.into(), Change::Unsure)
+    }
+
+    /// An empty batch says that the table has changed (issue 34).
+    #[test]
+    fn a_mount_point_that_comes_goes_or_changes_is_looked_at_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (d, at) = (mounts.root.join("d"), |name| mounts.root.join(name));
+        let odd = OsStr::from_bytes(b"a b\tc\\d\ne\\040\xff");
+        let (odd_at, beside) = (mounts.root.join(odd), mounts.temp.0.join("root2"));
+        mounts.are(&[(30, "/", &d)])?;
+        let (mut feed, _reader, _) = mounts.open_silent()?;
+        let steps: [(&[Mount], Vec<Event>); 10] = [
+            (&[(30, "/", &d)], vec![]), // It was there when the feed was opened.
+            (&[], vec![unsure("d")]),
+            (&[(31, "/", &d)], vec![unsure("d")]),
+            (&[(31, "/", &d), (32, "/", &d)], vec![unsure("d")]), // One over the other.
+            (&[(31, "/", &d), (32, "/", &d)], vec![]),
+            (&[(33, "/", &d)], vec![unsure("d")]),
+            (&[(33, "/x", &d)], vec![unsure("d")]), // The number is used again.
+            (&[(33, "/x", &d), (34, "/", &beside)], vec![]),
+            (&[(33, "/x", &d), (35, "/", &odd_at)], vec![unsure(odd)]),
+            (
+                &[(36, "/", &at("d/e")), (37, "/", &at("f"))],
+                vec![unsure(odd), unsure("d"), unsure("d/e"), unsure("f")],
+            ),
+        ];
+        for (nth, (table, expected)) in steps.into_iter().enumerate() {
+            mounts.are(table)?;
+            assert_eq!(feed.next_events(&mut &[][..])?, expected, "{nth}");
+        }
+        Ok(())
+    }
+
+    /// Whoever takes that event asks `Place` whether the root is still the one that was opened.
+    #[test]
+    fn a_mount_on_or_above_the_root_is_about_the_root() -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        for on in [&mounts.root, &mounts.temp.0] {
+            mounts.are(&[])?;
+            let (mut feed, _reader, _) = mounts.open_silent()?;
+            mounts.are(&[(30, "/", on)])?;
+            assert_eq!(feed.next_events(&mut &[][..])?, [unsure("")], "{on:?}");
+        }
+        Ok(())
+    }
+
+    /// Issue 112. A second name of the file stands for its other path, which the watch of the
+    /// folder does not see either (the hosted run `mounts` mounts one).
+    #[test]
+    fn a_mounted_file_is_watched_itself() -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (file, other) = (mounts.root.join("f"), mounts.temp.0.join("other"));
+        std::fs::write(&file, "four")?;
+        std::fs::hard_link(&file, &other)?;
+        let edited = Event::Name("f".into(), Change::Edited);
+        for is_first in [true, false] {
+            let mounted: &[Mount] = &[(30, "/f", &file)];
+            mounts.are(if is_first { mounted } else { &[] })?;
+            let (mut feed, mut reader, _) = mounts.open_silent()?;
+            feed.watch(Path::new(""))?;
+            if !is_first {
+                mounts.are(mounted)?;
+                assert_eq!(feed.next_events(&mut &[][..])?, [unsure("f")]);
+            }
+            std::fs::write(&other, "no longer four")?;
+            let events = mounts.events(&mut feed, &mut reader, "")?;
+            assert!(events.contains(&edited), "{is_first}: {events:?}");
+            // It is an ordinary file again.
+            mounts.are(&[])?;
+            assert_eq!(feed.next_events(&mut &[][..])?, [unsure("f")]);
+            std::fs::write(&other, "again")?;
+            let events = mounts.events(&mut feed, &mut reader, "")?;
+            assert_eq!(events, [], "{is_first}");
+        }
+        Ok(())
+    }
+
+    /// No answer may say `complete` of its folder then.
+    #[test]
+    fn a_mounted_file_that_cannot_be_watched_is_said_of_its_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let file = mounts.root.join("d/f");
+        std::fs::write(&file, "")?;
+        set_mode(&file, 0)?;
+        mounts.are(&[(30, "/f", &file)])?;
+        let (mut feed, _reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        let why = feed.watch(Path::new("d")).err().ok_or("nothing said")?;
+        assert_eq!(why.kind(), io::ErrorKind::Unsupported);
+        let why = why.to_string();
+        assert!(why.starts_with("a file is mounted in it"), "{why}");
+        // Whoever names the folder hears of it when that changes.
+        let of_folder = Event::Name("d".into(), Change::Touched);
+        mounts.are(&[])?;
+        let events = feed.next_events(&mut &[][..])?;
+        assert_eq!(events, [unsure("d/f"), of_folder.clone()]);
+        feed.watch(Path::new("d"))?;
+        mounts.are(&[(31, "/f", &file)])?;
+        let events = feed.next_events(&mut &[][..])?;
+        assert_eq!(events, [unsure("d/f"), of_folder]);
+        assert!(feed.watch(Path::new("d")).is_err());
+        Ok(())
+    }
+
+    /// Its parent has another folder under that name, and reports nothing of this one (X142).
+    #[test]
+    fn a_touched_mount_point_says_so_itself() -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let d = mounts.root.join("d");
+        let touched = Event::Name("d".into(), Change::Touched);
+        for is_mounted in [false, true] {
+            let table: &[Mount] = &[(30, "/", &d)];
+            mounts.are(if is_mounted { table } else { &[] })?;
+            let (mut feed, mut reader, _) = mounts.open_silent()?;
+            feed.watch(Path::new("d"))?;
+            touch(&d)?;
+            let events = mounts.events(&mut feed, &mut reader, "d")?;
+            assert_eq!(events.contains(&touched), is_mounted, "{events:?}");
+        }
+        Ok(())
+    }
+
+    /// Then nobody knows what is mounted, which is not the same as no change.
+    #[test]
+    fn a_table_that_cannot_be_read_or_waited_for_is_an_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (mut feed, _reader, _) = mounts.open_silent()?;
+        for table in [
+            "",
+            "21 1 8:1 / / rw shared:1 - ext4 /dev/a rw", // Cut short.
+            "21 1 8:1 /\n",
+            "21 1 8:1 / /a\\04 rw - ext4 /dev/a rw\n",
+        ] {
+            mounts.table_is(table.as_bytes())?;
+            assert!(feed.next_events(&mut &[][..]).is_err(), "{table:?}");
+        }
+        mounts.are(&[])?;
+        assert_eq!(feed.next_events(&mut &[][..])?, []);
+
+        // A stream whose other end is closed. There is an event too, or a wait could be for ever.
+        let (wakes, other) = std::os::unix::net::UnixStream::pair()?;
+        drop(other);
+        let (mut feed, mut reader, _) = mounts.open(wakes)?;
+        feed.watch(Path::new(""))?;
+        std::fs::write(mounts.root.join("new"), "")?;
+        assert!(reader.next().is_err());
+        Ok(())
+    }
+
+    /// The one other thing that is ready "with priority" is a stream with a byte out of its
+    /// order. It stays so until that is read, as if the table changed all the time.
+    #[test]
+    fn a_table_that_always_changes_is_read_once_at_a_time_and_holds_nothing_up()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use rustix::event::{PollFd, PollFlags, poll};
+        let mounts = Mounts::new()?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let sender = std::net::TcpStream::connect(listener.local_addr()?)?;
+        let (wakes, _) = listener.accept()?;
+        rustix::net::send(&sender, b"!", rustix::net::SendFlags::OOB)?;
+        poll(&mut [PollFd::new(&wakes, PollFlags::PRI)], None)?;
+
+        let (mut feed, mut reader, _) = mounts.open(wakes)?;
+        feed.watch(Path::new(""))?;
+        std::fs::write(mounts.root.join("a"), "")?;
+        assert_eq!(reader.next()?, [0; 0], "it says that the table has changed");
+        // It was not read since, so that is not said again, and what waits is passed on.
+        assert!(!reader.next()?.is_empty());
+        // What changes from the moment on at which the reading begins is said again, also if
+        // the reading fails.
+        for table in [&b"cut short"[..], b"21 1 8:1 / / rw - ext4 /dev/a rw\n"] {
+            mounts.table_is(table)?;
+            let read = feed.next_events(&mut &[][..]);
+            assert_eq!(read.is_ok(), table.ends_with(b"\n"));
+            assert_eq!(reader.next()?, [0; 0]);
+        }
+        Ok(())
     }
 
     /// C13 of phase three: batches wait in a queue without a bound.
