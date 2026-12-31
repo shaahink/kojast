@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 
 use crate::misleading::{escaped, write_json};
-use crate::{Error, Problem, Row, View};
+use crate::{Error, Kind, Problem, Row, View};
 
 /// The version of the lines that a client and an engine send. What raises it, and what does
 /// not: `docs/versions.md`.
@@ -343,10 +343,8 @@ impl<T> Trust<T> {
 }
 
 /// The reply to one search. It borrows from the index that was searched.
-#[derive(Serialize)]
 pub struct Answer<'a> {
     /// How far it can be trusted, for which folder, and as of when.
-    #[serde(flatten)]
     pub trust: Trust<Taken>,
     /// How many entries match and are not hidden by the view, sent or not.
     pub total: usize,
@@ -360,16 +358,54 @@ pub struct Answer<'a> {
     /// How many more entries match and are hidden by the view. [`View::All`] shows them.
     pub hidden: usize,
     /// The matching entries, the first `limit` in the order asked for.
-    #[serde(serialize_with = "write_rows")]
     pub results: Hits<'a>,
 }
 
-/// Each row is made when it is written.
-fn write_rows<S: Serializer>(results: &Hits, out: S) -> Result<S::Ok, S::Error> {
-    let rows = results.rows();
-    #[cfg(test)]
-    let rows = rows.inspect(|_| ROWS_MADE.set(ROWS_MADE.get() + 1));
-    out.collect_seq(rows)
+/// An [`Answer`] as it is sent, with these `results`: its rows, or none to count the rest.
+#[derive(Serialize)]
+struct AnswerWith<'a, R> {
+    #[serde(flatten)]
+    trust: &'a Trust<Taken>,
+    total: usize,
+    truncated: bool,
+    limit: usize,
+    view: View,
+    hidden: usize,
+    results: R,
+}
+
+impl Answer<'_> {
+    fn with<R>(&self, results: R) -> AnswerWith<'_, R> {
+        AnswerWith {
+            trust: &self.trust,
+            total: self.total,
+            truncated: self.truncated,
+            limit: self.limit,
+            view: self.view,
+            hidden: self.hidden,
+            results,
+        }
+    }
+
+    fn rows(&self) -> impl Iterator<Item = Row> + '_ {
+        let rows = self.results.rows();
+        #[cfg(test)]
+        let rows = rows.inspect(|_| ROWS_MADE.set(ROWS_MADE.get() + 1));
+        rows
+    }
+}
+
+/// Each row is made when it is written. An engine sends the same bytes by [`Line`].
+impl Serialize for Answer<'_> {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        struct Rows<'a>(&'a Answer<'a>);
+        impl Serialize for Rows<'_> {
+            fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+                out.collect_seq(self.0.rows())
+            }
+        }
+        self.with(Rows(self)).serialize(out)
+    }
 }
 
 #[cfg(test)]
@@ -407,7 +443,9 @@ pub(crate) struct Report {
 /// Bytes in memory, up to a bound, with room for the end of the line. No more is reserved
 /// than that.
 struct Bounded<'a> {
-    bytes: Vec<u8>,
+    /// `None` if they are only counted.
+    bytes: Option<Vec<u8>>,
+    length: usize,
     bound: usize,
     is_full: bool,
     /// Asked after every [`BETWEEN_ASKING`] bytes, whether to give it up.
@@ -421,25 +459,28 @@ const BETWEEN_ASKING: usize = 64 << 10;
 
 impl Write for Bounded<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.bytes.len() >= self.ask_at {
-            self.ask_at = self.bytes.len() + BETWEEN_ASKING;
+        if self.length >= self.ask_at {
+            self.ask_at = self.length + BETWEEN_ASKING;
             self.is_stopped = (self.stop)();
             if self.is_stopped {
                 return Err(io::ErrorKind::TimedOut.into());
             }
         }
-        if bytes.len() > self.bound - self.bytes.len() {
+        if bytes.len() > self.bound - self.length {
             self.is_full = true;
             return Err(io::ErrorKind::OutOfMemory.into());
         }
-        // Doubled as a `Vec` does it, but not beyond the bound and the end of the line.
-        let needed = self.bytes.len() + bytes.len() + 1;
-        if needed > self.bytes.capacity() {
-            let most = self.bound.saturating_add(1);
-            let room = needed.max(self.bytes.capacity() * 2).min(most);
-            self.bytes.reserve_exact(room - self.bytes.len());
+        self.length += bytes.len();
+        if let Some(line) = &mut self.bytes {
+            // Doubled as a `Vec` does it, but not beyond the bound and the end of the line.
+            let needed = self.length + 1;
+            if needed > line.capacity() {
+                let most = self.bound.saturating_add(1);
+                let room = needed.max(line.capacity() * 2).min(most);
+                line.reserve_exact(room - line.len());
+            }
+            line.extend_from_slice(bytes);
         }
-        self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
@@ -448,50 +489,193 @@ impl Write for Bounded<'_> {
     }
 }
 
-/// One line of JSON with its end. If it does not fit, the line is an error that says so,
-/// with `or_else`, and the rest of the value is not written: a cut answer could be taken for
-/// a whole one.
-pub(crate) fn to_line(
-    value: &impl Serialize,
-    bound: usize,
-    or_else: &str,
-) -> Result<Vec<u8>, Error> {
-    // Dropped: nothing. It is there, as nobody stops it.
-    to_line_until(value, bound, or_else, &|| false).map(Option::unwrap_or_default)
+/// What came of writing or counting a line.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Written<T> {
+    Whole(T),
+    /// It is larger than the bound. The rest of the value was not written: a cut answer could
+    /// be taken for a whole one.
+    TooLarge,
+    /// `stop` has said so meanwhile: a row is made when it is written.
+    Stopped,
 }
 
-/// The same, and `None` if `stop` has said so meanwhile: a row is made when it is written.
-pub(crate) fn to_line_until(
-    value: &impl Serialize,
+impl<T> Written<T> {
+    fn map<U>(self, change: impl FnOnce(T) -> U) -> Written<U> {
+        match self {
+            Written::Whole(what) => Written::Whole(change(what)),
+            Written::TooLarge => Written::TooLarge,
+            Written::Stopped => Written::Stopped,
+        }
+    }
+}
+
+/// A length, and the bytes if they are kept.
+type Bytes = (usize, Option<Vec<u8>>);
+
+/// What an engine answers with, as one line of JSON.
+pub(crate) trait Line: Serialize {
+    /// Writes it without the end of the line into `bytes`, or only counts.
+    fn write(
+        &self,
+        bound: usize,
+        bytes: Option<Vec<u8>>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Written<Bytes>, Error> {
+        write(bound, bytes, stop, |out| write_json(out, &self))
+    }
+}
+
+impl Line for Report {}
+
+impl Line for Answer<'_> {
+    /// The same bytes as by `serde`, which writes a row in some twenty pieces. Here it is one,
+    /// as a large answer is gone through twice (X69).
+    fn write(
+        &self,
+        bound: usize,
+        bytes: Option<Vec<u8>>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Written<Bytes>, Error> {
+        write(bound, bytes, stop, |out| {
+            let mut text = Vec::new();
+            write_json(&mut text, &self.with([(); 0]))?;
+            text.truncate(text.len() - "]}".len());
+            for (n, row) in self.rows().enumerate() {
+                if n > 0 {
+                    text.push(b',');
+                }
+                write_row(&mut text, &row)?;
+                out.write_all(&text).map_err(serde_json::Error::io)?;
+                text.clear();
+            }
+            text.extend(b"]}");
+            out.write_all(&text).map_err(serde_json::Error::io)
+        })
+    }
+}
+
+fn write_row(out: &mut Vec<u8>, row: &Row) -> serde_json::Result<()> {
+    let is_plain = |text: &&str| text.bytes().all(|byte| matches!(byte, b' '..=b'~'));
+    let Some(path) = row.path.to_str().filter(is_plain) else {
+        return write_json(out, row);
+    };
+    out.extend(br#"{"path":""#);
+    let is_escaped = |byte: &u8| matches!(byte, b'"' | b'\\');
+    let mut rest = path.as_bytes();
+    while let Some(at) = rest.iter().position(is_escaped) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend([b'\\', rest[at]]);
+        rest = &rest[at + 1..];
+    }
+    out.extend_from_slice(rest);
+    let kind = match row.entry.kind {
+        Kind::File => "file",
+        Kind::Folder => "folder",
+        Kind::Link => "link",
+        Kind::Other => "other",
+    };
+    let modified = row.entry.modified;
+    let written = match row.entry.size {
+        Some(size) => write!(
+            out,
+            r#"","kind":"{kind}","size":{size},"modified":{modified}}}"#
+        ),
+        None => write!(
+            out,
+            r#"","kind":"{kind}","size":null,"modified":{modified}}}"#
+        ),
+    };
+    written.map_err(serde_json::Error::io)
+}
+
+/// One line with its end, which the `bound` does not count. `room` is taken for it at the
+/// start, and more as it is needed.
+pub(crate) fn line_of(
+    value: &impl Line,
     bound: usize,
-    or_else: &str,
+    room: usize,
     stop: &dyn Fn() -> bool,
-) -> Result<Option<Vec<u8>>, Error> {
+) -> Result<Written<Vec<u8>>, Error> {
+    let written = value.write(bound, Some(Vec::with_capacity(room)), stop)?;
+    Ok(written.map(ended))
+}
+
+fn ended((_, line): Bytes) -> Vec<u8> {
+    let mut line = line.unwrap_or_default(); // Dropped: nothing. They were to be kept.
+    line.push(b'\n');
+    line
+}
+
+/// How many bytes [`line_of`] would give, without the end of the line. Nothing is kept.
+pub(crate) fn length_of(
+    value: &impl Line,
+    bound: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<Written<usize>, Error> {
+    Ok(value.write(bound, None, stop)?.map(|(length, _)| length))
+}
+
+fn write(
+    bound: usize,
+    bytes: Option<Vec<u8>>,
+    stop: &dyn Fn() -> bool,
+    into: impl FnOnce(&mut Bounded) -> serde_json::Result<()>,
+) -> Result<Written<Bytes>, Error> {
     let mut line = Bounded {
-        bytes: Vec::new(),
+        bytes,
+        length: 0,
         bound,
         is_full: false,
         stop,
         ask_at: BETWEEN_ASKING,
         is_stopped: false,
     };
-    match write_json(&mut line, value) {
-        Ok(()) => {
-            line.bytes.push(b'\n');
-            Ok(Some(line.bytes))
-        }
-        Err(_) if line.is_stopped => Ok(None),
-        Err(_) if line.is_full => {
-            let or_else = or_else.into();
-            Ok(Some(Refusal::AnswerTooLarge { bound, or_else }.line()))
-        }
+    match into(&mut line) {
+        Ok(()) => Ok(Written::Whole((line.length, line.bytes))),
+        Err(_) if line.is_stopped => Ok(Written::Stopped),
+        Err(_) if line.is_full => Ok(Written::TooLarge),
         Err(e) => Err(Error::io("write", Path::new("an answer"), e.into())),
     }
 }
 
-/// Why an engine gives an error in place of an answer. In version 1 of the protocol its
-/// line has one field, `error`, with the words below: they are for people, and which of
-/// these it is has no field of its own.
+/// The line by `serde`, or the error that says it is too large, for tests.
+#[cfg(test)]
+pub(crate) fn to_line(
+    value: &impl Serialize,
+    bound: usize,
+    or_else: &str,
+) -> Result<Vec<u8>, Error> {
+    let or_else = or_else.into();
+    let into = |out: &mut Bounded| write_json(out, value);
+    Ok(match write(bound, Some(Vec::new()), &|| false, into)? {
+        Written::Whole(line) => ended(line),
+        _ => Refusal::AnswerTooLarge { bound, or_else }.line(),
+    })
+}
+
+/// No row is shorter in JSON, whatever its path and kind; with the comma before the next it is
+/// longer. So a count of rows can say that they are too many before one is made.
+pub(crate) const LEAST_ROW: usize = r#"{"path":"a","kind":"file","size":0,"modified":0}"#.len();
+
+/// Nor is any folder or entry with a problem.
+const LEAST_PROBLEM: usize = r#"{"path":"","error":""}"#.len();
+
+impl<T> Trust<T> {
+    /// What its lists take at the least, in bytes, if each names `most` paths, or all if that
+    /// is 0. It is told from the counts, so this can be asked of one that names fewer.
+    pub(crate) fn least_of_problems(&self, most: usize) -> usize {
+        let most = if most == 0 { usize::MAX } else { most };
+        let lists = [&self.refused_folders, &self.failed_entries];
+        let lists = lists.into_iter().chain(&self.unwatched_folders);
+        lists.map(|list| list.count.min(most) * LEAST_PROBLEM).sum()
+    }
+}
+
+/// Why an engine gives an error in place of an answer. Its line has the field `error` with
+/// the words below, which are for people. A program that can do something about it reads the
+/// field `code`, which only some of these have so far; a client that knows of none still reads
+/// an error (`docs/architecture.md`, section 7).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
     NotText,
@@ -509,6 +693,8 @@ pub(crate) enum Refusal {
         /// How else to get all of it; see `Service`.
         or_else: String,
     },
+    /// Others had their large answers made for so many seconds.
+    Busy(u64),
 }
 
 impl std::fmt::Display for Refusal {
@@ -527,6 +713,11 @@ impl std::fmt::Display for Refusal {
                 "the answer would be larger than {bound} bytes; ask for less, with limit and \
                  problems{or_else}"
             ),
+            Refusal::Busy(after) => write!(
+                f,
+                "other large answers were being made for {after} seconds; ask again, or for \
+                 less, with limit and problems"
+            ),
         }
     }
 }
@@ -534,8 +725,22 @@ impl std::fmt::Display for Refusal {
 impl Refusal {
     /// The line that says so, with its end.
     pub fn line(&self) -> Vec<u8> {
-        let line = json!({ "error": self.to_string() }).to_string();
+        let error = json!(self.to_string());
+        let code = match self.code() {
+            Some(code) => format!(r#","code":"{code}""#),
+            None => String::new(),
+        };
+        let line = format!(r#"{{"error":{error}{code}}}"#);
         format!("{}\n", escaped(&line)).into_bytes()
+    }
+
+    /// For programs. It stays when the words change.
+    fn code(&self) -> Option<&'static str> {
+        match self {
+            Refusal::AnswerTooLarge { .. } => Some("too_large"),
+            Refusal::Busy(_) => Some("busy"),
+            _ => None,
+        }
     }
 }
 
@@ -557,7 +762,6 @@ pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Kind;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -621,10 +825,73 @@ mod tests {
         Ok(())
     }
 
+    /// Else an answer that fits would be refused by the count of its rows.
+    #[test]
+    fn no_row_and_no_problem_is_shorter_than_the_least() -> TestResult {
+        let length = |value: &dyn Fn() -> serde_json::Result<String>| value().map(|s| s.len());
+        for (kind, size) in [
+            (Kind::File, Some(0)),
+            (Kind::File, None),
+            (Kind::Folder, None),
+            (Kind::Link, None),
+            (Kind::Other, None),
+        ] {
+            let modified = 0;
+            let entry = crate::Entry {
+                kind,
+                size,
+                modified,
+            };
+            let path = "a".into();
+            let row = Row { path, entry };
+            assert!(
+                length(&|| serde_json::to_string(&row))? >= LEAST_ROW,
+                "{row:?}"
+            );
+        }
+        let (path, error) = (PathBuf::new(), String::new());
+        let problem = Problem { path, error };
+        assert_eq!(length(&|| serde_json::to_string(&problem))?, LEAST_PROBLEM);
+        Ok(())
+    }
+
+    /// The short way to write a row gives what `serde` does, for every kind, for numbers at the
+    /// edges and for each character that is written as another.
+    #[test]
+    fn a_row_is_written_as_by_serde() -> TestResult {
+        let mut paths: Vec<PathBuf> = vec!["a".into(), Path::new("a b").join("\u{e9}~")];
+        paths.extend(
+            (0..0x100u32)
+                .chain([0x202e, 0xfeff, 0x1f600])
+                .filter_map(|n| Some(Path::new("x").join(format!("{}y", char::from_u32(n)?)))),
+        );
+        for path in paths {
+            for kind in [Kind::File, Kind::Folder, Kind::Link, Kind::Other] {
+                for size in [None, Some(0), Some(9), Some(10), Some(u64::MAX)] {
+                    for modified in [0, 9, 10, 99_999, 100_000, i64::MAX, -1, i64::MIN] {
+                        let entry = crate::Entry {
+                            kind,
+                            size,
+                            modified,
+                        };
+                        let path = path.clone();
+                        let row = Row { path, entry };
+                        let (mut short, mut long) = (Vec::new(), Vec::new());
+                        write_row(&mut short, &row)?;
+                        write_json(&mut long, &row)?;
+                        assert_eq!(short, long, "{row:?}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn an_error_is_told_by_its_field_wherever_it_stands() -> TestResult {
         for line in [
             &Refusal::NotUnderstood("no".into()).line()[..],
+            br#"{"error":"request not understood: no","code":"later"}"#,
             br#"{"since":[1,{"a":2}],"error":"request not understood: no"}"#,
             br#" { "error" : "request not understood: no", "since" : 1 } "#,
         ] {
@@ -647,6 +914,9 @@ mod tests {
         assert_eq!(line, format!("{expected}\n"));
         let line = String::from_utf8(to_line(&"longer", 7, ", or \"else\" \u{202e}")?)?;
         let expected = r#"{"error":"the answer would be larger than 7 bytes; ask for less, with limit and problems, or \"else\" \u202e","code":"too_large"}"#;
+        assert_eq!(line, format!("{expected}\n"));
+        let line = String::from_utf8(Refusal::Busy(5).line())?;
+        let expected = r#"{"error":"other large answers were being made for 5 seconds; ask again, or for less, with limit and problems","code":"busy"}"#;
         assert_eq!(line, format!("{expected}\n"));
         Ok(())
     }

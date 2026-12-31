@@ -168,6 +168,15 @@ The channel is a named pipe on Windows and a Unix socket on Linux, which only th
 
 Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of `limit`, `view`, `sort` and `problems`; `{"status":true}` with `problems`. An unknown field is an error. The comment on `watch` in `watch.rs` is the reference for the lines, and `protocol.rs` for the fields; the reasons, the deadlines and the bounds are in `reports/Design note, asking the running engine.md`.
 
+**An error** is a line with the field `error`, words for people. Two of them also have the field `code`, for programs, which stays when the words change; a client that knows no codes still reads an error.
+
+| `code` | Means |
+|---|---|
+| `too_large` | The answer is over the bound, 32 MB over the channel. Asked again it is the same: ask for less |
+| `busy` | Other large answers were being made for the 5 seconds a search may take. Asking again can help |
+
+**A large answer,** over 256 KB, is counted before it is made. Every row takes at least 48 bytes, so for a very large one the count of the matches is enough and not one row is made; otherwise the bytes are counted without being kept. Large answers are made one at a time, for all clients and the engine's own input together, and the wait counts into the 5 seconds; who asks first is served first. Each is made on a thread that lives for it alone, because on Linux the memory a thread has used stays with it. What is made is held until its client has read it, so clients that read slowly can still hold several (`questions.rs`, `Turns`).
+
 ## 8. The saved file
 
 `kojast index` writes one JSON file with a format number, all entries and all problems, and replaces the old one by a rename: one step on Linux, while on Windows whoever reads it at that moment can get an error, never half a file. There is one per user, in the system's cache folder, unless `--index-file` names another; indexing a second root replaces the first. On Linux only the user can read it. A file of another format or one that cannot be read as JSON is an error. The engine neither reads nor writes it.
@@ -185,7 +194,7 @@ The index is a list of blocks in path order, each with some hundred entries in c
 - **The engine answers from the blocks,** and a saved file, whose format has not changed, is read into them.
 - **During the first scan** each listing is one change of the blocks. When no folder waits to be listed any more, the depths of all entries are checked, and only then is the scan over: a wrong depth is a wrong path, so it is an error that ends the engine, and no answer has said `complete` by then (`live.rs`, `see_if_scanned`; K125).
 - **Packing:** when the owner has nothing else to do, it asks whether the index is loose: it holds more than 1.3 times what it would if packed, or was changed as often as it has entries (K61). Then it writes 32 blocks anew, takes what has come meanwhile, and goes on when it is idle again. A question waits for none of it. An engine that is never idle is not packed; that costs memory, never a right answer (K124).
-- **Not built yet:** answers written as they are made, so an answer for all rows is still made whole in memory (W26d).
+- **Not built yet:** answers written as they are made, so an answer for all rows is still made whole in memory (W26d2).
 
 The blocks are checked against the map in the tests of the core and, in shadow mode, in the running engine (`docs/verification.md`, section 2).
 

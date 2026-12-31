@@ -4,16 +4,32 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::block::Block;
 use super::tidy::{self, Hidden};
-use super::{Blocks, Place, bits, rows_of};
+use super::{Blocks, Place, bits, path};
 use crate::{Row, Sort, Stop, Stopped, Threads, View, Wanted};
 
 /// A match and what the order by size goes by. The greatest comes first: no size is below
 /// every size, and of two alike the first in path order counts as greater.
 type BySize = (Option<u64>, Reverse<Place>);
+
+/// Up to so many rows by size are found while the blocks are looked at. For more, only what
+/// matches is noted, and the order is made when the first row is taken: until then a search
+/// holds next to nothing, however much it found.
+const FEW: usize = 1000;
+
+/// Keeps `new` if it is among the first `most`.
+fn keep(first: &mut BinaryHeap<Reverse<BySize>>, most: usize, new: BySize) {
+    if first.len() < most {
+        first.push(Reverse(new));
+    } else if let Some(mut least) = first.peek_mut()
+        && new > least.0
+    {
+        *least = Reverse(new);
+    }
+}
 
 /// What one share found.
 #[derive(Default)]
@@ -21,10 +37,10 @@ struct Part {
     total: usize,
     hidden: usize,
     /// Blocks with matches, and a bit for each: enough of them for the rows wanted.
-    by_path: Vec<(usize, Vec<u64>)>,
+    matches: Vec<(usize, Vec<u64>)>,
     /// How many matches those are.
     kept: usize,
-    /// The first in the order by size, the least of them on top.
+    /// If only a [`FEW`] are wanted by size: the first, the least of them on top.
     by_size: BinaryHeap<Reverse<BySize>>,
     /// The matches in the block at hand; here so that it is allocated once.
     found: Vec<u64>,
@@ -39,24 +55,15 @@ impl Part {
         }
         let count = bits::count(&found);
         self.total += count;
-        match what.sort {
-            Sort::Path if count > 0 && self.kept < what.most => {
-                self.by_path.push((at, found.clone()));
-                self.kept += count;
+        let is_by_size = what.sort == Sort::Size;
+        if is_by_size && what.most <= FEW {
+            for i in bits::each(&found) {
+                let new = (block.size(i), Reverse((at, i)));
+                keep(&mut self.by_size, what.most, new);
             }
-            Sort::Path => {}
-            Sort::Size => {
-                for i in bits::each(&found) {
-                    let new = (block.size(i), Reverse((at, i)));
-                    if self.by_size.len() < what.most {
-                        self.by_size.push(Reverse(new));
-                    } else if let Some(mut least) = self.by_size.peek_mut()
-                        && new > least.0
-                    {
-                        *least = Reverse(new);
-                    }
-                }
-            }
+        } else if count > 0 && (is_by_size || self.kept < what.most) {
+            self.matches.push((at, found.clone()));
+            self.kept += count;
         }
         self.found = found;
     }
@@ -69,9 +76,11 @@ pub struct Hits<'a> {
     total: usize,
     hidden: usize,
     most: usize,
-    /// One of these is empty, by the order asked for.
-    by_path: Vec<(usize, Vec<u64>)>,
-    by_size: Vec<BySize>,
+    sort: Sort,
+    /// Blocks with matches in path order, and a bit for each. Empty if `by_size` was there
+    /// from the start.
+    matches: Vec<(usize, Vec<u64>)>,
+    by_size: OnceLock<Vec<BySize>>,
 }
 
 impl Hits<'_> {
@@ -87,13 +96,146 @@ impl Hits<'_> {
 
     /// The first matches in the order asked for, no more than the limit.
     pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
+        let is_by_path = self.sort == Sort::Path;
+        let by_path = is_by_path.then(|| self.places().take(self.most));
+        let by_size = (!is_by_path).then(|| self.by_size.get_or_init(|| self.sorted()));
+        let by_size = by_size.into_iter().flatten().map(|(_, Reverse(at))| *at);
         let list = &self.blocks.list;
-        let by_path = self.by_path.iter();
-        let by_path = by_path.flat_map(|(at, found)| rows_of(&list[*at], bits::each(found)));
-        let by_size = self.by_size.iter();
-        let by_size = by_size.flat_map(|(_, Reverse((block, at)))| rows_of(&list[*block], [*at]));
-        by_path.take(self.most).chain(by_size)
+        let mut paths = Paths::new(list, self.total.min(self.most) > FEW);
+        let places = by_path.into_iter().flatten().chain(by_size);
+        places.map(move |(block, at)| Row {
+            path: path::to_os(paths.of(block, at).to_vec()).into(),
+            entry: list[block].entry(at),
+        })
     }
+
+    fn places(&self) -> impl Iterator<Item = Place> + '_ {
+        let blocks = self.matches.iter();
+        blocks.flat_map(|(block, found)| bits::each(found).map(|at| (*block, at)))
+    }
+
+    /// The first by size. No more is held meanwhile than is wanted.
+    fn sorted(&self) -> Vec<BySize> {
+        let mut first = BinaryHeap::with_capacity(self.total.min(self.most));
+        for (block, at) in self.places() {
+            let size = self.blocks.list[block].size(at);
+            keep(&mut first, self.most, (size, Reverse((block, at))));
+        }
+        let mut first: Vec<_> = first.into_iter().map(|Reverse(hit)| hit).collect();
+        first.sort_unstable_by(|a, b| b.cmp(a));
+        first
+    }
+}
+
+/// Builds the paths of entries, each from that of its folder. The folder's is kept for the
+/// next entry, which is most often in the same one.
+struct Paths<'a> {
+    list: &'a [Arc<Block>],
+    /// For many rows: for each block, once it is met, where the folder of each entry is in it.
+    /// For few it is looked for each time.
+    folders: Option<Vec<Vec<u16>>>,
+    /// Of the last entry: its block, its folder if that is in the block, and its depth.
+    last: Option<(usize, Option<usize>, usize)>,
+    /// The path of the last entry.
+    path: Vec<u8>,
+    /// So many bytes of it are that of the folder.
+    of_folder: usize,
+}
+
+/// In place of a folder that is in a block before. No block has so many entries.
+const BEFORE: u16 = u16::MAX;
+
+impl<'a> Paths<'a> {
+    fn new(list: &'a [Arc<Block>], are_many: bool) -> Self {
+        Paths {
+            list,
+            folders: are_many.then(|| vec![Vec::new(); list.len()]),
+            last: None,
+            path: Vec::new(),
+            of_folder: 0,
+        }
+    }
+
+    fn of(&mut self, number: usize, at: usize) -> &[u8] {
+        let block = &*self.list[number];
+        if at == 0 {
+            self.last = None;
+            self.path.clone_from(&block.first);
+            return &self.path;
+        }
+        let depth = block.depth(at);
+        let folder = self.folder(number, at);
+        let last = Some((number, folder, depth));
+        if self.last != last {
+            self.last = last;
+            self.go_to(number, folder, depth);
+        }
+        self.path.truncate(self.of_folder);
+        self.add_name(block, at);
+        &self.path
+    }
+
+    /// Makes `path` that of a folder, below which entries have this `depth`.
+    fn go_to(&mut self, number: usize, mut folder: Option<usize>, mut depth: usize) {
+        let block = &*self.list[number];
+        let mut above = Vec::new();
+        while let Some(at) = folder.filter(|at| *at > 0) {
+            above.push(at);
+            depth -= 1;
+            folder = self.folder(number, at);
+        }
+        // What is above the first entry of a block is above all that has no folder in it.
+        let start = match folder {
+            Some(_) => &block.first,
+            None => path::first_names(&block.first, depth),
+        };
+        self.path.clear();
+        self.path.extend_from_slice(start);
+        for at in above.into_iter().rev() {
+            self.add_name(block, at);
+        }
+        self.of_folder = self.path.len();
+    }
+
+    fn add_name(&mut self, block: &Block, at: usize) {
+        if !self.path.is_empty() {
+            self.path.push(path::SEPARATOR);
+        }
+        self.path.extend(block.name(at));
+    }
+
+    /// Where the folder of an entry is in its block; `None` if it is in one before, or the root.
+    fn folder(&mut self, number: usize, at: usize) -> Option<usize> {
+        let block = &*self.list[number];
+        let Some(folders) = &mut self.folders else {
+            return block.parent_of(at, block.depth(at));
+        };
+        let folders = &mut folders[number];
+        if folders.is_empty() {
+            *folders = folders_in(block);
+        }
+        Some(folders[at])
+            .filter(|at| *at != BEFORE)
+            .map(usize::from)
+    }
+}
+
+/// For each entry the nearest one before it that is one less deep, or [`BEFORE`].
+fn folders_in(block: &Block) -> Vec<u16> {
+    // The last entry of each depth.
+    let mut last = Vec::new();
+    let places = (0..BEFORE).take(block.len());
+    let folders = places.map(|at| {
+        let depth = block.depth(at.into());
+        let above = depth.checked_sub(1).and_then(|above| last.get(above));
+        let folder = above.copied().unwrap_or(BEFORE);
+        if last.len() <= depth {
+            last.resize(depth + 1, BEFORE);
+        }
+        last[depth] = at;
+        folder
+    });
+    folders.collect()
 }
 
 impl Blocks {
@@ -118,26 +260,31 @@ impl Blocks {
             true => parts.into_iter().rev().collect(),
             false => parts,
         };
-        let mut hits = Hits {
-            blocks: self,
-            total: parts.iter().map(|part| part.total).sum(),
-            hidden: parts.iter().map(|part| part.hidden).sum(),
-            most: what.most,
-            by_path: Vec::new(),
-            by_size: Vec::new(),
-        };
+        let (mut matches, mut by_size) = (Vec::new(), Vec::new());
+        let total = parts.iter().map(|part| part.total).sum();
+        let hidden = parts.iter().map(|part| part.hidden).sum();
         for part in parts {
-            hits.by_path.extend(part.by_path);
-            let by_size = part.by_size.into_iter();
-            hits.by_size.extend(by_size.map(|Reverse(hit)| hit));
+            matches.extend(part.matches);
+            by_size.extend(part.by_size.into_iter().map(|Reverse(hit)| hit));
         }
-        // The sort itself is not stopped.
+        // The sort itself is not stopped, now or later.
         if what.sort == Sort::Size && stop() {
             return Err(Stopped::Asked);
         }
-        hits.by_size.sort_unstable_by(|a, b| b.cmp(a));
-        hits.by_size.truncate(what.most);
-        Ok(hits)
+        by_size.sort_unstable_by(|a, b| b.cmp(a));
+        by_size.truncate(what.most);
+        let is_sorted = what.most <= FEW;
+        Ok(Hits {
+            blocks: self,
+            total,
+            hidden,
+            most: what.most,
+            sort: what.sort,
+            matches,
+            by_size: is_sorted
+                .then_some(by_size)
+                .map_or_else(OnceLock::new, OnceLock::from),
+        })
     }
 
     /// Shows `look` every block with its number, and gives what each share came to, in
@@ -176,7 +323,10 @@ impl Blocks {
 pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::super::tests::{file, tree};
+    use std::path::PathBuf;
+
+    use super::super::Limits;
+    use super::super::tests::{self, file, row, tree};
     use super::*;
     use crate::{Caller, Query};
 
@@ -289,6 +439,59 @@ pub(crate) mod tests {
             let stopped = blocks.search(&what, &Caller, &stop);
             assert_eq!(stopped.err(), Some(Stopped::Asked));
             assert_eq!(asked.load(Ordering::Relaxed), 3);
+        }
+        Ok(())
+    }
+
+    /// However many rows are wanted, each is the one that the list of all entries has, and the
+    /// order by size is that of a sort that keeps ties in path order. The blocks are small, so
+    /// folders begin in one and go on in others, at every depth.
+    #[test]
+    fn a_row_is_the_same_whatever_the_limit() -> Result<(), String> {
+        let mut rows = Vec::new();
+        for a in 0..12 {
+            let mut folder = PathBuf::new();
+            for b in 0..9 {
+                folder.push(format!("Folder {a} {b}"));
+                rows.push(row(&folder, tests::folder()));
+                let many = if b == 4 { 100 } else { 11 };
+                for c in 0..many {
+                    let size = (a * 31 + b * 17 + c * 7) % 40;
+                    rows.push(row(folder.join(format!("\u{c9} e{c}")), file(size)));
+                    rows.push(row(folder.join(format!("Z e{c}")), file(size + 1)));
+                }
+            }
+        }
+        rows.push(row("e at the top", file(3)));
+        for entries in [1, 2, 7, 64, 512] {
+            let limits = Limits {
+                entries,
+                ..Limits::USUAL
+            };
+            let blocks = Blocks::with_limits(limits, rows.clone());
+            let blocks = blocks.map_err(|e| format!("{e:?}"))?;
+            let by_path: Vec<Row> = blocks.rows().collect();
+            assert!(by_path.len() > 2 * FEW);
+            let mut by_size = by_path.clone();
+            by_size.sort_by_key(|row| Reverse(row.entry.size));
+            for (sort, all) in [(Sort::Path, &by_path), (Sort::Size, &by_size)] {
+                for limit in [0, 1, 7, FEW - 1, FEW, FEW + 1, all.len() - 1, all.len()] {
+                    let what = Wanted::new(&Query {
+                        sort,
+                        limit,
+                        ..query("e")
+                    });
+                    let what = what.map_err(|e| format!("{e:?}"))?;
+                    let hits = blocks.search(&what, &Many(3), &go_on());
+                    let hits = hits.map_err(|e| e.to_string())?;
+                    let expected = &all[..all.len().min(what.most)];
+                    // Twice: what was sorted is kept.
+                    for _ in 0..2 {
+                        let same = hits.rows().eq(expected.iter().cloned());
+                        assert!(same, "{sort:?}, {limit} rows, {entries} in a block");
+                    }
+                }
+            }
         }
         Ok(())
     }
