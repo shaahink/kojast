@@ -124,39 +124,35 @@ function Find-NameRule([string]$Text) {
     } finally { Remove-Temporary $box }
     # What is written so that it only looks like the name. An error here is a hit too, and is not
     # shown, as it could hold a line of the list.
-    try { Find-Disguise $Text } catch { return 'a text or a line of the list that cannot be compared' }
+    try { if (Test-Disguise $Text) { 'its letters and digits, without what stands between them' } } catch { 'the text or the list could not be compared' }
 }
 
-# One form for what looks the same: composed letters, no invisible characters. The last ones are
-# blank or invisible and yet no format or control characters by their class.
-function ConvertTo-Plain([string]$Text) {
-    $Text.Normalize('FormKC') -replace '\s+', ' ' -replace '[\p{Cf}\p{Cc}\u2800\u115F\u1160\u034F\u17B4\u17B5\u180B-\u180F\uFE00-\uFE0F]|\uDB40[\uDC00-\uDFFF]'
+# The letters and digits of a text, composed. The signs that are named are letters by their class
+# and yet blank.
+function Get-Letters([string]$Text) {
+    $Text.Normalize('FormKC') -replace '[^\p{L}\p{N}]|[\u115F\u1160]'
 }
-function Find-Disguise([string]$Text) {
+# Whether a text holds a name when only letters and digits count: as it is, decoded (twice, as a
+# sign can be encoded again), and each also without HTML and the targets of links. It refuses some
+# harmless texts, which can be worded in another way.
+function Test-Disguise([string]$Text) {
     $list = if ($env:KOJAST_PRIVATE_NAMES) { $env:KOJAST_PRIVATE_NAMES } else { Join-Path $HOME '.kojast/private-names.txt' }
-    $names = @(Get-Content -LiteralPath $list | Where-Object { $_.Trim() -and -not $_.StartsWith('#') })
-    $anyCase = [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
-    $plain = ConvertTo-Plain $Text
-    # Without white space, and for each character that is left its place in $plain.
-    $places = @(for ($i = 0; $i -lt $plain.Length; $i++) { if (-not [char]::IsWhiteSpace($plain[$i])) { $i } })
-    $tight = -join $places.ForEach({ $plain[$_] })
-    foreach ($name in $names) {
-        $pattern = ConvertTo-Plain $name
-        if ([regex]::IsMatch($plain, $pattern, $anyCase)) { return 'the search without invisible characters' }
-        # The lines of the list are patterns: what stands for white space or the edge of a word goes too.
-        # Every pair of a backslash and a sign is read, so that the "\s" of "\\src" stays.
-        $pattern = $pattern -replace '\\[sbB][*+?]?|\s+|(\\.)', '$1'
-        # A short name is found in any text once the spaces are gone ("can now"), so it must
-        # begin and end where a word does. (?=...) finds a match at every place.
-        foreach ($match in [regex]::Matches($tight, "(?=($pattern))", $anyCase)) {
-            $length = $match.Groups[1].Length
-            if ($length -eq 0) { continue }
-            $first, $last = $places[$match.Index], $places[$match.Index + $length - 1]
-            $isWhole = ($first -eq 0 -or -not [char]::IsLetterOrDigit($plain[$first - 1])) -and
-                ($last -eq $plain.Length - 1 -or -not [char]::IsLetterOrDigit($plain[$last + 1]))
-            if ($length -ge 8 -or $isWhole) { return 'the search without white space' }
+    # A line of the list is a pattern for outgoing.ps1. Here it is plain text: without its options
+    # and what stands for white space or an edge, and with the sign that a backslash is before.
+    $names = foreach ($line in Get-Content -LiteralPath $list | Where-Object { $_.Trim() -and -not $_.StartsWith('#') }) {
+        Get-Letters ($line -replace '\(\?[a-z-]+\)' -replace '\\[sbB]|\\(.)', '$1')
+    }
+    $decoded = $Text
+    foreach ($time in 1, 2) { $decoded = [Net.WebUtility]::HtmlDecode([uri]::UnescapeDataString($decoded)) }
+    foreach ($form in $Text, $decoded) {
+        foreach ($bare in $form, ($form -replace '(?s)<!--.*?-->|<[^<>]*>|\]\([^()]*\)')) {
+            $letters = Get-Letters $bare
+            foreach ($name in $names | Where-Object { $_ }) {
+                if ($letters.Contains($name, 'OrdinalIgnoreCase')) { return $true }
+            }
         }
     }
+    $false
 }
 function Assert-Text([string]$Text, [string]$What) {
     $rule = Find-NameRule $Text
@@ -586,6 +582,10 @@ function Complete-Landing([int]$Number, [string]$Merged, [string[]]$Issues, $Clo
         $checkout = Get-TaskCheckout $branch
         if (-not $checkout) { Write-Host "no checkout of $branch here: no build output to remove"; return }
         if (-not $IsHeld) { Stop-With 'the checkout has commits that were not merged; nothing was deleted' }
+        # No optional locks: git would else write its index, also in a dry run.
+        if (Invoke-Git $checkout --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=none) {
+            Stop-With 'the checkout has changes that are not committed; nothing was deleted'
+        }
         Step 'the folder target' { Remove-Target $checkout }
         Step "the folder in Docker's volume" { Remove-DockerTarget $checkout }
     }

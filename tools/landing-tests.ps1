@@ -665,15 +665,15 @@ $tests = [ordered]@{
             'Blue<!-- a word -->Heron', "Zanzibar<!--`n-->Plan", 'Blue&nbsp;Heron', 'Zanzi&#98;arPlan', 'Zanzi&shy;barPlan', '<b>Blue</b> <i>Heron</i>', '[Blue](x.md) Heron',
             "Jos%C3%A9Plan", 'Jos&eacute;Plan', '<a title="Blue-Heron">x</a>', 'B.l.u.e.H.e.r.o.n'
         # Together they are one call of the script for each text; the function is the same.
-        $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { [string](Find-NameRule `$t) }"
+        $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { `"rule:`$(Find-NameRule `$t)`" }"
         Set-Content "$($w.root)/ask.ps1" $script
         $env:KOJAST_PRIVATE_NAMES = "$($w.root)/names.txt"
         $ask = { param($all) ConvertTo-Json @($all) | Set-Content "$($w.root)/texts.json"; @(pwsh -NoProfile -File "$($w.root)/ask.ps1" $PSScriptRoot $w.main "$($w.root)/texts.json") }
         $rules = & $ask $texts
         Assert ($rules.Count -eq $texts.Count) "answers: $($rules -join ' / ')"
-        foreach ($i in 0..($texts.Count - 1)) { Assert $rules[$i] "passed: $($texts[$i] | ConvertTo-Json -EscapeHandling EscapeNonAscii)" }
+        foreach ($i in 0..($texts.Count - 1)) { Assert ($rules[$i] -ne 'rule:') "passed: $($texts[$i] | ConvertTo-Json -EscapeHandling EscapeNonAscii)" }
         $fine = & $ask @('landed W30a: 0123abc; #37 #38; 12 minutes; 61 GB free', 'a blue bird and a heron, 100% of 5 < 7 & 8 > 6')
-        Assert ($fine.Count -eq 2 -and -not ($fine -join '')) "refused without a name: $($fine -join ' / ')"
+        Assert (($fine -join ' ') -eq 'rule: rule:') "refused without a name: $($fine -join ' / ')"
         $r = Invoke-Tool $w land -Say $texts[1]
         Assert ($r.code -eq 1 -and $r.out -match 'refused: .*list of names' -and $r.out -notmatch 'Zanz' -and -not (@(Calls $w) -match 'comment')) "it was posted: $($r.out)"
     }
