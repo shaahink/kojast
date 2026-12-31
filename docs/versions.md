@@ -45,9 +45,9 @@ Tests in `protocol.rs`: `a_first_line_with_or_without_the_version_is_read_by_bot
 
 ## Who shows what
 
-- **An engine** names its version and the protocol's number in its file, in its first line and in the answer to `status`. It names no features there: a build for a check says on the error stream what it is.
+- **An engine** names its version and the protocol's number in its file, in its first line and in the answer to `status`. It names no features there. `kojast --version` does, for every build for a check; on the error stream of `kojast watch` only a build with a deliberate fault says what it is.
 - **A client that finds another protocol** asks nothing and names the version and the protocol's number of both sides. An engine that does not name its version, 0.1.0 or a first build of 0.2.0-dev, is named as such.
-- **With the same protocol nothing is said,** also if the versions differ: the two understand each other. `status` tells who wants to know. So a client asks an engine that does not name its version, and an older client asks one that does.
+- **With the same protocol nothing is said,** also if the versions differ: the two understand each other. The answer to `status` tells it, but no command of `kojast` asks for that: a program does, over the pipe or socket or on the input of `kojast watch`. So a client asks an engine that does not name its version, and an older client asks one that does.
 - **Not built, the desktop window:** it shows its own version and, once connected, the engine's version and protocol. It already refuses an engine of another protocol and names both numbers.
 
 ## Making a release
