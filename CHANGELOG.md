@@ -9,6 +9,7 @@ Protocol 1, saved file format 1.
 ### Added
 
 - `kojast --version` prints the version and the protocol's number, and an engine names its version in its first line. The program of a build for a check names its features there too. What the numbers mean: `docs/versions.md`. <!-- L-V1-1 -->
+- The errors for an answer that is too large, and for one that waited for others too long, have a field `code`: `too_large`, `busy`. <!-- L-W26d1-2 -->
 
 ### Changed
 
@@ -18,6 +19,7 @@ Protocol 1, saved file format 1.
 - `kojast index` names a folder that could not be listed for another reason than a refusal under the failed entries, no longer under the refused folders. <!-- L-W30a-2 -->
 - On Windows a listed file whose name holds a colon, such as `12:30.log`, was an entry that a search found and is now a failed name: a search does not find it, and the answer is `partial`. <!-- L-W30a-3 -->
 - On Windows an engine does not start if its folder cannot be listed for a reason that is neither a refusal nor that it is gone, and says why. Before, it started and named the folder as a problem. <!-- L-W30b-4 -->
+- Answers over 256 KB are made one at a time. One that had to wait and is not made within 5 seconds is an error with the code `busy`. <!-- L-W26d1-3 -->
 
 ### Fixed
 
@@ -25,6 +27,7 @@ Protocol 1, saved file format 1.
 - One passing error of the disk at the indexed folder no longer ends the engine. The folder is named in `unwatched_folders` with the reason until a look at it succeeds, and in most cases what failed below it meanwhile is then asked for again. Where it is not, it stays named and the answer `partial` (#45, still open). <!-- L-W30b-1 -->
 - The indexed folder stays named as a problem while it is tried again (#57). <!-- L-W30b-2 -->
 - If the thread that reads the changes fails, the engine ends with an error that says so. Before, answers stayed `complete` (#42). <!-- L-W30b-3 -->
+- A question whose answer is far over the 32 MB limit is refused at once, before its rows are gathered (#51). <!-- L-W26d1-1 -->
 
 ## 0.1.0, 2026-12-31
 
