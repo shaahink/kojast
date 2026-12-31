@@ -626,6 +626,34 @@ fn a_mounted_file_that_is_refused_later_has_its_folder_named() -> TestResult {
     Ok(())
 }
 
+/// The root cannot be seen then, but it has not gone, and nothing in it is given up.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mount_while_the_folder_above_the_root_is_shut_loses_nothing() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("above")?;
+    let above = temp.folder("above")?;
+    let (root, d) = (above.join("root"), above.join("root/d"));
+    fs::create_dir_all(&d)?;
+    fs::write(root.join("a"), "")?;
+    fs::write(d.join("own"), "")?;
+    let mode = |mode| fs::set_permissions(&above, fs::Permissions::from_mode(mode));
+    let mut watch = Watch::as_user(&root)?;
+    watch.whole(3, "the folder and two files")?;
+    mode(0)?;
+    temp.mount_on(&["-t", "tmpfs", "tmpfs"], &d)?;
+    let named = watch.until("status", "of what cannot be seen", |status| {
+        let lists = ["unwatched_folders", "refused_folders", "failed_entries"];
+        let is_named = lists.iter().any(|list| status[list]["count"] != 0);
+        is_named && status["pending"] == 0
+    })?;
+    mode(0o755)?;
+    assert_eq!(named["status"], "partial", "{named}");
+    assert_eq!(named["entries"], 3, "{named}");
+    watch.whole(2, "one file and what is mounted")
+}
+
 /// It is another folder then, and nobody asks anything.
 #[test]
 #[ignore = "mounts something: only in the hosted run `mounts`"]
