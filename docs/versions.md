@@ -7,31 +7,35 @@
 | Number | Now | Where it stands | Who sees it |
 |---|---|---|---|
 | The version of the repository | 0.2.0-dev | `[workspace.package]` in `Cargo.toml` | `kojast --version`, the first line of an engine |
-| The protocol | 1 | `PROTOCOL` in `protocol.rs` | the same two, and the message when two sides do not fit |
+| The protocol | 1 | `PROTOCOL` in `protocol.rs`, repeated in `desktop/src/answers.rs`; the test `the_desktop_speaks_the_protocol_of_the_engine` compares them | the same two, and the message when two sides do not fit |
 | The saved file's format | 1 | `FORMAT` in `store.rs` | the message when a file does not fit |
 
 - **One version for the repository.** `kojast`, `kojast-core` and `xtask` take it from the root manifest. `desktop/` is a workspace of its own and repeats it; the test `the_repository_has_one_version` is red when the two differ.
 - **0.1.0 is what phase three delivered,** named after the fact: the merge commit `e3a3da4` of 2026-12-31. A program built from it has no `--version`, and its engine does not name its version. The phases before it are history before versions.
-- **A phase branch carries the next version with `-dev`.** `kojast --version` prints `kojast 0.2.0-dev (protocol 1)`, so such a build never claims to be a release. `-dev` does not say which commit it was built from: two builds of one phase print the same. Between them, start the engine again from the same build as the client.
+- **A phase branch carries the next version with `-dev`.** `kojast --version` prints `kojast 0.2.0-dev (protocol 1)`. A build for a check, in shadow mode or with a deliberate fault, names it in brackets after that.
+- **A release is named by its tag, not by what a build prints.** The version does not say which commit a program was built from, so builds of different code print the same: all builds of a phase branch while it has `-dev`; those between the commit that takes `-dev` away and the tag, which print `0.2.0` already; and those of a repair's branch, which never has `-dev`. Between such builds, start the engine again from the same build as the client.
 
 ## What raises which part of the version
 
 While the first number is 0: the second rises with every phase merged into `main`, the third with every repair merged into `main` between phases, in the pull request of that repair. 1.0.0 is the owner's word, when there is an installer and a protocol he promises to keep.
 
-The last pull request before a phase is merged removes `-dev` and gives the changelog's heading its date, `## 0.2.0, DATE`. The opening of the next phase sets the next `-dev`. Each of them changes both manifests, both `Cargo.lock` files and `CHANGELOG.md`. Each version's section in the changelog names the protocol's number and the format's.
+The last pull request before a phase is merged removes `-dev` and gives the changelog's heading its date, `## 0.2.0, DATE`. The opening of the next phase sets the next `-dev`. So does a repair for its own version. Each of them changes `Cargo.toml` and `desktop/Cargo.toml`, both `Cargo.lock` files, `CHANGELOG.md` and this page. Each version's section in the changelog names the protocol's number and the format's.
 
 ## What raises the protocol's number
 
 It rises by one when one side is from before the change, the other from after it, and either would refuse or misread a line of the other. It rises at most once between two releases.
 
+**It is raised on the phase branch only, and so is `FORMAT`.** A repair between phases raises neither: else a repair and the phase could both take the number 2 for different changes, and Git would merge the two without a word. A repair that needs it waits for the phase.
+
 | Change | Rises? |
 |---|---|
-| A new field, a new command or a new word for a value in a request | Yes: an engine refuses what it does not know |
+| A new field, a new command or a new word for a value in a request | Yes. In JSON an engine refuses a field or a word it does not know, and it refuses an unknown command. In the short forms it misreads in silence: `status ANYTHING` is answered as `status`, and all after `search ` is text to look for |
 | A field taken away, or changed in type or meaning | Yes |
 | A new field in what an engine sends | No: a client passes over a field it does not know, in the first line and in an answer. The newer client must also do without it, because an older engine does not send it |
 | The same, but the old fields are misread without it, such as a unit or a mark that an answer is cut | Yes |
 | The same, but at the top of an answer and named `error` | Yes: a client takes the answer for an error |
 | A new word in a field that is there, such as another `state`, `reasons` or `kind` | Yes: `kojast search` refuses the answer |
+| Other words in an error | No: they are for people. A program reads a code; task W26d1 brings the first. A known debt: until then the desktop window reads the words "the answer would be larger than" (`is_too_large` in `desktop/src/answers.rs`), so who changes those changes the window too |
 
 Tests in `protocol.rs`: `a_first_line_with_or_without_the_version_is_read_by_both_sides`, `a_new_field_in_an_answer_is_passed_over_and_a_new_word_is_not`. The file in which an engine is found carries the same number. `FORMAT` follows the same rule.
 
@@ -43,17 +47,20 @@ Tests in `protocol.rs`: `a_first_line_with_or_without_the_version_is_read_by_bot
 
 ## Making a release
 
-The owner makes it, after he has merged into `main`; the run makes no tag. Tags `v*` change decision 12 ("no more tags are made") for releases only, **which is his to decide.** For 0.2.0, with `main` at the merge commit:
+The owner makes it, after he has merged into `main`; the run makes no tag. Tags `v*` change decision 12 ("no more tags are made") for releases only, **which is his to decide.** Run each line by itself, at the top of a checkout, and **stop at the first that fails.** The lines are for PowerShell 7 on Windows; elsewhere the one with `New-Item` is `mkdir -p target`. For 0.2.0, with `main` at the merge commit:
 
 ```
-git switch main; git pull --ff-only
-git tag -a v0.2.0 -m "Kojast 0.2.0"; git push origin v0.2.0
-cargo xtask release-notes 0.2.0 > target/notes.md; gh release create v0.2.0 --verify-tag --title "Kojast 0.2.0" --notes-file target/notes.md
+git switch main
+git pull --ff-only
+git tag -a v0.2.0 -m "Kojast 0.2.0"
+git push origin v0.2.0
+New-Item -ItemType Directory -Force target
+cargo xtask release-notes 0.2.0 > target/notes.md
+gh release create v0.2.0 --verify-tag --title "Kojast 0.2.0" --notes-file target/notes.md
 ```
 
-For 0.1.0, from any checkout that has `cargo xtask release-notes`:
+For 0.1.0, in a checkout that has `cargo xtask release-notes`, the same without the first two lines, with 0.1.0 for 0.2.0, and with the commit named in the third:
 
 ```
-git tag -a v0.1.0 -m "Kojast 0.1.0" e3a3da4; git push origin v0.1.0
-cargo xtask release-notes 0.1.0 > target/notes.md; gh release create v0.1.0 --verify-tag --title "Kojast 0.1.0" --notes-file target/notes.md
+git tag -a v0.1.0 -m "Kojast 0.1.0" e3a3da4
 ```

@@ -83,7 +83,8 @@ exit codes of bench-compare:
           3  they could not be read
 
 release-notes prints what CHANGELOG.md has under the heading of VERSION, such as 0.1.0, and
-exits with 3 if there is no such heading, it has no date or nothing stands under it.
+prints nothing and exits with 3 if there is no such heading or nothing stands under it. A
+heading is the version alone, or the version, a comma and a date such as 2026-12-31.
 
 exit codes of compare, churn and shadow:
           0  the index matches the disk, and in shadow mode the map and the blocks agree

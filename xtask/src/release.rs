@@ -11,19 +11,36 @@ pub fn print_notes(version: &str) -> Result<()> {
     Ok(())
 }
 
-/// What stands under the heading `## VERSION, DATE`, without the heading, which the title of
-/// a release repeats. A version that is not released yet has no date, so it has no notes.
-fn section<'a>(changelog: &'a str, version: &str) -> Result<&'a str> {
-    let heading = format!("\n## {version}, ");
-    let (_, rest) = changelog.split_once(&heading).ok_or(format!(
-        "CHANGELOG.md has no heading \"## {version}, DATE\""
-    ))?;
-    let (_, rest) = rest.split_once('\n').unwrap_or_default();
-    let notes = rest.split("\n## ").next().unwrap_or_default().trim();
+/// What stands under the heading of `version`, up to the next heading of the same level,
+/// without the heading, which the title of a release repeats.
+fn section(changelog: &str, version: &str) -> Result<String> {
+    let is_heading = |line: &str| line.starts_with("## ");
+    let mut lines = changelog.lines();
+    if !lines.any(|line| is_heading(line) && is_of(&line["## ".len()..], version)) {
+        return Err(format!("CHANGELOG.md has no heading for {version}").into());
+    }
+    let notes: Vec<&str> = lines.take_while(|line| !is_heading(line)).collect();
+    let notes = notes.join("\n").trim().to_string();
     if notes.is_empty() {
         return Err(format!("CHANGELOG.md says nothing about {version}").into());
     }
     Ok(notes)
+}
+
+/// A heading is the version alone, or the version, a comma and a date.
+fn is_of(heading: &str, version: &str) -> bool {
+    match heading.strip_prefix(version) {
+        Some("") => true,
+        Some(more) => more.strip_prefix(", ").is_some_and(is_date),
+        None => false,
+    }
+}
+
+/// Of the form year-month-day, as 2026-12-31.
+fn is_date(text: &str) -> bool {
+    let is_number = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let parts: Vec<&str> = text.split('-').collect();
+    parts.iter().all(|part| is_number(part)) && parts.iter().map(|part| part.len()).eq([4, 2, 2])
 }
 
 #[cfg(test)]
@@ -79,7 +96,15 @@ mod tests {
     fn only_a_date_can_follow_the_version_in_a_heading() {
         let notes = |heading: &str| section(&format!("## {heading}\n\na\n"), "0.1.1").is_ok();
         assert!(notes("0.1.1") && notes("0.1.1, 2027-01-02"));
-        for wrong in ["DATE", "", "2027-1-2", "2027-01", "2027-01-02 or so", "d", "20x7-01-02"] {
+        for wrong in [
+            "DATE",
+            "",
+            "2027-1-2",
+            "2027-01",
+            "2027-01-02 or so",
+            "d",
+            "20x7-01-02",
+        ] {
             assert!(!notes(&format!("0.1.1, {wrong}")), "{wrong}");
         }
         assert!(!notes("0.1.1 2027-01-02"));

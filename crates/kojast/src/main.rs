@@ -69,12 +69,41 @@ watch   indexes DIR in memory and keeps up with its changes until its input ends
     )
 }
 
-/// The features of `Cargo.toml`, each with whether this program was built with it.
-const FEATURES: &[(&str, bool)] = &[];
+/// The name of a feature, and whether this program was built with it.
+macro_rules! built_with {
+    ($name:literal) => {
+        ($name, cfg!(feature = $name))
+    };
+}
 
-fn version(_features: &[(&str, bool)]) -> String {
+/// The features of `Cargo.toml`, each with whether this program was built with it.
+const FEATURES: &[(&str, bool)] = &[
+    built_with!("deliberate-fault-drops-every-hundredth-entry"),
+    built_with!("deliberate-fault-ignores-every-fiftieth-event"),
+    built_with!("deliberate-fault-watches-after-listing"),
+    built_with!("deliberate-fault-listing-wins-over-events"),
+    built_with!("deliberate-fault-new-folder-is-not-read"),
+    built_with!("deliberate-fault-void-listing-counts"),
+    built_with!("deliberate-fault-touched-folder-is-not-listed"),
+    built_with!("deliberate-fault-refusal-below-stands"),
+    built_with!("deliberate-fault-every-folder-is-the-same"),
+    built_with!("deliberate-fault-passing-error-is-a-refusal"),
+    built_with!("deliberate-fault-blocks-keep-old-details"),
+    built_with!("deliberate-fault-blocks-hide-nothing"),
+    built_with!("shadow-mode"),
+];
+
+/// A program with a feature is not the product: each only breaks it or slows it down for a
+/// check. So it is named.
+fn version(features: &[(&str, bool)]) -> String {
     let version = env!("CARGO_PKG_VERSION");
-    format!("kojast {version} (protocol {PROTOCOL})")
+    let on = features.iter().filter(|(_, is_on)| *is_on);
+    let on: Vec<&str> = on.map(|(name, _)| *name).collect();
+    let built_with = match &on[..] {
+        [] => String::new(),
+        on => format!(" [{}]", on.join(", ")),
+    };
+    format!("kojast {version} (protocol {PROTOCOL}){built_with}")
 }
 
 enum Command {
