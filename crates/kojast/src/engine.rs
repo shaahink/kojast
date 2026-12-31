@@ -1757,12 +1757,24 @@ mod tests {
     #[cfg(target_os = "linux")]
     impl Stepped {
         fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+            Self::over(name, None)
+        }
+
+        /// With the file `table` in `above` as the table of mounts, if it is given.
+        fn over(name: &str, table: Option<&str>) -> Result<Self, Box<dyn Error>> {
             let name = format!("kojast-{name}-{}", std::process::id());
             let above = fs::canonicalize(std::env::temp_dir())?.join(name);
             let root = above.join("root");
             fs::create_dir_all(root.join("d"))?;
             fs::write(root.join("a"), "x")?;
-            let (feed, mut reader, place) = Feed::open(&root)?;
+            let (feed, mut reader, place) = match table {
+                None => Feed::open(&root)?,
+                Some(text) => {
+                    fs::write(above.join("table"), text)?;
+                    let table = fs::File::open(above.join("table"))?;
+                    Feed::open_with(&root, table.try_clone()?, table.into())?
+                }
+            };
             let (send, listed) = channel();
             let hand_over =
                 move |folder, point, listing| send.send((folder, point, listing)).is_ok();
@@ -1834,6 +1846,32 @@ mod tests {
                 drop(fs::remove_dir_all(folder)); // Often only one is there.
             }
         }
+    }
+
+    /// The rename of a folder can have moved what is mounted below it, and nothing marks the table
+    /// of mounts then. So it is read before anybody is told that nothing is awaited.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_the_feed_finds_only_when_it_is_asked_is_in_what_is_published() -> TestResult {
+        let of_root = "21 1 8:1 / / rw - ext4 /dev/a rw\n";
+        let mut stepped = Stepped::over("asked", Some(of_root))?;
+        let root = stepped.root.clone();
+        stepped.list("d")?;
+        fs::rename(root.join("d"), root.join("e"))?;
+        while stepped.watcher.live.waiting() == 0 {
+            let batch = (stepped.next)()?;
+            stepped.watcher.apply(&batch)?;
+        }
+        stepped.list("e")?;
+        // The event that says this is not read, as if it were on its way.
+        fs::write(root.join("a"), "longer")?;
+        let a = root.join("a");
+        let of_a = format!("30 21 0:45 /f {} rw - tmpfs a rw\n", a.display());
+        fs::write(stepped.above.join("table"), format!("{of_root}{of_a}"))?;
+        assert!(stepped.watcher.publish()?);
+        let found = json_of(stepped.questions.answer("search a", usize::MAX))?;
+        assert_eq!(found["results"][0]["size"], 6, "{found}");
+        Ok(())
     }
 
     /// The root is away when a name in it is looked for, and still when that is checked. The

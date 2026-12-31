@@ -2060,6 +2060,27 @@ pub(crate) mod tests {
         assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
     }
 
+    /// Issue 131. The feed says once that the reason has gone, and that can come while the listing
+    /// that was asked for with the refused watch is awaited. It counts too if that one fails.
+    #[test]
+    fn a_folder_without_a_watch_that_is_touched_while_it_is_listed_is_watched_again() {
+        for first in [in_d(&[]), failed()] {
+            let mut live = tree();
+            event(&mut live, "d", Change::Unsure, folder());
+            work(&mut live);
+            assert!(live.not_watched(&system("d"), "a file is mounted in it".into()));
+            event(&mut live, "d", Change::Touched, folder());
+            give(&mut live, "d", first);
+            let of_d = |work: &Work| matches!(work, Work::Forget(path) if *path == system("d"));
+            assert!(work(&mut live).iter().any(of_d), "not watched again");
+            give(&mut live, "d", in_d(&[]));
+            fill(&mut live, "d/e", names(&[("y", file(1))]));
+            assert_eq!((live.waiting(), work(&mut live)), (0, vec![]));
+            assert_eq!(live.unwatched.len(), 0);
+            assert_eq!(paths(&live), ["d", "d/e", "d/e/y", "d/x"]);
+        }
+    }
+
     /// Issue 50. All else is indexed, so the scan is over, and the index is behind and not
     /// scanning. The same for a folder that is touched without a break.
     #[test]

@@ -501,6 +501,34 @@ fn a_mounted_file_is_followed_by_both_its_paths() -> TestResult {
     watch.whole(1, "healthy again")
 }
 
+/// Issue 132. Over a file it hides it, as many containers have it.
+#[test]
+#[ignore = "mounts something: only in the hosted run `mounts`"]
+fn a_mounted_device_is_listed_and_not_followed() -> TestResult {
+    root_of_a_hosted_machine()?;
+    let _alone = alone();
+    let mut temp = Temp::new("device")?;
+    let root = temp.folder("root")?;
+    fs::write(root.join("f"), "four")?;
+    temp.mount_on(&["--bind", "/dev/null"], &root.join("f"))?;
+    let mut watch = Watch::on(&root)?;
+    watch.whole(1, "the device")?;
+    let found = watch.ask("search f")?;
+    assert_eq!(found["results"][0]["kind"], "other", "{found}");
+    let count = |status: Value| status["events"].as_u64().ok_or("no count");
+    let before = count(watch.ask("status")?)?;
+    // Each opens and closes it, so no two of their events are one.
+    for _ in 0..1_000 {
+        fs::write(root.join("f"), "x")?;
+    }
+    // What is made after that is reported after it.
+    fs::write(root.join("g"), "")?;
+    watch.whole(2, "the device and a file")?;
+    let events = count(watch.ask("status")?)? - before;
+    assert!(events < 100, "{events}");
+    Ok(())
+}
+
 /// Writes to `source` and waits until the one file that is found by `name` has that size.
 fn assert_followed(watch: &mut Watch, source: &Path, name: &str, text: &str) -> TestResult {
     fs::write(source, text)?;

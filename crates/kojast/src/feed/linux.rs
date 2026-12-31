@@ -173,7 +173,12 @@ impl Feed {
         Self::open_with(root, open()?, wakes.into())
     }
 
-    fn open_with(root: &Path, table: File, wakes: OwnedFd) -> Result<(Self, Reader, Place), Error> {
+    /// With this as the table of mounts, and this to wait for its changes.
+    pub fn open_with(
+        root: &Path,
+        table: File,
+        wakes: OwnedFd,
+    ) -> Result<(Self, Reader, Place), Error> {
         let failed = |e| Error::io("watch", root, e);
         let queue = inotify::init(CreateFlags::CLOEXEC);
         let queue = Arc::new(queue.map_err(|e| failed(e.into()))?);
@@ -1059,6 +1064,30 @@ mod tests {
             let events = mounts.events(&mut feed, &mut reader, "")?;
             assert_eq!(events, [], "{is_first}");
         }
+        Ok(())
+    }
+
+    /// Issue 132. Nothing that is written to a device or a pipe is in the index, and it can be
+    /// written to without a break. The hosted run `mounts` mounts a device.
+    #[test]
+    fn a_mounted_device_or_pipe_is_not_watched_itself() -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        mounts.are(&[(30, "/null", Path::new("/dev/null"))])?;
+        let table = std::fs::File::open(mounts.temp.0.join("table"))?;
+        let (feed, ..) = Feed::open_with(Path::new("/dev"), table.try_clone()?, table.into())?;
+        assert_eq!(feed.watches, HashMap::new());
+
+        let (pipe, other) = (mounts.root.join("p"), mounts.temp.0.join("other"));
+        let mode = rustix::fs::Mode::RWXU;
+        rustix::fs::mknodat(rustix::fs::CWD, &pipe, rustix::fs::FileType::Fifo, mode, 0)?;
+        std::fs::hard_link(&pipe, &other)?;
+        mounts.are(&[(30, "/p", &pipe)])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        // For both ways, or it would wait for who reads.
+        let mut open = std::fs::File::options();
+        std::io::Write::write_all(&mut open.read(true).write(true).open(&other)?, b"x")?;
+        assert_eq!(mounts.events(&mut feed, &mut reader, "")?, []);
         Ok(())
     }
 
