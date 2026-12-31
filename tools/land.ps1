@@ -35,7 +35,6 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 # Or a name that is not Latin is read wrongly from git, and then not found by the search.
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
-$FullGateStep = 'The gate, full'
 
 function Stop-With([string]$Why) { throw "refused: $Why" }
 
@@ -194,17 +193,19 @@ function Assert-Quick($Run) {
     }
     if ($Run.conclusion -ne 'success') { Stop-With "run $($Run.id) ended with $($Run.conclusion)" }
 }
-function Test-HasFullGate($Run) {
-    $steps = $Run.jobs.steps | Where-Object { $_.name -eq $FullGateStep -and $_.conclusion -ne 'skipped' }
-    $steps -or $Run.status -ne 'completed'
+# The jobs of a full gate started by hand are told by how their names begin ($Jobs): one for
+# ubuntu and one for windows, whatever their versions. A run that has no jobs yet may be one.
+function Test-HasFullGate($Run, [string]$Jobs) {
+    @($Run.jobs | Where-Object { "$($_.name)".StartsWith($Jobs) }).Count -gt 0 -or ($Run.status -ne 'completed' -and -not $Run.jobs)
 }
-function Test-FullGate($Run) {
-    $green = foreach ($system in 'ubuntu', 'windows') {
-        $Run.jobs | Where-Object { $_.name -match $system -and $_.conclusion -eq 'success' } |
-            Where-Object { $_.steps | Where-Object { $_.name -eq $FullGateStep -and $_.conclusion -eq 'success' } } |
-            Select-Object -First 1
+function Assert-FullGate($Run, [string]$Jobs) {
+    foreach ($system in 'ubuntu', 'windows') {
+        $found = @($Run.jobs | Where-Object { "$($_.name)".StartsWith("$Jobs$system") })
+        if ($found.Count -ne 1 -or $found[0].conclusion -ne 'success') {
+            Stop-With "run $($Run.id), the full gate: the job `"$Jobs$system...`" is not green ($($found.conclusion -join ', '))"
+        }
     }
-    $Run.status -eq 'completed' -and $Run.conclusion -eq 'success' -and @($green).Count -eq 2
+    if ($Run.conclusion -ne 'success') { Stop-With "run $($Run.id), the full gate, ended with $($Run.conclusion)" }
 }
 
 # Whether a difference holds anything but documents. Plain files only, and beside code a
@@ -349,15 +350,18 @@ function Invoke-Landing {
         if ($bringsCode) {
             # One that was started before for this head is the one that counts, also when it is red:
             # landing twice must not try until it is green. `gh run rerun` is a person's choice.
+            # Before T4 the run by hand has no input, and its jobs have the name of the nightly run.
+            $hasInput = (Invoke-Git $work show "${new}:.github/workflows/ci.yml") -match '\bfull-gate\b'
+            $jobs = $hasInput ? 'full-gate, ' : 'nightly ('
             $others = @(if (-not $DryRun -or $new -eq $head) { Get-RunIds $branch 'workflow_dispatch' $new })
-            $known = $others | Where-Object { Test-HasFullGate (Get-Run $_) } | Select-Object -First 1
+            $known = $others | Where-Object { Test-HasFullGate (Get-Run $_) $jobs } | Select-Object -First 1
             if (-not $known) {
-                $choice = @(if ((Invoke-Git $work show "${new}:.github/workflows/ci.yml") -match '\bfull-gate\b') { '-f', 'run=full-gate' })
+                $choice = @(if ($hasInput) { '-f', 'run=full-gate' })
                 Invoke-Change "start the full gate on $branch" { Invoke-Gh workflow run ci.yml --ref $branch @choice }
             }
             if ($known -or -not $DryRun) {
                 $full = Wait-Run $branch 'workflow_dispatch' $new @($others | Where-Object { $_ -ne $known }) ($DryRun ? 0 : $WaitMinutes)
-                if (-not (Test-FullGate $full)) { Stop-With "run $($full.id), the full gate, is not green on both systems" }
+                Assert-FullGate $full $jobs
                 Write-Host "run $($full.id): the full gate is green"
             }
         }

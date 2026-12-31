@@ -66,12 +66,12 @@ switch ("$($all[0]) $($all[1])") {
 exit 0
 '@
 
-function Job($name, $conclusion = 'success', $step = 'The gate, quick') {
-    @{ name = $name; conclusion = $conclusion; steps = @(@{ name = $step; conclusion = $conclusion }) }
+function Job($name, $conclusion = 'success') {
+    @{ name = $name; conclusion = $conclusion; steps = @(@{ name = 'The gate'; conclusion = $conclusion }) }
 }
 function Run($jobs, $conclusion = 'success') { @{ status = 'completed'; conclusion = $conclusion; jobs = @($jobs) } }
-function Run-FullGate($windows = 'success') {
-    Run @((Job 'full-gate, ubuntu-26.04' 'success' 'The gate, full'), (Job 'full-gate, windows-2025' $windows 'The gate, full')) $windows
+function Run-FullGate($windows = 'success', $names = @('full-gate, ubuntu-26.04', 'full-gate, windows-2025')) {
+    Run @((Job $names[0]), (Job $names[1] $windows)) $windows
 }
 
 function Git-At {
@@ -383,6 +383,19 @@ $tests = [ordered]@{
         Add-ToPhase $w { Put "$($w.main)/docs/other.md" 'x' }
         Assert-Lands $w | Out-Null
         Assert (-not (@(Calls $w) -match '^workflow')) 'a full gate for documents only'
+    }
+
+    'the full gate is told by the names of its two jobs'          = {
+        $nightly = 'nightly (ubuntu-26.04)', 'nightly (windows-2025)'
+        foreach ($names in $nightly, @('full-gate, ubuntu-26.04', 'tests-20, windows-2025'), @('full-gate, ubuntu-26.04', 'full-gate, ubuntu-24.04')) {
+            $w = New-World; $w.state.full = Run-FullGate 'success' $names
+            Add-ToPhase $w { Edit-Line $w.main 1 'far away' }
+            Assert-Refused $w 'run 200' -MayPush
+        }
+        $w = New-World; $w.state.full = Run-FullGate 'success' $nightly # As CI was before T4.
+        Add-ToPhase $w { Edit-Line $w.main 1 'far away'; Put "$($w.main)/.github/workflows/ci.yml" 'on: workflow_dispatch' }
+        Assert-Lands $w | Out-Null
+        Assert (@(Calls $w) -match '^workflow run ci.yml --ref task/t9 -R') 'it was started with an input'
     }
 
     # What is deleted.
