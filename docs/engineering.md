@@ -30,7 +30,7 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | Rule | Check |
 |---|---|
 | Formatting is `rustfmt` defaults | Step "format": `cargo fmt --check` |
-| No warnings in `kojast`, `kojast-core` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings`, and once more with the feature `shadow-mode` |
+| No warnings in `kojast`, `kojast-core` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings`, and once more with the features `shadow-mode` and `counts` |
 | No `unwrap`, `expect`, `panic!`, `todo!` or `dbg!` outside tests | Step "lints": `clippy::unwrap_used` and its like, denied in `Cargo.toml` |
 | Every `unsafe` block has a `// SAFETY:` comment | Step "lints": `clippy::undocumented_unsafe_blocks` |
 | Public items have a comment | Step "lints": `missing_docs` |
