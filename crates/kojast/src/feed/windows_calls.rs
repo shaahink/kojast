@@ -168,3 +168,23 @@ pub fn path_of(file: &File) -> io::Result<PathBuf> {
         }
     }
 }
+
+/// Takes the short name of `path` away, and has not done with that until what this returns is
+/// closed. `fsutil` does the same and closes at once. Only tests need it.
+#[cfg(test)]
+pub fn begin_to_strip(path: &Path) -> io::Result<File> {
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, SetFileShortNameW};
+    let file = OpenOptions::new()
+        .access_mode(GENERIC_WRITE | DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let none = [0_u16];
+    // SAFETY: `file` is open until this returns. `none` is a text that ends with a zero, and a
+    // local that outlives the call, which only reads it.
+    let accepted = unsafe { SetFileShortNameW(file.as_raw_handle(), none.as_ptr()) };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(file),
+    }
+}

@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use calls::{Changes, open_to_ask, path_of};
+use calls::{Changes, begin_to_strip, open_to_ask, path_of};
 use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -1079,6 +1079,40 @@ fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestR
 
     set_short_name(&probe.at("a long folder name"), "small.d")?;
     assert_eq!(probe.all()?, [(NewName, "SMALL.D".into())]);
+    Ok(())
+}
+
+/// From the record that it went until whoever took it away closes the file, the folder says of
+/// the file what was so when it got its name. The file itself knows better, and nothing is
+/// reported when the folder does too.
+#[test]
+fn a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    for short in ["ALONGN~1", "OTHER"] {
+        let long = probe.at("a long name");
+        fs::write(&long, "")?;
+        if short == "OTHER" {
+            set_short_name(&long, short)?;
+        }
+        fs::write(&long, "12345")?;
+        probe.all()?;
+        let listed = || -> io::Result<Option<u64>> {
+            let mut items = fs::read_dir(long.parent().unwrap_or(&long))?;
+            let item = items.find(|item| item.as_ref().is_ok_and(|it| it.path() == long));
+            item.map(|item| Ok(item?.metadata()?.len())).transpose()
+        };
+        assert_eq!(listed()?, Some(5));
+        let stripping = begin_to_strip(&long)?;
+        assert_eq!(probe.all()?, [(Removed, short.into())]);
+        assert_eq!(listed()?, Some(0), "{short}");
+        assert_eq!(fs::symlink_metadata(&long)?.len(), 5);
+        assert_eq!(listed()?, Some(0), "{short}, after it was asked");
+        drop(stripping);
+        assert_eq!(listed()?, Some(5), "{short}, when it was closed");
+        assert_eq!(probe.all()?, []);
+        fs::remove_file(&long)?;
+        probe.all()?;
+    }
     Ok(())
 }
 
