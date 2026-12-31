@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kojast_core::live::Look;
 
+use crate::lister::with_stand_ins;
 use crate::{Entry, Error, Index, Kind, Problem, Row, SavedIndex};
 
 const THREADS: usize = 8;
@@ -31,7 +32,7 @@ impl Found {
     /// What the listing of `folder` says of its names. If it has one twice, the last counts.
     fn of(folder: &Path, names: Vec<(OsString, Look)>) -> Self {
         let mut found = Found::default();
-        for (name, look) in BTreeMap::from_iter(names) {
+        for (name, look) in BTreeMap::from_iter(with_stand_ins(names)) {
             found.add(folder.join(name), look);
         }
         found
@@ -189,10 +190,16 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
             match list_folder(root, folder) {
                 Ok(listing) => found.append(listing),
                 Err(e) if is_gone(&e) => found.gone.extend([folder.clone()]),
-                Err(e) => found.refused.push(Problem {
-                    path: folder.clone(),
-                    error: e.to_string(),
-                }),
+                Err(e) => {
+                    let list = match e.kind() {
+                        io::ErrorKind::PermissionDenied => &mut found.refused,
+                        _ => &mut found.failed,
+                    };
+                    list.push(Problem {
+                        path: folder.clone(),
+                        error: e.to_string(),
+                    });
+                }
             }
         }
         found
@@ -216,8 +223,8 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
 /// (`hidden_and_system_files_are_listed_like_any_other`). A folder that may not be listed
 /// is an error and not an empty one (`a_folder_that_may_not_be_listed_says_permission_denied`).
 /// All or nothing: if the listing breaks off
-/// halfway the folder counts as refused, and nothing below a refused folder is
-/// an entry (`docs/matches.md`, decision 7).
+/// halfway nothing in the folder is an entry, and it is named with the error, as refused
+/// only if that is a refusal by access (`docs/matches.md`, decision 7).
 fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
     let mut names = Vec::new();
     for item in fs::read_dir(root.join(folder))? {
@@ -304,6 +311,8 @@ pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
 /// has happened already, so nothing has to happen in time.
 #[cfg(test)]
 mod tests {
+    use std::path::Component;
+
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -367,6 +376,45 @@ mod tests {
         assert_eq!((found.entries.len(), found.failed.len()), (1, 0));
     }
 
+    /// As a disk that another system wrote can list them. `kojast index` ended with an error.
+    #[test]
+    fn a_name_that_is_not_one_here_is_failed_and_the_rest_is_indexed() -> TestResult {
+        let entry = |kind| Entry {
+            kind,
+            size: None,
+            modified: 0,
+        };
+        let names = [
+            ("a:b", Kind::File),
+            (r"a\b", Kind::File),
+            ("c:x", Kind::Folder),
+            ("a/b", Kind::File),
+            ("..", Kind::Folder),
+            ("kept", Kind::Folder),
+        ];
+        // The system says itself which they are: on Linux the first three are like any other.
+        let is_one = |name: &str| {
+            let mut parts = Path::new(name).components();
+            parts.next() == Some(Component::Normal(name.as_ref())) && parts.next().is_none()
+        };
+        let right = Vec::from_iter(names.iter().filter(|(name, _)| is_one(name)));
+        let failed = names.len() - right.len();
+        assert!(failed >= 2 && right.contains(&&("kept", Kind::Folder)));
+        let folders = right.iter().filter(|(_, kind)| *kind == Kind::Folder);
+        let folders = Vec::from_iter(folders.map(|(name, _)| Path::new("in").join(name)));
+        let names = names.map(|(name, kind)| (OsString::from(name), Look::Entry(entry(kind))));
+        let mut found = Found::of(Path::new("in"), names.to_vec());
+        assert_eq!(found.folders(), folders);
+        assert_eq!(found.failed.len(), failed, "{:?}", found.failed);
+        for problem in &found.failed {
+            assert_eq!(problem.path.parent(), Some(Path::new("in")), "{problem:?}");
+        }
+        found.entries.push(("in".into(), entry(Kind::Folder)));
+        let index = Index::from_rows(in_path_order(found.entries))?;
+        assert_eq!(index.len(), 1 + names.len() - failed);
+        Ok(())
+    }
+
     /// The levels as the threads hand them over: folders in any order, each with its own
     /// entries side by side.
     #[test]
@@ -411,6 +459,17 @@ mod tests {
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         found.add("shut".into(), seen(Err(denied)));
         assert_eq!(found.failed.len(), 1);
+    }
+
+    /// As for the engine (`only_a_refusal_by_access_is_a_refusal`). No system takes a path with
+    /// a NUL in it, and that is neither a refusal nor a folder that has gone.
+    #[test]
+    fn a_folder_with_an_error_that_is_no_refusal_is_failed() -> TestResult {
+        let found = list_level(&nowhere("error"), &["a\0b".into()])?;
+        assert!(found.refused.is_empty(), "{:?}", found.refused);
+        assert!(found.gone.is_empty(), "{:?}", found.gone);
+        assert_eq!(found.failed.len(), 1);
+        Ok(())
     }
 
     /// Also when it went later: then every folder still to be listed is gone with it, and

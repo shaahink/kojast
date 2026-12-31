@@ -61,6 +61,8 @@ On Linux a shared memory map that can be written keeps its file open, also after
 
 **Decision 7: such a folder is an entry like any other, is in the index's unlisted list, and has no entries below it in the index.** An entry below it counts as extra, even if a feed reported the name. Alternative: ignore whatever is below, which would hide names the user cannot list and leftovers from before access was lost. Could not be listed means refused by access. After any other error the folder is named with its reason, and entries below it may be stale.
 
+A name that cannot be one name on this system, as `a:b` from a disk that Linux wrote is on Windows, is no entry, nor is anything below it. It is named in `failed_entries`, so the answer is `partial`. The compare has no rule for it: no fixture can hold one.
+
 - Driver, OS tool and index must run as the same user. The Docker image runs as root, which can read everything, so tests with unreadable folders run all three under `setpriv` as an ordinary user.
 - `find` names the folder on stderr and exits 1. `dir /s` skips it silently and exits 0 [measured], so on Windows the unlisted list comes from the .NET script's access errors.
 
