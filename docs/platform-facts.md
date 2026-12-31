@@ -8,7 +8,7 @@ One line per fact about Linux, Windows and their tools, with the test that shows
 
 ## Linux and inotify
 
-All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`.
+All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`, those about mounted file systems in `mount_facts.rs`. Of the last, those that need root are ignored and run in the hosted run `mounts` alone.
 
 - Events of all folders come in the order of the changes: 8,000 events over 20 folders, made by one program. `events_arrive_in_order_across_folders`
 - Changes by eight threads at once come in the order of each thread, none is missing, and all come before a later one. `changes_by_several_threads_at_once_come_in_order_before_a_later_one`
@@ -35,7 +35,10 @@ All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`.
 - Looking at files and folders is not reported. `looking_at_files_and_folders_is_not_reported`
 - Names that are not Unicode, have a line break or are 255 bytes long are reported unchanged. `odd_names_are_reported_unchanged`
 - The creation and the closing of one file can come in two reads, so whoever sees a marker file created may not have its `CLOSE_WRITE` yet. Not tested: seen in a log of `kojast watch`, 3 of 38 rounds, and it cannot be forced.
-- A folder over the limit of watches is refused with "No space left on device" (error 28). Not tested: it needs a limit of its own; seen in `bench/results/raw/engine-w15-linux-2026-12-29.log`.
+- A folder over the limit of watches is refused with "No space left on device" (error 28), as root too. `a_folder_over_the_limit_of_watches_is_refused_with_no_space`, in the hosted run `mounts` only
+- A program that starts gets a folder in `/proc`, and neither that nor its end is reported to a watch of `/proc`. `a_program_that_starts_brings_no_event_about_its_folder_in_proc`
+- inotify(7) says that `/dev/pts` cannot be watched either. It can: a new terminal is reported. `a_new_terminal_is_reported_in_dev_pts`
+- `statfs` tells the kind of the file system a folder lies on, by a number that is the same for all in it. `a_folder_says_on_what_kind_of_file_system_it_lies`
 
 ## Windows and `ReadDirectoryChangesW`
 

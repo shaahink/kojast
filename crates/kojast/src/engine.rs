@@ -273,10 +273,12 @@ impl Watcher {
     }
 
     /// One that is closed by now is not named. A full table says nothing of the folder, and with few
-    /// watches all the tree would be listed twice for it.
+    /// watches all the tree would be listed twice for it. Nor does it pass that the file system of
+    /// a folder does not report every change.
     fn not_watched(&mut self, folder: &Path, error: &io::Error) {
         let is_named = self.live.not_watched(folder, error.to_string());
-        if is_named && error.kind() != io::ErrorKind::StorageFull {
+        let stands = [io::ErrorKind::StorageFull, io::ErrorKind::Unsupported];
+        if is_named && !stands.contains(&error.kind()) {
             self.live.watch_has_failed(folder);
         }
     }
@@ -1746,6 +1748,49 @@ mod tests {
         }
         fs::remove_dir_all(&folder)?;
         assert_eq!(left, [false, true]);
+        Ok(())
+    }
+
+    /// Its watch is there, and that it does not report every change does not pass. With a made-up
+    /// listing of `/`, so that nothing of the machine is walked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_does_not_report_every_change_is_named_and_read_once() -> TestResult {
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        let list = move |path: &Path| {
+            let is_root = path == Path::new("/");
+            counted.fetch_add(usize::from(!is_root), Ordering::SeqCst);
+            let name = if is_root { "proc" } else { "in it" };
+            let kind = if is_root { Kind::Folder } else { Kind::File };
+            Listing::Names(vec![(name.into(), seen(kind))])
+        };
+        let root = Root {
+            shown: "/".into(),
+            disk: "/".into(),
+        };
+        let (mut feed, _reader, place) = Feed::open(&root.disk)?;
+        feed.watch(Path::new(""))?;
+        let (post, messages) = channel();
+        let list_post = post.clone();
+        let listers = Listers::start_with(1, &root.disk, list, move |folder, point, listing| {
+            let listed = Message::Listed(folder, point, listing);
+            list_post.send(listed).is_ok()
+        })?;
+        let (mut watcher, questions) = watcher_of(root, feed, listers, place, post)?;
+        start(move || drop(watcher.serve(&messages)))?;
+        // Each question looks at the root, with success.
+        for _ in 0..20 {
+            let named = wait_until(&questions, "read", |answer| {
+                answer["pending"] == 0 && answer["entries"] == 2
+            })?;
+            assert_eq!(named["status"], "partial", "{named}");
+            let first = &named["unwatched_folders"]["first"];
+            assert_eq!(first[0]["path"], "proc", "{named}");
+            let why = first[0]["error"].as_str().ok_or("no reason")?;
+            assert!(why.starts_with("on another file system (proc)"), "{why}");
+        }
+        assert_eq!(count.load(Ordering::SeqCst), 1);
         Ok(())
     }
 

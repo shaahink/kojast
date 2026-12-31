@@ -138,9 +138,12 @@ fn run(
         })?;
     }
 
-    // An error ends it: without that there is no feed.
-    let watched = feed.watch(Path::new(""));
-    watched.map_err(|e| Error::io("watch", &root.shown, e))?;
+    // An error ends it: without that there is no feed. But for one that says that there is a
+    // feed, which misses some changes: it comes again and is named when the root is listed.
+    match feed.watch(Path::new("")) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+        watched => watched.map_err(|e| Error::io("watch", &root.shown, e))?,
+    }
     let hello = hello(&root.shown, &root.disk, PROTOCOL)?;
     let mut watcher = Watcher::new(root, feed, listers, latest)?;
     if let (Some(place), Some((service, complaints))) = (&mut place, &service) {
