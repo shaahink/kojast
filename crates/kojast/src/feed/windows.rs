@@ -212,13 +212,13 @@ impl Feed {
         Ok(events)
     }
 
-    /// The next file can get the short name of one that went under its long name, or whose
-    /// folder went, and no record says so.
+    /// The next file can get the short name of one that went under its long name, and no record
+    /// says so. That one can come back under its long name, and is then there without the short
+    /// one.
     fn forget_what_led_to(&mut self, events: &[Event]) {
         if let [Event::Name(path, _)] = events {
             self.led_to.retain(|short, (real, _)| {
-                let is_it = short.parent() == path.parent() && Some(&**real) == path.file_name();
-                !is_it && !short.starts_with(path)
+                short.parent() != path.parent() || Some(&**real) != path.file_name()
             });
         }
     }
@@ -311,14 +311,21 @@ impl Feed {
             let whole = path.join(&part);
             let now = self.real_name(&whole);
             if is_last && change == Change::Vanished {
-                // What the name still leads to is not what has lost it.
+                // What the name still leads to is not what has lost it. Nor is it known who did if
+                // the file that had it is gone too: that lost it without a record, and this one is
+                // about another.
                 let was = self.led_to.remove(&whole);
                 let was = was.filter(|was| !now.as_ref().is_ok_and(|now| now == was));
+                let is_there = |was: &(OsString, u64)| {
+                    let there = self.real_name(&path.join(&was.0));
+                    there.is_ok_and(|there| there == *was)
+                };
+                let was = was.filter(|was| was.0 == part || is_there(was));
                 // It was a real name if it was seen as one, or if the index has it as an entry and
                 // nothing has it now. Then this is an event like any other. A look for a short name
-                // can have found a new real one ahead of its record; but each that is found is
-                // taken for one record at the most, and the short name has a record too, so one is
-                // left over that finds none.
+                // can have found a new real one ahead of its record; but each that is found, and is
+                // not gone without a record, is taken for one record at the most, and the short
+                // name has a record too, so one is left over that finds none.
                 let is_real = match &was {
                     Some((name, _)) => *name == part,
                     None => is_settled(&whole) && now.is_err_and(|e| is_gone(&e)),
@@ -327,10 +334,6 @@ impl Feed {
                     path = whole;
                     break;
                 }
-                // If it led to a folder, what went below that may have been looked for in another.
-                self.led_to.retain(|short, _| {
-                    !short.starts_with(&path) || short.parent() == Some(path.as_path())
-                });
                 // Nobody can tell which name in that folder it was, and what has it now has an
                 // event of its own. The folder's listing says what is gone (rule 6 of
                 // `live.rs`), and has what was changed under this name when something else had
@@ -338,7 +341,7 @@ impl Feed {
                 // folder itself, and what replaces that has an event of its own too. But what was
                 // changed below another folder that had the name only reading all of it finds.
                 let gone = self.shortened.entry(path).or_default();
-                gone.in_depth |= is_known || was.is_some();
+                gone.in_depth |= is_known;
                 gone.ask_all |= was.is_none();
                 gone.files.extend(was.map(|(name, _)| name));
                 return None; // Kept back, see `let_go`.
@@ -1145,12 +1148,17 @@ mod tests {
 
     /// X-W45-7. The system gives the short name to the next file when the one that had it goes
     /// under its long name, and no record says so. What is done is looked at as soon as it is
-    /// done. In the last two the file goes under the short name of its folder, which is gone, or
+    /// done. In the second the file comes back. In the last two it goes under the short name of its folder, which is gone, or
     /// another folder's name, when that is looked at.
     #[test]
     fn a_short_name_that_the_next_file_got_leaves_no_old_size() -> TestResult {
         for (folder, steps) in [
             ("", "delete a_long_name"),
+            (
+                "",
+                "move a_long_name other, look, write a_long_name_two 1, look, \
+                 move other a_long_name",
+            ),
             ("", "move a_long_name some_other_name"),
             ("d/", "delete d/a_long_name"),
             ("d/", "move d/a_long_name a_long_name"),
