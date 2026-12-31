@@ -212,6 +212,7 @@ impl Watcher {
     /// of one event decides what the next record means. An empty batch means something
     /// too, see `feed.rs`.
     fn apply(&mut self, mut batch: &[u8]) -> Result<(), Error> {
+        let mut has_unseen = false;
         loop {
             let events = self.feed.next_events(&mut batch);
             for event in events.map_err(|e| self.broken("understand the changes of", e))? {
@@ -222,14 +223,18 @@ impl Watcher {
                 // Another folder may have its path by now.
                 let is_about_root = matches!(&event, Event::Name(path, _) if path == Path::new(""));
                 let disk = &self.root.disk;
-                self.live.apply(event, |path| look_for(&disk.join(path)))?;
+                self.live.apply(event, |path| {
+                    let seen = look_for(&disk.join(path));
+                    has_unseen |= matches!(seen, Look::Unreadable(_) | Look::Failed(_));
+                    seen
+                })?;
                 if is_about_root {
                     self.check_root()?; // Before its path is watched and listed again.
                 }
                 self.do_work()?;
             }
             if batch.is_empty() {
-                return Ok(());
+                return self.suspect_root(has_unseen);
             }
         }
     }
@@ -243,8 +248,20 @@ impl Watcher {
         if fault::WATCHED_LAST {
             self.watch(folder);
         }
+        let is_unseen = matches!(listing, Listing::Refused(_) | Listing::Failed(_));
         self.live.listed(folder, point, listing)?;
-        self.do_work()
+        self.do_work()?;
+        self.suspect_root(is_unseen)
+    }
+
+    /// If something could not be seen, the cause may be above the root and pass before anybody
+    /// asks. A look at the root now fails too then, and the next that succeeds has it all asked
+    /// for again.
+    fn suspect_root(&mut self, has_unseen: bool) -> Result<(), Error> {
+        match has_unseen && !self.latest.last_look_failed() {
+            true => self.check_root(),
+            false => Ok(()),
+        }
     }
 
     fn watch(&mut self, folder: &Path) {
@@ -1491,7 +1508,10 @@ mod tests {
         let_looks_fail(&watcher.root.disk, false);
         fs::remove_dir_all(&folder)?;
         listed?;
-        assert!(has_looked, "nobody knows that the cause may be above the root");
+        assert!(
+            has_looked,
+            "nobody knows that the cause may be above the root"
+        );
         Ok(())
     }
 

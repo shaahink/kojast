@@ -6,14 +6,15 @@
 //! look at the root finds it. It counts as unapplied until a snapshot that has it is published.
 //!
 //! A look at the root that fails with an error that says nothing about it ends nothing. The
-//! root is then among the unwatched folders of every answer until a look succeeds. The owner is
-//! not told, so nothing is listed for it.
+//! root is then among the unwatched folders of every answer until a look succeeds. Its cause can
+//! have made looks below the root fail too, and no event says that it has passed. So the look
+//! that succeeds is then news, if there is anything that it could put right.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use kojast_core::live::{Event, Live};
+use kojast_core::live::{Change, Event, Live};
 use kojast_core::{Index, Problem, ProblemsByPath};
 
 use crate::protocol::{Following, Problems, Report, State, Trust};
@@ -131,6 +132,9 @@ struct Held {
     /// Why the last look at the root failed, if it did. Kept here and not by the owner, so that
     /// no answer comes between the look and the naming.
     look_failed: Option<String>,
+    /// Whether anything can have been looked at below the root since the last look at it that
+    /// succeeded. Not since the first that failed: nobody may have asked before that.
+    may_have_missed: bool,
     /// The engine ends, so nothing is answered any more.
     is_over: bool,
 }
@@ -159,6 +163,26 @@ impl Held {
         self.look_failed.is_none() && state == State::Live
     }
 
+    /// Whether nothing waits to be looked at, as far as anybody but the owner can tell. The root
+    /// is asked for again while it is unwatched.
+    fn is_settled(&self) -> bool {
+        let snapshot = &self.snapshot;
+        let is_quiet = self.unapplied == 0 && snapshot.waiting == 0 && snapshot.scanned;
+        is_quiet && !snapshot.unwatched.contains_key(Path::new(""))
+    }
+
+    /// Whether the cause of the failed looks at the root can have lost anything below it. What
+    /// is lost is named, but what is not published yet may be too.
+    fn has_missed(&self) -> bool {
+        let named = [
+            &self.snapshot.failed,
+            &self.snapshot.refused,
+            &self.snapshot.unwatched,
+        ];
+        let is_named = named.iter().any(|problems| !problems.is_empty());
+        self.may_have_missed && (is_named || !self.is_settled())
+    }
+
     /// To be called before something becomes known that ends being live.
     fn keep_time(&mut self, now: i64) {
         if self.is_live() {
@@ -173,13 +197,15 @@ impl Latest {
         clock: impl Fn() -> i64 + Send + Sync + 'static,
         root: impl FnMut() -> io::Result<Option<Event>> + Send + 'static,
     ) -> Self {
-        let held = Held {
+        let mut held = Held {
             snapshot: Arc::new(first),
             unapplied: 0,
             live_at: clock(),
             look_failed: None,
+            may_have_missed: false,
             is_over: false,
         };
+        held.may_have_missed = !held.is_settled();
         Latest {
             root: Mutex::new(Box::new(root)),
             held: Mutex::new(held),
@@ -205,17 +231,32 @@ impl Latest {
         let mut held = self.lock();
         held.keep_time((self.clock)());
         held.unapplied += 1;
+        held.may_have_missed = true;
     }
 
-    /// What came of the latest look at the root: why it failed, if it did, or whether it found
-    /// news, which counts as in [`Latest::raise`]. In one hold, so nothing is live between.
-    fn looked(&self, failed: Option<String>, has_news: bool) {
+    /// Keeps why the latest look at the root failed.
+    fn look_failed(&self, why: String) {
         let mut held = self.lock();
-        if failed.is_some() || has_news {
+        held.keep_time((self.clock)());
+        held.look_failed = Some(why);
+    }
+
+    /// The latest look at the root succeeded and found `news`, if any. Gives the news there is
+    /// for the owner, which is counted as in [`Latest::raise`]. In one hold, so nothing is live
+    /// between. If it is the first after one that failed, and something can be lost, the root
+    /// counts as touched: that has it listed, and what failed below it, and not the tree.
+    fn look_succeeded(&self, news: Option<Event>) -> Option<Event> {
+        let mut held = self.lock();
+        let has_missed = held.look_failed.is_some() && held.has_missed();
+        let touched = || Event::Name(PathBuf::new(), Change::Touched);
+        let news = news.or_else(|| has_missed.then(touched));
+        if news.is_some() {
             held.keep_time((self.clock)());
+            held.unapplied += 1;
         }
-        held.look_failed = failed;
-        held.unapplied += usize::from(has_news);
+        held.look_failed = None;
+        held.may_have_missed = !held.is_settled();
+        news
     }
 
     /// Whether the last look at the root said nothing about it.
@@ -264,13 +305,12 @@ impl Latest {
                 Ok(news) => {
                     #[cfg(test)]
                     self.after_look.call();
-                    self.looked(None, news.is_some());
-                    return news.map(|event| tell(Ok(event)));
+                    return self.look_succeeded(news).map(|event| tell(Ok(event)));
                 }
                 Err(e) if !is_gone(&e) => {
                     #[cfg(test)]
                     self.after_look.call();
-                    self.looked(Some(e.to_string()), false);
+                    self.look_failed(e.to_string());
                     return None;
                 }
                 Err(e) => e,
@@ -309,11 +349,10 @@ impl Hook {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::sync::Weak;
     use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-    use kojast_core::live::{Change, Listing, Work};
+    use kojast_core::live::{Listing, Work};
 
     use super::*;
 
