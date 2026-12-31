@@ -12,7 +12,8 @@
 //! - `Feed::next_events` takes one record off a batch and says it as events, with
 //!   paths relative to the root. It is called just before those events are applied,
 //!   because what a record means can depend on the events before it. It is called for
-//!   an empty batch too: on Windows that is how the system says that changes were lost.
+//!   an empty batch too: on Windows that is how the system says that changes were lost,
+//!   on Linux how the reader says that something was mounted or unmounted.
 //! - `Feed::hold` opens the root for a moment, if it is still the same folder, to look or watch
 //!   below it through that. If `ROOT_CAN_BE_AWAY`, only that tells a name that is not there from a
 //!   root that was not there.
