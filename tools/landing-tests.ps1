@@ -73,6 +73,7 @@ switch ("$($all[0]) $($all[1])") {
     }
     'run view' {
         if ($all -contains '--log-failed') { "linux`tThe gate, quick`t2026 test live::a_red_one ... FAILED"; break }
+        if ($all[2] -eq '12') { Json $s.named; break } # The run that a gate line names.
         $isFull = $all[2] -eq '200'
         $run = $isFull ? $s.full : $s.quick
         Json @{ headSha = Head 'task/t9'; event = $isFull ? 'workflow_dispatch' : 'pull_request'
@@ -86,8 +87,8 @@ function Job($name, $conclusion = 'success') {
     @{ name = $name; conclusion = $conclusion; steps = @(@{ name = 'The gate'; conclusion = $conclusion }) }
 }
 function Run($jobs, $conclusion = 'success') { @{ status = 'completed'; conclusion = $conclusion; jobs = @($jobs) } }
-function Check($name, $conclusion = 'SUCCESS', $started = '2026-12-31T00:00:00Z', $status = 'COMPLETED') {
-    @{ __typename = 'CheckRun'; workflowName = 'ci'; name = $name; status = $status; conclusion = $conclusion; startedAt = $started }
+function Check($name, $conclusion = 'SUCCESS', $started = '2026-12-31T00:00:00Z', $status = 'COMPLETED', $workflow = 'ci') {
+    @{ __typename = 'CheckRun'; workflowName = $workflow; name = $name; status = $status; conclusion = $conclusion; startedAt = $started }
 }
 function Run-FullGate($windows = 'success', $names = @('full-gate, ubuntu-26.04', 'full-gate, windows-2025')) {
     Run @((Job $names[0]), (Job $names[1] $windows)) $windows
@@ -148,7 +149,9 @@ function New-World {
         [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace(($from -replace '\\', '/'), ($to -replace '\\', '/')))
     }
     Set-Places $w $to
-    $w.state = @{ origin = $w.origin; lock = "$($w.main)/target/run/landing.lock"; title = 'T9: a change'; base = 'phase-4'; fork = $false; pr = $true; phasePr = $true
+    $named = Run-FullGate
+    $named.headSha = $w.gated; $named.workflowName = 'ci'; $named.event = 'workflow_dispatch'
+    $w.state = @{ named = $named; origin = $w.origin; lock = "$($w.main)/target/run/landing.lock"; title = 'T9: a change'; base = 'phase-4'; fork = $false; pr = $true; phasePr = $true
         body = "Older words.`n"; started = $false; staleHead = $false; rollup = @((Check linux), (Check windows), (Check nightly 'SKIPPED'))
         quick = Run @((Job linux), (Job windows), (Job nightly 'skipped')); full = Run-FullGate }
     $w
@@ -400,6 +403,25 @@ $tests = [ordered]@{
         Set-Notes $w ((Notes $w.gated) -replace '(?m)^gate:.*$', 'gate:     hosted full gate, run 12: windows GREEN, linux GREEN; before it run 11: linux RED')
         Assert-Lands $w | Out-Null
     }
+    'a hosted run that the gate names is looked at'               = {
+        $w = New-World
+        Set-Notes $w ((Notes $w.gated) -replace '(?m)^gate:.*$', 'gate:     hosted full gate, run 12: windows GREEN, linux GREEN')
+        $good = $w.state.named
+        $two = 'full-gate, ubuntu-26.04', 'full-gate, windows-2025'
+        foreach ($wrong in @{ jobs = (Run-FullGate 'failure').jobs; conclusion = 'failure' }, @{ jobs = (Run-FullGate 'failure').jobs }, @{ jobs = @((Job $two[0])) },
+            @{ jobs = (Run-FullGate 'success' @('quick gate, linux', 'tests-20, windows-2025')).jobs }, @{ headSha = '1' * 40 }, @{ workflowName = 'other' },
+            @{ status = 'in_progress'; conclusion = '' }) {
+            $w.state.named = $good.Clone()
+            foreach ($key in $wrong.Keys) { $w.state.named[$key] = $wrong[$key] }
+            Save-State $w
+            Assert-Refused $w 'run 12'
+        }
+        $w.state.named = $good; Save-State $w
+        Set-Content "$($w.root)/bin/fail" '^run view 12'
+        Assert-Refused $w 'run view'
+        Remove-Item "$($w.root)/bin/fail"
+        Assert-Lands $w | Out-Null
+    }
     'a commit that is not the gated one, byte for byte, is refused' = {
         # Each writes a change in one of two ways that git range-diff takes for the same.
         $ways = @{
@@ -499,7 +521,17 @@ $tests = [ordered]@{
         }
         $w.state.rollup = @(Check linux); Save-State $w
         Assert-Refused $w 'check windows'
-        $w.state.rollup = $good + (Check linux 'FAILURE' '2026-12-30T00:00:00Z'); Save-State $w
+        foreach ($name in 'linux', 'windows') {
+            # Red in one run of this head is red, whatever another run or another workflow says.
+            $w.state.rollup = $good + (Check $name 'FAILURE' '2026-12-30T00:00:00Z'); Save-State $w
+            Assert-Refused $w "check $name"
+            $w.state.rollup = @($good | Where-Object name -NE $name) + (Check $name 'FAILURE') + (Check $name 'SUCCESS' $late 'COMPLETED' 'other'); Save-State $w
+            Assert-Refused $w "check $name"
+            $w.state.rollup = @($good | Where-Object name -NE $name) + (Check $name 'SUCCESS' $late 'COMPLETED' 'other'); Save-State $w
+            Assert-Refused $w "check $name"
+        }
+        # A run that a newer one cancelled is not red.
+        $w.state.rollup = $good + (Check linux 'CANCELLED' '2026-12-30T00:00:00Z'); Save-State $w
         Assert-Lands $w | Out-Null
     }
 
@@ -508,6 +540,7 @@ $tests = [ordered]@{
         # GitHub gives no answer just after the merge, and then one step fails.
         foreach ($fail in '^pr view .*mergeCommit', '^issue (comment|view) 38', '^pr comment 7') {
             $w = New-World
+            Add-ToPhase $w { Put "$($w.main)/docs/other.md" 'x' } # So the head that was merged is not the worker's.
             Set-Content "$($w.root)/bin/fail" $fail
             $r = Invoke-Tool $w land -Task T9
             $merged = "$(Get-Content "$($w.root)/bin/merged")"
@@ -536,6 +569,29 @@ $tests = [ordered]@{
         Assert ($r.code -eq 0 -and (Get-Everything $w) -eq $before) "the dry run changed something: $($r.out)"
         Assert-Lands $w | Out-Null
         Assert (@(@(Calls $w) -match '^issue comment').Count -eq 2 -and -not (Test-Path "$($w.task)/target")) 'the steps were not done'
+    }
+
+    'commits that no pull request holds are not called landed'    = {
+        foreach ($pushed in $false, $true) {
+            $w = New-World
+            if ($pushed) { Add-ToPhase $w { Put "$($w.main)/docs/other.md" 'x' } }
+            Assert-Lands $w | Out-Null
+            Edit-Line $w.task 20 'new work'; Commit $w.task 'T9: more' | Out-Null
+            Put "$($w.task)/target/debug/built" 'x'
+            if ($pushed) { Git-At $w.main push -q origin task/t9 }
+            $before = @(Get-Content "$($w.root)/bin/done.log" | Where-Object { $_ -notmatch ' (list|view) ' }), @(Get-Content "$($w.root)/bin/docker.log") | ForEach-Object Count
+            $r = Invoke-Tool $w land -Task T9
+            Assert ($r.code -eq 1 -and $r.out -match 'refused: .*no pull request holds') "pushed ${pushed}: exit code $($r.code): $($r.out)"
+            Assert (Test-Path "$($w.task)/target/debug/built") "pushed ${pushed}: the new build output is gone"
+            $after = @(Get-Content "$($w.root)/bin/done.log" | Where-Object { $_ -notmatch ' (list|view) ' }), @(Get-Content "$($w.root)/bin/docker.log") | ForEach-Object Count
+            Assert ("$after" -eq "$before") "pushed ${pushed}: something was posted or deleted"
+        }
+        # The pushed head lands, and the checkout has a commit more: its build output stays.
+        $w = New-World
+        Edit-Line $w.task 20 'not pushed'; Commit $w.task 'T9: more' | Out-Null
+        $r = Invoke-Tool $w land -Task T9
+        Assert ($r.code -eq 3 -and $r.out -match 'left:' -and (Test-Path "$($w.root)/bin/merged")) "exit code $($r.code): $($r.out)"
+        Assert ((Test-Path "$($w.task)/target/debug/built") -and -not (Test-Path "$($w.root)/bin/docker.log")) 'the build output of new work is gone'
     }
 
     # What is deleted.
@@ -580,6 +636,28 @@ $tests = [ordered]@{
         Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task "for the Blue`nHeron" | Out-Null
         Git-At $w.main push -q origin task/t9
         Assert-Refused $w 'list of names'
+    }
+    'a name in disguise is not posted'                            = {
+        $w = New-World
+        Put "$($w.root)/names.txt" "ZanzibarPlan`nBlue Heron`nJos$([char]0xE9)Plan`n\bAnn\b"
+        $marks = 0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0x200E, 0xFEFF, 0x2800, 0x3164, 0x115F, 0x1B, 0x34F, 0xFE0F, 0x180E | ForEach-Object { "$([char]$_)" }
+        $marks += [char]::ConvertFromUtf32(0xE0020)
+        $texts = @($marks | ForEach-Object { "the Zanzi${_}barPlan" }) + @($marks[0, 1, 7] | ForEach-Object { "the Blue${_}Heron"; "the Blue ${_} Heron" })
+        $texts += "Jose$([char]0x301)Plan", "the Zanzibar$([char]0x0B)Plan", "the Zanzibar$([char]0x2028)Plan", 'the Zanzi barPlan', 'Z a n z i b a r P l a n', 'A n n said',
+            "$([char]0xFF3A)anzibarPlan", 'BLUEHERON'
+        # Together they are one call of the script for each text; the function is the same.
+        $script = "param(`$Tools, `$Main, `$Texts); . `"`$Tools/land.ps1`" -Repo `$Main; foreach (`$t in Get-Content -Raw `$Texts | ConvertFrom-Json) { [string](Find-NameRule `$t) }"
+        Set-Content "$($w.root)/ask.ps1" $script
+        $env:KOJAST_PRIVATE_NAMES = "$($w.root)/names.txt"
+        $ask = { param($all) ConvertTo-Json @($all) | Set-Content "$($w.root)/texts.json"; @(pwsh -NoProfile -File "$($w.root)/ask.ps1" $PSScriptRoot $w.main "$($w.root)/texts.json") }
+        $rules = & $ask $texts
+        Assert ($rules.Count -eq $texts.Count) "answers: $($rules -join ' / ')"
+        foreach ($i in 0..($texts.Count - 1)) { Assert $rules[$i] "passed: $($texts[$i] | ConvertTo-Json -EscapeHandling EscapeNonAscii)" }
+        # What only looks alike when all spaces are gone is no name.
+        $fine = & $ask @('we can now plan', 'an item, a plan and a heron')
+        Assert (-not ($fine -join '')) "refused without a name: $($fine -join ' / ')"
+        $r = Invoke-Tool $w land -Say $texts[1]
+        Assert ($r.code -eq 1 -and $r.out -match 'refused: .*list of names' -and $r.out -notmatch 'Zanz' -and -not (@(Calls $w) -match 'comment')) "it was posted: $($r.out)"
     }
     'a row with a private name is not folded'                     = {
         $w = New-World
@@ -628,10 +706,41 @@ $tests = [ordered]@{
         $before = Get-Everything $w
         $r = Invoke-Tool $w fold
         Assert ($r.code -eq 0 -and (Get-Everything $w) -eq $before) "a row was added again: $($r.out)"
+        # In every kind of markup, at the place of the row's own id.
+        $path = "$($w.main)/docs/decisions.md"
+        $text = Get-Content -Raw $path
+        foreach ($cell in '_K-T9-1_', '__K-T9-1__', '*K-T9-1*', '`K-T9-1`', '~~K-T9-1~~', '[_K-T9-1_][k]', '<b id="K1">K-T9-1</b>', 'Row K-T9-1') {
+            Put $path ($text -replace '\| \[K-T9-1\]\(#k\) and more \|', "| $cell |").TrimEnd()
+            $before = Get-Everything $w
+            Assert ((Invoke-Tool $w fold).code -eq 0 -and (Get-Everything $w) -eq $before) "added again beside $cell"
+        }
         # K-T9-1 is not K-T9-10.
         Put "$($w.main)/$notesPath" ((Notes $w.gated) -replace '(\| K-T9-1)( .*)', "`$1`$2`n`${1}0`$2")
         Assert ((Invoke-Tool $w fold).code -eq 0) 'the third fold failed'
         Assert (@((Get-Content "$($w.main)/docs/decisions.md") -match '^\| K-T9-10 \|').Count -eq 1) 'K-T9-10 was taken for K-T9-1'
+    }
+    'a row that is only cited is folded'                          = {
+        $w = New-World
+        Put "$($w.main)/$notesPath" ((Notes $w.gated '#37' "- L-T9-2, Fixed: The rest of L-T9-1.`n- L-T9-1, Added: The first.") -replace '\| One \|', '| As X-T9-1 |')
+        $path = "$($w.main)/docs/decisions.md"
+        Put $path ((Get-Content -Raw $path).TrimEnd() + "`n| K171, was K-T9-1 | d | e | f | g | h |")
+        $r = Invoke-Tool $w fold
+        Assert ($r.code -eq 0 -and $r.out -match '4 rows added') "exit code $($r.code): $($r.out)"
+        $log = Get-Content "$($w.main)/CHANGELOG.md"
+        Assert (@($log -match '^- The first\. <!-- L-T9-1 -->$').Count -eq 1 -and @($log -match 'L-T9-2 -->$').Count -eq 1) 'a row of the changelog is lost'
+        Assert (@((Get-Content $path) -match '^\| K-T9-1 \|').Count -eq 1) 'the decision is lost'
+        Assert ((Invoke-Tool $w fold).out -match '0 rows added') 'the second fold added a row'
+    }
+    'two rows of a new kind get one heading'                      = {
+        foreach ($end in '', "`n", "`r`n", "`n`n") {
+            $w = New-World
+            Put "$($w.main)/$notesPath" (Notes $w.gated '#37' "- L-T9-1, Added: One.`n- L-T9-2, Added: Two.`n- L-T9-3, Security: Three.")
+            [IO.File]::WriteAllText("$($w.main)/CHANGELOG.md", "# C`n`n## Unreleased: phase four`n`n### Fixed`n`n- Old.$end")
+            Assert ((Invoke-Tool $w fold).code -eq 0) 'the fold failed'
+            $now = [IO.File]::ReadAllText("$($w.main)/CHANGELOG.md") -replace "`r"
+            $want = "# C`n`n## Unreleased: phase four`n`n### Fixed`n`n- Old.`n`n### Added`n`n- One. <!-- L-T9-1 -->`n- Two. <!-- L-T9-2 -->`n`n### Security`n`n- Three. <!-- L-T9-3 -->"
+            Assert ($now.TrimEnd() -ceq $want) "not as wanted: $($now | ConvertTo-Json)"
+        }
     }
     'a fold only adds bytes'                                      = {
         $w = New-World
