@@ -423,7 +423,8 @@ mod tests {
     }
 
     /// The roots, as the disk is read, of the engines whose look at the root fails now, with an
-    /// error that says nothing about it. No system can be made to give one.
+    /// error that says nothing about it. On Linux a folder above the root that is shut gives one, see
+    /// `what_changed_while_the_folder_above_the_root_was_shut_is_not_lost`. Here each step is held.
     static LOOK_FAILS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
     fn may_look(root: &Path) -> std::io::Result<()> {
@@ -1411,6 +1412,99 @@ mod tests {
         assert_eq!(failed, Ok(()));
         let error = listed.err().ok_or("the other folder was indexed")?;
         assert!(error.to_string().contains("keep watching"), "{error}");
+        Ok(())
+    }
+
+    /// The folder above the root is shut, a file changes, and the folder is opened again before
+    /// anybody asks. The owner has seen the look at the file fail, so the first who asks must not
+    /// be told that all is applied.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_was_lost_while_nobody_asked_is_asked_for_again() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let above = std::env::temp_dir().join(format!("kojast-shut-{}", std::process::id()));
+        fs::create_dir_all(above.join("root"))?;
+        let disk = fs::canonicalize(above.join("root"))?;
+        fs::write(disk.join("a"), "x")?;
+        let mut file = fs::OpenOptions::new().append(true).open(disk.join("a"))?;
+        let (feed, mut reader, place) = Feed::open(&disk)?;
+        let (send, batches) = channel();
+        start(move || while send.send(reader.next()).is_ok() {})?;
+        let listers = Listers::start_with(1, &disk, |_| Listing::Gone, |_, _, _| true)?;
+        let root = Root {
+            shown: disk.clone(),
+            disk: disk.clone(),
+        };
+        let (owner, messages) = channel();
+        let (mut watcher, questions) = watcher_of(root, feed, listers, place, owner)?;
+        watcher.do_work()?; // Watches the root. Its listing is given by hand.
+        watcher.live = root_listed(&[])?;
+        assert!(watcher.publish()?);
+        let status = || json_of(questions.answer("status", usize::MAX));
+        assert_eq!(status()?["status"], "complete");
+
+        let shut = |mode| fs::set_permissions(&above, fs::Permissions::from_mode(mode));
+        shut(0)?;
+        let written = std::io::Write::write_all(&mut file, b"more");
+        drop(file);
+        let limit = Instant::now() + Duration::from_secs(30);
+        let mut applied = Ok(());
+        while !watcher.live.failed.contains_key(Path::new("a")) && Instant::now() < limit {
+            if let Ok(Ok(batch)) = batches.recv_timeout(Duration::from_secs(1)) {
+                watcher.latest.raise();
+                applied = applied.and(watcher.apply(&batch).map_err(|e| e.to_string()));
+                watcher.applied += 1;
+            }
+        }
+        shut(0o700)?;
+        written?;
+        applied?;
+        assert!(watcher.publish()?);
+        assert!(watcher.live.failed.contains_key(Path::new("a")));
+        let healed = status()?;
+        fs::remove_dir_all(&above)?;
+        assert_eq!(healed["state"], "behind", "{healed}");
+        let touched = Event::Name(PathBuf::new(), Change::Touched);
+        let news = messages.try_recv().map_err(|_| "the owner is not told")?;
+        assert!(matches!(news, Message::Root(Ok(event)) if event == touched));
+        Ok(())
+    }
+
+    /// The same for a folder that cannot be listed: the look that tells comes at once, by the
+    /// owner, and not with the next question.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn the_root_is_looked_at_when_a_folder_cannot_be_listed() -> TestResult {
+        let (folder, mut watcher, ..) = loose_engine("kojast-unlisted")?;
+        while watcher.live.next_work().is_some() {} // Of the lists that were given by hand.
+        let news = Event::Name("d".into(), Change::Touched);
+        watcher.live.apply(news, |_| seen(Kind::Folder))?;
+        let point = std::iter::from_fn(|| watcher.live.next_work()).find_map(|work| match work {
+            Work::List(_, point) => Some(point),
+            _ => None,
+        });
+        let point = point.ok_or("it is not asked for")?;
+        watcher.listers.ask("d".into(), point)?;
+        let_looks_fail(&watcher.root.disk, true);
+        let listed = watcher.listed(Path::new("d"), point, Listing::Refused("no".into()));
+        let has_looked = watcher.latest.last_look_failed();
+        let_looks_fail(&watcher.root.disk, false);
+        fs::remove_dir_all(&folder)?;
+        listed?;
+        assert!(has_looked, "nobody knows that the cause may be above the root");
+        Ok(())
+    }
+
+    /// A root that was deleted while its folder is still held open.
+    #[cfg(windows)]
+    #[test]
+    fn a_look_at_a_root_that_was_deleted_says_that_it_is_gone() -> TestResult {
+        let folder = std::env::temp_dir().join(format!("kojast-deleted-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let (_feed, _reader, mut place) = Feed::open(&fs::canonicalize(&folder)?)?;
+        fs::remove_dir(&folder)?;
+        let error = place.look().err().ok_or("it is still there")?;
+        assert!(crate::walk::is_gone(&error), "{error:?}");
         Ok(())
     }
 

@@ -540,6 +540,81 @@ mod tests {
         Ok(())
     }
 
+    /// The age is counted from the news, though the index was live and nobody asked for an hour.
+    #[test]
+    fn news_of_the_root_after_an_idle_hour_is_not_an_hour_old() -> TestResult {
+        let time = Arc::new(AtomicI64::new(100));
+        let clock = Arc::clone(&time);
+        let news = Event::Name(PathBuf::new(), Change::Unsure);
+        let clock = move || clock.load(Ordering::SeqCst);
+        let latest = Latest::new(snapshot(true)?, clock, looks(vec![Ok(Some(news))]));
+        time.store(3700, Ordering::SeqCst);
+        assert_eq!(latest.look_at_root(|_| ()), Some(()));
+        time.store(3702, Ordering::SeqCst);
+        let reading = latest.read().ok_or("it is over")?;
+        assert_eq!((reading.taken_at, reading.now), (3700, 3702));
+        Ok(())
+    }
+
+    /// What makes a look at the root fail makes the looks below it fail too. So the root is
+    /// touched when it has healed, but only if something can have failed since the last look
+    /// that succeeded, whichever came first, the change or the look.
+    #[test]
+    fn a_root_that_heals_is_touched_if_something_may_be_lost() -> TestResult {
+        let touched = Event::Name(PathBuf::new(), Change::Touched);
+        let with_failed = || -> Result<Snapshot, Box<dyn std::error::Error>> {
+            let mut snapshot = snapshot(true)?;
+            snapshot.failed.insert("a".into(), "no".into());
+            Ok(snapshot)
+        };
+        // Whether a name failed long ago, whether a change comes before the look that fails or
+        // after it, whether it is published, and whether it failed.
+        for (is_old, before, after, is_published, fails, expected) in [
+            (false, false, false, false, false, None),
+            (true, false, false, false, false, None),
+            (false, true, false, true, false, None),
+            (false, true, false, true, true, Some(&touched)),
+            (false, false, true, true, true, Some(&touched)),
+            (false, true, false, false, false, Some(&touched)),
+            (false, false, true, false, false, Some(&touched)),
+        ] {
+            let failed = Err(io::Error::other("on purpose"));
+            let looks = looks(vec![Ok(None), failed]);
+            let first = if is_old {
+                with_failed()?
+            } else {
+                snapshot(true)?
+            };
+            // A change before the last look that succeeds says nothing of what comes later.
+            let latest = Latest::new(snapshot(true)?, || 1, looks);
+            latest.raise();
+            assert!(latest.publish(first, 1));
+            let look = || latest.look_at_root(|news| news.ok()).flatten();
+            assert_eq!(look(), None);
+            if before {
+                latest.raise();
+            }
+            assert_eq!(look(), None);
+            if after {
+                latest.raise();
+            }
+            if is_published {
+                let next = if fails {
+                    with_failed()?
+                } else {
+                    snapshot(true)?
+                };
+                assert!(latest.publish(next, 1));
+            }
+            let case = (is_old, before, after, is_published, fails);
+            assert_eq!(look().as_ref(), expected, "{case:?}");
+            let unapplied = latest.read().map(|reading| reading.unapplied);
+            let waits = usize::from(!is_published && (before || after));
+            assert_eq!(unapplied, Some(waits + usize::from(expected.is_some())));
+        }
+        Ok(())
+    }
+
     /// Else the next to look finds the root well, and then this one names it with nobody to
     /// take that back.
     #[test]

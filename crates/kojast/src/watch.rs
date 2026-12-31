@@ -215,6 +215,101 @@ mod tests {
 
     use super::*;
 
+    /// Issue 45, as a user can meet it: the folder above the root cannot be entered for a while.
+    /// Every look at a path below it fails then, that at the root and those that events ask for,
+    /// while a program that is in the root goes on. Nothing may stay lost when that has passed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_changed_while_the_folder_above_the_root_was_shut_is_not_lost()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        const LIMIT: Duration = Duration::from_secs(30);
+
+        let above = std::env::temp_dir().join(format!("kojast-above-{}", std::process::id()));
+        let root = above.join("root");
+        for folder in ["d/sub", "e"] {
+            fs::create_dir_all(root.join(folder))?;
+        }
+        for file in ["a", "d/f", "d/sub/g", "e/h"] {
+            fs::write(root.join(file), "x")?;
+        }
+        let (commands, mut ask) = io::pipe()?;
+        let (answers, out) = io::pipe()?;
+        let watched = root.clone();
+        start(move || drop(watch(&watched, None, io::BufReader::new(commands), out)))?;
+        let (send, lines) = channel();
+        start(move || {
+            let mut lines = io::BufReader::new(answers).lines();
+            while lines.next().is_some_and(|line| send.send(line).is_ok()) {}
+        })?;
+        let mut answer =
+            |question: &str| -> std::result::Result<String, Box<dyn std::error::Error>> {
+                if !question.is_empty() {
+                    writeln!(ask, "{question}")?;
+                }
+                let line = lines.recv_timeout(LIMIT);
+                Ok(line.map_err(|e| format!("no answer to {question:?}: {e}"))??)
+            };
+        let hello = answer("")?;
+        // The last answer, right or not.
+        let mut until =
+            |parts: &[&str]| -> std::result::Result<String, Box<dyn std::error::Error>> {
+                let begin = Instant::now();
+                loop {
+                    let status = answer("status")?;
+                    let is_so = parts.iter().all(|part| status.contains(part));
+                    if is_so || begin.elapsed() > LIMIT {
+                        return Ok(status);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+        let whole = |entries: &'static str| [r#""status":"complete""#, entries];
+
+        let mut inside = Command::new("sh")
+            .args([
+                "-c",
+                "read go; : > passing; rm passing; echo x >> a; chmod 700 d",
+            ])
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let before = until(&whole(r#""entries":7,"#))?;
+        let shut = |mode| fs::set_permissions(&above, fs::Permissions::from_mode(mode));
+        shut(0)?;
+        let look = fs::metadata(&root).map_err(|e| e.kind());
+        let told = inside.stdin.take().map(|mut input| writeln!(input, "go"));
+        let changed = inside.wait();
+        // Until the last of the changes is applied: the look at `d` has failed too.
+        let during = until(&[r#"{"path":"d","#, r#""unwatched_folders":{"count":1,"#]);
+        shut(0o700)?;
+        let healed = until(&whole(r#""entries":7,"#));
+        fs::write(root.join("d/later"), "x")?;
+        let later = until(&whole(r#""entries":8,"#));
+        fs::remove_dir_all(&above)?;
+
+        assert!(hello.starts_with(r#"{"watching":"#), "{hello}");
+        assert!(before.contains(r#""entries":7,"#), "{before}");
+        let refused = io::ErrorKind::PermissionDenied;
+        assert_eq!(
+            look.err(),
+            Some(refused),
+            "this user can enter a folder that is shut"
+        );
+        told.ok_or("no input")??;
+        assert!(changed?.success());
+        let during = during?;
+        assert!(during.contains(r#"{"path":"d","#), "{during}");
+        for (status, entries) in [(healed?, r#""entries":7,"#), (later?, r#""entries":8,"#)] {
+            let is_whole = whole(entries).iter().all(|part| status.contains(part));
+            assert!(is_whole, "still lost: {status}");
+        }
+        Ok(())
+    }
+
     /// The record notes how many batches were known to wait while it was written.
     #[test]
     fn a_batch_is_counted_before_it_is_recorded() {
