@@ -524,7 +524,7 @@ $tests = [ordered]@{
         Git-At $w.main push -q -f origin task/t9
         Assert-Refused $w 'outgoing.ps1'
         $w = New-World # In the message of a commit.
-        Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task 'for ZanzibarPlan' | Out-Null
+        Put "$($w.task)/$notesPath" ((Notes $w.gated) + "`nmore"); Commit $w.task 'for the Zanzibar Plan' | Out-Null # outgoing.ps1 itself does not know it so
         Git-At $w.main push -q origin task/t9
         Assert-Refused $w 'list of names'
     }
@@ -880,11 +880,11 @@ $tests = [ordered]@{
     'two rows of a new kind get one heading'                      = {
         foreach ($end in '', "`n", "`r`n", "`n`n") {
             $w = New-World
-            Put "$($w.main)/$notesPath" (Notes $w.gated '#37' "- L-T9-1, Added: One.`n- L-T9-2, Added: Two.`n- L-T9-3, Security: Three.")
+            Put "$($w.main)/$notesPath" (Notes $w.gated '#37' "- L-T9-1, Added: One.`n- L-T9-2, Added: Two.`n- L-T9-3, Security: Three.`n- L-T9-4, Security: Four.")
             [IO.File]::WriteAllText("$($w.main)/CHANGELOG.md", "# C`n`n## Unreleased: phase four`n`n### Fixed`n`n- Old.$end")
             Assert ((Invoke-Tool $w fold).code -eq 0) 'the fold failed'
             $now = [IO.File]::ReadAllText("$($w.main)/CHANGELOG.md") -replace "`r"
-            $want = "# C`n`n## Unreleased: phase four`n`n### Fixed`n`n- Old.`n`n### Added`n`n- One. <!-- L-T9-1 -->`n- Two. <!-- L-T9-2 -->`n`n### Security`n`n- Three. <!-- L-T9-3 -->"
+            $want = "# C`n`n## Unreleased: phase four`n`n### Added`n`n- One. <!-- L-T9-1 -->`n- Two. <!-- L-T9-2 -->`n`n### Fixed`n`n- Old.`n`n### Security`n`n- Three. <!-- L-T9-3 -->`n- Four. <!-- L-T9-4 -->"
             Assert ($now.TrimEnd() -ceq $want) "not as wanted: $($now | ConvertTo-Json)"
         }
     }

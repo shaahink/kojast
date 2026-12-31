@@ -342,10 +342,10 @@ function Compare-Patches([string]$Checkout, [string]$Before, [string]$After) {
     if ($old.Count -ne $new.Count) { Stop-With "$After has $($new.Count) commits and $Before has $($old.Count), so it is not what was gated: gate the task again" }
     foreach ($i in 0..($old.Count - 1)) {
         $words = $old[$i], $new[$i] | ForEach-Object { (Invoke-Git $Checkout log -1 --format=%B $_) -join "`n" }
-        if (-not [string]::Equals($words[0], $words[1], 'Ordinal')) { Stop-With "$($new[$i]) has another message than $($old[$i]): gate the task again" }
+        if (-not [string]::Equals($words[0], $words[1], 'Ordinal')) { Stop-With "$($new[$i]) has another message than $($old[$i]), so it is not what was gated: gate the task again" }
         if ([string]::Equals((Get-Patch $Checkout $old[$i]), (Get-Patch $Checkout $new[$i]), 'Ordinal')) { continue }
         if (-not [string]::Equals((Get-Patch $Checkout $old[$i] 0), (Get-Patch $Checkout $new[$i] 0), 'Ordinal')) {
-            Stop-With "$($new[$i]) adds or removes other lines than $($old[$i]), which was gated: gate the task again"
+            Stop-With "$($new[$i]) adds or removes other lines than $($old[$i]), so it is not what was gated: gate the task again"
         }
         $old[$i]
     }

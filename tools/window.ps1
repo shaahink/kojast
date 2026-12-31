@@ -54,7 +54,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $pwsh = [Environment]::ProcessPath
 
-if ($IsOpen) { trap { [Console]::Error.WriteLine("window: $_"); exit 2 }; $Seconds = 1 }
+trap { if ($IsOpen) { [Console]::Error.WriteLine("window: $_"); exit 2 }; break }
+if ($IsOpen) { $Seconds = 1 }
 if (-not $Guard) {
     if (-not $Sessions -and -not $IsOpen) { throw 'no session is given' }
     if ($env:KOJAST_SLOT -ne 'session' -and -not $IsOpen) {
