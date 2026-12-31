@@ -47,7 +47,35 @@ pub(crate) fn blocks_drop(name: &[u8]) -> bool {
 /// See [`blocks_drop`].
 pub(crate) const BLOCKS_DROP_NEW: bool = cfg!(feature = "deliberate-fault-blocks-drop-new-files");
 
-/// Whether any of them is on. A program built this way says so each time it runs.
+/// Every feature of this crate, and whether it was built with it: the faults and shadow mode.
+/// A program names those that are on beside its version, also when only this crate has them.
+pub const FEATURES: &[(&str, bool)] = &[
+    ("deliberate-fault-watches-after-listing", WATCHED_LAST),
+    ("deliberate-fault-listing-wins-over-events", LISTING_WINS),
+    ("deliberate-fault-new-folder-is-not-read", NOT_READ_AGAIN),
+    ("deliberate-fault-void-listing-counts", VOID_COUNTS),
+    (
+        "deliberate-fault-touched-folder-is-not-listed",
+        TOUCH_IS_NOTHING,
+    ),
+    (
+        "deliberate-fault-refusal-below-stands",
+        REFUSAL_BELOW_STANDS,
+    ),
+    ("deliberate-fault-every-folder-is-the-same", ALWAYS_THE_SAME),
+    (
+        "deliberate-fault-passing-error-is-a-refusal",
+        PASSING_IS_REFUSAL,
+    ),
+    (
+        "deliberate-fault-blocks-keep-old-details",
+        BLOCKS_KEEP_DETAILS,
+    ),
+    ("deliberate-fault-blocks-hide-nothing", BLOCKS_HIDE_NOTHING),
+    ("shadow-mode", cfg!(feature = "shadow-mode")),
+];
+
+/// Whether any of the faults is on. A program built this way says so each time it runs.
 pub const ANY: bool = WATCHED_LAST
     || LISTING_WINS
     || NOT_READ_AGAIN

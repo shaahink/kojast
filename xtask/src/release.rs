@@ -15,8 +15,13 @@ pub fn print_notes(version: &str) -> Result<()> {
 /// without the heading, which the title of a release repeats.
 fn section(changelog: &str, version: &str) -> Result<String> {
     let is_heading = |line: &str| line.starts_with("## ");
+    let is_wanted = |line: &str| is_heading(line) && is_of(&line["## ".len()..], version);
+    let headings = changelog.lines().filter(|line| is_wanted(line)).count();
+    if headings > 1 {
+        return Err(format!("CHANGELOG.md has {headings} headings for {version}").into());
+    }
     let mut lines = changelog.lines();
-    if !lines.any(|line| is_heading(line) && is_of(&line["## ".len()..], version)) {
+    if !lines.any(is_wanted) {
         return Err(format!("CHANGELOG.md has no heading for {version}").into());
     }
     let notes: Vec<&str> = lines.take_while(|line| !is_heading(line)).collect();

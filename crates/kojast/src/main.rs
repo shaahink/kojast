@@ -17,6 +17,7 @@ use kojast::{
     PROTOCOL, Query, Reply, Service, Sort, View, ask, error_in, load, request, save, search,
     service_folder, status_text, unix_seconds, walk, watch, watch_and_serve,
 };
+use kojast_core::fault;
 
 /// How long a search waits for the engine.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -69,35 +70,24 @@ watch   indexes DIR in memory and keeps up with its changes until its input ends
     )
 }
 
-/// The name of a feature, and whether this program was built with it.
-macro_rules! built_with {
-    ($name:literal) => {
-        ($name, cfg!(feature = $name))
-    };
-}
-
-/// The features of `Cargo.toml`, each with whether this program was built with it.
+/// The features that this crate has and the core has not, and whether it was built with them.
+/// Every other one switches on that of the core with the same name, which tells of it.
 const FEATURES: &[(&str, bool)] = &[
-    built_with!("deliberate-fault-drops-every-hundredth-entry"),
-    built_with!("deliberate-fault-ignores-every-fiftieth-event"),
-    built_with!("deliberate-fault-watches-after-listing"),
-    built_with!("deliberate-fault-listing-wins-over-events"),
-    built_with!("deliberate-fault-new-folder-is-not-read"),
-    built_with!("deliberate-fault-void-listing-counts"),
-    built_with!("deliberate-fault-touched-folder-is-not-listed"),
-    built_with!("deliberate-fault-refusal-below-stands"),
-    built_with!("deliberate-fault-every-folder-is-the-same"),
-    built_with!("deliberate-fault-passing-error-is-a-refusal"),
-    built_with!("deliberate-fault-blocks-keep-old-details"),
-    built_with!("deliberate-fault-blocks-hide-nothing"),
-    built_with!("shadow-mode"),
+    (
+        "deliberate-fault-drops-every-hundredth-entry",
+        cfg!(feature = "deliberate-fault-drops-every-hundredth-entry"),
+    ),
+    (
+        "deliberate-fault-ignores-every-fiftieth-event",
+        cfg!(feature = "deliberate-fault-ignores-every-fiftieth-event"),
+    ),
 ];
 
 /// A program with a feature is not the product: each only breaks it or slows it down for a
 /// check. So it is named.
-fn version(features: &[(&str, bool)]) -> String {
+fn version(own: &[(&str, bool)], of_core: &[(&str, bool)]) -> String {
     let version = env!("CARGO_PKG_VERSION");
-    let on = features.iter().filter(|(_, is_on)| *is_on);
+    let on = own.iter().chain(of_core).filter(|(_, is_on)| *is_on);
     let on: Vec<&str> = on.map(|(name, _)| *name).collect();
     let built_with = match &on[..] {
         [] => String::new(),
@@ -292,7 +282,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
 fn run(command: Command) -> Result<(), Box<dyn Error>> {
     let mut out = io::stdout().lock();
     match command {
-        Command::Version => writeln!(out, "{}", version(FEATURES))?,
+        Command::Version => writeln!(out, "{}", version(FEATURES, fault::FEATURES))?,
         Command::Index { root, file } => {
             let index = walk(&root)?;
             let file = match file {
@@ -445,9 +435,12 @@ mod tests {
         let command = parse(["--version".into()].into_iter());
         assert!(command.is_ok(), "{:?}", command.err());
         let product = concat!("kojast ", env!("CARGO_PKG_VERSION"), " (protocol 1)");
-        assert_eq!(version(&[]), product);
-        let other = version(&[("a", false), ("shadow-mode", true), ("b", true)]);
-        assert_eq!(other, format!("{product} [shadow-mode, b]"));
+        assert_eq!(version(&[], &[]), product);
+        let other = version(
+            &[("a", false), ("b", true)],
+            &[("c", false), ("shadow-mode", true)],
+        );
+        assert_eq!(other, format!("{product} [b, shadow-mode]"));
         let more = parse(["--version".into(), "more".into()].into_iter());
         assert!(more.is_err());
     }
@@ -457,25 +450,34 @@ mod tests {
     /// `KOJAST_ALLOW_DELIBERATE_FAULT` set.
     #[test]
     fn a_fault_of_the_core_alone_is_told_by_the_version() {
-        let version = version(FEATURES);
+        let version = version(&[], fault::FEATURES);
         let is_told = version.contains(" [") && version.contains("deliberate-fault-");
-        assert_eq!(is_told, kojast_core::fault::ANY, "{version}");
+        assert_eq!(is_told, fault::ANY, "{version}");
     }
 
     /// So that a new one cannot be left out of `--version`.
     #[test]
     fn every_feature_is_told_by_the_version() {
-        let manifest = include_str!("../Cargo.toml").lines();
-        let features = manifest
-            .skip_while(|line| *line != "[features]")
-            .skip(1)
-            .take_while(|line| !line.starts_with('['))
-            .filter_map(|line| line.split_once(" = "))
-            .filter(|(name, _)| !name.starts_with('#'));
-        let features: Vec<&str> = features.map(|(name, _)| name).collect();
-        assert!(features.len() > 10, "{features:?}");
-        let told: Vec<&str> = FEATURES.iter().map(|(name, _)| *name).collect();
-        assert_eq!(told, features);
+        let features = |manifest: &'static str| -> Vec<&str> {
+            let lines = manifest.lines().skip_while(|line| *line != "[features]");
+            lines
+                .skip(1)
+                .take_while(|line| !line.starts_with('['))
+                .filter(|line| !line.starts_with('#') && line.contains(" = "))
+                .collect()
+        };
+        let none = |(name, _): &(&str, bool)| format!("{name} = []");
+        let of_core: Vec<String> = fault::FEATURES.iter().map(none).collect();
+        assert_eq!(
+            of_core,
+            features(include_str!("../../kojast-core/Cargo.toml"))
+        );
+
+        let switch = |(name, _): &(&str, bool)| format!("{name} = [\"kojast-core/{name}\"]");
+        let own = FEATURES.iter().map(none);
+        let all: Vec<String> = own.chain(fault::FEATURES.iter().map(switch)).collect();
+        assert_eq!(all, features(include_str!("../Cargo.toml")));
+        assert!(all.len() > 10, "{all:?}");
     }
 
     /// The key alone makes it an error, whatever its value is.

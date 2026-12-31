@@ -13,13 +13,13 @@
 - **One version for the repository.** `kojast`, `kojast-core` and `xtask` take it from the root manifest. `desktop/` is a workspace of its own and repeats it; the test `the_repository_has_one_version` is red when the two differ.
 - **0.1.0 is what phase three delivered,** named after the fact: the merge commit `e3a3da4` of 2026-12-31. A program built from it has no `--version`, and its engine does not name its version. The phases before it are history before versions.
 - **A phase branch carries the next version with `-dev`.** `kojast --version` prints `kojast 0.2.0-dev (protocol 1)`. A build for a check, in shadow mode or with a deliberate fault, names it in brackets after that.
-- **A release is named by its tag, not by what a build prints.** The version does not say which commit a program was built from, so builds of different code print the same: all builds of a phase branch while it has `-dev`; those between the commit that takes `-dev` away and the tag, which print `0.2.0` already; and those of a repair's branch, which never has `-dev`. Between such builds, start the engine again from the same build as the client.
+- **A release is named by its tag, not by what a build prints.** The version does not say which commit a program was built from, so builds of different code print the same: all builds of a phase branch while it has `-dev`; those between the commit that takes `-dev` away and the tag, which print `0.2.0` already; those after the tag, of `main` or of the next phase's branch, until the next `-dev` or repair lands, which print `0.2.0` still; and those of a repair's branch, which never has `-dev`. Between such builds, start the engine again from the same build as the client.
 
 ## What raises which part of the version
 
 While the first number is 0: the second rises with every phase merged into `main`, the third with every repair merged into `main` between phases, in the pull request of that repair. 1.0.0 is the owner's word, when there is an installer and a protocol he promises to keep.
 
-The last pull request before a phase is merged removes `-dev` and gives the changelog's heading its date, `## 0.2.0, DATE`. The opening of the next phase sets the next `-dev`. So does a repair for its own version. Each of them changes `Cargo.toml` and `desktop/Cargo.toml`, both `Cargo.lock` files, `CHANGELOG.md` and this page. Each version's section in the changelog names the protocol's number and the format's.
+The last pull request before a phase is merged removes `-dev` and turns the changelog's heading `## Unreleased: phase four`, which `tools/fold.ps1` looks for until then, into `## 0.2.0, DATE`. The opening of the next phase sets the next version with `-dev`. A repair sets its own version, without `-dev` and with the date in its heading. Each of these three changes `Cargo.toml` and `desktop/Cargo.toml`, both `Cargo.lock` files, `CHANGELOG.md` and this page. Each version's section in the changelog names the protocol's number and the format's.
 
 ## What raises the protocol's number
 
