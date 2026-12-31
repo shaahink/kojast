@@ -455,28 +455,35 @@ mod tests {
         assert_eq!(is_told, fault::ANY, "{version}");
     }
 
+    /// The lines of the section `[features]` of a manifest.
+    fn features_in(manifest: &str) -> Vec<String> {
+        let lines = manifest.lines().skip_while(|line| *line != "[features]");
+        let lines = lines.skip(1).take_while(|line| !line.starts_with('['));
+        let lines = lines.filter(|line| !line.starts_with('#') && line.contains(" = "));
+        lines.map(String::from).collect()
+    }
+
+    #[test]
+    fn a_feature_is_seen_however_its_line_is_spaced() {
+        let manifest =
+            "[a]\nb = []\n[features]\nc = []\n\n# d = []\ne=[]\n f  =  [\"c\"]\n[g]\nh = []\n";
+        assert_eq!(features_in(manifest), ["c=[]", "e=[]", "f=[\"c\"]"]);
+    }
+
     /// So that a new one cannot be left out of `--version`.
     #[test]
     fn every_feature_is_told_by_the_version() {
-        let features = |manifest: &'static str| -> Vec<&str> {
-            let lines = manifest.lines().skip_while(|line| *line != "[features]");
-            lines
-                .skip(1)
-                .take_while(|line| !line.starts_with('['))
-                .filter(|line| !line.starts_with('#') && line.contains(" = "))
-                .collect()
-        };
         let none = |(name, _): &(&str, bool)| format!("{name} = []");
         let of_core: Vec<String> = fault::FEATURES.iter().map(none).collect();
         assert_eq!(
             of_core,
-            features(include_str!("../../kojast-core/Cargo.toml"))
+            features_in(include_str!("../../kojast-core/Cargo.toml"))
         );
 
         let switch = |(name, _): &(&str, bool)| format!("{name} = [\"kojast-core/{name}\"]");
         let own = FEATURES.iter().map(none);
         let all: Vec<String> = own.chain(fault::FEATURES.iter().map(switch)).collect();
-        assert_eq!(all, features(include_str!("../Cargo.toml")));
+        assert_eq!(all, features_in(include_str!("../Cargo.toml")));
         assert!(all.len() > 10, "{all:?}");
     }
 

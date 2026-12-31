@@ -2732,7 +2732,8 @@ mod tests {
 
         let line = String::from_utf8(to_line(&snapshot.report(2, 1), usize::MAX, "")?)?;
         let expected = format!(
-            r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0}}"#
+            r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0,"version":"{}","protocol":1}}"#,
+            env!("CARGO_PKG_VERSION")
         );
         assert_eq!(line, expected + "\n");
 
@@ -2817,7 +2818,8 @@ mod tests {
 
         let line = String::from_utf8(to_line(&snapshot.report(0, 0), usize::MAX, "")?)?;
         let expected = format!(
-            r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0}}"#
+            r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0,"version":"{}","protocol":1}}"#,
+            env!("CARGO_PKG_VERSION")
         );
         assert_eq!(line, expected + "\n");
 
