@@ -1794,6 +1794,68 @@ mod tests {
         Ok(())
     }
 
+    /// Its watch is tried each second, as it is always named. One try that fails can end the watch,
+    /// and what changed until the next good one was not reported, so then all is read again, once.
+    /// While the watch holds, nothing is. Each turn is made by hand, with a made-up listing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_root_that_does_not_report_every_change_is_read_again_after_its_watch_was_lost()
+    -> TestResult {
+        let root = Root {
+            shown: "/proc/sys/fs/inotify".into(),
+            disk: "/proc/sys/fs/inotify".into(),
+        };
+        let disk = root.disk.clone();
+        let (mut feed, _reader, place) = Feed::open(&disk)?;
+        assert!(feed.watch(Path::new("")).is_err());
+        let (post, messages) = channel();
+        let list_post = post.clone();
+        let list = |_: &Path| Listing::Names(vec![("f".into(), seen(Kind::File))]);
+        let listers = Listers::start_with(1, &disk, list, move |folder, point, listing| {
+            let listed = Message::Listed(folder, point, listing);
+            list_post.send(listed).is_ok()
+        })?;
+        let (mut watcher, _questions) = watcher_of(root, feed, listers, place, post)?;
+        // The scan, then the turns at which the watch is tried.
+        let mut turns = Vec::new();
+        for fails in [None, Some(false), Some(true), Some(false), Some(false)] {
+            if fails == Some(true) {
+                let_watches_fail(&disk, 1);
+            }
+            if fails.is_none() {
+                watcher.do_work()?;
+            } else {
+                let long_ago = Instant::now().checked_sub(super::ROOT_PAUSE);
+                watcher.root_alone_since =
+                    Some(long_ago.ok_or("the system has only just started")?);
+                watcher.ask_for_root()?;
+            }
+            let mut read = 0;
+            while watcher.live.waiting() > 0 {
+                let message = messages.recv_timeout(Duration::from_secs(30))?;
+                if let Message::Listed(folder, point, listing) = message {
+                    read += 1;
+                    watcher.listed(&folder, point, listing?)?;
+                }
+            }
+            let why = watcher.live.unwatched.get(Path::new(""));
+            let why = why.ok_or("it is not named")?;
+            // Up to the kind, and without the rest of the sentence.
+            turns.push((read, why.split(',').next().unwrap_or_default().to_string()));
+        }
+        let kind = "on another file system (proc)";
+        let expected = [
+            (1, kind),
+            (0, kind),
+            (0, "on purpose"),
+            (1, kind),
+            (0, kind),
+        ];
+        let expected = expected.map(|(read, why)| (read, why.to_string()));
+        assert_eq!(turns, expected);
+        Ok(())
+    }
+
     /// What is refused for a reason of its own is asked for once more, refused again and stands.
     #[cfg(any(target_os = "linux", windows))]
     #[test]
