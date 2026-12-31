@@ -65,7 +65,7 @@ pub struct Feed {
     led_to: BTreeMap<PathBuf, (OsString, u64)>,
     /// Folders in which a short name went, by the records of this batch.
     shortened: BTreeMap<PathBuf, Shortened>,
-    /// How many folders had all their files asked.
+    /// How many times a file was asked whether its folder is right about it.
     #[cfg(test)]
     asked: std::cell::Cell<usize>,
     /// How many names were looked up on the disk.
@@ -252,8 +252,6 @@ impl Feed {
 
     /// The files of which `folder` says something else than they do.
     fn old_in(&self, folder: &Path) -> Vec<OsString> {
-        #[cfg(test)]
-        self.asked.set(self.asked.get() + 1);
         let full = self.root.join(folder);
         let Listing::Names(names) = list(&full) else {
             return Vec::new();
@@ -261,7 +259,11 @@ impl Feed {
         // An odd name is no entry here, and must not be joined to a path.
         let mut names = with_stand_ins(names);
         names.retain(|(name, listed)| match listed {
-            Look::Entry(it) if it.kind != Kind::Folder => look(&full.join(name)) != *listed,
+            Look::Entry(it) if it.kind != Kind::Folder => {
+                #[cfg(test)]
+                self.asked.set(self.asked.get() + 1);
+                look(&full.join(name)) != *listed
+            }
             _ => false,
         });
         names.into_iter().map(|(name, _)| name).collect()
@@ -895,8 +897,26 @@ mod tests {
             while self.live.marker.as_ref() != Some(&marker) {
                 let batch = self.batches.recv_timeout(LIMIT)??;
                 self.apply(&batch)?;
+                if !self.is_slow {
+                    self.settle()?;
+                }
             }
-            self.list()
+            self.settle()
+        }
+
+        /// As the engine before it shows a state.
+        fn settle(&mut self) -> TestResult {
+            loop {
+                self.list()?;
+                let events = self.feed.look_again()?;
+                if events.is_empty() {
+                    return Ok(());
+                }
+                for event in events {
+                    let root = &self.root;
+                    self.live.apply(event, |path| look_for(&root.join(path)))?;
+                }
+            }
         }
 
         fn apply(&mut self, mut batch: &[u8]) -> TestResult {
@@ -1485,6 +1505,58 @@ mod tests {
             assert!(said.contains(&edited), "{is_lost}: {said:?}");
             drop(stripping);
         }
+        Ok(())
+    }
+
+    /// As pictures do that were renamed while this ran, when more were renamed after them than are
+    /// remembered. The folder waits for a listing from the first record on, and the reads that
+    /// follow are all there before that is made.
+    #[test]
+    fn a_folder_that_waits_has_each_file_asked_once_for_all_names_that_go() -> TestResult {
+        const FILES: usize = 300;
+        const OTHERS: usize = 20;
+        let (edited, removed) = (FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED);
+        let mut asked = Vec::new();
+        for (action, first) in [(edited, "SEA_0000.JPG"), (removed, "ALONGN~1")] {
+            let mut held = Held::new()?;
+            let root = held.root.clone();
+            fs::write(root.join("a long name"), "")?;
+            for n in 1..OTHERS {
+                fs::write(root.join(format!("another long name {n}")), "")?;
+            }
+            for n in 0..FILES {
+                fs::write(root.join(format!("IMG_{n:04}.JPG")), "")?;
+            }
+            held.catch_up()?;
+            let new = Vec::from_iter((0..FILES).map(|n| format!("SEA_{n:04}.JPG")));
+            for (n, new) in new.iter().enumerate() {
+                fs::rename(root.join(format!("IMG_{n:04}.JPG")), root.join(new))?;
+            }
+            held.catch_up()?;
+            held.feed.led_to.clear();
+            held.feed.asked.take();
+
+            fs::write(root.join("a long name"), "12345")?;
+            let stripping = begin_to_strip(&root.join("a long name"))?;
+            for new in &new {
+                fs::remove_file(root.join(new))?;
+            }
+            held.is_slow = true;
+            held.apply(&record(0, action, first))?;
+            for new in &new {
+                held.apply(&record(0, removed, new))?;
+            }
+            assert!(held.live.waiting() > 0, "it is behind");
+            held.settle()?;
+            asked.push((held.feed.asked.take(), fs::read_dir(&root)?.count()));
+            drop(stripping);
+            if action == removed {
+                let wrong = held.wrong()?;
+                assert!(wrong.is_empty(), "{wrong:?}");
+            }
+        }
+        let once = |(asked, files): &(usize, usize)| asked == files;
+        assert!(asked.iter().all(once), "questions, files left: {asked:?}");
         Ok(())
     }
 
