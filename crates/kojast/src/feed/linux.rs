@@ -1029,6 +1029,148 @@ mod tests {
         Ok(())
     }
 
+    /// Whether a change of `other`, a second name of the file `path`, is reported.
+    fn is_followed(
+        mounts: &Mounts,
+        feed: &mut Feed,
+        reader: &mut Reader,
+        other: &Path,
+        path: &str,
+        beside: &str,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        mounts.events(feed, reader, beside)?; // What came before.
+        std::fs::write(other, "another size")?;
+        let events = mounts.events(feed, reader, beside)?;
+        Ok(events.contains(&Event::Name(path.into(), Change::Edited)))
+    }
+
+    /// Nothing changes in the table when the folder is opened, but it is watched then.
+    #[test]
+    fn a_mounted_file_is_watched_when_its_folder_can_be_entered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (d, other) = (mounts.root.join("d"), mounts.temp.0.join("other"));
+        std::fs::write(d.join("f"), "")?;
+        std::fs::hard_link(d.join("f"), &other)?;
+        mounts.are(&[(30, "/f", &d.join("f"))])?;
+        set_mode(&d, 0)?;
+        let opened = mounts.open_silent();
+        set_mode(&d, 0o700)?;
+        let (mut feed, mut reader, _) = opened?;
+        feed.watch(Path::new("d"))?;
+        assert!(is_followed(
+            &mounts,
+            &mut feed,
+            &mut reader,
+            &other,
+            "d/f",
+            "d"
+        )?);
+        Ok(())
+    }
+
+    /// There is no first half of such a rename, and the table is not marked as changed.
+    #[test]
+    fn what_is_mounted_below_a_folder_that_is_moved_in_is_looked_for_in_the_table()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let [out, other] = ["out", "other"].map(|name| mounts.temp.0.join(name));
+        std::fs::create_dir(&out)?;
+        std::fs::write(out.join("f"), "")?;
+        std::fs::hard_link(out.join("f"), &other)?;
+        mounts.are(&[(30, "/f", &out.join("f"))])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        std::fs::rename(&out, mounts.root.join("in"))?;
+        mounts.are(&[(30, "/f", &mounts.root.join("in/f"))])?;
+        assert!(is_followed(
+            &mounts,
+            &mut feed,
+            &mut reader,
+            &other,
+            "in/f",
+            ""
+        )?);
+        Ok(())
+    }
+
+    /// The rename of a folder with a mount below it can be among them.
+    #[test]
+    fn the_table_is_read_again_after_lost_events() -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let [old, new, other] = ["d/f", "e/f", "../other"].map(|name| mounts.root.join(name));
+        std::fs::write(&old, "")?;
+        std::fs::hard_link(&old, &other)?;
+        mounts.are(&[(30, "/f", &old)])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        // Nothing is watched yet, so nothing is said of it.
+        std::fs::rename(mounts.root.join("d"), mounts.root.join("e"))?;
+        mounts.are(&[(30, "/f", &new)])?;
+        let mut loss = Vec::new();
+        loss.extend((-1_i32).to_ne_bytes());
+        for number in [ReadFlags::QUEUE_OVERFLOW.bits(), 0, 0] {
+            loss.extend(number.to_ne_bytes());
+        }
+        let events = feed.next_events(&mut loss.as_slice())?;
+        assert_eq!(events.first(), Some(&Event::Lost));
+        feed.watch(Path::new(""))?;
+        feed.watch(Path::new("e"))?;
+        assert!(is_followed(
+            &mounts,
+            &mut feed,
+            &mut reader,
+            &other,
+            "e/f",
+            ""
+        )?);
+        Ok(())
+    }
+
+    /// Unmounted, moved away, made anew and mounted again, it can have the same line in the table.
+    #[test]
+    fn a_mount_point_whose_folder_was_moved_may_be_another()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let d = mounts.root.join("d");
+        std::fs::create_dir(mounts.root.join("beside"))?;
+        mounts.are(&[(30, "/d", &d)])?;
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new("d"))?;
+        feed.watch(Path::new("beside"))?;
+        std::fs::rename(&d, mounts.temp.0.join("away"))?;
+        std::fs::create_dir(&d)?;
+        assert_eq!(feed.next_events(&mut &[][..])?, []);
+        let events = mounts.events(&mut feed, &mut reader, "beside")?;
+        assert_eq!(events, [unsure("d")]);
+        Ok(())
+    }
+
+    /// Whoever hears that it is a file now has the folder forgotten that was there.
+    #[test]
+    fn a_folder_that_became_a_mounted_file_leaves_that_its_watch()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mounts = Mounts::new()?;
+        let (d, other) = (mounts.root.join("d"), mounts.temp.0.join("other"));
+        let (mut feed, mut reader, _) = mounts.open_silent()?;
+        feed.watch(Path::new(""))?;
+        feed.watch(Path::new("d"))?;
+        std::fs::remove_dir(&d)?;
+        std::fs::write(&d, "")?;
+        std::fs::hard_link(&d, &other)?;
+        mounts.are(&[(30, "/f", &d)])?;
+        assert_eq!(feed.next_events(&mut &[][..])?, [unsure("d")]);
+        feed.forget(Path::new("d"))?;
+        assert!(is_followed(
+            &mounts,
+            &mut feed,
+            &mut reader,
+            &other,
+            "d",
+            ""
+        )?);
+        Ok(())
+    }
+
     /// Its parent has another folder under that name, and reports nothing of this one (X142).
     #[test]
     fn a_touched_mount_point_says_so_itself() -> Result<(), Box<dyn std::error::Error>> {
