@@ -2336,6 +2336,149 @@ mod tests {
         Ok(())
     }
 
+    /// #128. Windows gives the new file its old long name and reports all folders above it in
+    /// capitals (`a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capitals`).
+    /// What was done is looked at before the file is made anew, or the listing for the name that
+    /// went would have it.
+    #[test]
+    fn a_file_saved_anew_through_a_short_path_is_not_lost() -> TestResult {
+        for (real, by) in [
+            ("d", "d"),
+            ("Sub_Folder", "Sub_Folder"),
+            ("\u{e9}t\u{e9}", "\u{e9}t\u{e9}"),
+            ("d/in", "d/in"),
+            ("a_long_folder", "ALONGF~1"),
+            ("a_long_folder/in", "ALONGF~1/in"),
+            ("d/a_long_folder/in", "d/ALONGF~1/in"),
+        ] {
+            for (short, goes) in [
+                ("ALONGN~1", "delete"),
+                ("ALONGN~1", "move"),
+                ("OTHER", "delete"),
+            ] {
+                let mut held = Held::new()?;
+                fs::create_dir_all(held.root.join(real.replace('_', " ")))?;
+                assert!(held.step("look")?);
+                let set = match short {
+                    "OTHER" => format!("short {real}/a_long_name OTHER"),
+                    _ => "look".to_string(),
+                };
+                for step in [
+                    format!("write {real}/a_long_name 1"),
+                    set,
+                    "look".to_string(),
+                    format!("{goes} {by}/{short} {by}/backup"),
+                    "look".to_string(),
+                    format!("write {by}/{short} 5"),
+                    "look".to_string(),
+                ] {
+                    assert!(held.step(&step)?, "{step}");
+                }
+                let wrong = held.wrong()?;
+                assert!(wrong.is_empty(), "{by}/{short}, {goes}: {wrong:?}");
+            }
+        }
+        Ok(())
+    }
+
+    /// It is found by asking for its folder and for itself, and not by reading the folder.
+    #[test]
+    fn a_folder_in_capitals_is_asked_for_and_not_listed() -> TestResult {
+        let mut held = Held::new()?;
+        for step in [
+            "folder d",
+            "write d/a_long_name 1",
+            "look",
+            "delete d/ALONGN~1",
+            "look",
+        ] {
+            assert!(held.step(step)?, "{step}");
+        }
+        held.feed.asked.take();
+        held.listings = 0;
+        assert!(held.step("write d/ALONGN~1 5")? && held.step("look")?);
+        assert!(held.wrong()?.is_empty());
+        assert_eq!((held.listings, held.feed.asked.take()), (0, 0));
+        Ok(())
+    }
+
+    /// Where `d` and `D` can be two folders, a record in capitals does not say which it is about.
+    /// Then what holds them is read, once for all such records.
+    #[test]
+    fn a_folder_in_capitals_that_can_be_another_has_the_one_above_read() -> TestResult {
+        for names in [&["d", "D"][..], &["Sub Folder"], &["D", "d"]] {
+            let mut held = Held::new()?;
+            let cs = held.root.join("cs");
+            fs::create_dir(&cs)?;
+            heed_case(&cs)?;
+            for name in names {
+                fs::create_dir(cs.join(name))?;
+                fs::write(cs.join(name).join("a long name"), "1")?;
+            }
+            held.catch_up()?;
+            for name in names {
+                fs::remove_file(cs.join(name).join("ALONGN~1"))?;
+            }
+            held.catch_up()?;
+            for name in names {
+                fs::write(cs.join(name).join("ALONGN~1"), "12345")?;
+            }
+            held.catch_up()?;
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{names:?}: {wrong:?}");
+
+            for name in [r"CS\D\ALONGN~1", r"CS\D\ALONGN~1", r"CS\E\OTHERN~1"] {
+                let bytes = record(0, FILE_ACTION_MODIFIED, name);
+                let said = held.feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+                assert_eq!(said, [], "it is kept back");
+            }
+            let read = [Event::Name("cs".into(), Change::Unsure)];
+            assert_eq!(held.feed.look_again()?, read);
+        }
+        Ok(())
+    }
+
+    /// Has a folder take names that differ only in case for two names, as `fsutil` does without
+    /// admin rights.
+    fn heed_case(folder: &Path) -> TestResult {
+        let mut fsutil = std::process::Command::new("fsutil");
+        let set = fsutil.args(["file", "setCaseSensitiveInfo"]).arg(folder);
+        let output = set.arg("enable").output()?;
+        assert!(output.status.success(), "{output:?}");
+        Ok(())
+    }
+
+    /// The system does not say which folder it is, so the one above is read.
+    #[test]
+    fn a_folder_in_capitals_that_cannot_be_asked_about_has_the_one_above_read() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        fs::create_dir_all(temp.0.join("d").join("shut"))?;
+        let shut = Denied::rights(temp.0.join("d").join("shut"), "F")?;
+        let is_shut = feed.real_name(Path::new(r"d\shut")).is_err();
+        let new = record(0, FILE_ACTION_ADDED, r"D\SHUT\ALONGN~1");
+        let said = feed.next_events(&mut new.as_slice(), &|_| false);
+        drop(shut);
+        assert!(is_shut, "it can be asked");
+        assert_eq!(said?, []);
+        let read = [Event::Name("d".into(), Change::Unsure)];
+        assert_eq!(feed.look_again()?, read);
+        Ok(())
+    }
+
+    /// It has an event of its own for that, so nothing is read.
+    #[test]
+    fn a_folder_in_capitals_that_has_gone_has_nothing_read() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        for action in [FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED] {
+            let bytes = record(0, action, r"D\IN\ALONGN~1");
+            let said = feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+            assert_eq!((said, feed.look_again()?), (vec![], vec![]), "{action}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn no_more_short_names_are_remembered_than_the_most() -> TestResult {
         let temp = Temp::new()?;

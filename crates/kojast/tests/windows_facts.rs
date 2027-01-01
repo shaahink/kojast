@@ -1159,6 +1159,91 @@ fn a_short_name_passes_to_the_next_file_and_leaves_an_open_one() -> TestResult {
     Ok(())
 }
 
+/// Within some seconds the system gives a file that is made under the short name of one that went
+/// the long name of that one too. What is done by the handle that made it is then reported with
+/// every folder above it in capitals, and what is done by any other handle as always. Not so for a
+/// name that is short by itself, for a folder that is made anew, or for a file that is moved there.
+#[test]
+fn a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capitals() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| {
+        let folder = root.join("a long folder").join("In");
+        fs::create_dir_all(folder.join("some long folder"))?;
+        fs::write(folder.join("readme.txt"), "x")?;
+        fs::write(folder.join("a long name"), "x")
+    })?;
+    for (by, said) in [
+        (r"a long folder\In", r"A LONG FOLDER\IN"),
+        (r"ALONGF~1\In", r"ALONGF~1\IN"),
+    ] {
+        let short = probe.at(by).join("ALONGN~1");
+        for is_moved in [false, true] {
+            match is_moved {
+                true => fs::rename(&short, probe.at("backup"))?,
+                false => fs::remove_file(&short)?,
+            }
+            probe.all()?;
+            fs::write(&short, "xy")?;
+            let long = probe.at(r"a long folder\In\a long name");
+            assert_eq!(path_of(&open_to_ask(&short)?)?, long, "was it too slow?");
+            let seen = probe.all()?;
+            let name = format!(r"{said}\ALONGN~1");
+            assert!(has(&seen, Added, &name), "{seen:?}");
+            assert!(has(&seen, Modified, &name), "{seen:?}");
+            fs::write(&short, "xyz")?;
+            let seen = probe.all()?;
+            assert!(has(&seen, Modified, format!(r"{by}\ALONGN~1")), "{seen:?}");
+            assert!(!has(&seen, Modified, &name), "{seen:?}");
+        }
+    }
+
+    let at = probe.at(r"a long folder\In");
+    fs::remove_file(at.join("readme.txt"))?;
+    fs::write(at.join("README.TXT"), "x")?;
+    fs::remove_dir(at.join("SOMELO~1"))?;
+    fs::create_dir(at.join("SOMELO~1"))?;
+    fs::remove_file(at.join("ALONGN~1"))?;
+    fs::write(at.join("new"), "x")?;
+    fs::rename(at.join("new"), at.join("ALONGN~1"))?;
+    let seen = probe.all()?;
+    for (did, name) in [
+        (Added, "README.TXT"),
+        (Added, "SOMELO~1"),
+        (NewName, "ALONGN~1"),
+    ] {
+        assert!(
+            has(&seen, did, format!(r"a long folder\In\{name}")),
+            "{seen:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Where a folder heeds case, `d` and `D` in it are two, and the record does not say which.
+#[test]
+fn a_folder_that_heeds_case_is_reported_in_capitals_too() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("cs")))?;
+    let cs = probe.at("cs");
+    run(
+        "fsutil",
+        &["file", "setCaseSensitiveInfo", plain(&cs)?, "enable"],
+    )?;
+    for folder in ["d", "D"] {
+        fs::create_dir(cs.join(folder))?;
+    }
+    let short = cs.join("d").join("ALONGN~1");
+    fs::write(cs.join("d").join("a long name"), "x")?;
+    fs::remove_file(&short)?;
+    fs::write(&short, "x")?;
+    assert!(
+        fs::exists(cs.join("d").join("a long name"))?,
+        "was it too slow?"
+    );
+    assert!(!fs::exists(cs.join("D").join("a long name"))?);
+    let seen = probe.all()?;
+    assert!(has(&seen, Added, r"CS\D\ALONGN~1"), "{seen:?}");
+    Ok(())
+}
+
 /// Deleted by the standard library, as in
 /// `a_deleted_name_is_free_at_once_though_the_file_is_still_open`.
 #[test]
