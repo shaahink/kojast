@@ -51,12 +51,13 @@ Given on 2026-12-30. The rows are K170 to K177 in `docs/decisions.md`; what the 
 
 **Only the owner:**
 
-- Merges phase four: the landed part at Mark 5 (K284), when the run says that pull request 82 is ready, by a merge commit and not a squash. All that it waited for has landed: DK-F1 and DK-F2 (K292), and W45-4 (K296). **Not yet:** the pull request is a draft again while the tasks in work land into it; the run says when its head is folded and green. That approves the versioning scheme (`docs/versions.md`, written by V1) and R1 to R22.
+- Merges phase four: the landed part at Mark 5 (K284), when the run says that pull request 82 is ready, by a merge commit and not a squash. All that it waited for has landed: DK-F1 and DK-F2 (K292), and W45-4 (K296). **The next step** after fold 16, when the run says that the head is green. That approves the versioning scheme (`docs/versions.md`, written by V1) and R1 to R22.
 - Makes a release: a tag and its notes.
 - Sets up access to the VPS, if he wants it for long Linux runs, and says whether it is in production.
 - Gives a second Windows account for the tests that need one; switches on private vulnerability reporting on GitHub; decides whether folders that were given up are looked at again on a timer (issue 48).
 - Confirms or reverses K287 and K299: sizes past the stop line that the run accepted, and the time it set aside for W45-4.
-- For cloud agents that push (K300): connects GitHub to his Claude account, has the protection of `main` bind administrators too, and lets the session link in commits be switched off. Until then they only read. And copies the last message of two cloud sessions into issues 221 and 222, where the run got it cut short.
+- Gives the word to go on after the pause (K302).
+- For cloud agents that push (K304; GitHub is connected): has the protection of `main` bind administrators too, or says that a prompt which names one branch is enough, and lets the session link in commits be switched off. And copies the last message of two cloud sessions into issues 221 and 222, where the run got it cut short.
 - Tries the window by hand for a first day: ten lines that no machine has checked, and one more since DK-F2: `kojast-desktop --quit` while the icon's menu is open (issue 178).
 
 ## How the run decides without the owner
@@ -114,7 +115,8 @@ The plan's section 5 says how, and section 6 how to pause, what a mark is, and h
 - **Branches.** `task/<id>` is cut from the head of the phase branch by name, never from an unmerged task (R3).
 - **Records.** A task writes no line into `CHANGELOG.md`, `docs/decisions.md`, a findings file or this page (R4). Its rows go into its notes file, with ids that name the task (R5), and are folded after every third landing and at every mark.
 - **Red first, on the hosted machines:** a draft pull request at the red commit; the next push waits until that run has ended (R8).
-- **Cloud sessions** only read, as second readers, and work on a clone of the public repository (K300). What only Windows compiles needs a local reader.
+- **Cloud sessions** only read so far, as second and cold readers, on a clone of the public repository (K300); what a builder there needs first is K304. What only Windows compiles needs a local reader. How a comment comes whole: `docs/lessons.md`, "Checking".
+- **No fold** while a landing or a dry landing is due (X217).
 - **Landing:** one at a time (R20), by the ten steps of section 5; `tools/land.ps1` once T2 is in. Never with `--admin`.
 - **Figures.** The quick look (K123) before a landing that could change speed. Full sessions only at marks (R22), the start commit against the head with Everything beside them (R11).
 - **The state file,** `target/run/state.md` in the main checkout: a line after every landing and every start of a worker, posted as a comment on the phase's pull request.
@@ -150,12 +152,12 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 10 | W30c folders on another file system say so | #65: repaired on the phase branch, closes at the merge into `main`; #35 on Linux: repaired on the phase branch, stays open for Windows (W30f) | P1 | W30a; T4 for `mounts` | done: `4e8352c`, pull request 107 |
 | 11 | W45 the Windows feed | #36, #46: repaired on the phase branch, close at the merge into `main`; what is left: #141 to #144 | the next free seat | its third point: W30a | done: `029b384`, pull request 110, with W45-3 in it (K245) |
 | 11-2 | W45-2 a name with a backslash that comes by an event (K238, K243) | #37 for events: repaired on the phase branch, closes at the merge into `main`; what is left: #153 (a cost, by K280), #154 | the seat of W45 | W45 | done: `b883a8d`, pull request 117 |
-| 11-3 | W45-4 a file saved through a short path can be missing for good (X178) | #128: repaired on the phase branch, closes at the merge into `main`; what is left: #158 (W45-7), #157 and #170 (W45-6), #204 (W45-5a) | the seat of W45 | W45-2 | done: `0f074b1`, pull request 155, cut by K286; its reader holds at the fifth look (X215) |
+| 11-3 | W45-4 a file saved through a short path can be missing for good (X178) | #128: repaired on the phase branch, closes at the merge into `main`; what is left: #158 (W45-7), #157 and #170 (W45-6); #204 is done by W45-5a | the seat of W45 | W45-2 | done: `0f074b1`, pull request 155, cut by K286; its reader holds at the fifth look (X215) |
 | 11-4 | W45-5 an old size stays when a folder that is read in depth drops the question to a deeper file (found by Mark 4's cold read); with it what else goes wrong when a short name has gone (issue 196) | #152, #174, #143 | the engine seat | W45-5a, W45-5b | todo: before W30b-4 |
-| 11-5 | W45-6 a file written through the handle that renamed it keeps an old size; with it a look for a folder in capitals that fails (issue 196) | #157, #170 | the engine seat | W45-4 | todo |
+| 11-5 | W45-6 a file written through the handle that renamed it keeps an old size; with it a look for a folder in capitals that fails (issue 196) | #157, #170, #231 | the engine seat | W45-4 | todo |
 | 11-6 | W45-7 folders that heed case: a file saved anew goes to the folder of another case (K286) | #158 | the engine seat | W45-4 | todo |
-| 11-7 | W45-5a an old size of another file stays when a short name goes: the first small cut of W45-5 | #204 | the engine seat | W45-4 | doing: pull request 224; the red tests are pull request 223 |
-| 11-8 | W45-5b an old size one folder down while a file above is being deleted: another cause than #204 | #206 | the engine seat | W45-5a | todo: next on that seat; its red test is in pull request 223 |
+| 11-7 | W45-5a an old size of another file stays when a short name goes: the first small cut of W45-5 | #204: repaired on the phase branch, closes at the merge into `main`; what is left: #233 | the engine seat | W45-4 | done: `a0402c1`, pull request 224 |
+| 11-8 | W45-5b an old size one folder down while a file above is being deleted: another cause than #204 | #206; #233 | the engine seat | W45-5a | todo: next on that seat, on the owner's word (K302); its way is accepted (K301), its red test is in pull request 223 |
 | 12 | W30d the live rules, two points | #49, #50, #58: repaired on the phase branch, close at the merge into `main` | P2 | W30b | done: `93d0bc0`, pull request 120 |
 | 13 | W40s a small soak on the hosted machines | X15 and X73, both in part | T | T4 | done: `68e993d`, pull request 109 |
 | 13-2 | W40s-2 what grows with changes on Windows, measured (K235) | | T | W40s | done: `a660d75`, pull request 124 |
@@ -173,6 +175,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | | **Mark 3, after landing 20, and then a mark after every sixth landing** | | | | doing: cold read on 2026-12-31 at `a0ab3ce` (X186); its figures are owed, with DK-C6's round (K278) |
 | | **Mark 4, after landing 26** | | | | doing: cold read on 2027-01-01 at `4d3fafa`, without `desktop/` (X206, X207, issue 152); its figures are owed, with DK-C6's round (K278) |
 | | **Mark 5: the landed part goes into `main`** (K284, K296). No figures are taken at it | | | | done: cold read on 2027-01-01 at `41aed0c`, `desktop/` with it, in three parts (X213; issues 181 to 194). No wrong answer from the index beyond the open issues, and the window of chunk 1 does all that the window on `main` did. Its two repairs, DK-F1 and DK-F2, are in (K292). W45-4 landed after that reading and is in too (K296). **Next: the owner merges pull request 82,** when told that the head is green again |
+| | **Mark 6, after landing 39** | | | | done: cold read on 2027-01-01 at `8daf960`, in two parts, by two cloud sessions on Linux (X219). **Both say "not sound":** the window 3 high, 4 medium, 6 low; the engine 0 high, 2 medium, 5 low; 65 faults planted, 42 caught. Issues 226, 227, 228, 230 and 231. Nothing was measured; its figures are owed, with DK-C6's round (K278) |
 | | M3-1 two tests that a planted fault left green, from Mark 3's cold read | | T | | done: `758a2e0`, pull request 133 |
 | 21 | W28a catching up after a burst | the burst must; with W28b: #161, #173 | P2 | W30b | todo |
 | 22 | EX3 wildcards (E3), what "smaller" could mean (E5) | | E | | todo |
@@ -189,16 +192,19 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 31-2 | DK-C1b the rest of it, DK4 and DK5 | | window | DK-C1 | done: `ee54f77`, pull request 147 |
 | 32 | DK-C2 there all day | what is left: #159, #160 | window | DK-C1b | done: `b8d876d`, pull request 156, **with its long run red**: 1.14 MB against 1 MB (X208, K288) |
 | 32-2 | DK12-2 what grows in the window's memory over the long run | #159 | window | DK-C2 | todo |
-| 32-3 | DK-F1 the window and a search that the engine refuses (K295) | #186, #187: repaired on the phase branch, close at the merge into `main`; what is left: #201, #202 (DK-F4) | window | DK-C3 | done: `97a3a83`, pull request 200 |
+| 32-3 | DK-F1 the window and a search that the engine refuses (K295) | #186, #187: repaired on the phase branch, close at the merge into `main`; what is left: #201, #202 (DK-F5b) | window | DK-C3 | done: `97a3a83`, pull request 200 |
 | 32-4 | DK-F2 the icon's menu holds no lock: the window froze while it was open | #190: repaired on the phase branch, closes at the merge into `main`; what is left: #199 | window | DK-C2 | done: `0f30e75`, pull request 197 |
-| 32-5 | DK-F3a what was written into `settings.json` by hand is not lost | #193 | window | DK-C2 | doing: pull request 219; the red tests are pull request 217 |
+| 32-5 | DK-F3a what was written into `settings.json` by hand is not lost | #193: repaired on the phase branch, closes at the merge into `main`; what is left: #234 | window | DK-C2 | done: `9c320f3`, pull request 219; the red tests were pull request 217, never merged |
 | 32-6 | DK-F3b engines of the window's own that are left running | #191 | window | DK-C2 | todo |
-| 32-7 | DK-F4 what the window says of rows that are not those of the search box, whose engine it is, and what the readers of DK-C3b found (K297) | #201, #202, #214, #218, #221 | window | DK-C3b-2 | todo |
+| 32-7 | DK-F4 whose engine it is, and what the readers of DK-C3b found (K297). With #218, two sentences of `desktop/README.md` that are not true: that a later window ends an engine that was left running (not with `--connect own`), and that the window does not use `process` yet (`own.rs` does; also in #184). With #214, a third: "no task yet" for the scan's times | #214, #218, #221 | window | DK-C3b-2 | todo |
+| 32-8 | DK-F5a news of the start before is dropped, so rows of the folder before are not shown as the new one's (Mark 6) | #227: repaired on the phase branch, closes at the merge into `main`; what is left: in #226 and #221 | window | DK-C3b-2 | done: `341403c`, pull request 232; the red tests were pull request 229, never merged |
+| 32-9 | DK-F5b one value for how the last question ended, in place of five (Mark 6) | #226, with #201 and #202 | window | DK-F5a | todo: first of the window's line, on the owner's word (K302) |
 | 33 | DK-C3 the engine: the typed client and the question's form: W39, DK-E6, DK-E2a (K289) | X24; what is left: #171; #172 is done by W39-3 | engine | W26d2 | done: `41aed0c`, pull request 150; the red tests were pull request 148, never merged |
 | 33-2 | DK-C3b-1 the window asks through the typed client: the first half of DK27 (K289, K297, K298) | what is left: #211 to #214, #218 | engine | DK-C2, DK-C3 | done: `73517f8`, pull request 210; the red tests were pull request 208, never merged |
 | 33-3 | W39-3 what the client says and how long it waits | #181, #182, #172: repaired on the phase branch, close at the merge into `main`; the comments of #184; what is left: #220 | engine | DK-C3 | done: `13e758a`, pull request 209; the red tests were pull request 207, never merged |
 | 33-4 | DK-C3b-2 the window holds the library's types: the second half of DK27 | what is left: #221 | engine | DK-C3b-1 | done: `381b897`, pull request 215 |
-| 33-5 | W39-2 what the library gives out can grow without breaking a client | what its reader found: #222 | engine | DK-C3b-2 | doing: pull request 216 |
+| 33-5 | W39-2 what the library gives out can grow without breaking a client | what its reader found: #222 | engine | DK-C3b-2 | done: `1ed83ed`, pull request 216 |
+| 33-6 | The task "client answers": "no engine" said too soon, a test that can be red by timing, what the reader of W39-2 found, what the client cannot name; with the rows of #177 that fit | #230, #220, #222, #213; #171 only if K-DK-C3-5 is taken back | engine | W39-2 | todo, on the owner's word (K302). Until #220 is repaired a red run of exactly `an_engine_that_begins_when_the_one_that_was_found_ends_is_asked` is read as its point 1 |
 | 34 | DK-C4 the engine: the search forms | | engine | DK-C3; a form that adds a field to the question, W39-2 (K289) | todo |
 | 35 | DK-C5 the window: list, keys, columns, filters; its first commits what chunk 2 left, a start right after `--quit`, and false words in the window's README | #160, #192; #188, #194; #212 with DK26 | window | DK-C2; its last tasks DK-C4 | todo |
 | 36 | DK-C6 the rest, and the one round of optimising, with every figure that is owed | #176, #165 | both | DK-C4, DK-C5 | todo |
@@ -209,9 +215,8 @@ Rows 30 to 36 are in `tracker/desktop/plan.md`, section 7.
 
 - Answers that can be wrong: 154 (a name with a backslash stays hidden until its folder is listed again).
 - The engine behind: 153 (many short-lived folders in a big folder).
-- The client, one group for one task, "client answers": 220 (a test that can be red by timing, and what W39-3 leaves: until it is repaired a red run of exactly `an_engine_that_begins_when_the_one_that_was_found_ends_is_asked` is read as this), 222 (what the reader of W39-2 found), 213 (the process of an engine that does not answer is not named, and two refusals have no kind) and the rows of 177 that fit. 171 is in it only if K-DK-C3-5 is taken back.
 - To be decided: 183 (is a word with a colon still one if it holds a combining mark).
-- The window: 167 ("Live" for up to 30 s after its engine has ended; named at DK7 in the desktop plan), 189 (a frame each second on the page "No engine" after a click on All / Tidy), 199 (what the tests of the icon's menu do not see), 211 (an engine that is not to stay outlives a window that is ended from outside).
+- The window: 167 ("Live" for up to 30 s after its engine has ended; named at DK7 in the desktop plan), 189 (a frame each second on the page "No engine" after a click on All / Tidy), 199 (what the tests of the icon's menu do not see), 211 (an engine that is not to stay outlives a window that is ended from outside), 228 (four small points of Mark 6's reader), 234 (what DK-F3a leaves open around the settings file).
 - Checks: 163 (four kinds of fault that hardly any check would notice), 175 (checks of this phase that cannot see a fault; its point 1 is T2-3's), 177 (open findings of this phase, each with a proposal), 185 (what no mark's reader has run yet; the next one starts with it).
 - Documents, figures and wishes: 164 (limits for "Known": seven are in, one needs a try), 168 (views and questions asked for; rows F48 to F52 of `tracker/found-not-built.md`), 169 (four planned pages), 184 (sentences that are not true: its first point is done by DK-F1, the documents of the other two were corrected in fold 13, and the comments in the code by W39-3. What is left is one row of `desktop/README.md` that DK27 made untrue, on `process`, and a last look when DK25 lands).
 
@@ -219,11 +224,15 @@ Rows 30 to 36 are in `tracker/desktop/plan.md`, section 7.
 
 ## For the owner
 
-**Repaired before your merge: issue 128, Windows** (W45-4, `0f074b1`, K296). A file that a program saved through a short path could be missing from the index for good, while the answer said `complete` and `live`. What is left are rarer cases, as old as it was: issues 157, 158, 170 and 204, and issue 206 beside them, each with its task.
+**Open and high, from Mark 6's cold read (X219): issue 226, the window.** When a search gets no answer, the line that says so goes at once and the page looks as if it still waits; and "No more rows" can stay from an earlier search or folder. Typing in the search box asks again. Its task, DK-F5b, is the first to start on your word.
+
+**Paused, by your word (K302):** what was in progress has landed, DK-F5a last; with it the third high fault of Mark 6, issue 227, is repaired. The mark that the plan asks for at a pause was not taken again; you may ask for it. Next, on your word: DK-F5b, W45-5b and the task "client answers".
+
+**Repaired before your merge: issue 128, Windows** (W45-4, `0f074b1`, K296). A file that a program saved through a short path could be missing from the index for good, while the answer said `complete` and `live`. What is left are rarer cases, as old as it was: issues 157, 158, 170 and 231, and issue 206 beside them, each with its task. Issue 204 is repaired too (W45-5a).
 
 **Landed with a finding, by your word (K285): issue 159.** In two hours of showing and putting away on hosted Windows the window's memory moved by 1.14 MB, where 1 MB is the limit. The cause is not known; its task is DK12-2.
 
-**Cloud agents, by your word (K300):** they work as readers, two so far. What they need before they may push is in the list "Only the owner".
+**Cloud agents, by your word (K300):** they work as readers, and read Mark 6. What they need before they may push is in the list "Only the owner".
 
 **Owed: the figures of Marks 2, 3 and 4.** Two windows were disturbed by other use of the machine and decide nothing. All three marks have had their cold read. By your word (K278) all three are measured together after the desktop work, in the optimising round of DK-C6, with the speed checks that are owed (the list is issue 176); until then a mark has its cold read and no figures. So the table below is still that of Mark 1.
 
@@ -280,3 +289,4 @@ Ten landings. Three sessions in one window, none in use, disturbed or failed; `b
 - 2027-01-01, after landing 35: 35 landings, head `97a3a83`. Landing 33 is DK-C3, 34 DK-F2, 35 DK-F1: chunk 3 of the desktop plan is in, without DK27 and W39-2, which are DK-C3b and next. Mark 5 is taken at `41aed0c` (X213), its two repairs are in, and the merge of pull request 82 is the owner's next step.
 - 2027-01-01, after landing 36: 36 landings, head `0f074b1`. Landing 36 is W45-4, before the owner's merge by his word (K296). The merge of pull request 82 is his next step, when he is told that the head is green again.
 - 2027-01-01, after landing 39: 39 landings, head `381b897`. Landing 37 is DK-C3b-1, 38 W39-3, 39 DK-C3b-2: the window asks every engine through the library's client, and DK27 is done. In work: W39-2 (pull request 216), DK-F3a (219), W45-5a (224). Pull request 82 is a draft again while they land.
+- 2027-01-01, after landing 43: 43 landings, head `341403c`. Landing 40 is W39-2, 41 W45-5a, 42 DK-F3a, 43 DK-F5a. Mark 6 is taken at `8daf960` (X219). State: paused on the owner's word after DK-F5a (K302). Next, on his word: DK-F5b (issue 226), W45-5b (206) and the task "client answers" (230).

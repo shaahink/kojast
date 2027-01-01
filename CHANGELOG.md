@@ -32,9 +32,14 @@ Protocol 2, saved file format 1.
 - The rows of a large answer are sent as they are made, so an answer with every row no longer takes its own size in memory. If something fails on the way the line has no end: a line without its newline is not an answer. <!-- L-W26d2-1 -->
 - The 5 seconds of a search count until the first byte of its answer. So a very large answer on the engine's own output is no longer refused because its rows take long to write. <!-- L-W26d2-2 -->
 - The desktop window says what the engine's refusal means by its code, keeps the list while a search is refused, and shows the versions of both programs. <!-- L-DK-C1-1 -->
-- A question that gives up at its deadline leaves no thread behind, also through the older `ask`; it is told as "no answer from the engine", with what was waited for. <!-- L-DK-C3-3 -->
+- A question that gives up at its deadline leaves no thread behind; it is told as "no answer from the engine", with what was waited for. <!-- L-DK-C3-3 -->
 - Protocol 2. A search text is read by one parser in the engine, and the answer says how, in its new field `read` (`kojast search` prints `read as: ...` after the rows). A sign outside quotes (`|`, `!`, `<`, `>`, `*`, `?`), a word with a colon (`ext:rs`), a full path and a part of a path are refused by name with the code `unsupported` until each is built, and no longer looked for as letters; in double quotes they are letters still. `kojast search --json` and `kojast status --json` pass an error of the engine on as a line of JSON with its `code`. <!-- L-DK-C3-4 -->
 - The engine that the desktop window starts with `--connect own`, or for a script without `--settings`, serves like any other, so `kojast search` can ask it. The window ends it when it closes. <!-- L-DK-C3b-1-1 -->
+- What the library gives out can no longer be built field by field or matched in full outside it, so a later field, kind, order, view, state or reason stops no program compiling. A `Query` is made by `Query::new` or by a `Question`. <!-- L-W39-2-2 -->
+
+### Removed
+
+- `ask`, `Asked`, `NotAnswered`, `request` and `error_in` of the library; a program asks through `Client`. <!-- L-W39-2-1 -->
 
 ### Fixed
 
@@ -65,9 +70,12 @@ Protocol 2, saved file format 1.
 - In the desktop window, scrolling the rows that stay after a refused search no longer asks for the refused text, and the line above them says what is earlier: the text, the view or the order. <!-- L-DK-F1-1 -->
 - The window's help says that signs such as `*` are refused outside quotes and are plain letters in them. <!-- L-DK-F1-2 -->
 - On Windows, a file that a program saves through a short path (with a name such as `ALONGN~1` in it), by deleting or renaming the old one and making it anew, is no longer missing from the index (#128), but for folders that are set to heed case (#158). <!-- L-W45-4-1 -->
-- `kojast search` and `kojast status` say "no engine is running" only when that is known. While the only engine is still starting they wait for it, up to their 30 seconds, and then say so (#181); beside an engine of another version, or a file that cannot be read, they say that, with exit code 1 and no longer 3. <!-- L-W39-3-1 -->
-- In the library, `Client` and `ask` take a deadline of any length; `Duration::MAX` was a panic (#182). <!-- L-W39-3-2 -->
+- `kojast search` and `kojast status` say "no engine is running" only when that is known, but for the cases under Known (#230). While the only engine is still starting they wait for it, up to their 30 seconds, and then say so (#181); beside an engine of another version, or a file that cannot be read, they say that, with exit code 1 and no longer 3. <!-- L-W39-3-1 -->
+- In the library, `Client` takes a deadline of any length; `Duration::MAX` was a panic (#182). <!-- L-W39-3-2 -->
 - On Windows, if the folder in which engines are found is on a share that cannot be reached, that is said, and no longer "no engine is running" (#172). <!-- L-W39-3-3 -->
+- What is written into the window's `settings.json` by hand while Kojast runs is kept, and so is a field it does not know; a settings file that is a link stays one; and settings that could not be written are tried again (#193). <!-- L-DK-F3a-1 -->
+- On Windows, when a file that was written through its short name (such as `ALONGN~1`) loses that name, another file in the folder that is losing its own no longer keeps an old size (#204). <!-- L-W45-5a-1 -->
+- After another folder is chosen in the window, an answer still on its way from the folder before is no longer shown as the new folder's, and no row opens in the old folder (#227). <!-- L-DK-F5a-1 -->
 
 ### Known
 
@@ -85,7 +93,7 @@ Faults and limits that a user can meet on this branch today. A number with # is 
 - On Linux, a device, a pipe or a socket that is mounted over a file, as containers do with `/dev/null`, is found with its kind, but its time of change is as it was last listed, and the answer still says `complete` and `live`. Its size is never given, as for every device (#132). <!-- L-W30m-3-1 -->
 - On Windows, a change made through a short name that was set by hand is still missed if the name was set before Kojast started, outside the watched folder, or among changes that the system lost; the answer then says `complete` (#141). <!-- L-W45-4 -->
 - On Windows, a file can still keep an old size, and the answer then says `complete`, if its short name was taken away and the program that did it kept the file open for longer (#142, #144), if the name went to another file in between (#143), or if a program deletes a file in a folder above and keeps it open meanwhile (#206). <!-- L-W45-7 -->
-- On Windows, a file that a program saves through a short path can still be missing or keep an old size in rarer cases, and the answer then says `complete`: in a folder that is set to heed case (#158), if the program goes on writing through the handle with which it made and renamed the file (#157), if the disk fails for a moment when its folder is looked up (#170), or if files of one folder lose their short names at about the same time (#204). <!-- L-W45-8 -->
+- On Windows, a file that a program saves through a short path can still be missing or keep an old size in rarer cases, and the answer then says `complete`: in a folder that is set to heed case (#158), if the program goes on writing through the handle with which it made and renamed the file (#157), or if the disk fails for a moment when its folder is looked up (#170). <!-- L-W45-8 -->
 - On Windows, a name such as `a\b` that appears beside a folder `a` while Kojast runs is not named, and the answer says `complete` until the folder that holds both is listed again (#154). <!-- L-W45-2-2 -->
 - On Windows, while many folders a second are made, used and removed in a folder with tens of thousands of files, answers stay `behind` and the engine uses most of one processor core (#153). <!-- L-W45-2-3 -->
 - A file made a moment ago can be missing from an answer that says `complete`, until the system has reported it: `complete` means that all the system has reported is in the index (#164).
@@ -97,6 +105,8 @@ Faults and limits that a user can meet on this branch today. A number with # is 
 - Drives with exFAT or FAT, Linux folders that are set to ignore case, and Windows without long paths were never tried (#164).
 - A window that is ended from outside leaves such an engine running. `--quit` ends it, and an ordinary later window uses it; but a later start with `--connect own` on the same folder has no engine until then (#218). After a script without `--settings` it has to be ended by hand (#211). <!-- L-DK-C3b-1-2 -->
 - The desktop window has no engine where an engine cannot serve: without a folder of the user's own for it, or on Windows with an administrator's rights. The page says why. <!-- L-DK-C3b-1-3 -->
+- In the desktop window, the line that a search went without an answer goes with the next look at the engine, and "No more rows" can stay from an earlier search or folder; then more rows are not loaded (#226). Typing in the search box asks again.
+- If an engine starts while `kojast search` or `kojast status` waits for another one that is still starting, they can say "no engine is running", or name one that has just ended (#230). Ask again.
 
 ## 0.1.0, 2026-12-31
 
