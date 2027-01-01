@@ -301,8 +301,7 @@ pub fn some_text(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> Str
     }
 }
 
-/// On Linux a backslash is a letter of a name, and two of them can come together.
-#[cfg(unix)]
+/// Where `/` separates, a backslash is a letter of a name, and two of them can come together.
 #[test]
 fn every_made_up_text_can_be_asked_for() {
     let names = [r"\\:", r"\\\", r"ab\", r"\:x", r"a\\:b", "a !", "x"];
@@ -317,5 +316,6 @@ fn every_made_up_text_can_be_asked_for() {
         let begins_so = |word: &String| word.starts_with('\\');
         with_backslash += usize::from(words.is_ok_and(|words| words.iter().any(begins_so)));
     }
-    assert!(with_backslash > 100, "{with_backslash}");
+    let is_a_letter = MAIN_SEPARATOR == '/';
+    assert!(!is_a_letter || with_backslash > 100, "{with_backslash}");
 }
