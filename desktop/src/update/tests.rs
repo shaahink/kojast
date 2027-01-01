@@ -1700,3 +1700,20 @@ fn every_start_has_another_number() {
     assert_eq!(number(by_itself), Some(3));
     assert_eq!(model.engine.start, 3);
 }
+
+/// A third folder is begun before the engine of the first has answered: what it still says is
+/// dropped like the news of the second.
+#[test]
+fn news_from_two_starts_back_is_dropped() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_another_folder_begun(now)?;
+    update(&mut model, Message::Start, now);
+    assert_eq!(model.engine.start, 3);
+    for of in [1, 2] {
+        let list = News::List(list_of("", 3, 3)?);
+        assert_eq!(update(&mut model, Message::News(of, list), now), []);
+        assert!(model.results.list.is_none(), "a list of start {of}");
+        assert_eq!(model.results.waiting.since, Some(now));
+    }
+    Ok(())
+}

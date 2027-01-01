@@ -769,3 +769,30 @@ fn the_line_about_a_file_that_was_broken_at_the_start_stays() -> TestResult {
     );
     Ok(())
 }
+
+/// The shell hands on the number that came with the news, and not the one of the start that
+/// holds: a late list of the folder before is not drawn, and the new folder's is.
+#[test]
+fn a_late_list_of_the_folder_before_is_not_drawn() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    shown.frame(Vec::new());
+    assert!(shown.drawn().contains("f00000"), "{}", shown.drawn());
+    let before = shown.app.model.engine.start;
+    shown
+        .app
+        .send(Message::RootChanged("another folder".into()));
+    shown.app.send(Message::Start);
+
+    shown.tell.send((before, News::List(list_of("", 3, 3)?)))?;
+    shown.frame(Vec::new());
+    assert!(shown.app.model.results.list.is_none());
+    assert!(shown.app.model.results.waiting.since.is_some());
+    assert!(!shown.drawn().contains("f00000"), "{}", shown.drawn());
+
+    let now = shown.app.model.engine.start;
+    shown.tell.send((now, News::List(list_of("", 3, 3)?)))?;
+    shown.frame(Vec::new());
+    assert!(shown.app.model.results.list.is_some());
+    Ok(())
+}

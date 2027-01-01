@@ -470,6 +470,70 @@ fn news_carries_the_number_of_the_start_it_is_of() -> TestResult {
     Ok(())
 }
 
+/// Whether a piece of news is the one that a test waits for.
+type IsIt = fn(&News) -> bool;
+
+/// Each other kind of news that an engine gives carries its number too, its end among them:
+/// with another number the window would not hear of it.
+#[test]
+fn what_an_engine_did_not_answer_and_its_end_carry_its_number() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let reply = |line: &str| match line {
+        _ if line.contains("ends") => None,
+        _ if line.contains("refused") => Some(r#"{"error":"made up"}"#.into()),
+        _ if line.contains("unread") => Some("no answer".into()),
+        _ if limit_of(line) > FIRST_ROWS => {
+            Some(r#"{"error":"made up","code":"too_large"}"#.into())
+        }
+        _ => plain(1000)(line),
+    };
+    let wishes = vec![
+        Wish::Start(5, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
+    let window = Window::open("other kinds", SLOW, wishes, move |_| {
+        fake(reply, lines.clone())
+    })?;
+    window.list()?;
+    let search = |text: &str| Wish::Search(asked(text, Order::USUAL));
+    let kinds: [(Wish, IsIt); 4] = [
+        (Wish::More, |news| matches!(news, News::NoMore(_))),
+        (search("refused"), |news| {
+            matches!(news, News::Refused { .. })
+        }),
+        (search("unread"), |news| matches!(news, News::Unanswered(_))),
+        (search("ends"), |news| matches!(news, News::Ended(_))),
+    ];
+    for (wish, is_it) in kinds {
+        window.wish(wish)?;
+        assert_eq!(window.next_of(|of, news| is_it(&news).then_some(of))?, 5);
+    }
+    Ok(())
+}
+
+/// Two folders were chosen before the thread looked: the one chosen last is begun, and its
+/// news carries its own number.
+#[test]
+fn of_several_starts_the_last_is_begun_with_its_own_number() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let last = Start {
+        root: "another folder".into(),
+        ..start()
+    };
+    let wishes = vec![Wish::Start(7, start()), Wish::Start(8, last)];
+    let window = Window::open("two starts", SLOW, wishes, move |start| {
+        let mut connected = fake(plain(3), lines.clone())?;
+        connected.engine.root.clone_from(&start.root);
+        Ok(connected)
+    })?;
+    let first = window.next_of(|of, news| match news {
+        News::Engine(engine) => Some((of, engine.root)),
+        _ => None,
+    })?;
+    assert_eq!(first, (8, "another folder".into()));
+    Ok(())
+}
+
 #[test]
 fn an_engine_that_ends_is_said_and_another_can_be_started() -> TestResult {
     let (lines, _asked_lines) = channel();
