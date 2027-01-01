@@ -163,7 +163,7 @@ All of them come to the window as `Message::Tray(Told)`, through `app/outside.rs
 
 - **Checked with the built programs, on both systems** (`there_all_day.rs`): a second start ends with 0 within 2 s and the first searches for its text; `kojast search` is answered by the window's engine; a window ended from outside leaves its engine; the next window takes that engine and starts no other; `--quit` ends both.
 - **Checked on Windows only:** the shell takes the icon; a key that is held is refused the second time; a value under `Run` is written, read and removed; a process is ended by its number and its beginning.
-- **Not checked by any machine:** that the window comes to the front and has the keyboard, that the menu opens, a restart of the shell, sleep, a sign-in, Wayland, and how any of it looks. That is the list below.
+- **Not checked by any machine:** that the window comes to the front and has the keyboard, a restart of the shell, sleep, a sign-in, Wayland, and how any of it looks. That is the list below. That the menu opens is checked on hosted Windows since DK-F2 (`platform/tray/windows_calls/tests.rs`).
 
 **What went red on Windows only:** `one_kojast_however_often_it_is_started_and_its_engine_outlives_it`, on head `66b39d8` (run 53111657469). The fault came in with DK10 (`85bde7d`, whose own hosted run was green on Windows) and was the test's: it started two windows at nearly the same moment and took for granted which would be the first. It waits now (`DK10-fix`). The job for every commit runs on Linux alone, so DK11 (`ea0b5fa`) was never tested on Windows by itself.
 

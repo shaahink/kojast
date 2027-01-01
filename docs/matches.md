@@ -91,7 +91,7 @@ The text of a question is read by one parser, in the engine, for every client (`
 
 **Terms.** A text is split at spaces into terms. A term that begins with a double quote goes on to the next one, spaces included, or to the end if it is not closed. A quote elsewhere is an ordinary letter, and between quotes it is written twice.
 
-**Words.** A term is a word unless a rule below makes it something else. An entry matches if its name, not its folder, contains every word, in any order, ignoring case. `read.words` has every word in lower case, the longest first and none twice, also one that stands within another and is not looked for by itself (`e readme`). Each of them stands in the name of every row, so a client marks names by this list and takes no text apart. More than 64 words, not counting those within another, are refused.
+**Words.** A term is a word unless a rule below makes it something else. An entry matches if its name, not its folder, contains every word, in any order, ignoring case. `read.words` has every word in lower case, the longest first, counted in bytes of UTF-8, and none twice, also one that stands within another and is not looked for by itself (`e readme`). Each of them stands in the name of every row, so a client marks names by this list and takes no text apart. More than 64 words, not counting those within another, are refused.
 
 **What is no word is refused by name and never looked for as letters.** The error has the `code` `unsupported`. Nothing but words is built so far (2027-01-01, DK-E2a): the forms that the design takes are told apart from the rest, so that the task which builds one turns its refusal into an answer and into a part of `read`. The rules are tried in this order:
 
