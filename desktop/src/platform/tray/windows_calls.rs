@@ -356,3 +356,6 @@ extern "system" fn answer(window: HWND, message: u32, with: WPARAM, more: LPARAM
     }
     0
 }
+
+#[cfg(test)]
+mod tests;
