@@ -24,7 +24,7 @@ use kojast::NotAnswered;
 pub use own::Own;
 pub use served::Served;
 use stopper::Held;
-pub use stopper::Stopper;
+pub use stopper::{Stopper, end_left};
 
 use crate::args::Connect;
 use crate::engine::answers::{self, Report, Said};
@@ -254,7 +254,6 @@ pub fn connect(start: &Start, places: &Places, stopper: &Stopper) -> Result<Conn
         ) => {
             if let (true, Some(process)) = (ends_other, ours) {
                 stopper.hold(Held::Earlier(process), true);
-                stopper.stop();
                 stopper.let_go();
             }
             let stays = stays && places.record.is_some();

@@ -1,11 +1,13 @@
 //! The engine that the window may end, held so that it can be ended while the thread that
 //! talks to it waits for an answer.
 
+use std::path::Path;
 use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::started;
 use crate::platform::process::Process;
 
 /// How long an engine gets to end once its input has ended, or once it was ended from here.
@@ -69,13 +71,14 @@ impl Stopper {
     }
 
     /// Ends the engine now, if there is one. Its output ends with it, which whoever waits
-    /// for an answer takes as its end.
-    pub fn stop(&self) {
+    /// for an answer takes as its end. Whether there was one.
+    pub fn stop(&self) -> bool {
         let mut state = self.state();
         state.is_told = true;
         if let Some(held) = &mut state.held {
             held.end();
         }
+        state.held.is_some()
     }
 
     /// Ends the engine, and every one that is started after this.
@@ -115,12 +118,26 @@ impl Stopper {
         }
     }
 
-    /// Lets go of the engine: one that was ended from here is waited for, so that its place
-    /// is free, and any other goes on.
+    /// Ends the engine before another is looked for, and waits for it, so that its place is
+    /// free. The window has asked for its end already, but perhaps while that engine was on
+    /// its way and nothing was held yet.
     pub fn let_go(&self) {
-        if self.is_told() {
-            self.settle();
-        }
-        self.state().held = None;
+        self.stop();
+        self.settle();
     }
+}
+
+/// Ends every engine in the `record` that Kojast started and that still runs, as Quit does
+/// where no window runs any more. Gives a line for each.
+pub fn end_left(record: &Path) -> Vec<String> {
+    let ended = started::all_living(record)
+        .into_iter()
+        .map(|(root, process)| {
+            let id = process.id;
+            let stopper = Stopper::default();
+            stopper.hold(Held::Earlier(process), true);
+            stopper.let_go();
+            format!("ended the engine of {root}, process {id}")
+        });
+    ended.collect()
 }

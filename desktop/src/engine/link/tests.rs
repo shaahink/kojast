@@ -1,7 +1,13 @@
 //! The tests of `engine/link.rs`: what is done with an engine that was found. That one is
 //! found at all is seen in `engine/tests.rs`, with the library's own.
 
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::time::Instant;
+
 use super::*;
+use crate::settings::tests::Folder;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const WHY: &str = "An engine of another version serves it.";
 
@@ -75,25 +81,82 @@ fn an_engine_that_answers_is_used_and_where_there_is_none_one_that_stays_is_star
     );
 }
 
-/// What is ended after Kojast has quit: an engine that was being started at that moment.
-#[test]
-fn an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too() -> std::io::Result<()> {
+/// A program of the system that waits for a line, in place of an engine. Its input is held
+/// here, so that its end is not the end of that.
+fn waits() -> std::io::Result<(Child, Option<ChildStdin>)> {
     let (program, args): (&str, &[&str]) = if cfg!(windows) {
         ("cmd.exe", &["/d", "/c", "set /p line="])
     } else {
         ("sh", &["-c", "read line"])
     };
-    let mut command = std::process::Command::new(program);
-    command.args(args).stdin(std::process::Stdio::piped());
-    let mut child = command.stdout(std::process::Stdio::null()).spawn()?;
-    // Held here, so that its end is not the end of its input.
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::piped());
+    let mut child = command.stdout(Stdio::null()).spawn()?;
     let input = child.stdin.take();
+    Ok((child, input))
+}
+
+/// What is ended after Kojast has quit: an engine that was being started at that moment.
+#[test]
+fn an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too() -> std::io::Result<()> {
+    let (child, input) = waits()?;
     let stopper = Stopper::default();
     stopper.stop_for_good();
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     stopper.hold(Held::Child(child), true);
     stopper.let_go();
     assert!(began.elapsed() < stopper::TO_END);
     drop(input);
+    Ok(())
+}
+
+/// The calls in the order they come when a second folder is chosen while the engine of the
+/// first is being started: the window asks for its end before there is one to end.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_on_its_way_when_another_folder_is_chosen_is_ended() -> TestResult {
+    let (child, input) = waits()?;
+    let process = Process::of(child.id())?.ok_or("it is not there")?;
+    let stopper = Stopper::default();
+    stopper.stop();
+    stopper.let_go();
+    // The second folder is chosen.
+    stopper.stop();
+    stopper.hold(Held::Child(child), true);
+    assert!(process.lives());
+    stopper.let_go();
+    assert!(!process.lives());
+    drop(input);
+    Ok(())
+}
+
+/// What `--quit` does where no window runs: the record's engines are ended, and nothing that
+/// only has the number of one.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn the_engines_that_are_left_are_ended_and_no_other_process() -> TestResult {
+    let folder = Folder::new("left")?;
+    let record = folder.0.join("engines.json");
+    let (ours, other) = (folder.0.join("ours"), folder.0.join("other"));
+    let (mut engine, input) = waits()?;
+    let (mut foreign, other_input) = waits()?;
+    started::note(&record, &ours, engine.id(), None, kojast::PROTOCOL)?;
+    started::note(&record, &other, foreign.id(), None, kojast::PROTOCOL)?;
+    // As if the system had given the number of a second engine to another program.
+    let text = std::fs::read_to_string(&record)?;
+    let mut noted: Vec<serde_json::Value> = serde_json::from_str(&text)?;
+    let of_foreign = noted.iter_mut().find(|one| one["process"] == foreign.id());
+    of_foreign.ok_or("it is not noted")?["began"] = "another moment".into();
+    std::fs::write(&record, serde_json::to_string(&noted)?)?;
+    let id = format!("process {}", engine.id());
+
+    let lines = end_left(&record);
+    let lives = foreign.try_wait()?.is_none();
+    drop((input, other_input));
+    engine.wait()?;
+    foreign.wait()?;
+    assert!(lives, "a process that is not ours was ended");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].ends_with(&id), "{lines:?}");
     Ok(())
 }

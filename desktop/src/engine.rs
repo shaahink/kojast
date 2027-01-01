@@ -223,19 +223,24 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) ->
 }
 
 /// Waits for the thread when the window closes and its wishes have ended. An engine that is
-/// to end with the window ends by itself when its input ends; one that does not is ended after a
-/// while. One that stays is left alone, and so is a thread that still waits for its answer.
+/// to end with the window ends by itself when its input ends; one that does not is ended
+/// after a while. One that stays is left alone, and so is a thread that still waits for its
+/// answer, or for one of an engine that is not Kojast's.
 pub fn wait_for(thread: JoinHandle<()>, stopper: &Stopper) {
-    let until = Instant::now() + Duration::from_secs(3);
-    while !thread.is_finished() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    if !thread.is_finished() {
-        if stopper.stays() {
-            return;
+    wait_at_most(Duration::from_secs(3), thread, stopper);
+}
+
+fn wait_at_most(most: Duration, thread: JoinHandle<()>, stopper: &Stopper) {
+    let ends = || {
+        let until = Instant::now() + most;
+        while !thread.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
         }
-        stopper.stop();
+        thread.is_finished()
+    };
+    // With its engine ended nothing holds the thread up any more.
+    if ends() || (!stopper.stays() && stopper.stop() && ends()) {
+        // Dropped: that the thread panicked. The window is closing either way.
+        drop(thread.join());
     }
-    // Dropped: that the thread panicked. The window is closing either way.
-    drop(thread.join());
 }

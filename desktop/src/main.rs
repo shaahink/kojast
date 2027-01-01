@@ -34,6 +34,7 @@
 /// The version of this program, which is that of the repository (`docs/versions.md`).
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+use crate::engine::link;
 use crate::platform::instance::{self, Ask, First, Role, What};
 
 mod app;
@@ -106,9 +107,18 @@ fn first(args: &args::Args, is_wrong: bool, settings: &settings::Opened) -> Opti
     };
     match instance::take(file, &ask) {
         Ok(Role::Second) => None,
-        // There is nothing to end.
-        Ok(Role::First(_)) if ask.what == What::Quit => None,
+        // No window runs. An engine of an earlier one may.
+        Ok(Role::First(_)) if ask.what == What::Quit => {
+            for line in link::end_left(file) {
+                println!("kojast-desktop: {line}");
+            }
+            None
+        }
         Ok(Role::First(first)) => Some(Some(first)),
+        Err(why) if ask.what == What::Quit => {
+            eprintln!("kojast-desktop: {why}; nothing was ended");
+            None
+        }
         Err(why) => {
             eprintln!("kojast-desktop: {why}; this window runs beside any other");
             Some(None)

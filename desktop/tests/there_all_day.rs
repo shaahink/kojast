@@ -201,10 +201,24 @@ fn one_kojast_however_often_it_is_started_and_its_engine_outlives_it() -> TestRe
     place.is_found()?;
     let now = std::fs::read_to_string(place.folder.join("engines.json"))?;
     assert_eq!(now, noted, "another engine was started");
-    // Long enough for the window to have found the engine and to know it for its own.
-    std::thread::sleep(Duration::from_secs(3));
+    // Its first list came from that engine, which it then knows for its own.
+    let has_list = || Ok(std::fs::read_to_string(&log)?.contains("\tlist\t"));
+    wait_for("its first list", Duration::from_secs(30), has_list)?;
     place.second(&["--quit"])?;
     ended(&mut next, Duration::from_secs(20))?;
+    assert_eq!(place.searched("quarterly")?, None, "an engine is left");
+
+    // Where no window runs any more, `--quit` ends the engine that one has left.
+    let mut last = place.window(&[])?;
+    place.is_found()?;
+    wait_for("the engine to be noted", Duration::from_secs(30), || {
+        let now = std::fs::read_to_string(place.folder.join("engines.json"))?;
+        Ok(now != noted && now.contains("began"))
+    })?;
+    last.kill()?;
+    last.wait()?;
+    assert!(place.searched("quarterly")?.is_some(), "the engine ended");
+    place.second(&["--quit"])?;
     assert_eq!(place.searched("quarterly")?, None, "an engine is left");
     Ok(())
 }

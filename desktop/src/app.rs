@@ -189,7 +189,8 @@ impl App {
         match effect {
             // Dropped: the error that the thread has ended. It ends only with the window.
             Effect::Ask(wish) => drop(self.wishes.send(wish)),
-            Effect::StopEngine => self.stopper.stop(),
+            // Dropped: whether there was one.
+            Effect::StopEngine => _ = self.stopper.stop(),
             Effect::EndEngine => self.stopper.stop_for_good(),
             Effect::Open(path) => {
                 let opened = open::open(&path);

@@ -1030,3 +1030,61 @@ fn the_folders_that_are_served_are_told_when_they_are_wished_for() -> TestResult
     assert_eq!(roots, ["made up"].map(PathBuf::from));
     Ok(())
 }
+
+/// The library says that an engine speaks another protocol in words alone, and by those the
+/// window knows it: here they are the library's own, so that other words there turn this red.
+/// On Windows nobody can write to the file that an engine holds.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_engine_of_another_protocol_is_known_by_the_librarys_own_words() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("another-protocol")?;
+    std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
+    let (root, service) = (folder.0.join("root"), folder.0.join("s"));
+    std::fs::create_dir(&root)?;
+    let _engine = serves(&root, &service)?;
+    let file = std::fs::read_dir(&service)?
+        .filter_map(|item| Some(item.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|ending| ending == "engine"))
+        .ok_or("the engine has no file")?;
+    let mut says: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    says["protocol"] = (kojast::PROTOCOL + 1).into();
+    std::fs::write(&file, says.to_string())?;
+
+    let start = Start {
+        root: root.clone(),
+        program: folder.0.join("no-such-program"),
+        connect: Connect::Auto,
+    };
+    let places = Places {
+        service: Ok(service),
+        record: Some(folder.0.join("engines.json")),
+    };
+    let refused = link::connect(&start, &places, &Stopper::default()).err();
+    let refused = refused.ok_or("it was used")?;
+    for part in [
+        format!("version {} of the protocol", kojast::PROTOCOL + 1),
+        format!("version {}", kojast::PROTOCOL),
+        "Kojast did not start it and does not end it".into(),
+    ] {
+        assert!(refused.contains(&part), "{refused}");
+    }
+    Ok(())
+}
+
+/// A thread that waits for the answer of an engine that is not Kojast's has nothing that
+/// could be ended: it goes with the process.
+#[test]
+fn a_window_that_closes_does_not_wait_for_an_engine_that_is_not_kojasts() -> TestResult {
+    let (answers, answer) = channel::<String>();
+    let (say, closed) = channel();
+    let waits = thread::Builder::new().spawn(move || drop(answer.recv()))?;
+    thread::Builder::new().spawn(move || {
+        super::wait_at_most(Duration::from_millis(20), waits, &Stopper::default());
+        // Dropped: nothing. The other end is held below.
+        drop(say.send(String::new()));
+    })?;
+    closed.recv_timeout(LIMIT)?;
+    drop(answers);
+    Ok(())
+}

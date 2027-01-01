@@ -58,10 +58,21 @@ fn read(file: &Path) -> Vec<Record> {
 /// The engine that Kojast started for `root` and that still runs.
 pub fn living(file: &Path, root: &Path) -> Option<Process> {
     let name = named(root);
-    let recorded = read(file).into_iter().find(|one| one.root == name)?;
-    // Dropped: why the system does not say. Then it is not taken for Kojast's own.
-    let now = Process::of(recorded.process).ok().flatten();
-    recorded.is_of(now.as_ref()).then(|| recorded.process())
+    let all = all_living(file).into_iter();
+    all.filter(|(root, _)| *root == name)
+        .map(|(_, process)| process)
+        .next()
+}
+
+/// Every engine that Kojast started and that still runs, with its folder.
+pub fn all_living(file: &Path) -> Vec<(String, Process)> {
+    let lives = |one: &Record| {
+        // Dropped: why the system does not say. Then it is not taken for Kojast's own.
+        let now = Process::of(one.process).ok().flatten();
+        one.is_of(now.as_ref())
+    };
+    let all = read(file).into_iter().filter(lives);
+    all.map(|one| (one.root.clone(), one.process())).collect()
 }
 
 /// Takes note of the engine with the number `id`, which was just started for `root`.
