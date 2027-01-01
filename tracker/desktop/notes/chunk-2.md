@@ -4,27 +4,19 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first, then `chunk
 
 ## For the next agent: where it stands
 
-Draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`. DK6 to DK12 are built. **The second reader said broken twice (`347d16b`, `12f6d81`). A second builder repaired six of its second list, A to K, and stopped at a green state on 2027-01-01; a third goes on from here.** The letters are the run's, for the reader's second comment on the pull request; tests and guarded lines are in "The repairs after the second look" below.
+Draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`. DK6 to DK12 are built. The second reader said broken twice (`347d16b`, `12f6d81`). **All of its second list, A to J, is repaired and on `task/dk-c2`; what is left is K, the long run, and the landing.** The letters are the run's; tests and guarded lines are in "The repairs after the second look" below.
 
-- **Done, green in the Linux container, each test seen red with its line out:** A `9694dc8`, E `6f71807`, I `e6397ff`, D `39e80a0`, G `09b5d62`.
-- **Written and not proved: B `cb32e77`.** Its test is for Windows only and has run nowhere. To see it red a hosted Windows run needs the check out, and `every commit` runs on Linux: only `window, windows` at the head of a push shows it. A commit titled `DK-C2, red: ...` as the head of one push to `task/dk-c2`, and its repair in the next push, would do it (R8).
-- **Not begun: C, F, H, J, K.** Nothing was taken back out.
-- **C, beside the reader's case** (Kojast's own engine that was not asked within 3 s), three more ends that the README's list lacks: Kojast's own engine that lives by the record while nobody serves the folder (`what_to_do`, `(Found::None(_), is_ours)`); an engine just started that does not say its first line (`start_one`, `stopper.stop()`); and whatever is still held when an engine is started again after `News::Ended` (`search::begin` sends `StopEngine`, and `connect` begins with `let_go`).
-- **H, as it was meant:** a fifteenth `Apart` for all files with `no: ["std as", "self as"]`, its fault `use std as s;`, and both forms in `OTHER_FORMS`. No file has either today.
-- **J:** the comment at `shows` in `platform/screens.rs` says what X11 does with a place beside every screen, as the README does. Neither was tried.
-- **E, left:** that a start with `--quit` ends with 1 (`main.rs`) has no test. It does so now also where the place of the one Kojast cannot be known ("nothing was ended"). No process of one's own refuses its end, so the test hands `end_each` an end that does nothing and looks at the real process. The README's sentence on `--quit` does not say yet that it can fail.
+- **K, not begun:** the long run 53113823257 on `347d16b` ended red at 10:39 UTC: 2,874 rounds in two hours, and the window grew past 1 MB. Its figures are in "The long run" below; its pace is not yet made into a limit. The draft of the soak commit is the local branch `dk-c2-soak-draft` (`d0e6cc2`), on one disk only: untried, its limits guesses (200 minutes for the job, 163 in `soak.ps1`). It is one commit on `ae5964d`, to be made anew on the head. The jobs `window` and `soak` build the pull request **as merged into `phase-4`**, not its head alone; `run.txt` should say so of its figures.
+- **Hosted:** the first run of everything after `347d16b` was on `fb9daf9`, and nothing was red: `desktop.yml` 53128602404 (`window` on both systems, and every commit) and `ci.yml` 53128602377. What came after changes tests, words and one comment.
+- **The landing notes** `tracker/phase-4/notes/DK-C2.md` say nothing yet of the repairs of C, E (its exit code), F, H and J.
 - **D took a second line:** Windows says where a hidden window is, so the place the system gave a `--background` window would have been kept over the real one while it waits to go back. `settings::placed` keeps nothing while `presence.goes_to` is set. That nothing flashes at sign-in needs a hand: no machine sees it.
 - **G:** the size had the fault of the corner and is kept without the zoom too. On Windows `back_to` asks for the real screens, so its tests use places near 0, 0.
-- **K:** the long run 53113823257 on `347d16b` ended red at 10:39 UTC: 2,874 rounds in two hours, and the window grew past 1 MB. Its figures are in "The long run" below; its pace is not yet made into a limit. The draft of the soak commit is the local branch `dk-c2-soak-draft` (`d0e6cc2`), on the second builder's disk only: untried, its limits guesses. The jobs `window` and `soak` build the pull request **as merged into `phase-4`**, not its head alone; `run.txt` should say so of its figures.
 - **A, on another Unix:** the three tests of `engine/link/tests.rs` that look at a process are for Windows and Linux, so `Duration` and `Instant` are taken in for nothing elsewhere. Nothing builds there.
-- **`task/dk-c2`:** pushed at `347d16b`, and nothing since. No run goes on it now; a push there while a long run goes cancels that run.
-- **`task/dk-c2-wip`:** the repairs of the 13 findings, those of A, B, D, E, G and I, and these notes. The worktree `dk-c2` is at its head.
-- **Only on that disk:** the branch `dk-c2-soak-draft`, one commit on `ae5964d`: `desktop/soak/`, its lines in `desktop/README.md` and the job's limit (200 minutes for the job, 163 in `soak.ps1`, both guesses). It is made anew on top of the repairs.
-- **Not tried on a hosted machine:** everything after `347d16b`. The Windows code was linted only, and `tests/there_all_day.rs` with its new waits and its `--quit` with no window was never run. On `347d16b` the other jobs of `desktop.yml` and `ci` 53113823264 were green.
+- **A push to `task/dk-c2` while a long run goes cancels that run.**
 
-**The long run 53113823257** was on `347d16b`, so with finding 1 in it, and is over; see "The long run". **The pace for the limit:** 2,874 rounds in the 119 minutes read, of which the scan took the first 6 or 7 (the engine's memory stands still from minute 6). The job's limit is to be what 2,000 rounds need at that pace and a fifth, with the builds before them (about 5 minutes with the cache), 360 minutes at most.
+**The pace for the limit:** 2,874 rounds in the 119 minutes read, of which the scan took the first 6 or 7 (the engine's memory stands still from minute 6). The job's limit is to be what 2,000 rounds need at that pace and a fifth, with the builds before them (about 5 minutes with the cache), 360 minutes at most.
 
-**The pushes as planned:** (1) the rest of A to K, to `task/dk-c2-wip`; (2) the repairs to `task/dk-c2`, then `desktop.yml` and `ci.yml` green on both systems; (3) the soak commit alone, newest and last, which starts the run that counts, and nothing pushed until it is over; (4) its figures, the landing notes, the hosted full gate, `land.ps1 -DryRun`.
+**The pushes as planned:** (1) done: the repairs to `task/dk-c2`, `desktop.yml` and `ci.yml` green on both systems; (2) the soak commit alone, newest and last, which starts the run that counts, and nothing pushed until it is over; (3) its figures, the landing notes, the hosted full gate, `land.ps1 -DryRun`.
 
 **The checks in the Linux container,** from PowerShell (the first clippy is for the Windows code). Format first with `cargo fmt` on the host, through the lock too:
 
@@ -63,9 +55,9 @@ The reader's comment is on pull request 156. Each test was seen red with the lin
 
 **Two lines of `app/outside.rs` have no test:** that `Told::Alone` is sent where no other start can be heard and where there is no icon to have. What the window does then is tested.
 
-**The place at the next start:** egui's points mean another number of pixels on another screen, and the toolkit says nothing of the screens before a window exists. So the window is made where the system puts it, and its first frame moves it to the same pixels as before; on Windows only if `MonitorFromRect` finds a screen under its upper edge, and on Linux always, since there the window's manager brings back what lies beside every screen. The cost is that the window may be seen for one frame at the other place.
+**The place at the next start:** egui's points mean another number of pixels on another screen, and the toolkit says nothing of the screens before a window exists. So the window is made where the system puts it, and its first frame moves it to the same pixels as before; on Windows only if `MonitorFromRect` finds a screen under its upper edge, and on Linux always. What a window's manager on X11 does with a place beside every screen was not tried; on Wayland no program can place a window. The cost is that the window may be seen for one frame at the other place.
 
-**Left, with its cost:** on Windows a folder named in another case of letters (`c:\code` beside `C:\Code`) is another text, so a second start that names it so starts the engine of that folder again, and the index is read from its cache or made again. Comparing as the disk does needs the system to be asked, and a folder on Windows may tell cases apart.
+**Left, with its cost:** on Windows a folder named in another case of letters (`c:\code` beside `C:\Code`) is another text, so a second start that names it so starts the engine of that folder again, and the index is read from its cache or made again. On Linux it is so with a path that has `..` in it: no link is followed, so `/a/b/..` and `/a` are two folders (ran, by the reader). On Windows `..` is taken out (read). Comparing as the disk does needs the system to be asked, and a folder on Windows may tell cases apart.
 
 ## The repairs after the second look
 
@@ -75,14 +67,21 @@ The reader's second comment on pull request 156, by the run's letters. Each line
 |---|---|---|---|
 | A | DK7-fix, the test of an engine after Quit looks before let_go | `engine/link/stopper.rs`, `if state.is_over` in `hold` | `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too` |
 | E | DK7-fix, --quit says ended only of an engine that has ended | `engine/link/stopper.rs`, `Ok(_) => Err(..)` in `end_each` | `an_engine_that_could_not_be_ended_is_not_said_to_have_ended` |
-| | | `main.rs`, `std::process::exit(1)` | none |
+| | DK7-fix, a --quit that fails ends with 1, tested and said | `main.rs`, `exit(1)` after "that it did not come" | `a_quit_that_could_not_end_an_engine_ends_with_1` (`tests/quit.rs`, Linux) |
+| | | `main.rs`, `exit(1)` after "nothing was ended" | `a_quit_that_cannot_look_for_a_window_ends_with_1` (the same) |
 | I | DK8-fix, a window that is only made small lets go of nothing | `update/window.rs`, `if !presence.is_away` in `put_away` | `a_window_that_is_only_made_small_lets_go_of_nothing`, `escape_closes_a_page_first_and_otherwise_puts_the_window_away` |
 | D | DK6-fix, the window goes back to its place when first shown | `update/window.rs`, `if presence.is_away` in `back` | `a_window_goes_back_to_its_place_when_it_is_first_shown_and_not_while_away` |
 | | | `update/settings.rs`, `goes_to.is_none()` in `placed` | the same |
 | | | `app.rs`, the commands of `Effect::BackTo` | `a_second_start_shows_the_window_as_it_was_left` |
 | G | DK6-fix, the place is kept without the toolkit's zoom | `app/place.rs`, `points * zoom` in `of` | `a_place_is_the_same_pixels_whatever_the_zoom`, `where_the_window_is_is_kept_without_the_zoom` |
 | | | `app.rs`, `zoom_factor()` in `hear` | `where_the_window_is_is_kept_without_the_zoom` |
-| B | DK6-fix, a Windows test of a screen that is gone, not yet run | `app/place.rs`, `if !screens::shows(..)` in `back_to` | `a_window_does_not_go_back_to_a_screen_that_is_gone`: Windows only, **not run and not seen red** |
+| B | DK6-fix, a Windows test of a screen that is gone, not yet run | `app/place.rs`, `if !screens::shows(..)` in `back_to` | `a_window_does_not_go_back_to_a_screen_that_is_gone`: Windows only. Red and then green on a Windows machine as a plain test, which opens no window; green on the hosted one |
+| C | DK7-fix, the README names the other ends of an engine | the README | none: words |
+| F | DK10-fix, the README on --quit beside --new-instance | the README | none: words |
+| H | DK5-fix, why another name for std is left | a comment beside `OTHER_FORMS` | none: words |
+| J | DK10-fix, two names of a folder, and a screen gone on Linux | the README, the comment at `shows` | none: words |
+
+**E, how an end is made to fail:** `platform/process/unix.rs` ends a process by the `kill` of `sh`, so a `--quit` whose `PATH` has no `sh` ends nothing. The test needs no right and no process of somebody else. On Windows the exit code has no such test.
 
 **I, which of the two:** a window that is made small lets go of nothing. It is not away (`Presence::is_away` stays false), so rule 8 of section 4, the first page only while hidden, holds as before for a window that is hidden. The thread is not sent `Wish::FirstPage` either, so a list that is renewed while the window is small keeps its rows.
 
@@ -128,7 +127,12 @@ For each fault the line was changed by hand, the test named was red, and the lin
 | | `update/settings.rs`, `!` in `sign_in_switched` | `the_start_at_sign_in_is_switched_in_the_panel_and_in_the_menu` |
 | **DK12** | `script.rs`, `"hide" => alone(Step::Hide)` | `every_step_is_read` |
 
-**The rules test (carried in 3):** each form that was green was planted in the real files and turned the test red: a view with `use ... Model as Whole`, with `&'a mut Model`, with `&mut crate::model::Screen`, with `std::fs::read`; `use egui_cpu::App as Program`; a second `App for` in `app.rs` and one in `view/app.rs`; `[dependencies.kojast-core]`; 13 fields with a comment after the brace, with a `where` clause, as a tuple; a second reader through `answers::read`; `{\"status\"...` in an ordinary string; `elapsed()` under `update/`; a string that holds `\n//` and one that holds `#[cfg(test)]`; `#[allow(clippy::too_many_lines)]`. **Left:** a line of the engine taken apart by hand with no word of the protocol in it is not seen; that needs a parser.
+**The rules test (carried in 3):** each form that was green was planted in the real files and turned the test red: a view with `use ... Model as Whole`, with `&'a mut Model`, with `&mut crate::model::Screen`, with `std::fs::read`; `use egui_cpu::App as Program`; a second `App for` in `app.rs` and one in `view/app.rs`; `[dependencies.kojast-core]`; 13 fields with a comment after the brace, with a `where` clause, as a tuple; a second reader through `answers::read`; `{\"status\"...` in an ordinary string; `elapsed()` under `update/`; a string that holds `\n//` and one that holds `#[cfg(test)]`; `#[allow(clippy::too_many_lines)]`. **Left:** a line of the engine taken apart by hand with no word of the protocol in it is not seen; that needs a parser. Nor is `s::env` after `use std as s;`.
+
+**All of it again, on `eac11f8`, since A had found one test blind** [ran, Linux container]: for every line of DK7 and DK8 in this table and in the two above it, the line alone was taken out and the 216 tests of the program run. 27 of the 29 lines were red by the test named here. Two were green, both of DK7, and both faults were the test's:
+
+- `a_process_is_ended_by_its_number_and_the_moment_it_began` saw its line only by chance: it looked whether the process lives right after the end that should not have been, and the system takes a moment over an end. The process now has to take a line and end by itself with 0. Red five times of five.
+- `an_engine_on_its_way_when_another_folder_is_chosen_is_ended` was green without `self.stop()` in `let_go`, since `settle` ends what has not ended after 2 s. It was red only when `let_go` was as it had been before the repair. It asks now whether the engine was told, and is red for both.
 
 ## What a newcomer would get wrong
 
