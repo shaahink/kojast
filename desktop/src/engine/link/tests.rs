@@ -2,7 +2,7 @@
 //! found at all is seen in `engine/tests.rs`, with the library's own.
 
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::settings::tests::Folder;
@@ -96,17 +96,35 @@ fn waits() -> std::io::Result<(Child, Option<ChildStdin>)> {
     Ok((child, input))
 }
 
+/// How long a test looks at a process for its end: the system takes a moment over it.
+#[cfg(any(windows, target_os = "linux"))]
+const TO_SEE_ITS_END: Duration = Duration::from_secs(10);
+
+/// Whether the process has ended, looked at until it has, for [`TO_SEE_ITS_END`] at the most.
+#[cfg(any(windows, target_os = "linux"))]
+fn has_ended(process: &Process) -> bool {
+    let until = Instant::now() + TO_SEE_ITS_END;
+    while process.lives() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    !process.lives()
+}
+
 /// What is ended after Kojast has quit: an engine that was being started at that moment.
+/// Nothing lets go of an engine after Quit, so it is looked at as `hold` leaves it.
 #[test]
-fn an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too() -> std::io::Result<()> {
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too() -> TestResult {
     let (child, input) = waits()?;
+    let process = Process::of(child.id())?.ok_or("it is not there")?;
     let stopper = Stopper::default();
     stopper.stop_for_good();
-    let began = Instant::now();
     stopper.hold(Held::Child(child), true);
+    let has_ended = has_ended(&process);
+    // Only now, so that nothing of the test is left behind, whatever it saw.
     stopper.let_go();
-    assert!(began.elapsed() < stopper::TO_END);
     drop(input);
+    assert!(has_ended, "an engine that came after Quit goes on");
     Ok(())
 }
 
@@ -155,7 +173,7 @@ fn the_engines_that_are_left_are_ended_and_no_other_process() -> TestResult {
     // Waited for in the end that it was told, and its input is still there.
     let until = Instant::now() + stopper::TO_END;
     while engine.try_wait()?.is_none() && Instant::now() < until {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
     }
     let has_ended = engine.try_wait()?.is_some();
     drop((input, other_input));
