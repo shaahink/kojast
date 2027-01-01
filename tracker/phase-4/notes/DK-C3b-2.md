@@ -13,7 +13,7 @@ differs:  it is the second half of DK27 and lands after DK-C3b-1 (pull request 2
 - **A word that is not known.** It cannot come between a window and an engine of one protocol: `docs/versions.md`, "What raises the protocol's number", has "A new word in a field that is there, such as another `state`, `reasons` or `kind` | Yes: `kojast search` refuses the answer", and the client refuses another number before it asks. What is left: two builds of one number before a release. Then a search goes without an answer, and a status ends the session, as one that could not be read did before.
 - **Changed texts:** a status that the engine refuses is told as "No status from the engine: ..." (it was "The engine gave no status: ..."), and an answer that cannot be read in the library's words after "No answer from the engine: ...". No recorded picture changed.
 - **How each question is bounded** is as in `DK-C3b-1.md`; nothing of it changed here.
-- **Not done or not checked:** the window's memory with its rows in the `Reply` is not measured, nor the round trip: owed to the quiet round. Nothing was looked at in a real window.
+- **Not done or not checked:** the window's memory with its rows in the `Reply` is not measured, nor the round trip: owed to the quiet round, issue 176. Nothing was looked at in a real window.
 
 ## Changelog
 
