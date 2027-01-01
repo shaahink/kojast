@@ -3,31 +3,82 @@
 Written by the builder of the chunk, and kept current with each commit. Nothing here is green
 unless a hosted run is named beside it.
 
-## For whoever goes on (written 2027-01-01, after DK-E2a-fix; the chunk waits for chunk 2)
+## For whoever goes on (written 2027-01-01, when the chunk was cut and made ready to land)
 
 **Where the chunk stands.** On `task/dk-c3`, over `phase-4` at `9477fb1`, in the draft pull
 request 150: W39 (`70becbc`), four repairs of what its second reader found (`67eb5eb`,
 `383fa0e`, `1da8876`, `cfb8382`; "W39-fix" below), DK-E6 (`f7101fd`), DK-E2a (`bec34e2`) and
 the repairs of what its reader found (`d92af24` to `58e8ae1`; "DK-E2a-fix" below). The second
 look at W39 said **holds** at `e5c66b1`; its three small points are `cfb8382`. The reader of
-DK-E2a said **holds** at `bec34e2`. A finding is repaired in
+DK-E2a said **holds** at `bec34e2`, and of its repairs at `58e8ae1`. A finding is repaired in
 a new commit, `DK-C3: W39-fix, ...`; a pushed commit is never rewritten. `task/dk-c3-wip` is an
 older copy of W39 in pieces and is of no use any more.
+
+**The chunk is cut here by the run,** after DK-E2a and its repairs, and lands as it stands. Its
+last two commits by the plan, DK27 and W39-2, become the task **DK-C3b,** cut from the head of
+`phase-4` after this has landed (the plan's risk 15). Neither is begun.
 
 | What | State |
 |---|---|
 | W39: `kojast search` and `kojast status` through the client | Done, `70becbc`; read twice, `holds` |
-| The reader's findings, both looks | Repaired, each with a test seen red: "W39-fix" below. **Two things are said and not repaired:** a root that a person types on Windows is resolved on the disk (X-DK-C3-5), and a folder of engines on a share that does not answer is still told as "no engine" (X-DK-C3-6) |
+| The reader's findings, both looks | Repaired, each with a test seen red: "W39-fix" below. **Two things are said and not repaired:** a root that a person types on Windows is resolved on the disk, and waits 21 s if it is on a share that does not answer (X-DK-C3-5, issue 171), and a folder of engines on a share that does not answer is still told as "no engine" (X-DK-C3-6, issue 172) |
 | DK-E6: `status` names the process and the scan's times | Done, `f7101fd`: "DK-E6" below |
-| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | Done, `bec34e2`; read once, `holds`, with seven findings. Six are repaired: "DK-E2a-fix" below. The seventh is the next row |
-| **The window's hosted check, from `bec34e2` on** | **Red on the merge with `phase-4`, in one test, by the number 2 in one recorded picture;** green on each commit's own tree. Ruled by the orchestrator: chunk 2 draws that line as a fixed word and lands first; nothing is changed here. "DK-E2a", "The window's check" |
+| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | Done, `bec34e2`; read twice, `holds` both times. Of the seven findings of the first look six are repaired, and the sentence of `docs/matches.md` that the second look found not quite true: "DK-E2a-fix" below. The seventh is the next row |
+| The window's hosted check | Red from `bec34e2` to `ee6ec45` on the merge with `phase-4`, in one test, by the number 2 in one recorded picture. Chunk 2 (`b8d876d`) draws that line as a fixed word. Green on the merge with it at `48e20e3`: run 53151604432, all three jobs |
+| The quick look's figures | Taken once, on a machine in use, and rough. Owed to the quiet round: issue 176 |
 | The lines outside tests | `tracker/phase-4/notes/DK-C3.md`: 1,654 for the chunk, of 1,080 expected; the stop line for the chunk is 2,160. DK-E2a has 390 of 350 expected (its stop line is 700), and its repairs 28 |
 | `tracker/phase-4/notes/DK-C3.md` | **At its forty lines.** A new row needs one taken out. The parser's own choices have no row there for that reason: "DK-E2a", "Decided" |
 
-**Next, in order:** (1) chunk 2 lands, and with it the window's picture no longer holds the
-number; (2) DK27 and W39-2, neither begun, which need chunk 2 landed; (3) before each push `git
-fetch origin` and `tools/outgoing.ps1`; no rebase, since the branch is pushed (the landing
-script rebases in its own clone).
+**Next:** this lands; then pull request 148, the red branch's, can be closed, since its tests are
+all in here. Then DK-C3b, from the head of `phase-4`:
+
+**What DK-C3b's builder needs to know** [read, `phase-4` at `b8d876d`; nothing of it was built]
+
+*DK27, the window onto the client.* The plan's entry has the files. What of the library the window
+uses today, and what takes its place:
+
+| Today, under `desktop/src` | From the library |
+|---|---|
+| `query.rs`, `Want::line`: `kojast::request(&Query { .. })`, the struct built field by field | `Question::new(text).limit(..).view(..).sort(..).problems(1)`, given to `Client::search`. No line is made |
+| `engine/status.rs`: the line for the status, written by hand | `Client::status(problems)` |
+| `engine/answers.rs`, all of it: its own `Hello`, `Report`, `Found`, `Trust`, `State`, `Code`, `Refusal` | `Answered::engine()` for the first line, `Answered::read()` for a `Reply` or a `Report`, all read by methods; `Refused::code()` |
+| `kojast::error_in` in `answers.rs` | An error is never an answer: it is `Why::Refused` |
+| `kojast::ask` and `NotAnswered` in `engine/link.rs` (`served_roots`, and the first look for an engine) and `engine/link/served.rs` | `Client::new(folder, give_up).root(root)`, and `Unanswered::why()`, a `Why`. `NoEngine` and `WhichRoot` have the served roots, as now |
+| `engine/link/own.rs` and `talk.rs`: the window's own engine is asked over its input | The same client, over the channel |
+
+- **An engine that does not serve cannot be asked by the client.** With `--connect own`, or with no
+  place for the record of engines, the window starts its engine without `--serve`, and that engine
+  ends with its input. When every question goes over the channel it has to serve too, and then the
+  end of its input is no longer its end: it must be ended by its process (`Stopper`). That is
+  behaviour of chunk 2, and its tests say what it has to stay.
+- **Another protocol has no case of its own** in `Why`: it is `Why::Failed`, with the words of
+  `client/reach.rs`. The window looks for ` of the protocol and ` in them (`OF_ANOTHER` in
+  `engine/link.rs`). `Why` is `#[non_exhaustive]`, so a case can be added without breaking anybody.
+- **A deadline that passed is `Why::TimedOut`,** and no longer a `Failed` as in `NotAnswered`: the window's "a question
+  went without an answer" comes of it, and its count of deadlines goes, since no thread is left.
+- **The deadline is the client's, one for all its questions.** The window has two, 3 s to find an
+  engine and 20 s for an answer, so it needs two clients. A `Client` holds no connection.
+- **A root as the engine names it costs no question to the disk** (`Hello::resolved`). A root as
+  it was typed is resolved first, and no deadline ends that (issue 171).
+- **The exceptions in `desktop/tests/rules.rs` that go with it:** those that name DK27, and
+  `FoundFields`, the struct with 17 fields. Those of DK25 and DK26 stay.
+
+*W39-2, the old way is closed,* after DK27 and not before, or the window does not compile. Each
+type gets `#[non_exhaustive]` or is no longer given out; which, is decided there, with the reader:
+
+| Type | Why it is open today |
+|---|---|
+| `Query` (the core's `search.rs`) | Public fields and no constructor. The window builds it, and so do `kojast` itself (`answer.rs`) and its tests, `tests/acceptance.rs` among them. For a client `Question` has replaced it, and `Question::query` gives one out for a search of a saved index |
+| `Kind` (`entry.rs`) | Matched in full by `desktop/src/view/look.rs`, which needs a fallback first |
+| `Sort`, `View` | Chunk 4 adds orders |
+| `State`, `Status`, `Reason` (`protocol.rs`) | The window has types of its own for them until DK27 and will match these after |
+| `Trust`, `Taken`, `Problems`, `Problem`, `Row`, `Entry`: structs with public fields | Read by a client, and a field more stops whoever builds one. The window's tests build `Problems`, `Row` and `Entry` |
+| `Unread` (the core's `question.rs`), in `Error::Query` | A third reason to refuse a text would break a full match |
+| `ask`, `Asked`, `NotAnswered`, `request`, `error_in` | The form of 0.1.0. After DK27 nothing under `desktop/src` should need them; `engine/tests.rs` there asks with `ask` too |
+
+`#[non_exhaustive]` binds other crates only, and `kojast` is one to `kojast-core`: what `kojast`
+builds of the core's types has to be built by a function there. **Until W39-2 no engine commit adds
+a field to `kojast::Query` or a case to an enum that the window matches.**
 
 **The red branch, `task/dk-c3-red`, has three more commits over `d7bed11`:** the tree of W39 as
 pushed, the red test of the first repair alone (`cdbba11`), and the same over `phase-4` as it
@@ -552,7 +603,7 @@ comment says), or the drawn state names a number of its own, so that no number o
 is in a picture. Neither is this task's to make: nothing under `desktop/` is changed here, and
 this branch does not hold that tree (it is not rebased). The same state names the window's own
 version, so a rise of the version will do the same. **Ruled by the orchestrator:** chunk 2 draws
-that line as a fixed word and lands first; until then the two jobs stay red in this one test.
+that line as a fixed word and lands first. It has (`b8d876d`), and the two jobs are green at `48e20e3`.
 
 **The quick look** (plan, section 6), once, rough: the owner's machine was in use, and nothing
 was measured on a quiet machine. `pwsh tools/quick-look.ps1 -Builds 9477fb1,bec34e2 -Root <the
@@ -622,16 +673,24 @@ refused for any other reason still ends the check.
 **Which hosted job runs it:** none of a pull request, and not the full gate. `blocks-full`, by
 hand, and the nightly run (on `main`'s tree, so not on this one) do, on both systems.
 
-| Commit | `linux`, `windows` | The window's check: `every commit` green; the two others red in the one picture test and in nothing else |
+| Commit | `linux`, `windows` | The window's check: until the last row `every commit` green, the two others red in the one picture test and in nothing else |
 |---|---|---|
 | `d92af24` | 53127656126: **red**, in `cfg_for_a_system_only_in_listed_files` alone: the new test had a `cfg(unix)`. Repaired by `b4f4d84` | 53127656131 |
 | `b4f4d84` | 53128179172, green | 53128179022 |
 | `d8ca9b3` | 53128633351, green | 53128633346 |
 | `0da2aa9` | 53129238073, green | 53129238071 |
 | `58e8ae1` | 53129931921, green | 53129931875 |
+| `48e20e3`, after chunk 2 landed | 53151604446, green | 53151604432: **green, all three jobs** |
 
 The full gate at `58e8ae1`: run 53129985592, green on both systems. `blocks-full`: run 53127651627 at
 `d92af24` and run 53129999456 at `58e8ae1`, green on both systems.
+
+**The reader's second look,** at `58e8ae1`: `holds`. Its own count of the 40,000 texts gives the
+same figures as above. Two small points: (1) the sentence of `docs/matches.md` on what a refusal
+escapes left out marks that stand on another letter, which a terminal does show; the sentence now
+names them, and the spaces that are not the ordinary one, which are escaped too [run: a program of
+five lines with `char::escape_debug`]. (2) Names with two backslashes inside are asked for by the
+long check only by chance, as at `f89b4f4`; left.
 
 **Not done, and not checked.** No figure was taken: a search runs through no changed line, only a
 refusal does. The words of a refusal in JSON now hold the escape as text (`\\u{202e}`), not the
