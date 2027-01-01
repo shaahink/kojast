@@ -317,8 +317,10 @@ impl Feed {
     }
 
     /// Says a record as events about names as they are on the disk: one for each folder that it can
-    /// be about. It is about one of them, and an event says no more than that a name is to be
-    /// looked at, so the others do no harm. None if the index has no place for what it is about.
+    /// be about. It is about one of them, and the others stay as they are on the disk: no event
+    /// takes an entry out or keeps it, `live.rs` asks the disk for each (its rule 1), and what
+    /// would have a folder listed for a name that is not there is left out, see `event`. None if
+    /// the index has no place for what it is about.
     fn events(
         &mut self,
         name: &OsStr,
@@ -328,26 +330,28 @@ impl Feed {
         let units: Vec<u16> = name.encode_wide().collect();
         let parts = units.split(|unit| *unit == u16::from(b'\\'));
         let parts = Vec::from_iter(parts.map(OsString::from_wide));
-        let mut all = vec![(PathBuf::new(), &parts[..])];
+        let mut all = vec![(PathBuf::new(), &parts[..], false)];
         let mut events = Vec::new();
-        while let Some((above, parts)) = all.pop() {
-            events.extend(self.event(above, parts, change, is_settled, &mut all));
+        while let Some(place) = all.pop() {
+            events.extend(self.event(place, change, is_settled, &mut all));
         }
         events
     }
 
-    /// The same for `parts`, which are below `path`. A record can hold short names, like
-    /// `ALONGF~1.TEX` (`a_change_through_a_short_name_is_reported_under_the_short_name`). Where
-    /// else it can be goes into `others`.
+    /// The same for the parts that are below a path, which can be one of several that may be meant.
+    /// The rest of those go into `others`. A record can hold short names, like `ALONGF~1.TEX`
+    /// (`a_change_through_a_short_name_is_reported_under_the_short_name`).
     fn event<'a>(
         &mut self,
-        mut path: PathBuf,
-        parts: &'a [OsString],
+        (mut path, parts, mut is_guess): (PathBuf, &'a [OsString], bool),
         change: Change,
         is_settled: &dyn Fn(&Path) -> bool,
-        others: &mut Vec<(PathBuf, &'a [OsString])>,
+        others: &mut Vec<(PathBuf, &'a [OsString], bool)>,
     ) -> Option<Event> {
+        // The folders above a short name are all in capitals, or are all spelled as they are. What
+        // is in capitals with no short name after it is not looked up: issue 157.
         let last_short = parts.iter().rposition(|part| self.is_perhaps_short(part));
+        let last_short = last_short.filter(|last| !parts[..*last].iter().any(|it| has_small(it)));
         for (n, part) in parts.iter().enumerate() {
             let is_last = n + 1 == parts.len();
             if !is_one_name(part) {
@@ -358,15 +362,18 @@ impl Feed {
                 return is_told.then_some(Event::Name(path, Change::Touched));
             }
             if !self.is_perhaps_short(part) {
-                // Nor is one looked for that is in capitals with no short name after it: issue 157.
-                let is_before_short = last_short.is_some_and(|last| n < last);
-                if !is_before_short || has_small(part) {
+                if last_short.is_none_or(|last| n > last) {
                     path.push(part);
                     continue;
                 }
                 let mut names = self.folders_in_capitals(&path, part);
                 let name = names.pop()?;
-                others.extend(names.iter().map(|name| (path.join(name), &parts[n + 1..])));
+                is_guess |= !names.is_empty();
+                others.extend(
+                    names
+                        .iter()
+                        .map(|name| (path.join(name), &parts[n + 1..], is_guess)),
+                );
                 path.push(name);
                 continue;
             }
@@ -429,6 +436,9 @@ impl Feed {
                     self.led_to.insert(whole, (real.clone(), id));
                     path.push(real);
                 }
+                // What had it there, if that was meant, has lost it since, and has an event of its
+                // own for that. A listing could bring an old size, see `look_again`.
+                Err(e) if is_guess && is_gone(&e) => return None,
                 Err(e) if is_last && is_gone(&e) => {
                     return Some(Event::Name(path, Change::Touched));
                 }
