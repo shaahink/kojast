@@ -142,4 +142,18 @@ mod tests {
         assert_eq!(back_to(place, 1.5), moved(200.0, 100.0));
         assert_eq!(back_to(place, 1.0), moved(300.0, 150.0));
     }
+
+    /// The screen that a window stood on may be unplugged: it then stays where the system
+    /// put it. Windows is asked for its screens, which changes nothing.
+    #[test]
+    #[cfg(windows)]
+    fn a_window_does_not_go_back_to_a_screen_that_is_gone() {
+        let place = Place {
+            at: Some((-30_000.0, -30_000.0)),
+            size: (900.0, 500.0),
+            scale: 1.0,
+            is_maximized: true,
+        };
+        assert_eq!(back_to(place, 1.0), []);
+    }
 }
