@@ -133,16 +133,17 @@ fn run(
         tell,
     };
     DESK.with_borrow_mut(|held| *held = Some(desk));
+    if made.send(window as isize).is_err() {
+        // Nobody waits for it: there is no icon to be held, and the window ends here.
+        return;
+    }
+    // Only now: a shell that has just begun can take seconds, and nobody is to wait for it.
     with_desk(|desk| {
         if let Some(key) = key {
             take(desk, key);
         }
         add(desk);
     });
-    if made.send(window as isize).is_err() {
-        // Nobody waits for it: there is no icon to be held, and the window ends here.
-        return;
-    }
     let mut message = MSG::default();
     // SAFETY: `message` is a live value that the calls fill and read; it is of this thread.
     unsafe {
@@ -178,8 +179,9 @@ fn hidden_window(title: &[u16]) -> io::Result<HWND> {
         lpszClassName: class.as_ptr(),
         ..Default::default()
     };
-    // SAFETY: the class, its name and the title live for the length of both calls, and `answer` has the
-    // form the system calls. That the class is there already is no harm: it is this one.
+    // SAFETY: the class, its name and the title live for the length of both calls, and
+    // `answer` has the form the system calls. That the class is there already is no harm: it
+    // is this one.
     // The window belongs to this thread and has no parent, no menu and no value to pass.
     let window = unsafe {
         RegisterClassW(&of_class);
