@@ -2501,6 +2501,42 @@ mod tests {
         Ok(())
     }
 
+    /// Where case is heeded, a record about a folder whose name has no small letter is about that
+    /// folder as well, whatever else it can mean: the file whose short name goes is asked.
+    #[test]
+    fn a_short_name_that_goes_where_case_is_heeded_leaves_no_old_size() -> TestResult {
+        let mut all_wrong = Vec::new();
+        for (folder, beside) in [
+            ("SRC", ""),
+            ("2024", ""),
+            ("\u{43f}\u{430}\u{43f}\u{43a}\u{430}", ""),
+            ("SRC", "src"),
+            ("src", "SRC"),
+        ] {
+            let mut held = Held::new()?;
+            let cs = held.root.join("cs");
+            fs::create_dir(&cs)?;
+            heed_case(&cs)?;
+            for name in [folder, beside].iter().filter(|name| !name.is_empty()) {
+                fs::create_dir(cs.join(name))?;
+            }
+            let long = cs.join(folder).join("a long name");
+            fs::write(&long, "")?;
+            held.catch_up()?;
+            fs::write(&long, "12345")?;
+            held.catch_up()?;
+            assert!(held.wrong()?.is_empty());
+            let stripping = begin_to_strip(&long)?;
+            held.catch_up()?;
+            drop(stripping);
+            held.catch_up()?;
+            let wrong = held.wrong()?;
+            all_wrong.extend(wrong.into_iter().map(|row| (folder, beside, row)));
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
     /// Has a folder take names that differ only in case for two names, as `fsutil` does without
     /// admin rights.
     fn heed_case(folder: &Path) -> TestResult {
