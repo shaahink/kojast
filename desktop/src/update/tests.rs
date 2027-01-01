@@ -8,11 +8,12 @@ use kojast::View;
 
 use super::update;
 use crate::args::Connect;
-use crate::engine::answers::Refusal;
+use crate::engine::answers::{Refusal, State};
 use crate::engine::link::{self, Start, Whose};
 use crate::engine::tests::{list_of, seen_of};
 use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Wish};
 use crate::format::Steady;
+use crate::health::Recovery;
 use crate::listing::{By, Listing, Order};
 use crate::message::{Act, Effect, Message, Move};
 use crate::model::{Model, NOTE_STAYS, Phase, Scroll, Search};
@@ -664,4 +665,158 @@ fn a_script_has_its_pictures_its_fixed_word_and_its_end() {
     assert_eq!(update(&mut model, Message::Steady, now), []);
     assert_eq!(model.screen.steady, Steady(true));
     assert_eq!(update(&mut model, Message::Quit, now), [Effect::Close]);
+}
+
+/// A status of the made-up engine that came at `at`.
+fn status(lost: u64, state: State, at: Instant) -> Result<Message, String> {
+    let mut seen = seen_of(Usage::default())?;
+    (seen.report.lost, seen.report.trust.state, seen.at) = (lost, state, at);
+    Ok(Message::News(News::Status(seen)))
+}
+
+#[test]
+fn a_list_of_an_earlier_text_does_not_end_the_waiting() -> TestResult {
+    let now = Instant::now();
+    let mut model = model();
+    let typed = |text: &str| Message::TextChanged(text.into());
+    assert_eq!(update(&mut model, typed("re"), now).len(), 1);
+    assert_eq!(update(&mut model, typed("rep"), now).len(), 1);
+
+    // The answer to the first of the two comes while the second is asked.
+    let earlier = News::List(list_of("re", 3, 3)?);
+    assert_eq!(update(&mut model, Message::News(earlier), now), []);
+    assert!(model.results.list.is_some());
+    assert_eq!(model.results.waiting.since, Some(now));
+
+    let answer = News::List(list_of("rep", 1, 1)?);
+    assert_eq!(update(&mut model, Message::News(answer), now), []);
+    assert_eq!(model.results.waiting.since, None);
+    Ok(())
+}
+
+#[test]
+fn a_list_takes_away_the_line_of_a_question_without_an_answer() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(3)?;
+    let unanswered = News::Unanswered("No answer from the engine".into());
+    assert_eq!(update(&mut model, Message::News(unanswered), now), []);
+    assert!(model.results.unanswered.is_some());
+
+    let renewed = News::List(list_of("", 3, 3)?);
+    assert_eq!(update(&mut model, Message::News(renewed), now), []);
+    assert_eq!(model.results.unanswered, None);
+    Ok(())
+}
+
+#[test]
+fn a_loss_of_events_is_followed_from_status_to_status() -> TestResult {
+    let now = Instant::now();
+    let after = |seconds: u64| now + Duration::from_secs(seconds);
+    let mut model = model();
+    // Two were lost before the window looked.
+    assert_eq!(update(&mut model, status(2, State::Live, now)?, now), []);
+    let losses = model.engine.health.losses;
+    assert_eq!((losses.before, losses.recovering_since()), (2, None));
+
+    let behind = status(3, State::Behind, after(1))?;
+    assert_eq!(update(&mut model, behind, now), []);
+    let losses = model.engine.health.losses;
+    assert_eq!(losses.recovering_since(), Some(after(1)));
+
+    let live = status(3, State::Live, after(4))?;
+    assert_eq!(update(&mut model, live, now), []);
+    let took = Duration::from_secs(3);
+    let losses = model.engine.health.losses;
+    assert_eq!(losses.last(), Some(Recovery { took }));
+    assert_eq!((losses.before, losses.recovering_since()), (2, None));
+    Ok(())
+}
+
+#[test]
+fn more_rows_are_wished_forty_rows_before_the_last_one_loaded() -> TestResult {
+    let now = Instant::now();
+    let mut model = model();
+    let list = News::List(list_of("", FIRST_ROWS, 5000)?);
+    assert_eq!(update(&mut model, Message::News(list), now), []);
+    let in_view = |before_the_end: usize| Message::RowsInView(Some(FIRST_ROWS - before_the_end));
+    assert_eq!(update(&mut model, in_view(41), now), []);
+    assert_eq!(model.results.more_wished, None);
+    assert_eq!(
+        update(&mut model, in_view(40), now),
+        [Effect::Ask(Wish::More)]
+    );
+    Ok(())
+}
+
+/// A window whose engine has answered `status` twice, with losses, and has told which it
+/// is.
+fn with_an_engine_that_was_heard() -> Result<Model, String> {
+    let now = Instant::now();
+    let mut model = with_rows(3)?;
+    let which = link::Engine {
+        root: "made up".into(),
+        whose: Whose::Served,
+        note: None,
+        version: None,
+        protocol: None,
+    };
+    update(&mut model, Message::News(News::Engine(which)), now);
+    update(&mut model, status(2, State::Live, now)?, now);
+    let behind = status(3, State::Behind, now + Duration::from_secs(1))?;
+    update(&mut model, behind, now);
+    Ok(model)
+}
+
+#[test]
+fn a_start_forgets_which_engine_answered_before_and_its_status() -> TestResult {
+    let mut model = with_an_engine_that_was_heard()?;
+    assert!(model.engine.which.is_some() && model.engine.seen.is_some());
+    assert_eq!(update(&mut model, Message::Start, Instant::now()).len(), 3);
+    assert_eq!(model.engine.which, None);
+    assert!(model.engine.seen.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_start_forgets_what_was_worked_out_of_the_engine_before() -> TestResult {
+    let mut model = with_an_engine_that_was_heard()?;
+    let health = &model.engine.health;
+    assert!(health.before.is_some() && health.rate.is_some());
+    assert!(health.engine_share.is_some() && health.window_share.is_some());
+    assert!(health.losses.before == 2 && health.losses.recovering_since().is_some());
+    assert_eq!(update(&mut model, Message::Start, Instant::now()).len(), 3);
+    let health = &model.engine.health;
+    assert!(health.before.is_none() && health.rate.is_none());
+    assert!(health.engine_share.is_none() && health.window_share.is_none());
+    assert!(health.losses.before == 0 && health.losses.recovering_since().is_none());
+    Ok(())
+}
+
+/// An engine that refused what is typed and then ended: the engine that is started after
+/// it does not begin under the refusal of the one before.
+#[test]
+fn a_start_after_an_engine_that_refused_and_ended_has_no_refusal() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(3)?;
+    assert_eq!(
+        update(&mut model, Message::TextChanged("rep:".into()), now).len(),
+        1
+    );
+    let refusal = Refusal {
+        why: "a word with a colon is not built".into(),
+        code: None,
+    };
+    let refused = News::Refused {
+        text: "rep:".into(),
+        refusal,
+    };
+    assert_eq!(update(&mut model, Message::News(refused), now), []);
+    let ended = News::Ended("The engine ended: its output ended.".into());
+    assert_eq!(update(&mut model, Message::News(ended), now), []);
+    assert!(model.results.refused.is_some());
+
+    assert_eq!(update(&mut model, Message::Start, now).len(), 3);
+    assert_eq!(model.engine.phase, Phase::Connecting);
+    assert_eq!(model.results.refused, None);
+    Ok(())
 }

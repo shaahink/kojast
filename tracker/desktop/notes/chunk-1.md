@@ -17,7 +17,8 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 | DK2 | committed, pushed, hosted green: the six pictures equal to those of the repair's commit |
 | DK3 | committed, pushed, hosted green: the six pictures equal to those of the repair's commit. All nine of its tests that were tried with a fault planted went red |
 | the rebase | done over `phase-4` at the fold after W26d2 and W45; the commit `DK1a-fix` makes one comment true of the engine as W26d2 left it (below) |
-| the check point | reported; the coordinator's answers are in this file where they belong (the exception of rule 3, the table of bounds, the sizes, the 20 s). A second reader reads the commits one by one; what they find is repaired in new commits on this branch |
+| the check point | reported; the coordinator's answers are in this file where they belong (the exception of rule 3, the table of bounds, the sizes, the 20 s) |
+| the second reader | said **broken** for one thing, a note that could be over before it was drawn (under DK3 below): repaired, red first. The reader's comment is on pull request 140. What of it is done here, and what is left for DK4, DK5 and DK27, is in "What the second reader found" below |
 | **Still owed for `DK-C1`** | **It cannot land yet:** a flaky step of the gate (`churn`) is repaired first, by another worker (T3-2). When that has landed on `phase-4`: rebase `task/dk-c1` over it, the hosted full gate on the last code commit (`gh workflow run ci.yml --ref task/dk-c1 -f run=full-gate`), its run into the block of `tracker/phase-4/notes/DK-C1.md`, the dry landing (`pwsh tools\land.ps1 -Task DK-C1 -DryRun` from the main checkout). After the gated commit only that notes file may change |
 | DK4, DK5 | not begun |
 
@@ -25,7 +26,7 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 
 1. **The size rule, as the coordinator restated it:** the stop is at twice the expected lines of *code and documents*, without tests and without the workflow. Tests and the workflow are reported beside it and do not stop the work.
 2. **The plan's lists of files leave things out.** Expect, in every task: the workflow (`.github/workflows/desktop.yml`), `desktop/README.md`, `desktop/tests/rules.rs`, the scripts under `desktop/scripts/`, and test helpers in `engine/tests.rs`. DK1a's list did not name `worker.rs`, `window.rs`, `window/bars.rs`, `middle.rs`, `panel.rs`, `says.rs` and `query.rs`, all of which a refusal by its code had to reach.
-3. **A repair of a pushed commit is a new commit** (`DK-C1: DK1b-fix, ...`), never a rewrite. A commit whose hosted run is red on purpose is titled `DK-C1, red: ...`. No file names a commit of the branch by its id: a rebase and the landing change the ids.
+3. **A repair of a pushed commit is a new commit** (`DK-C1: DK1b-fix, ...`), never a rewrite. A commit whose hosted run is red on purpose is titled `DK-C1, red: ...`, and the job `every commit` of `desktop.yml` knows such a title: it builds and lints the commit, and runs its tests without counting them. No file names a commit of the branch by its id: a rebase and the landing change the ids. **No later commit may have a title that begins `DK-C1: DK1b`:** the pictures' other side is found by that title (below), and such a commit would hide whatever DK2 and DK3 changed. A repair is named after the newest task it touches.
 4. **Each push of the branch cancels the `desktop.yml` run before it** (its concurrency group). Let a run end before the next push if its result is wanted.
 5. **Builds on the owner's machine go through `tools/slot.ps1`** and wait in a queue; nothing under `desktop/src` may be edited while a check of it waits or runs, since `tests/rules.rs` reads the files when it runs. No window is opened on the owner's screen: the pictures are played on the hosted Windows machine only.
 6. **The window's lints deny `unwrap`, `expect`, `panic` in tests too:** tests return `Result` and use `assert!`.
@@ -107,8 +108,49 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 - **Differs from today in what it does** (each too small for a picture): a note about a written picture or about a file that could not be opened now asks for the frame that takes it away again (before, only a copied path did); a script's command is carried out before the keys of the same frame, not among them (a script never gives both to one frame); Ctrl+Enter and Enter pressed in one frame both act (before, only the first).
 - **Tests:** `update/tests.rs`, at least one for each of the 26 messages, among them the seven the plan names; `keys.rs`: `every_key_has_its_line_in_the_help_and_no_key_is_bound_twice`, `the_help_is_set_in_columns` (the page's text is letter for letter what was written by hand), `the_keys_of_a_frame_are_read_in_the_tables_order_and_the_steps_are_one_move`, `the_key_for_copying_is_told_apart_by_shift`; `tests/rules.rs`: `no_struct_has_over_twelve_fields` (seen red on `Window` with 43 fields, on `List` with 15 and on `FoundFields` with 17), `no_function_under_update_takes_the_whole_model`.
 - **One test and its line:** `escape_closes_the_help_then_empties_the_box_then_closes_the_panel` guards the ladder in `update/screen.rs`, `escape`: take out its first branch (`if open.is_help_open`) and the test is red.
+- **A fault of DK3, found by the second reader and repaired (`DK3-fix`, red first):** the shell gave every message the beginning of the frame as its time, also the one that says how an effect ended. "Not opened" is said after the look at the file, and a note stays 2.5 s: when the look took longer (a folder on a machine that is gone), the note was over before it was drawn, and Enter seemed to do nothing. Now `Window::say` gives such a message the moment at which it is sent. Tests: `what_could_not_be_opened_is_said_from_when_that_is_known`, `what_became_of_a_picture_is_said_from_when_that_is_known` (`window/tests.rs`), both red on the hosted run of the commit before the repair. How long a dead folder takes was not timed.
+- **Every instant, before DK3 and now** (looked for after that fault; `now` of the update is the beginning of the frame, taken before the frame waits for its distance):
+
+  | What | Before DK3 | Now | Found |
+  |---|---|---|---|
+  | the note "Not opened" | the clock, after the attempt | the frame's beginning, then repaired: the clock, after the attempt | the fault above |
+  | the note of a written picture | the clock, after the writing | the same way wrong, repaired with it | the writing of the file came after the time was taken |
+  | the note "Copied ..." | the clock, after the copying | the frame's beginning | left: the copying is an effect that looks at no disk; older by less than a frame |
+  | the waiting, at a start | the clock, inside the start | the frame's beginning | left: earlier by the part of the frame drawn before the button; the first list's "shown after" counts from there |
+  | the waiting, at a typed text or a chosen view or column | the frame's beginning | the same | equal |
+  | "shown after", at the frame after the first drawing | the frame's beginning | the same | equal |
+  | the frame asked for to take a note away | 2.55 s from the asking | the same | equal; it comes after the note's end either way |
+  | the line "has not answered", once a second | the shell reads the clock | the same | equal |
+  | the engine's waits: `PATIENCE`, the deadlines of the thread, when a list and a status came | the thread's clock | the same | under `engine/`, which DK3 did not touch and DK2 only moved |
+  | the scroll | no instant: a wish that the table ends | the same, ended by `RowsInView` | equal |
+  | the distance between frames, the script's waits | their own clocks in the shell | the same | equal |
+
+## What the second reader found
+
+Their comment on pull request 140 says it whole. **Sound, by the reader:** DK2 is a move (1,654 lines unchanged, the rest followed by hand); the pattern is real (`update` does no input or output, reads no clock, knows no egui); no new dependency; nothing in `crates/`; `desktop.yml` is safe and names no id; a served answer past 20 s gives an honest error.
+
+- **Done in `DK-C1`:** the fault of the note (above); and a test for each of the seven faults in `update/` that no test saw, each seen red with its fault planted:
+
+  | Fault | Test in `update/tests.rs` |
+  |---|---|
+  | any list ends the waiting | `a_list_of_an_earlier_text_does_not_end_the_waiting` |
+  | "unanswered" stays after a list | `a_list_takes_away_the_line_of_a_question_without_an_answer` |
+  | losses not counted | `a_loss_of_events_is_followed_from_status_to_status` |
+  | more rows asked only at the last row | `more_rows_are_wished_forty_rows_before_the_last_one_loaded` |
+  | a start keeps engine and status | `a_start_forgets_which_engine_answered_before_and_its_status` |
+  | a start keeps the health | `a_start_forgets_what_was_worked_out_of_the_engine_before` |
+  | a start keeps the refusal | `a_start_after_an_engine_that_refused_and_ended_has_no_refusal` |
+
+- **For DK4** (the coordinator's decision): **a test that runs a frame.** Today `Window::ui` can lose the news, the keys, `FrameBegan` or `FrameDrawn`, or read the keys as if there were always a list, and a view can leave out `TextChanged` or `RowsInView`, and every local test stays green. The hosted pictures would catch lost news, lost typing and a lost F1; not Enter, Ctrl+C, the arrows, a missing `RowsInView` or the timing messages, which the script does not use.
+- **For DK5:** the rule on the whole model looks for the text `&mut Model`, and `model: &mut crate::model::Model` passes: look for the type's name after `&mut`, whatever its path. And the faults outside `update/` that stay green: `busy` asked again though a newer search waits (`engine/fetch.rs`); a line without its end accepted from the window's own engine (`engine/link/talk.rs`); in the worker, what is known of the last list lost after a refusal, early wishes not taken first, `More` beside a search.
+- **For DK4 or DK5, two things a newcomer stumbles on:** whether the key for copying was pressed goes round the messages as a flag (`copies`, from `keys::read` into the views); and `window/middle.rs` reads Enter for the folder's field, while `keys.rs` says no key is read elsewhere (rule 6).
+- **Two differences of DK3 that were not named before** (neither can hurt, says the reader): Ctrl+Shift+C with Enter or Ctrl+Enter in one frame both act (before, only the opening); a search is wished at each change and not once after the drawing, so two changes in one frame give two wishes (the thread keeps the newest), and `More` can follow a `Search` where it came before it.
 
 ## For chunk 3 (the typed client, DK27)
+
+- After "more rows" went without an answer the thread keeps the higher limit, so F5 and each renewal ask the same long question again; only `too_large` puts the limit back. Older than this chunk (the reader's follow-up 4).
+- The rows on the screen are named as the earlier text's after a refusal; name them so after a question without an answer too (the reader's follow-up 5).
+- To measure for the 20 s: first byte to last of 100,000 rows by path and by size, on a loaded machine.
 
 - **The deadline of a question to a served engine goes to the typed client.** Today the window waits 20 s (`PATIENCE` in `engine/link.rs`) and says "a question went without an answer" when that runs out. Since W26d2 the engine has no bound on the making of rows after the first byte, so 20 s is the window's own figure and no longer the sum of the engine's. Whatever the client does then: what the window shows when a served answer takes longer than it waits must be an honest error, never something that looks whole. The figure is not to be changed before that (the coordinator's decision).
 
