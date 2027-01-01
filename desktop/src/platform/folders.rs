@@ -60,8 +60,8 @@ mod tests {
         assert_eq!(roaming, Ok(Path::new("/made up").join("Kojast")));
         assert!(by(true, &[]).is_err());
 
-        let home = ("HOME", "/home/user");
-        let in_home = Path::new("/home/user/.config/kojast");
+        let home = ("HOME", "/made up");
+        let in_home = Path::new("/made up/.config/kojast");
         assert_eq!(by(false, &[home]), Ok(in_home.into()));
         // A path that is not whole is as if it were not set.
         assert_eq!(
