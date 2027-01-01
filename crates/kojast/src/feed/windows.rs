@@ -321,7 +321,7 @@ impl Feed {
             if !self.is_perhaps_short(part) {
                 let is_before_short = last_short.is_some_and(|last| n < last);
                 match is_before_short && !has_small(part) {
-                    true => path.push(self.folder_in_capitals(&path, part, is_settled)?),
+                    true => path.push(self.folder_in_capitals(&path, part)?),
                     false => path.push(part),
                 }
                 continue;
@@ -416,19 +416,11 @@ impl Feed {
     /// `look_again`. That is so if another folder there can have the same name in other letters
     /// (`a_folder_that_heeds_case_is_reported_in_capitals_too`). Nothing too if it has gone, which
     /// has an event of its own.
-    fn folder_in_capitals(
-        &mut self,
-        above: &Path,
-        name: &OsStr,
-        is_settled: &dyn Fn(&Path) -> bool,
-    ) -> Option<OsString> {
-        let whole = above.join(name);
+    fn folder_in_capitals(&mut self, above: &Path, name: &OsStr) -> Option<OsString> {
         let heeds_case = open_to_ask(&self.root.join(above)).and_then(|above| heeds_case(&above));
         let real = match heeds_case {
             Ok(true) => Err(io::Error::other("it can be one of several")),
-            // The index is as the disk was when the record was made.
-            Ok(false) if is_settled(&whole) => return Some(name.to_os_string()),
-            Ok(false) => self.real_name(&whole),
+            Ok(false) => self.real_name(&above.join(name)),
             Err(e) => Err(e),
         };
         match real {
@@ -2484,6 +2476,13 @@ mod tests {
             }
             let read = [Event::Name("cs".into(), Change::Unsure)];
             assert_eq!(held.feed.look_again()?, read);
+
+            // With a small letter, or with no short name after it, a folder is spelled as it is.
+            for name in [r"cs\d\ALONGN~1", r"cs\D\new"] {
+                let bytes = record(0, FILE_ACTION_MODIFIED, name);
+                let said = held.feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+                assert_eq!((said.len(), held.feed.look_again()?), (1, vec![]), "{name}");
+            }
         }
         Ok(())
     }
