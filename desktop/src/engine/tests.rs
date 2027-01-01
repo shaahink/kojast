@@ -691,6 +691,110 @@ fn a_busy_answer_is_asked_again_and_then_said() -> TestResult {
     Ok(())
 }
 
+/// A window, the lines its engine is asked, and what holds the engine back.
+type HeldUp = (Window, Receiver<String>, Sender<()>);
+
+/// A window whose engine has answered "f" with 200 of 50,000 rows and now holds back its
+/// answer to "old", which is `busy`, until the last of the three is dropped. The second is
+/// every line it is asked from then on.
+fn held_up(name: &'static str) -> Result<HeldUp, Box<dyn std::error::Error>> {
+    let (lines, asked_lines) = channel();
+    let (release, held) = channel::<()>();
+    let mut answers = plain(50_000);
+    let reply = move |line: &str| {
+        if !line.contains(r#""search":"old""#) {
+            return answers(line);
+        }
+        // The error says that the test has let go, which is what is waited for.
+        while held.recv().is_ok() {}
+        Some(r#"{"error":"other large answers came first","code":"busy"}"#.into())
+    };
+    let mut reply = Some(reply);
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open(name, SLOW, wishes, move |_| {
+        fake(reply.take().ok_or("started twice")?, lines.clone())
+    })?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    window.wish(Wish::Search(asked("old", Order::USUAL)))?;
+    while !asked_lines.recv_timeout(LIMIT)?.contains("old") {}
+    Ok((window, asked_lines, release))
+}
+
+/// The searches among the lines that were asked.
+fn searches(lines: &Receiver<String>) -> Vec<String> {
+    let lines = lines.try_iter();
+    lines.filter(|line| line.contains("\"search\"")).collect()
+}
+
+/// Nobody waits any more for the answer to a text that was typed over.
+#[test]
+fn a_busy_answer_is_not_asked_again_once_a_newer_search_waits() -> TestResult {
+    let (window, asked_lines, release) = held_up("overtaken")?;
+    window.wish(Wish::Search(asked("new", Order::USUAL)))?;
+    drop(release);
+    assert_eq!(window.list()?.asked.text, "new");
+    let searches = searches(&asked_lines);
+    assert!(
+        searches.len() == 1 && searches[0].contains("new"),
+        "{searches:?}"
+    );
+    Ok(())
+}
+
+/// Wishes that came while a search was asked again are done next, not at the next status,
+/// which can be half a minute away.
+#[test]
+fn what_was_wished_while_the_engine_was_busy_is_done_at_once() -> TestResult {
+    let (window, _asked_lines, release) = held_up("early")?;
+    window.wish(Wish::Problems(7))?;
+    window.wish(Wish::Search(asked("new", Order::USUAL)))?;
+    drop(release);
+    assert_eq!(window.list()?.asked.text, "new");
+    assert_eq!(window.status()?.problems, 7);
+    Ok(())
+}
+
+/// More rows are wished of the list on the screen: beside a new search the wish is void,
+/// and the new list begins with its first rows.
+#[test]
+fn more_rows_wished_beside_a_new_search_are_not_asked_for() -> TestResult {
+    let (window, _asked_lines, release) = held_up("more beside")?;
+    window.wish(Wish::Search(asked("new", Order::USUAL)))?;
+    window.wish(Wish::More)?;
+    drop(release);
+    let list = window.list()?;
+    assert_eq!(
+        (list.asked.text.as_str(), list.cause, list.limit),
+        ("new", Cause::Key, FIRST_ROWS)
+    );
+    Ok(())
+}
+
+/// A renewal that the engine refuses once is no end of the renewing: what is known of the
+/// list on the screen is kept, and the next change renews it.
+#[test]
+fn a_list_is_renewed_after_a_renewal_that_was_refused() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open("refused once", FAST, wishes, move |_| {
+        let (mut events, mut searches) = (0, 0);
+        let reply = move |line: &str| {
+            let is_search = line.contains("\"search\"");
+            (events, searches) = (events + 1, searches + usize::from(is_search));
+            Some(match (is_search, searches) {
+                (true, 2) => r#"{"error":"the search was stopped after 5 seconds"}"#.into(),
+                (true, _) => found_line(3, 3, limit_of(line)),
+                (false, _) => status_line(events),
+            })
+        };
+        fake(reply, lines.clone())
+    })?;
+    assert_eq!(window.list()?.cause, Cause::Again);
+    window.next(|news| matches!(news, News::Refused { .. }).then_some(()))?;
+    assert_eq!(window.list()?.cause, Cause::Renewed);
+    Ok(())
+}
+
 /// A code this window does not know changes nothing of what it does: the search is
 /// refused once, by the engine's words, and is not asked again.
 #[test]
