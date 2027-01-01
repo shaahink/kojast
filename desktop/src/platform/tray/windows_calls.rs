@@ -269,8 +269,10 @@ fn add(desk: &Desk) {
 
 /// Shows the menu where the pointer is, and tells what was chosen.
 fn menu(desk: &Desk) {
-    let line = desk.line.lock().unwrap_or_else(PoisonError::into_inner);
-    let (line, show, quit) = (wide(&line), wide("Show"), wide("Quit"));
+    // Copied in one statement, which lets go of the lock: while the menu is open the window
+    // says its next line, and `answer`, called by the menu's own loop, reads it.
+    let line = wide(&desk.line.lock().unwrap_or_else(PoisonError::into_inner));
+    let (show, quit) = (wide("Show"), wide("Quit"));
     let at_sign_in = wide("Start at sign-in");
     // One that cannot be known is shown as off; choosing it says why.
     let tick = match autostart::is_on().unwrap_or(false) {
@@ -356,3 +358,6 @@ extern "system" fn answer(window: HWND, message: u32, with: WPARAM, more: LPARAM
     }
     0
 }
+
+#[cfg(test)]
+mod tests;
