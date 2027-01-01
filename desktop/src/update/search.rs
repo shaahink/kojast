@@ -1,6 +1,5 @@
 //! What is typed and chosen, and the wishes for an engine and for a list that follow.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use kojast::View;
@@ -60,7 +59,7 @@ pub fn start(
         return Vec::new();
     }
     let start = Start {
-        root: PathBuf::from(root),
+        root: sought.whole(root),
         program: sought.program.clone(),
         connect: sought.connect,
     };

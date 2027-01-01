@@ -662,6 +662,42 @@ fn the_key_from_anywhere_shows_the_window_and_puts_away_the_one_in_front() {
     assert_eq!(press(Attention::Background), Some(Effect::Show));
 }
 
+/// A name without the way to it means another folder at the next start, and another text
+/// than the whole path by which a second start names the same folder.
+#[test]
+fn a_folder_is_made_whole_where_it_is_taken() -> TestResult {
+    let now = Instant::now();
+    let here = std::path::absolute("/made up/work")?;
+    let mut model = Model::new(
+        Search::new("kojast".into(), Connect::Auto, ".".into()),
+        None,
+    );
+    model.search.here.clone_from(&here);
+    let taken = update(&mut model, Message::Start, now);
+    let whole = Start {
+        root: here.clone(),
+        ..start("")
+    };
+    assert!(
+        taken.contains(&Effect::Ask(Wish::Start(whole))),
+        "{taken:?}"
+    );
+    update(&mut model, Message::Ending, now);
+    assert_eq!(model.settings.kept.root, here.to_string_lossy());
+
+    // The same command in the same folder, a second time.
+    let ask = |root: PathBuf| {
+        let what = What::Show;
+        Message::Tray(Told::Asked(Ask {
+            what,
+            root: Some(root),
+        }))
+    };
+    assert!(!starts(&update(&mut model, ask(here.clone()), now)));
+    assert!(starts(&update(&mut model, ask(here.join("below")), now)));
+    Ok(())
+}
+
 #[test]
 fn what_another_start_was_asked_for_is_done_here() {
     let now = Instant::now();

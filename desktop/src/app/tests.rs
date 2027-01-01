@@ -377,7 +377,8 @@ fn a_second_start_shows_the_window_as_it_was_left() -> TestResult {
     let (was, is) = (&first.app.model, &second.app.model);
     let chosen = |search: &Search| (search.view, search.order, search.connect);
     assert_eq!(chosen(&is.search), chosen(&was.search));
-    assert_eq!(is.search.root_text, "made up");
+    let whole = std::path::absolute("made up")?;
+    assert_eq!(is.search.root_text, whole.to_string_lossy());
     assert_eq!(is.screen.name_share, 0.375);
     assert!(is.screen.is_panel_open);
     assert_eq!(is.engine.phase, Phase::Connecting);

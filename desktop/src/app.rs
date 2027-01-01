@@ -67,6 +67,8 @@ fn sought(args: Args, kept: &Kept) -> Search {
     let root = root.unwrap_or_else(|| kept.root.clone());
     let program = args.engine.unwrap_or_else(link::beside_this_program);
     let mut search = Search::new(program, args.connect.unwrap_or(kept.connect), root);
+    // Dropped: why it is not known. Then a folder is taken as it is named.
+    search.here = std::env::current_dir().unwrap_or_default();
     if let What::Search(text) = args.what {
         search.text = text;
     }
