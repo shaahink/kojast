@@ -16,6 +16,40 @@ Branch `task/dk-c2`, draft pull request 156 into `phase-4`, commit titles `DK-C2
 | DK10 one Kojast | done, hosted green: on both systems with the built programs |
 | DK11 there after sign-in | done, hosted green |
 | DK12 the long run | done; the figures are under "The long run" |
+| The second reader's 13 findings at `347d16b` (**broken**) | repaired, one table below |
+
+## The repairs after the second reader
+
+The reader's comment is on pull request 156. Each test was seen red with the line changed.
+
+| Finding | Commit title | The line | Red |
+|---|---|---|---|
+| 1 the window is not known to be hidden on Windows, and the rows come back | DK8-fix, the window knows by itself that it is away | `update/screen.rs`, `match open.presence.is_away` in `attention` | `a_window_that_is_away_is_hidden_whatever_the_system_says`, `a_window_started_away_is_shown_when_there_is_no_icon` |
+| | | `engine/worker.rs`, the limits at `Wish::FirstPage` | `a_list_after_the_window_was_put_away_has_the_first_page_only` |
+| | | `update/window.rs`, `if open.presence.is_away` in `news_taken` | `a_list_that_was_on_its_way_when_the_window_was_put_away_is_cut` |
+| | | `update/window.rs`, `if !open.presence.is_away` in `toggle` | `a_window_that_is_away_is_hidden_whatever_the_system_says` |
+| | | all three of the first rows at once: what the reader ran | `a_window_that_is_away_holds_the_first_page_though_the_index_changes` |
+| 2 the place is kept and not used | DK6-fix, the window goes back to where it was | `app.rs`, `place::back_to` in `frame` | `a_second_start_shows_the_window_as_it_was_left` |
+| | | `app/place.rs`, `points * place.scale` | `a_window_goes_back_to_its_pixels_whatever_a_point_is_now` |
+| 3 a folder named without its way | DK10-fix, a folder is made whole where it is taken | `update/search.rs`, `sought.whole(root)` | `a_folder_is_made_whole_where_it_is_taken` |
+| 4 a file that did not open | DK8-fix, tests of a close, ... | `app.rs`, `if has_opened` | `a_file_that_did_not_open_keeps_the_window_and_says_why` |
+| 5 an engine on its way when another folder is chosen | DK7-fix, an engine on its way or left behind is ended, ... | `engine/link/stopper.rs`, `self.stop()` in `let_go` | `an_engine_on_its_way_when_another_folder_is_chosen_is_ended` |
+| 6 three tests that were missing | DK8-fix, tests of a close, ... | `app.rs`, `Effect::KeepOpen` and `close_requested` | `closing_with_the_icon_there_hides_the_window_and_does_not_end_it` |
+| | | `view/top.rs`, `presence.no_key` | `a_key_that_another_program_holds_is_said_in_a_line_of_the_window` |
+| | DK7-fix, an engine on its way ... | `engine/link.rs`, `OF_ANOTHER` | `an_engine_of_another_protocol_is_known_by_the_librarys_own_words` (Linux) |
+| 7 `--quit` with no window | the same | `engine/link/stopper.rs`, `let_go` in `end_left`; `started.rs`, `is_of` in `all_living` | `the_engines_that_are_left_are_ended_and_no_other_process` |
+| 8 what ends an engine | DK7-fix, the README names all ... | the README | none: words |
+| 9 `--background` where nothing brings the window back | with 1 | `update/window.rs`, `match open.presence.is_away` in `alone`; `app/outside.rs`, `Told::Alone` | `a_window_that_was_never_shown_is_shown_if_nothing_else_would_bring_it_back` |
+| 10 the 3 s of a close | DK7-fix, an engine on its way ... | `engine.rs`, `stopper.stop() && ends()` | `a_window_that_closes_does_not_wait_for_an_engine_that_is_not_kojasts` |
+| 11 `use std::{env, process}` | DK5-fix, the rules test reads what a use takes in | `tests/rules.rs`, `taken_in` | `the_kinds_of_code_are_kept_apart`, with that line planted in `view/top.rs` |
+| 12 the long run | DK12-fix, a script can be played a number of rounds; DK12-fix, the long run is 2,000 rounds | `script/player.rs`, `self.rounds < most` | `a_script_is_played_as_many_rounds_as_it_says`; `soak.ps1` has no test of its own |
+| 13 a fixed wait, a comment | DK7-fix, an engine on its way ...; DK6-fix | `tests/there_all_day.rs` waits for the first list | none: a wait |
+
+**Two lines of `app/outside.rs` have no test:** that `Told::Alone` is sent where no other start can be heard and where there is no icon to have. What the window does then is tested.
+
+**The place at the next start:** egui's points mean another number of pixels on another screen, and the toolkit says nothing of the screens before a window exists. So the window is made where the system puts it, and its first frame moves it to the same pixels as before; on Windows only if `MonitorFromRect` finds a screen under its upper edge, and on Linux always, since there the window's manager brings back what lies beside every screen. The cost is that the window may be seen for one frame at the other place.
+
+**Left, with its cost:** on Windows a folder named in another case of letters (`c:\code` beside `C:\Code`) is another text, so a second start that names it so starts the engine of that folder again, and the index is read from its cache or made again. Comparing as the disk does needs the system to be asked, and a folder on Windows may tell cases apart.
 
 ## The planted faults: each test and the line it guards
 
@@ -47,7 +81,7 @@ For each fault the line was changed by hand, the test named was red, and the lin
 | | `update/window.rs`, `keep_first(FIRST_ROWS)` | `hiding_lets_go_of_rows_beyond_the_first_page` |
 | | `update/screen.rs`, `put_away` in `escape` | `escape_with_text_in_the_box_puts_the_window_away_in_one_press` |
 | | `view/top.rs`, `out.push(Message::TextSelected)` | `a_window_that_comes_back_has_its_text_selected` |
-| **DK9** | `update/window.rs`, `Attention::Background` beside `Hidden` in `toggle` | `the_key_from_anywhere_shows_the_window_and_puts_away_the_one_in_front` |
+| **DK9** | `update/window.rs`, only `Attention::Focused` puts away in `toggle` | `the_key_from_anywhere_shows_the_window_and_puts_away_the_one_in_front` |
 | | `platform/hotkey.rs`, a key without Ctrl, Alt or the Windows key is refused | `a_key_that_cannot_be_is_said_with_its_reason` |
 | **DK10** | `platform/instance/unix.rs`, `held.try_lock()` | `a_second_start_is_told_to_the_first_and_a_third_is_first_when_that_has_ended` |
 | | `platform/instance/unix.rs`, the socket of one that was ended is removed | the same |
@@ -55,7 +89,7 @@ For each fault the line was changed by hand, the test named was red, and the lin
 | | `update/window.rs`, `one.root != *root` in `asked` | the same |
 | **DK11** | `platform/autostart/linux.rs`, the quotes in `line` | `the_line_takes_a_path_with_a_space_and_other_signs` |
 | | `platform/autostart/linux.rs`, `ErrorKind::NotFound` in `remove_at` | `the_file_is_written_and_removed` |
-| | `update/window.rs`, `open.attention == Attention::Hidden` at `NotThere` | `a_window_that_was_never_shown_is_shown_if_nothing_else_would_bring_it_back` |
+| | `update/window.rs`, `open.presence.is_away` in `alone` | `a_window_that_was_never_shown_is_shown_if_nothing_else_would_bring_it_back` |
 | | `update/settings.rs`, `!` in `sign_in_switched` | `the_start_at_sign_in_is_switched_in_the_panel_and_in_the_menu` |
 | **DK12** | `script.rs`, `"hide" => alone(Step::Hide)` | `every_step_is_read` |
 
@@ -69,7 +103,8 @@ For each fault the line was changed by hand, the test named was red, and the lin
 4. **A test of the built window** is `desktop/tests/there_all_day.rs`. It needs `KOJAST_HOSTED`, on Linux `Xvfb` and `libxkbcommon-x11`, and gives the programs a folder of their own for the engines' place (`XDG_RUNTIME_DIR`, `LOCALAPPDATA`), so that it finds no engine but its own.
 5. **A window made in a test adds no icon and reads no settings:** `App::new` does neither. `main.rs` calls `with_tray`, and hands in what `settings::of` read.
 6. **A frame that is to come later** is named in `Model::changes_at` and asked for at the end of every frame. egui forgets a later request once one is asked for at once.
-7. **An engine started with `--serve` cannot be told to end over its pipes.** The end of its input is not its end. It is ended by its process (`Stopper`), and only if Kojast started it.
+7. **Whether the window is hidden** is known from `Presence::is_away`, which the update sets itself. Windows says of a hidden window only that it has not the keyboard.
+8. **An engine started with `--serve` cannot be told to end over its pipes.** The end of its input is not its end. It is ended by its process (`Stopper`), and only if Kojast started it.
 
 ## The settings
 
@@ -123,7 +158,7 @@ Nothing of this was done by a hand yet. Ten lines, each a thing that no script h
 - **The start at sign-in is that of the usual settings.** A window with its own `--settings` shows the same switch.
 - **A key is changed in the file only** (`key_from_anywhere`), and takes effect at the next start.
 - **Five starts of an engine in ten minutes are the most,** with pauses of 1, 2, 4, 8 and 16 s, so the plan's longest pause of 60 s is never reached.
-- **Another protocol** is known by words of the library's message (` of the protocol and `): the library has no kind for it. DK27 or W39 can give it one.
+- **Another protocol** is known by words of the library's message (` of the protocol and `): the library has no kind for it. A test holds the library's own words against it. DK27 or W39 can give it one.
 
 ## A slip
 
