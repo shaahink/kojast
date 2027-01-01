@@ -1332,6 +1332,26 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// A status as the thread would tell it, of a live index of 9 entries, with `usage` for
+    /// both processes and a first scan of between 7 and 9 seconds.
+    pub(crate) fn seen_of(usage: Usage) -> Result<Box<Seen>, String> {
+        let report = match answers::read::<Report>(status_line(0).as_bytes())? {
+            Said::Answer(report) => report,
+            Said::Refused(refusal) => return Err(refusal.why),
+        };
+        Ok(Box::new(Seen {
+            report,
+            problems: PROBLEMS_NAMED,
+            at: Instant::now(),
+            engine: Some(usage),
+            window: Some(usage),
+            scanned: Some(Scanned {
+                at_least: Duration::from_secs(7),
+                at_most: Duration::from_secs(9),
+            }),
+        }))
+    }
+
     /// A list of made-up rows as the thread would tell it, for the tests of what the window
     /// does with one: it answers `text`, holds `rows` of `total`, and a key asked for it.
     pub(crate) fn list_of(text: &str, rows: usize, total: usize) -> Result<Box<List>, String> {

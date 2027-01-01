@@ -47,6 +47,11 @@ fn title(ui: &mut Ui, text: &str) {
     ui.strong(text);
 }
 
+/// A figure that differs from run to run, which a script can have drawn as a fixed word.
+fn measured(window: &Window, ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
+    figure(ui, name, window.steady.figure(value), source);
+}
+
 /// One figure: its name, its value, and on hover where it comes from.
 fn figure(ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
     ui.horizontal(|ui| {
@@ -71,7 +76,8 @@ fn engine(window: &Window, ui: &mut Ui) {
         ui.weak("None.");
         return;
     };
-    figure(
+    measured(
+        window,
         ui,
         "Root",
         format::plain(&engine.root.to_string_lossy()),
@@ -79,14 +85,21 @@ fn engine(window: &Window, ui: &mut Ui) {
     );
     match &engine.whose {
         Whose::Own { program, process } => {
-            figure(
+            measured(
+                window,
                 ui,
                 "Whose",
                 format!("this window's own, process {process}"),
                 "Started by this window as kojast watch, asked over its input and output. \
                  It ends when the window closes.",
             );
-            figure(ui, "Program", format::plain(&program.to_string_lossy()), "");
+            measured(
+                window,
+                ui,
+                "Program",
+                format::plain(&program.to_string_lossy()),
+                "",
+            );
         }
         Whose::Served => figure(
             ui,
@@ -156,7 +169,8 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
         .rate
         .filter(|_| trust.state == crate::answers::State::Scanning)
     {
-        figure(
+        measured(
+            window,
             ui,
             "Scanning",
             format!("{} entries a second", format::count(rate)),
@@ -201,7 +215,8 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
             format::count(lost)
         ),
     };
-    figure(
+    measured(
+        window,
         ui,
         "Events lost",
         lost,
@@ -220,7 +235,8 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
         (None, _) if trust.state == crate::answers::State::Scanning => "not over".to_string(),
         (None, _) => "not known".to_string(),
     };
-    figure(
+    measured(
+        window,
         ui,
         "First scan took",
         scanned,
@@ -358,9 +374,10 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
     };
     match &seen.engine {
         Some(usage) => {
-            figure(ui, "Engine", of(usage), source);
+            measured(window, ui, "Engine", of(usage), source);
             if let Some(each) = format::per_entry(usage.private, seen.report.entries) {
-                figure(
+                measured(
+                    window,
                     ui,
                     "For each entry",
                     format!("{} bytes", format::count(each)),
@@ -368,7 +385,8 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
                      process holds, not the index alone.",
                 );
             }
-            figure(
+            measured(
+                window,
                 ui,
                 "Engine works",
                 share(window.health.engine_share),
@@ -384,8 +402,9 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
     }
     match &seen.window {
         Some(usage) => {
-            figure(ui, "Window", of(usage), source);
-            figure(
+            measured(window, ui, "Window", of(usage), source);
+            measured(
+                window,
                 ui,
                 "Window works",
                 share(window.health.window_share),
@@ -403,14 +422,16 @@ fn timings(window: &Window, ui: &mut Ui) {
         return;
     };
     ui.weak("The last search that a key asked for:");
-    figure(
+    measured(
+        window,
         ui,
         "Before asking",
         format::span(last.waited),
         "From the frame that read the key until the question was written to the engine: \
          the window's own thread, and any question that was still being answered.",
     );
-    figure(
+    measured(
+        window,
         ui,
         "Engine",
         format::span(last.round_trip),
@@ -418,7 +439,8 @@ fn timings(window: &Window, ui: &mut Ui) {
          window sees it: the engine's work and the way there and back. The engine does not \
          say how long it took itself.",
     );
-    figure(
+    measured(
+        window,
         ui,
         "Reading",
         format!(
@@ -430,7 +452,8 @@ fn timings(window: &Window, ui: &mut Ui) {
         "Taking the rest of the answer and reading its rows, and arranging them if the \
          order is this window's.",
     );
-    figure(
+    measured(
+        window,
         ui,
         "Key to screen",
         last.to_screen.map_or("…".to_string(), format::span),
@@ -452,6 +475,18 @@ fn timings(window: &Window, ui: &mut Ui) {
         "The last {} such searches (at most {REMEMBERED}): fastest · median · slowest",
         window.figures.count()
     ));
-    figure(ui, "Engine", spread(window.figures.round_trips()), "");
-    figure(ui, "Key to screen", spread(window.figures.to_screen()), "");
+    measured(
+        window,
+        ui,
+        "Engine",
+        spread(window.figures.round_trips()),
+        "",
+    );
+    measured(
+        window,
+        ui,
+        "Key to screen",
+        spread(window.figures.to_screen()),
+        "",
+    );
 }

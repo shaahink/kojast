@@ -117,6 +117,33 @@ pub fn local() -> chrono::Local {
     chrono::Local
 }
 
+/// Whether what differs from run to run is drawn as it is, or as one fixed word: the step
+/// `steady` of a script, for pictures that are compared with those of another run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Steady(pub bool);
+
+impl Steady {
+    /// What stands in place of a figure.
+    pub const WORD: &'static str = "steady";
+
+    /// A figure that this run measured or that names this machine: what something took,
+    /// memory, processor time, the number of a process, a path above the root.
+    pub fn figure(self, real: impl Into<String>) -> String {
+        match self.0 {
+            true => Self::WORD.to_string(),
+            false => real.into(),
+        }
+    }
+
+    /// A moment as [`when`] writes it: in UTC, else in the zone of this machine.
+    pub fn when(self, seconds: i64) -> String {
+        match self.0 {
+            true => when(seconds, &chrono::Utc),
+            false => when(seconds, &local()),
+        }
+    }
+}
+
 /// How much of one processor was used: `busy` out of `of`, as a percentage. More than one
 /// thread at work gives more than 100.
 pub fn share(busy: Duration, of: Duration) -> String {

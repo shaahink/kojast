@@ -21,6 +21,10 @@
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
+//! steady          from here on, draws what differs from run to run as one fixed word (what
+//!                 something took, memory, processor time, the number of a process, the
+//!                 paths of this machine), and times in UTC: for pictures that are compared
+//!                 with those of another run
 //! wheel X Y N     turns the wheel N lines with the pointer at X across and Y down; with
 //!                 N below zero what is there moves up, as when one reads on
 //! click X Y       clicks at X across and Y down, in points from the top left of the
@@ -104,6 +108,8 @@ pub enum Step {
     },
     /// Write what the window draws to this file, as a PNG picture.
     Shot(String),
+    /// Draw what differs from run to run as a fixed word.
+    Steady,
     /// Click at this place, counted in points from the top left of the window.
     Click {
         /// Across and down.
@@ -167,6 +173,7 @@ fn step(line: &str) -> Result<Step, String> {
         "index" => alone(Step::Index),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
         "shot" => Ok(Step::Shot(text()?)),
+        "steady" => alone(Step::Steady),
         "wheel" => {
             let mut numbers = value.split_whitespace().map(str::parse::<f32>);
             match (
@@ -235,6 +242,7 @@ mod tests {
                     index\n\
                     repeat 600\n\
                     key F1\n\
+                    steady\n\
                     shot pictures/after the search.png\n\
                     click 120 48.5\n\
                     rightclick 300 200\n\
@@ -256,6 +264,7 @@ mod tests {
             Step::Index,
             Step::Repeat(600),
             Step::Key(Pressed::F1),
+            Step::Steady,
             Step::Shot("pictures/after the search.png".into()),
             Step::Click {
                 at: (120.0, 48.5),

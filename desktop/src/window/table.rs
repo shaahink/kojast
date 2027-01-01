@@ -5,7 +5,7 @@ use egui::{Align, FontId, Label, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
 use super::look::{self, ROW, TEXT};
-use crate::format;
+use crate::format::{self, Steady};
 use crate::listing::By;
 use crate::query;
 use crate::worker::List;
@@ -91,9 +91,9 @@ pub fn show(
     picked: Option<usize>,
     scroll: Scroll,
     share: f32,
+    steady: Steady,
 ) -> Done {
     let mut done = Done::default();
-    let zone = format::local();
     // The widths are set anew in every frame, from what the table may use now: a table
     // that keeps a width from frame to frame is cut when the window gets narrower.
     let corner = ui.cursor().min;
@@ -156,7 +156,7 @@ pub fn show(
                 });
             });
             row.col(|ui| {
-                ui.weak(format::when(entry.entry.modified, &zone));
+                ui.weak(steady.when(entry.entry.modified));
             });
             let response = row.response();
             if response.clicked() || response.secondary_clicked() {

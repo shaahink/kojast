@@ -46,7 +46,9 @@ pub fn show(window: &mut Window, ui: &mut Ui) {
                 ask_for_root(window, ui, "Start again");
                 ui.weak(format!(
                     "The engine's program: {}",
-                    format::plain(&window.program.to_string_lossy())
+                    window
+                        .steady
+                        .figure(format::plain(&window.program.to_string_lossy()))
                 ));
             });
         }
@@ -116,7 +118,9 @@ fn list(window: &mut Window, ui: &mut Ui) {
             let text = match (&window.phase, &window.started) {
                 (Phase::Connecting, Some(start)) => format!(
                     "Finding or starting the engine for {}",
-                    format::plain(&start.root.to_string_lossy())
+                    window
+                        .steady
+                        .figure(format::plain(&start.root.to_string_lossy()))
                 ),
                 (_, _) => "Waiting for the first answer of the engine".to_string(),
             };
@@ -166,6 +170,7 @@ fn list(window: &mut Window, ui: &mut Ui) {
                 window.picked,
                 scroll,
                 window.name_share,
+                window.steady,
             )
         })
         .inner;

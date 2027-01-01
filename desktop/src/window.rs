@@ -28,6 +28,7 @@ use kojast::View;
 use crate::answers::Refusal;
 use crate::args::{Args, Connect};
 use crate::figures::Figures;
+use crate::format::Steady;
 use crate::health::{self, Losses};
 use crate::link::{self, Engine, Start, Stopper};
 use crate::listing::{By, Order};
@@ -119,6 +120,8 @@ pub struct Window {
 
     /// The name's share of the width that name and folder have together.
     name_share: f32,
+    /// Whether a script asked for what differs from run to run to be drawn as a fixed word.
+    steady: Steady,
     /// The engine ended while rows of it were shown.
     lost_rows: bool,
     is_panel_open: bool,
@@ -263,6 +266,7 @@ impl Window {
             first_drawn: None,
             drawn: None,
             name_share: 0.5,
+            steady: Steady::default(),
             lost_rows: false,
             is_panel_open: false,
             is_help_open: false,
@@ -712,6 +716,7 @@ impl egui_cpu::App for Window {
             Some(Command::Index) => self.toggle_panel(),
             Some(Command::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Some(Command::Shot(file)) => self.take_picture(&ctx, file),
+            Some(Command::Steady) => self.steady = Steady(true),
             None => {}
         }
         if keys.escape {
@@ -738,38 +743,7 @@ impl egui_cpu::App for Window {
             }
         }
 
-        let bar = |ui: &Ui, margin: i8| {
-            egui::Frame::new()
-                .fill(ui.visuals().faint_bg_color)
-                .inner_margin(egui::Margin::symmetric(12, margin))
-        };
-        egui::Panel::top("top")
-            .frame(bar(ui, 10))
-            .show(ui, |ui| bars::top(self, ui, keys.copy));
-        egui::Panel::bottom("bottom")
-            .frame(bar(ui, 5))
-            .show(ui, |ui| bars::bottom(self, ui));
-        if self.is_panel_open {
-            // The table keeps room for its columns beside the panel.
-            let widest = (ui.available_width() - 520.0).clamp(320.0, 640.0);
-            egui::Panel::right("index")
-                .default_size(400.0)
-                .size_range(320.0..=widest)
-                .resizable(true)
-                .frame(bar(ui, 10))
-                .show(ui, |ui| panel::show(self, ui));
-        }
-        let fill = ui.visuals().panel_fill;
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(fill)
-                    .inner_margin(egui::Margin::symmetric(4, 0)),
-            )
-            .show(ui, |ui| middle::show(self, ui));
-        if self.is_help_open {
-            bars::help(self, &ctx);
-        }
+        self.draw(ui, keys.copy);
 
         if before != (self.text.clone(), self.view, self.order) && self.started.is_some() {
             self.search(now);
@@ -805,10 +779,52 @@ impl egui_cpu::App for Window {
     }
 }
 
+impl Window {
+    /// Draws the whole window: the two bars, the panel if it is open, the middle, and the
+    /// help over them. `copies`: the key for copying was pressed.
+    fn draw(&mut self, ui: &mut Ui, copies: bool) {
+        let ctx = ui.ctx().clone();
+        let bar = |ui: &Ui, margin: i8| {
+            egui::Frame::new()
+                .fill(ui.visuals().faint_bg_color)
+                .inner_margin(egui::Margin::symmetric(12, margin))
+        };
+        egui::Panel::top("top")
+            .frame(bar(ui, 10))
+            .show(ui, |ui| bars::top(self, ui, copies));
+        egui::Panel::bottom("bottom")
+            .frame(bar(ui, 5))
+            .show(ui, |ui| bars::bottom(self, ui));
+        if self.is_panel_open {
+            // The table keeps room for its columns beside the panel.
+            let widest = (ui.available_width() - 520.0).clamp(320.0, 640.0);
+            egui::Panel::right("index")
+                .default_size(400.0)
+                .size_range(320.0..=widest)
+                .resizable(true)
+                .frame(bar(ui, 10))
+                .show(ui, |ui| panel::show(self, ui));
+        }
+        let fill = ui.visuals().panel_fill;
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(4, 0)),
+            )
+            .show(ui, |ui| middle::show(self, ui));
+        if self.is_help_open {
+            bars::help(self, &ctx);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::tests::list_of;
+    use crate::format;
+    use crate::link::Whose;
+    use crate::worker::tests::{list_of, seen_of};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -817,6 +833,113 @@ mod tests {
         let ctx = egui::Context::default();
         let window = Window::new(&ctx, Args::default(), None);
         (ctx, window)
+    }
+
+    /// Every text that a frame of the window draws, on a screen high enough for all of the
+    /// panel.
+    fn drawn(ctx: &egui::Context, window: &mut Window) -> String {
+        fn texts_of(shape: &egui::Shape) -> Vec<String> {
+            match shape {
+                egui::Shape::Text(text) => vec![text.galley.text().to_string()],
+                egui::Shape::Vec(shapes) => shapes.iter().flat_map(texts_of).collect(),
+                _ => Vec::new(),
+            }
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 3000.0));
+        let mut texts = Vec::new();
+        // Twice: what is laid out from the right has its room only in the second frame.
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| window.draw(ui, false));
+            // The fonts' texture, which a test gives to no display.
+            output.textures_delta.clear();
+            let shapes = output.shapes.iter();
+            texts = shapes.flat_map(|shape| texts_of(&shape.shape)).collect();
+        }
+        texts.join("\n")
+    }
+
+    /// The step `steady` of a script: what a run measures and what names the machine is one
+    /// word, in the bars, the list and the panel, and the rest is drawn as it is.
+    #[test]
+    fn steady_draws_a_fixed_word_for_what_changes() -> TestResult {
+        let (ctx, mut window) = window();
+        let usage = Usage {
+            private: 31 << 20,
+            resident: 47 << 20,
+            peak_private: Some(59 << 20),
+            peak_resident: None,
+            busy: Duration::from_millis(1234),
+        };
+        let took = [5311, 6421, 7531, 8641].map(Duration::from_millis);
+        window.phase = Phase::Running;
+        window.engine = Some(Engine {
+            root: "made-up-root".into(),
+            whose: Whose::Own {
+                program: "made-up-program".into(),
+                process: 424_242,
+            },
+            note: None,
+            version: None,
+            protocol: None,
+        });
+        let mut list = list_of("", 3, 3)?;
+        (list.timing.waited, list.timing.read, list.timing.round_trip) =
+            (took[0], took[1], took[2]);
+        window.arrived.push(News::Status(seen_of(usage)?));
+        window.arrived.push(News::List(list));
+        window.take_news(&ctx);
+        window.figures.shown_after(took[3]);
+        (window.is_panel_open, window.picked) = (true, Some(0));
+        // A note stays for a time, so whether a picture has it differs from run to run.
+        let note = Some(("a made-up note".to_string(), Instant::now()));
+
+        let mut changing: Vec<String> = took.into_iter().map(format::span).collect();
+        changing.extend([usage.private, usage.resident, 59 << 20].map(format::size));
+        changing.extend(["made-up-root", "made-up-program", "424242"].map(String::from));
+        let local = format::when(1000, &format::local());
+        let utc = format::when(1000, &chrono::Utc);
+
+        // The path of the picked row, with the root as the list names it.
+        let whole = std::path::Path::new("made up").join("f00000");
+        changing.push(whole.to_string_lossy().into_owned());
+
+        let as_it_is = drawn(&ctx, &mut window);
+        window.note = note.clone();
+        assert!(drawn(&ctx, &mut window).contains("a made-up note"));
+        for figure in changing.iter().chain([&local]) {
+            assert!(
+                as_it_is.contains(figure),
+                "{figure} is not drawn:\n{as_it_is}"
+            );
+        }
+        assert!(!as_it_is.contains(Steady::WORD), "{as_it_is}");
+
+        window.steady = Steady(true);
+        assert!(!drawn(&ctx, &mut window).contains("a made-up note"));
+        window.note = None;
+        let steady = drawn(&ctx, &mut window);
+        for figure in &changing {
+            assert!(
+                !steady.contains(figure),
+                "{figure} is still drawn:\n{steady}"
+            );
+        }
+        assert!(steady.contains(&utc), "{steady}");
+        // What does not change is drawn as before: a name, a count, the engine's state.
+        for text in ["f00000", "3 entries", "9 entries", "Live"] {
+            assert!(
+                as_it_is.contains(text) && steady.contains(text),
+                "{text}:\n{steady}"
+            );
+        }
+        // The path of the picked row is the fixed word and what is below the root.
+        let picked = std::path::Path::new(Steady::WORD).join("f00000");
+        assert!(steady.contains(&*picked.to_string_lossy()), "{steady}");
+        Ok(())
     }
 
     /// Tomorrow's engine refuses `c:\co` and `ext:` on the way to a good question: the list

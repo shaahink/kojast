@@ -47,7 +47,9 @@ pub fn top(window: &mut Window, ui: &mut Ui, copies: bool) {
             let hint = match &window.engine {
                 Some(engine) => format!(
                     "Search the names below {}",
-                    format::plain(&engine.root.to_string_lossy())
+                    window
+                        .steady
+                        .figure(format::plain(&engine.root.to_string_lossy()))
                 ),
                 None => "Search names".to_string(),
             };
@@ -132,8 +134,8 @@ fn result_line(window: &Window, ui: &mut Ui) {
                 let to_screen = timing.to_screen.map(format::span);
                 let text = format!(
                     "engine {} · key to screen {}",
-                    format::span(timing.round_trip),
-                    to_screen.as_deref().unwrap_or("…")
+                    window.steady.figure(format::span(timing.round_trip)),
+                    window.steady.figure(to_screen.as_deref().unwrap_or("…"))
                 );
                 ui.add(Label::new(RichText::new(text).weak()).extend())
                     .on_hover_text(
@@ -287,7 +289,7 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
                 let hover = format!("{meaning}\n\nClick for the index panel (Ctrl+I).");
                 clicked |= ui.add(line).on_hover_text(hover).clicked();
                 let memory = |usage: Option<crate::process::Usage>| match usage {
-                    Some(usage) => format::size(usage.private),
+                    Some(usage) => window.steady.figure(format::size(usage.private)),
                     None => "?".to_string(),
                 };
                 let text = format!(
@@ -311,10 +313,9 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
                 .selectable_label(window.is_panel_open, "Index")
                 .on_hover_text("Everything about the index and the timings (Ctrl+I)");
             clicked |= index.clicked();
-            let note = window
-                .note
-                .as_ref()
-                .filter(|(_, at)| at.elapsed() < NOTE_STAYS);
+            // A note stays for a time: whether a picture has it differs from run to run.
+            let stays = |at: &std::time::Instant| !window.steady.0 && at.elapsed() < NOTE_STAYS;
+            let note = window.note.as_ref().filter(|(_, at)| stays(at));
             match (note, &window.list) {
                 (Some((note, _)), _) => {
                     ui.add(Label::new(note.as_str()).truncate());
@@ -337,16 +338,19 @@ fn picked_line(window: &Window, list: &List) -> String {
     let picked = window.picked.and_then(|at| list.listing.row(at));
     match picked {
         Some(row) => {
-            let path = list.root.join(&row.path);
+            // The root is a path of this machine; what is below it is the row's own.
+            let root = window.steady.figure(list.root.to_string_lossy());
+            let path = std::path::Path::new(&root).join(&row.path);
             format::plain(&path.to_string_lossy()).into_owned()
         }
         None => {
             let age = list.age_seconds + list.made.elapsed().as_secs() as i64;
-            format!(
-                "index right as of {} ({})",
+            let when = format!(
+                "{} ({})",
                 format::clock(list.taken_at, &format::local()),
                 format::ago(age)
-            )
+            );
+            format!("index right as of {}", window.steady.figure(when))
         }
     }
 }
