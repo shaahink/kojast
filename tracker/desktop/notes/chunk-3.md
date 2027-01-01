@@ -3,30 +3,40 @@
 Written by the builder of the chunk, and kept current with each commit. Nothing here is green
 unless a hosted run is named beside it.
 
-## For whoever goes on (written 2027-01-01, at the check point of W39)
+## For whoever goes on (written 2027-01-01, after the repairs of the reader's first look)
 
-**Where the chunk stands.** W39 is one commit on `task/dk-c3`, `70becbc`, over `phase-4` at
-`9477fb1` (DK-C1 is in it), in the draft pull request 150. **It is the check point: a second
-reader reads it, and DK-E6 is pushed only when what they find is repaired.** A finding is
-repaired in a new commit, `DK-C3: W39-fix, ...`; a pushed commit is never rewritten.
-`task/dk-c3-wip` is an older copy of the same work in pieces and is of no use any more.
+**Where the chunk stands.** On `task/dk-c3`, over `phase-4` at `9477fb1`, in the draft pull
+request 150: W39 (`70becbc`) and two repairs of what its second reader found, `67eb5eb` and
+`383fa0e` ("W39-fix" below). **DK-E6 is pushed only after the reader's second look.** A finding
+is repaired in a new commit, `DK-C3: W39-fix, ...`; a pushed commit is never rewritten.
+`task/dk-c3-wip` is an older copy of W39 in pieces and is of no use any more.
 
-| What of W39 | State |
+| What | State |
 |---|---|
-| `kojast search` and `kojast status` through the client | Done, in `70becbc` |
-| The hosted checks of its commit | Green: the pull request's run 53099769243 (quick gate, both systems) and the window's check 53099769182; by hand on the same code the full gate and the integration tests 20 times ("W39" below) |
-| Linux | Green on the hosted machines (full gate), and 20 rounds in the container |
-| The new tests 20 times in a row on each system | Done: see "W39" below for which run did which tests |
-| The lines against the 600 expected | Counted: see `tracker/phase-4/notes/DK-C3.md` |
-| The second reader | **Not yet.** The orchestrator starts one |
+| W39: `kojast search` and `kojast status` through the client | Done, `70becbc` |
+| The reader's first look: `broken`, by one finding, and five smaller ones | All six repaired, each with a test seen red: "W39-fix" below |
+| The reader's second look | **Not yet.** The orchestrator starts it |
+| The lines against the 600 expected for W39 | Counted again after the repairs: `tracker/phase-4/notes/DK-C3.md`. Under the stop line of 1,200 by 28 |
+| DK-E6, DK-E2a | Not begun |
 
-**Next, in order:** (1) what the reader finds, each in a commit `DK-C3: W39-fix, ...`, test first;
-(2) DK-E6, then DK-E2a, each its own commit with its tests from the red branch
-(`git checkout task/dk-c3-red -- <file>` and take the test; the W39 tree left them out on
+**Next, in order:** (1) what the second look finds, each in a commit `DK-C3: W39-fix, ...`, test
+first; (2) DK-E6, then DK-E2a, each its own commit with its tests from the red branch's first
+commit (`git checkout d7bed11 -- <file>` and take the test; the W39 tree left them out on
 purpose), pushed alone, the hosted quick gate read before the next push and named here;
-(3) before each push `git fetch origin`, a rebase only if nothing of the branch is pushed that
-would be rewritten (so from now on: no rebase; the landing script rebases), and
-`tools/outgoing.ps1`; (4) the chunk stops before DK27 and W39-2, which need chunk 2 landed.
+(3) before each push `git fetch origin` and `tools/outgoing.ps1`; no rebase, since the branch
+is pushed (the landing script rebases); (4) the chunk stops before DK27 and W39-2, which need
+chunk 2 landed.
+
+**The red branch, `task/dk-c3-red`, now has three more commits over `d7bed11`:** the tree of
+W39 as pushed, the red test of the repair alone (`cdbba11`), and the same over `phase-4` as it
+was then (`8719284`). Its pull request 148 cannot merge with `phase-4` any more (both changed
+the same lines of `docs/versions.md`), so it gets no run of its own: a red commit is run there
+by hand, `gh workflow run ci.yml --ref task/dk-c3-red -f run=full-gate`. **The red tests of
+DK-E6 and DK-E2a are at `d7bed11`,** not at the head of that branch.
+
+**For DK-E2a, from the reader:** with `--json` an error prints its words only. DK-E2a adds a
+code (`unsupported`), and should have `--json` pass an error's `code` on, so that what the
+library gives out as `Refused::code` is also printed by a command (B4).
 
 **How to run things without the owner's machine.** The hosted runs stand in for nearly all of
 it: `gh workflow run ci.yml --ref <a pushed branch> -f run=full-gate` is the full gate on both
@@ -36,9 +46,6 @@ run here, through `tools/slot.ps1`, on Windows as `cargo test --locked -p kojast
 client::` and in the container with a build folder of this chunk's own,
 `/build/kojast-user/target-dk-c3` (the command of `tracker/week-2.md`, "Running on both systems").
 A round takes 9 s on Windows and 6 s in the container.
-
-**Left for a `W39-fix` commit, with what the reader finds:** one line of the usage text is 104
-wide where the others keep to 93 ("with --serve, kojast search and kojast status can ask it").
 
 **What W39 left out of the red branch's skeleton on purpose,** to come back with their tasks:
 `Report::process`, `scan_began`, `scan_ms` and their tests (DK-E6); `Reply::read`, `HowRead`,
@@ -136,6 +143,9 @@ line; the connection is closed when the call returns, since nothing else holds i
 engine sees its client go. An engine that ends first is `Why::Failed`, "ended the connection
 too early".
 
+**What the deadline does not end** (since the reader's first look this is said, where W39 said
+"one deadline, for all of it"): a question to the disk about the root. See "W39-fix", 1.
+
 **Its tests, by name.**
 
 - `tests/client.rs`, a crate outside the library, with a real engine on a thread:
@@ -188,6 +198,69 @@ the protocol of a `Report` can be missing when it is read), `channel.rs` (a comm
 `serve/tests.rs` and `tests/serve_facts.rs` with `docs/platform-facts.md` (the tests of the
 client against a stand-in, and the two facts the client rests on), `xtask/tests/rules.rs` (one
 line: `tests/client.rs` has a cfg), `README.md` (one line names `kojast status`).
+
+## W39-fix
+
+The second reader read W39 at `e51560e` and said `broken`, by its finding 1; its comment is on
+pull request 150. Two commits repair it: `67eb5eb` (points 2 to 6) and `383fa0e` (point 1).
+Every test below was seen red on Windows, locally, with the line it guards taken out or
+turned by hand; the lines are as in `383fa0e`.
+
+| # | What was found | Repaired by | The test | The line it guards |
+|---|---|---|---|---|
+| 1 | A question resolved its root on the disk before any deadline held: 21 s for a share that does not answer, with a deadline of 0 or of 1 s (the reader, Windows) | `383fa0e`: a root that an engine names in its file, as written or as on the disk, is found by its text and the disk is not asked (`named`, `client/reach.rs`). What is left is said, not bounded: see below | `a_root_that_an_engine_names_is_found_without_asking_the_disk_about_it`. **Red first on the hosted machines:** run 53103601471 of `8719284` on the red branch, by hand, red in this test and in no other, on both systems | `client/reach.rs:335`, the look by the text before the root is resolved |
+| 1 | The same, where two engines name the root | `383fa0e` | `a_root_that_two_engines_name_is_asked_of_the_disk_after_all` | `client/reach.rs:310`: two that name it are none |
+| 2 | The look at the clock between two reads had no test | `67eb5eb` | `a_client_whose_time_has_passed_reads_no_more_though_more_is_there` | `client/reach.rs:135` |
+| 2 | The same before each write | `67eb5eb` | `a_client_whose_time_has_passed_sends_nothing` | `client/reach.rs:154` |
+| 3 | The test that no thread is started did not look where the waiting is done | `67eb5eb`: it reads `client.rs`, `ask.rs`, `channel.rs`, every file under `client/` and `serve/` by listing them (not `serve/tests.rs`), and `folder_on_disk` of `walk.rs`; a code line may name a thread only as `use std::thread;` or `thread::sleep(` | `nothing_of_the_client_starts_a_thread` | Red with a thread started in `Client::read` of `serve/windows.rs`. It checks itself against `use crate::threads as t;` |
+| 4 | `kojast status` without an engine advised `--saved`, which it refuses | `67eb5eb` | `status_prints_the_state_the_entries_and_the_version` | `main.rs:138` |
+| 5 | A ninth client was told other things on the two systems | `67eb5eb`: a first line that is not whole in time adds "perhaps it has too many clients" | `a_silent_engine_costs_a_client_its_deadline_and_no_more`, and on Linux `a_client_too_many_waits_and_gives_up_by_itself` | `client/reach.rs:427` |
+| 6 | `docs/architecture.md` said that `ask` uses `channel` | `67eb5eb` | | |
+
+**What is left of finding 1, and is said and not repaired** (the orchestrator's ruling; the
+decision row is in `tracker/phase-4/notes/DK-C3.md`). A root that no engine names as written
+has to be resolved, on the thread that asks, and the system takes its own time for that. To
+give up earlier needs a thread, and none is started. `docs/architecture.md` section 7, the
+heads of `client.rs` and `client/reach.rs`, `Client::new`, `ask` and `claim` say so. `claim`
+gets the repair for nothing when the other engine's file already names the root; its code is
+not changed.
+
+**An engine is taken at its word, and that is a price.** A root found by its text is not asked
+about on the disk, so the client no longer sees for itself that the path leads today where it
+led when the engine started: a link that was turned since, or a folder renamed away and
+another put in its place. Before the repair the client's own resolving caught the turned link
+(the other folder has another file). Now it is the engine's to see: on Linux it compares the
+root by its path with the folder it had at the start (`docs/architecture.md`, section 5); what
+it does not see yet is issues 44 and 115 (W30b-4). Only two engines that name the same text
+make the client resolve after all. Matching by the root on the disk alone, and not by the root
+as written, would keep more of the old check and lose the case the ruling names: the root as
+the person typed it.
+
+**Why the tests of point 2 use no engine that drips.** The reader proposed one. That its next
+byte is always there before the client looks cannot be had without a clock: on Linux a read of
+a socket that is empty for a moment ends the wait by itself, and the test would be green with
+the look at the clock taken out. So the part of an answer lies ready, the time has passed
+before the client asks, and afterwards the whole part must still be in the connection.
+
+**Two tests that can pass without running what they name, and stay as they are.**
+`whatever_the_deadline_an_answer_is_whole_or_there_is_none` may see no late answer but the one
+with 0 ms: which outcome a short time gives is the machine's, and to ask for a late one would
+let a clock decide. The late answer in the middle of a line is shown without a clock by
+`a_deadline_that_passes_while_the_engine_still_writes_is_an_error_and_no_answer`.
+`nine_clients_at_once_are_all_answered` does not show that nine were ever there together: a
+crate outside the library cannot hold a place, only ask. That a client too many waits is shown
+inside the crate, where places are held by hand: `a_ninth_client_waits_until_one_of_eight_in_line_is_refused`
+and `a_client_too_many_waits_and_gives_up_by_itself`.
+
+**What ran.**
+
+| Where | What | Result |
+|---|---|---|
+| Hosted, the pull request's runs of `67eb5eb` | Quick gate 53104614203; the window's check 53104614196 | Green, both systems |
+| Hosted, the pull request's runs of `383fa0e` | Quick gate 53105261871; the window's check 53105261794 | Green, both systems |
+| Windows, locally, on each of the two commits | Format, the linter over the workspace, `serve::` and `client::` of the library 20 times in a row (36 tests, then 38), `tests/serve.rs`, `tests/client.rs`, the rules and the citations of `xtask` once | Green, 20 of 20 both times |
+| Linux, in the container, on `383fa0e` | `serve::` and `client::` of the library 20 times in a row | Green, 20 of 20 (38 tests) |
+| Not run | The integration tests 20 times on the repaired code (`tests-20`): the repairs change one assertion of `tests/serve.rs` and no test of a connection there. The faults by hand were made on Windows only | |
 
 ## DK-E6
 
