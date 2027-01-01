@@ -1159,6 +1159,29 @@ fn a_short_name_passes_to_the_next_file_and_leaves_an_open_one() -> TestResult {
     Ok(())
 }
 
+/// Takes the file `a long name` in `folder` away by its short name and makes it anew by that.
+/// Gives what was reported, once the new file has got the long name: the system forgets it after
+/// some seconds, or when many other files go meanwhile, and then this is done again.
+fn make_anew(
+    probe: &mut Probe,
+    folder: &Path,
+    take_away: impl Fn(&Path) -> io::Result<()>,
+) -> Result<Vec<Seen>, Box<dyn Error>> {
+    let short = folder.join("ALONGN~1");
+    let long = path_of(&open_to_ask(folder)?)?.join("a long name");
+    for _ in 0..50 {
+        probe.all()?;
+        take_away(&short)?;
+        fs::write(&short, "xy")?;
+        if path_of(&open_to_ask(&short)?)? == long {
+            return probe.all();
+        }
+        fs::remove_file(&short)?;
+        fs::write(&long, "x")?;
+    }
+    Err("the system never gave the old name back".into())
+}
+
 /// Within some seconds the system gives a file that is made under the short name of one that went
 /// the long name of that one too. What is done by the handle that made it is then reported with
 /// every folder above it in capitals, and what is done by any other handle as always. Not so for a
@@ -1171,25 +1194,21 @@ fn a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capital
         fs::write(folder.join("readme.txt"), "x")?;
         fs::write(folder.join("a long name"), "x")
     })?;
+    let backup = probe.at("backup");
     for (by, said) in [
         (r"a long folder\In", r"A LONG FOLDER\IN"),
         (r"ALONGF~1\In", r"ALONGF~1\IN"),
     ] {
-        let short = probe.at(by).join("ALONGN~1");
         for is_moved in [false, true] {
-            match is_moved {
-                true => fs::rename(&short, probe.at("backup"))?,
-                false => fs::remove_file(&short)?,
-            }
-            probe.all()?;
-            fs::write(&short, "xy")?;
-            let long = probe.at(r"a long folder\In\a long name");
-            assert_eq!(path_of(&open_to_ask(&short)?)?, long, "was it too slow?");
-            let seen = probe.all()?;
+            let folder = probe.at(by);
+            let seen = make_anew(&mut probe, &folder, |short| match is_moved {
+                true => fs::rename(short, &backup),
+                false => fs::remove_file(short),
+            })?;
             let name = format!(r"{said}\ALONGN~1");
             assert!(has(&seen, Added, &name), "{seen:?}");
             assert!(has(&seen, Modified, &name), "{seen:?}");
-            fs::write(&short, "xyz")?;
+            fs::write(folder.join("ALONGN~1"), "xyz")?;
             let seen = probe.all()?;
             assert!(has(&seen, Modified, format!(r"{by}\ALONGN~1")), "{seen:?}");
             assert!(!has(&seen, Modified, &name), "{seen:?}");
@@ -1232,16 +1251,9 @@ fn a_folder_that_heeds_case_is_reported_in_capitals_too() -> TestResult {
     }
     assert!(heeds_case(&open_to_ask(&cs)?)?);
     assert!(!heeds_case(&open_to_ask(&probe.root)?)?);
-    let short = cs.join("d").join("ALONGN~1");
     fs::write(cs.join("d").join("a long name"), "x")?;
-    fs::remove_file(&short)?;
-    fs::write(&short, "x")?;
-    assert!(
-        fs::exists(cs.join("d").join("a long name"))?,
-        "was it too slow?"
-    );
+    let seen = make_anew(&mut probe, &cs.join("d"), |short| fs::remove_file(short))?;
     assert!(!fs::exists(cs.join("D").join("a long name"))?);
-    let seen = probe.all()?;
     assert!(has(&seen, Added, r"CS\D\ALONGN~1"), "{seen:?}");
     Ok(())
 }
