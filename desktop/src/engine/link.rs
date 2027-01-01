@@ -34,6 +34,15 @@ use crate::process::Usage;
 /// without the end of its line is none, and the library says so.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// The engine's program where no option names it: beside this program, else on the PATH.
+pub fn beside_this_program() -> PathBuf {
+    let name = format!("kojast{}", std::env::consts::EXE_SUFFIX);
+    // Dropped: why this program's own path is not known. Then the PATH is searched.
+    let beside = std::env::current_exe().ok();
+    let beside = beside.and_then(|program| Some(program.parent()?.join(&name)));
+    beside.filter(|path| path.is_file()).unwrap_or(name.into())
+}
+
 /// How long the first look for an engine that serves may take.
 const TO_FIND: Duration = Duration::from_secs(3);
 

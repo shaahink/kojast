@@ -20,6 +20,13 @@ pub enum Phase {
     Ended(String),
 }
 
+impl Phase {
+    /// An engine answers or is on its way: there is a list, or there will be.
+    pub fn has_engine(&self) -> bool {
+        matches!(self, Phase::Connecting | Phase::Running)
+    }
+}
+
 /// What the window works out between two answers to `status`.
 #[derive(Default)]
 pub struct Health {

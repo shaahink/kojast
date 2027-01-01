@@ -820,3 +820,44 @@ fn a_start_after_an_engine_that_refused_and_ended_has_no_refusal() -> TestResult
     assert_eq!(model.results.refused, None);
     Ok(())
 }
+
+/// The key for copying copies what is selected in the search box, which the box does
+/// itself; with nothing selected there, the path of the row that is picked.
+#[test]
+fn the_key_for_copying_is_the_search_boxs_while_something_is_selected_there() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(3)?;
+    model.results.picked = Some(1);
+    let copied = update(&mut model, Message::CopyPressed, now);
+    let path = Path::new("made up").join("f00001");
+    let copy = Effect::Copy(path.to_string_lossy().into_owned());
+    assert_eq!(copied.first(), Some(&copy));
+
+    assert_eq!(update(&mut model, Message::BoxSelects(true), now), []);
+    assert!(model.screen.box_selects);
+    assert_eq!(update(&mut model, Message::CopyPressed, now), []);
+
+    assert_eq!(update(&mut model, Message::BoxSelects(false), now), []);
+    assert_eq!(
+        update(&mut model, Message::CopyPressed, now).first(),
+        Some(&copy)
+    );
+    Ok(())
+}
+
+/// What the table said it drew is kept, so that it says so once.
+#[test]
+fn what_the_table_drew_is_kept_with_the_number_of_its_list() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(3)?;
+    assert_eq!(model.results.in_view, None);
+    assert_eq!(update(&mut model, Message::RowsInView(Some(2)), now), []);
+    assert_eq!(model.results.in_view, Some((1, Some(2))));
+
+    // With no list there is nothing to keep.
+    let ended = News::Ended("The engine ended: its output ended.".into());
+    assert_eq!(update(&mut model, Message::News(ended), now), []);
+    assert_eq!(update(&mut model, Message::RowsInView(None), now), []);
+    assert_eq!(model.results.in_view, None);
+    Ok(())
+}

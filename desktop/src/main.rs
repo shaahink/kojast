@@ -68,6 +68,6 @@ fn main() -> Result<(), egui_cpu::AppError> {
                 Some("the window was made twice".into()),
             )
         });
-        app::Window::new(&ctx, args, wrong)
+        app::App::new(&ctx, args, wrong)
     })
 }

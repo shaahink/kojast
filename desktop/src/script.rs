@@ -33,6 +33,7 @@
 //! quit            closes the window
 //! ```
 
+pub mod hands;
 pub mod picture;
 pub mod player;
 
