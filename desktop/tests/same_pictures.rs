@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! KOJAST_PICTURES=DIR         cargo test --test same_pictures -- --ignored played
+//!   and with KOJAST_TIMING_LOG=FILE the window writes its timings of that play to FILE
 //! KOJAST_PICTURES=DIR KOJAST_PICTURES_BEFORE=OTHER \
 //!                             cargo test --test same_pictures -- --ignored are_the_same
 //! ```
@@ -190,6 +191,10 @@ fn the_six_states_are_played() -> TestResult {
         .args(["--connect", "own"])
         .arg("--engine")
         .arg(engine()?);
+    // The timings of this play, if a file is named for them (`--timing-log`).
+    if let Some(log) = std::env::var_os("KOJAST_TIMING_LOG") {
+        with_folder.arg("--timing-log").arg(log);
+    }
     play(
         with_folder.arg("--script").arg(script),
         Duration::from_secs(180),

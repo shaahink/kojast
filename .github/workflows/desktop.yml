@@ -110,6 +110,30 @@ jobs:
           cd desktop
           cargo test --locked --test same_pictures -- --ignored played
           cargo test --locked --test same_pictures -- --ignored are_the_same
+      # For the notes of DK4, and taken out by DK5 with the step above: how long a list took
+      # from its key to the screen, as the window was and as it is now. The script is played
+      # five times on each side, by this commit's own player of it, which names a file for
+      # the timings; the figures are of two debug builds on this machine and of nothing else.
+      - name: Key to screen, as it was and now
+        if: ${{ !cancelled() && matrix.system == 'windows' }}
+        run: |
+          set -eu
+          timings=$RUNNER_TEMP/timings
+          mkdir -p "$timings"
+          cp desktop/tests/same_pictures.rs "$RUNNER_TEMP/as-before/desktop/tests/same_pictures.rs"
+          for side in before now; do
+            folder=desktop
+            if [[ $side == before ]]; then folder=$RUNNER_TEMP/as-before/desktop; fi
+            for play in 1 2 3 4 5; do
+              (cd "$folder" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" \
+                KOJAST_PICTURES="$timings/$side" KOJAST_TIMING_LOG="$timings/$side-$play.log" \
+                cargo test --locked --test same_pictures -- --ignored played)
+            done
+            shown=$(cat "$timings/$side"-*.log | awk -F'\t' '$2 == "shown" { print $4 }' | sort -n)
+            count=$(echo "$shown" | wc -l)
+            median=$(echo "$shown" | sed -n "$(((count + 1) / 2))p")
+            echo "key to screen, $side: $count lists, median $median microseconds; each:" $shown
+          done
 
   commits:
     name: every commit
