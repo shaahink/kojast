@@ -27,6 +27,7 @@ Protocol 1, saved file format 1.
 - On Linux, `kojast watch` needs `/proc`. Where `/proc/self/mountinfo` cannot be opened, as in a bare chroot, it does not start and says so. <!-- L-W30m-3 -->
 - The rows of a large answer are sent as they are made, so an answer with every row no longer takes its own size in memory. If something fails on the way the line has no end: a line without its newline is not an answer. <!-- L-W26d2-1 -->
 - The 5 seconds of a search count until the first byte of its answer. So a very large answer on the engine's own output is no longer refused because its rows take long to write. <!-- L-W26d2-2 -->
+- The desktop window says what the engine's refusal means by its code, keeps the list while a search is refused, and shows the versions of both programs. <!-- L-DK-C1-1 -->
 
 ### Fixed
 
