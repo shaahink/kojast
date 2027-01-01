@@ -2,6 +2,7 @@
 
 pub mod folders;
 pub mod hotkey;
+pub mod instance;
 pub mod open;
 pub mod process;
 pub mod tray;

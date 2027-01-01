@@ -51,10 +51,12 @@ serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 # What the standard library lacks of the system, each in a file named `windows_calls.rs`: the
-# memory of a process, its end, and the icon beside the clock.
+# memory of a process, its end, the icon beside the clock, the key from anywhere, and the one Kojast.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

@@ -29,9 +29,10 @@ use crate::keys;
 use crate::message::{Effect, Message};
 use crate::model::{Model, Search};
 use crate::pace::{self, Attention};
+use crate::platform::instance::{First, What};
 use crate::platform::open;
 use crate::script::player::Player;
-use crate::settings::Opened;
+use crate::settings::{Kept, Opened};
 use crate::update::update;
 use crate::view;
 use outside::Outside;
@@ -56,6 +57,18 @@ pub struct App {
     frame_began: Instant,
     /// When the frame before this one was let go on.
     last_frame: Instant,
+}
+
+/// What is searched first: what the command line asks for, else what the settings hold.
+fn sought(args: Args, kept: &Kept) -> Search {
+    let root = args.root.map(|root| root.to_string_lossy().into_owned());
+    let root = root.unwrap_or_else(|| kept.root.clone());
+    let program = args.engine.unwrap_or_else(link::beside_this_program);
+    let mut search = Search::new(program, args.connect.unwrap_or(kept.connect), root);
+    if let What::Search(text) = args.what {
+        search.text = text;
+    }
+    search
 }
 
 impl App {
@@ -90,12 +103,8 @@ impl App {
                 None
             }
         };
-        let root = args.root.map(|root| root.to_string_lossy().into_owned());
-        let root = root.unwrap_or_else(|| settings.kept.root.clone());
-        let connect = args.connect.unwrap_or(settings.kept.connect);
-        let program = args.engine.unwrap_or_else(link::beside_this_program);
-        let starts = !root.is_empty() && message.is_none();
-        let search = Search::new(program, connect, root);
+        let search = sought(args, &settings.kept);
+        let starts = !search.root_text.is_empty() && message.is_none();
         let (opens_panel, file) = (settings.kept.is_panel_open, settings.file.clone());
         let now = Instant::now();
         let mut app = App {
@@ -123,9 +132,13 @@ impl App {
         app
     }
 
-    /// Adds the icon beside the clock and takes the key from anywhere, where there are such. Not for a script: nobody is there
-    /// to use it.
-    pub fn with_tray(mut self) -> Self {
+    /// Adds the icon beside the clock and takes the key from anywhere, where there are
+    /// such. Not for a script: nobody is there to use it. `first`: this is the one Kojast
+    /// with these settings.
+    pub fn with_tray(mut self, first: Option<First>) -> Self {
+        if let Some(first) = first {
+            self.outside.hold(first, &self.ctx);
+        }
         if self.script.is_none() {
             let key = &self.model.settings.kept.key_from_anywhere;
             self.outside.add_tray(&self.ctx, key);

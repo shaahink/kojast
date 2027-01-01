@@ -13,6 +13,7 @@ use none as system;
 use windows_calls as system;
 
 use super::hotkey::Hotkey;
+use super::instance::Ask;
 
 /// What the icon tells the window.
 #[cfg_attr(
@@ -33,6 +34,8 @@ pub enum Told {
     NoKey(String),
     /// End Kojast.
     Quit,
+    /// Another start of the program was handed over.
+    Asked(Ask),
 }
 
 /// The icon. It goes when this does.
@@ -40,9 +43,14 @@ pub struct Tray(system::Tray);
 
 impl Tray {
     /// Adds the icon, and takes the key if there is to be one. `tell` is called on a thread
-    /// of its own. `None` where there is neither.
-    pub fn start(key: Option<Hotkey>, tell: impl Fn(Told) + Send + 'static) -> Option<Self> {
-        system::Tray::start(key, Box::new(tell)).map(Tray)
+    /// of its own. `name` is the one by which another start finds this one. `None` where
+    /// there is neither.
+    pub fn start(
+        name: &str,
+        key: Option<Hotkey>,
+        tell: impl Fn(Told) + Send + 'static,
+    ) -> Option<Self> {
+        system::Tray::start(name, key, Box::new(tell)).map(Tray)
     }
 
     /// The line over the menu and beside the pointer: the state of the index.
@@ -108,7 +116,8 @@ mod tests {
         for _ in 0..2 {
             let (send, told) = std::sync::mpsc::channel();
             // Dropped: nothing. The other end is held until the icon is gone.
-            let tray = Tray::start(None, move |what| drop(send.send(what))).ok_or("no tray")?;
+            let tray =
+                Tray::start("made up", None, move |what| drop(send.send(what))).ok_or("no tray")?;
             let wait = std::time::Duration::from_secs(20);
             assert_eq!(told.recv_timeout(wait)?, Told::IsThere);
             tray.says("a made-up state");
@@ -134,7 +143,7 @@ mod tests {
         let start = || {
             let (send, told) = std::sync::mpsc::channel();
             // Dropped: nothing. The other end is held as long as the icon.
-            let tray = Tray::start(key, move |what| drop(send.send(what)));
+            let tray = Tray::start("made up", key, move |what| drop(send.send(what)));
             tray.ok_or("no tray").map(|tray| (tray, told))
         };
         let (first, told) = start()?;

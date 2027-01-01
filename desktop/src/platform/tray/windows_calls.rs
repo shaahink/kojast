@@ -24,11 +24,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WNDCLASSW,
+    TrackPopupMenu, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL,
+    WM_RBUTTONUP, WNDCLASSW,
 };
 
 use super::{Hotkey, SIDE, Told, picture};
+use crate::platform::instance::windows_calls::{CLASS, told};
 
 /// Something was done to the icon: sent by the shell.
 const TOUCHED: u32 = WM_APP + 1;
@@ -69,13 +70,14 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 impl Tray {
-    pub fn start(key: Option<Hotkey>, tell: Box<dyn Fn(Told) + Send>) -> Option<Self> {
+    pub fn start(name: &str, key: Option<Hotkey>, tell: Box<dyn Fn(Told) + Send>) -> Option<Self> {
+        let title = wide(name);
         let line = Arc::new(Mutex::new("Kojast".to_string()));
         let (made, window) = channel();
         let of_thread = Arc::clone(&line);
         let thread = std::thread::Builder::new().name("tray".into());
         let thread = thread
-            .spawn(move || run(of_thread, key, tell, &made))
+            .spawn(move || run(&title, of_thread, key, tell, &made))
             .ok()?;
         // Without a window the thread has said why, and has ended.
         let window = window.recv().ok()?;
@@ -110,12 +112,13 @@ impl Drop for Tray {
 
 /// The thread: the window, the icon, and the messages until the window is closed.
 fn run(
+    title: &[u16],
     line: Arc<Mutex<String>>,
     key: Option<Hotkey>,
     tell: Box<dyn Fn(Told) + Send>,
     made: &Sender<isize>,
 ) {
-    let window = match hidden_window() {
+    let window = match hidden_window(title) {
         Ok(window) => window,
         Err(e) => return tell(Told::NotThere(e.to_string())),
     };
@@ -162,8 +165,9 @@ fn with_desk(does: impl FnOnce(&Desk)) {
     .unwrap_or_default();
 }
 
-fn hidden_window() -> io::Result<HWND> {
-    let class = wide("Kojast tray");
+/// `title` ends with 0.
+fn hidden_window(title: &[u16]) -> io::Result<HWND> {
+    let class = wide(CLASS);
     // SAFETY: with no name the call gives this program's own module, and nothing to free.
     let module = unsafe { GetModuleHandleW(null()) };
     let of_class = WNDCLASSW {
@@ -172,7 +176,7 @@ fn hidden_window() -> io::Result<HWND> {
         lpszClassName: class.as_ptr(),
         ..Default::default()
     };
-    // SAFETY: the class and its name live for the length of both calls, and `answer` has the
+    // SAFETY: the class, its name and the title live for the length of both calls, and `answer` has the
     // form the system calls. That the class is there already is no harm: it is this one.
     // The window belongs to this thread and has no parent, no menu and no value to pass.
     let window = unsafe {
@@ -180,7 +184,7 @@ fn hidden_window() -> io::Result<HWND> {
         CreateWindowExW(
             0,
             class.as_ptr(),
-            class.as_ptr(),
+            title.as_ptr(),
             0,
             0,
             0,
@@ -302,6 +306,15 @@ extern "system" fn answer(window: HWND, message: u32, with: WPARAM, more: LPARAM
         SAYS => with_desk(|desk| {
             notify(desk, NIM_MODIFY);
         }),
+        // Another start of the program. 1 says that it was understood.
+        WM_COPYDATA => {
+            // SAFETY: this is such a message, and it is being answered.
+            let Some(ask) = (unsafe { told(more) }) else {
+                return 0;
+            };
+            with_desk(|desk| (desk.tell)(Told::Asked(ask)));
+            return 1;
+        }
         // SAFETY: the window is this one, of this thread, and is closed once.
         WM_CLOSE => unsafe {
             DestroyWindow(window);

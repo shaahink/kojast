@@ -1,6 +1,7 @@
 //! What becomes of the window and of its engine as a whole: it is put away and shown again,
 //! the engine that ended is started again, and Quit.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use super::search;
@@ -8,6 +9,7 @@ use crate::engine::link::Whose;
 use crate::message::Effect;
 use crate::model::{Engine, Phase, Results, Screen, Search, Settings};
 use crate::pace::Attention;
+use crate::platform::instance::{Ask, What};
 use crate::platform::tray::Told;
 use crate::query::FIRST_ROWS;
 use crate::says;
@@ -116,7 +118,7 @@ pub fn opened(settings: &Settings, shown: &mut Results, open: &Screen) -> Vec<Ef
 /// Something was done to the icon, or it came or went.
 pub fn tray(
     told: Told,
-    sought: &Search,
+    sought: &mut Search,
     shown: &mut Results,
     engine: &mut Engine,
     open: &mut Screen,
@@ -139,7 +141,33 @@ pub fn tray(
             Vec::new()
         }
         Told::Quit => quit(engine, open),
+        Told::Asked(ask) => asked(ask, sought, shown, engine, open, now),
     }
+}
+
+/// Another start of the program was handed over: what it was asked for is done here.
+fn asked(
+    ask: Ask,
+    sought: &mut Search,
+    shown: &mut Results,
+    engine: &mut Engine,
+    open: &mut Screen,
+    now: Instant,
+) -> Vec<Effect> {
+    if let What::Search(text) = &ask.what {
+        sought.text.clone_from(text);
+    }
+    let mut effects = match ask.what {
+        What::Quit => return quit(engine, open),
+        What::Toggle => toggle(sought, shown, open, now),
+        What::Show | What::Search(_) => show(sought, shown, open, now),
+    };
+    let is_other = |root: &PathBuf| sought.started.as_ref().is_none_or(|one| one.root != *root);
+    if let Some(root) = ask.root.filter(is_other) {
+        sought.root_text = root.to_string_lossy().into_owned();
+        effects.extend(search::start(sought, shown, engine, open, now));
+    }
+    effects
 }
 
 /// A frame was drawn: the icon says what the index is like, when that has changed.

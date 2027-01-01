@@ -34,6 +34,8 @@
 /// The version of this program, which is that of the repository (`docs/versions.md`).
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+use crate::platform::instance::{self, Ask, First, Role, What};
+
 mod app;
 mod args;
 mod engine;
@@ -57,6 +59,9 @@ mod view;
 fn main() -> Result<(), egui_cpu::AppError> {
     let (args, wrong) = args::parse(std::env::args_os().skip(1));
     let settings = settings::of(&args);
+    let Some(first) = first(&args, wrong.is_some(), &settings) else {
+        return Ok(());
+    };
     let place = settings.kept.place;
     let (width, height) = place.map_or((1180.0, 720.0), |place| place.size);
     let viewport = egui::ViewportBuilder::default()
@@ -66,12 +71,45 @@ fn main() -> Result<(), egui_cpu::AppError> {
         .with_min_inner_size([640.0, 360.0]);
     let config = egui_cpu::Config::new().with_viewport_builder(viewport);
     // Made once: the closure is asked for the window when the system is ready for one.
-    let mut given = Some((args, wrong, settings));
+    let mut given = Some((args, wrong, settings, first));
     egui_cpu::run_app(config, move |ctx| {
-        let (args, wrong, settings) = given.take().unwrap_or_else(|| {
+        let (args, wrong, settings, first) = given.take().unwrap_or_else(|| {
             let wrong = Some("the window was made twice".into());
-            (args::Args::default(), wrong, settings::Opened::default())
+            (
+                args::Args::default(),
+                wrong,
+                settings::Opened::default(),
+                None,
+            )
         });
-        app::App::new(&ctx, args, wrong, settings).with_tray()
+        app::App::new(&ctx, args, wrong, settings).with_tray(first)
     })
+}
+
+/// The place of the one Kojast with these settings. `None` if another has it and was told
+/// what this start was for. A script, a window that says what is wrong with its command
+/// line, and one that is to run beside others have no such place. Nor has one whose place
+/// cannot be known: it runs beside any other.
+fn first(args: &args::Args, is_wrong: bool, settings: &settings::Opened) -> Option<Option<First>> {
+    let is_alone = args.script.is_some() || args.new_instance || is_wrong;
+    let Some(file) = settings.engines.as_ref().filter(|_| !is_alone) else {
+        return Some(None);
+    };
+    let ask = Ask {
+        what: args.what.clone(),
+        root: args
+            .root
+            .as_ref()
+            .and_then(|root| std::path::absolute(root).ok()),
+    };
+    match instance::take(file, &ask) {
+        Ok(Role::Second) => None,
+        // There is nothing to end.
+        Ok(Role::First(_)) if ask.what == What::Quit => None,
+        Ok(Role::First(first)) => Some(Some(first)),
+        Err(why) => {
+            eprintln!("kojast-desktop: {why}; this window runs beside any other");
+            Some(None)
+        }
+    }
 }

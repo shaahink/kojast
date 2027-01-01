@@ -4,10 +4,13 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use crate::platform::instance::What;
+
 /// What a window started without a console cannot print, so it shows it.
 pub const USAGE: &str = "\
 usage: kojast-desktop [DIR | --root DIR] [--engine FILE] [--connect auto|own|running]
                       [--settings FILE] [--script FILE] [--timing-log FILE]
+                      [--show | --toggle | --search TEXT | --quit] [--new-instance]
 
 DIR          the folder to search; without it the one of the last time, and the first
              time the window asks for one
@@ -19,6 +22,12 @@ DIR          the folder to search; without it the one of the last time, and the 
              running: only use an engine that already serves DIR
 --settings   where what is chosen is kept; without it the user's own settings.json,
              and nowhere with --script
+--show, --toggle, --search TEXT, --quit
+             asks it of the Kojast that runs: to come to the front, or to go if it is
+             there; to search for TEXT; to end with its engine. A start with none of them
+             is --show
+--new-instance
+             a window beside the one that runs
 --script     plays key presses from FILE, to measure the window (see its README)
 --timing-log writes one line for each question asked to a new FILE: times, counts
              and the text that was searched for";
@@ -44,6 +53,10 @@ pub struct Args {
     pub engine: Option<PathBuf>,
     /// Which engine to use, if it is said.
     pub connect: Option<Connect>,
+    /// What the Kojast that runs is asked, or the first one does.
+    pub what: What,
+    /// This window runs beside any other.
+    pub new_instance: bool,
     /// Where the settings are kept.
     pub settings: Option<PathBuf>,
     /// Key presses to play.
@@ -98,6 +111,13 @@ fn read(words: impl IntoIterator<Item = OsString>, args: &mut Args) -> Result<()
                 }
             }
             "--engine" => args.engine = Some(value()?.into()),
+            "--show" => args.what = What::Show,
+            "--toggle" => args.what = What::Toggle,
+            "--quit" => args.what = What::Quit,
+            "--search" => {
+                args.what = What::Search(value()?.to_string_lossy().into_owned());
+            }
+            "--new-instance" => args.new_instance = true,
             "--settings" => args.settings = Some(value()?.into()),
             "--script" => args.script = Some(value()?.into()),
             "--timing-log" => args.timing_log = Some(value()?.into()),
@@ -155,6 +175,9 @@ mod tests {
             "own",
             "--settings",
             "kept.json",
+            "--search",
+            "two words",
+            "--new-instance",
             "--script",
             "keys.txt",
             "--timing-log",
@@ -165,6 +188,8 @@ mod tests {
             engine: Some("bin/kojast".into()),
             connect: Some(Connect::Own),
             settings: Some("kept.json".into()),
+            what: What::Search("two words".into()),
+            new_instance: true,
             script: Some("keys.txt".into()),
             timing_log: Some("times.log".into()),
         };

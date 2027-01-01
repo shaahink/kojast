@@ -187,7 +187,7 @@ fn this_window(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     if model.screen.presence.can_return {
         let mut stays = kept.stays_in_tray;
         if ui
-            .checkbox(&mut stays, "Keep it beside the clock when it is closed")
+            .checkbox(&mut stays, "Keep it running when it is closed")
             .clicked()
         {
             out.push(Message::StaysInTray(stays));

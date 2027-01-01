@@ -7,7 +7,7 @@ pub enum Tray {}
 
 impl Tray {
     /// There is none.
-    pub fn start(_: Option<Hotkey>, _: Box<dyn Fn(Told) + Send>) -> Option<Self> {
+    pub fn start(_: &str, _: Option<Hotkey>, _: Box<dyn Fn(Told) + Send>) -> Option<Self> {
         None
     }
 

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::platform::hotkey;
+use crate::platform::instance::First;
 use crate::platform::tray::{Told, Tray};
 use crate::settings::{self, Kept};
 
@@ -13,6 +14,8 @@ pub struct Outside {
     /// Where the settings are written, if anywhere.
     settings_file: Option<PathBuf>,
     tray: Option<Tray>,
+    /// That this is the one Kojast with these settings, if it is.
+    first: Option<First>,
     /// What the desktop tells the window.
     told: Receiver<Told>,
     tell: Sender<Told>,
@@ -24,9 +27,32 @@ impl Outside {
         Outside {
             settings_file,
             tray: None,
+            first: None,
             told,
             tell,
         }
+    }
+
+    /// Holds the place of the one Kojast with these settings, and hears the other starts.
+    #[cfg(not(windows))]
+    pub fn hold(&mut self, first: First, ctx: &egui::Context) {
+        let tell = self.teller(ctx);
+        let heard = self.teller(ctx);
+        match first.listen(move |ask| heard(Told::Asked(ask))) {
+            // Another start can bring the window back. On Wayland no program can show a
+            // window again that it has hidden.
+            Ok(()) if std::env::var_os("WAYLAND_DISPLAY").is_none() => tell(Told::IsThere),
+            Ok(()) => {}
+            Err(e) => tell(Told::NotThere(e.to_string())),
+        }
+        self.first = Some(first);
+    }
+
+    /// Holds the place of the one Kojast with these settings. The other starts are heard by
+    /// the thread of the icon.
+    #[cfg(windows)]
+    pub fn hold(&mut self, first: First, _: &egui::Context) {
+        self.first = Some(first);
     }
 
     /// Adds the icon beside the clock and takes the key from anywhere, where there are
@@ -37,7 +63,11 @@ impl Outside {
             tell(Told::NoKey(why));
             None
         });
-        self.tray = Tray::start(key, tell);
+        #[cfg(windows)]
+        let name = self.first.as_ref().map_or("", |first| first.name.as_str());
+        #[cfg(not(windows))]
+        let name = "";
+        self.tray = Tray::start(name, key, tell);
     }
 
     /// Takes what the desktop tells from whatever thread, and has the window look at it.

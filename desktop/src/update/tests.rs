@@ -18,6 +18,7 @@ use crate::listing::{By, Listing, Order};
 use crate::message::{Act, Effect, Message, Move};
 use crate::model::{Model, NOTE_STAYS, Phase, Scroll, Search};
 use crate::pace::Attention;
+use crate::platform::instance::{Ask, What};
 use crate::platform::tray::Told;
 use crate::process::Usage;
 use crate::query::FIRST_ROWS;
@@ -587,6 +588,8 @@ fn with_tray(mut model: Model) -> Model {
 fn a_close_with_the_tray_hides_and_cancels() {
     let now = Instant::now();
     let mut model = with_tray(model());
+    // The usual on Windows; on Linux the person chooses it.
+    assert_eq!(update(&mut model, Message::StaysInTray(true), now), []);
     let closed = update(&mut model, Message::CloseWished, now);
     assert_eq!(closed, [Effect::KeepOpen, Effect::Hide]);
     // Quit is not turned into putting away.
@@ -651,6 +654,48 @@ fn the_key_from_anywhere_shows_the_window_and_puts_away_the_one_in_front() {
     assert_eq!(press(Attention::Hidden), Some(Effect::Show));
     // One that lies behind another is brought to the front.
     assert_eq!(press(Attention::Background), Some(Effect::Show));
+}
+
+#[test]
+fn what_another_start_was_asked_for_is_done_here() {
+    let now = Instant::now();
+    let ask = |what, root: Option<&str>| {
+        let root = root.map(PathBuf::from);
+        Message::Tray(Told::Asked(Ask { what, root }))
+    };
+    let mut model = with_tray(model());
+    let shown = update(&mut model, ask(What::Show, None), now);
+    assert_eq!(
+        shown,
+        [Effect::Show, search("", View::All, Order::USUAL, now)]
+    );
+    update(&mut model, Message::TextSelected, now);
+    let searched = update(&mut model, ask(What::Search("rep".into()), None), now);
+    assert_eq!(
+        searched,
+        [Effect::Show, search("rep", View::All, Order::USUAL, now)]
+    );
+    // In front, as the window of these tests is.
+    assert_eq!(
+        update(&mut model, ask(What::Toggle, None), now),
+        [Effect::Hide]
+    );
+
+    // The folder that is searched is not started again, and another is.
+    assert!(!starts(&update(
+        &mut model,
+        ask(What::Show, Some("made up")),
+        now
+    )));
+    assert!(starts(&update(
+        &mut model,
+        ask(What::Show, Some("other")),
+        now
+    )));
+    assert_eq!(model.search.root_text, "other");
+
+    let quit = update(&mut model, ask(What::Quit, None), now);
+    assert_eq!(quit, [Effect::EndEngine, Effect::Close]);
 }
 
 #[test]
