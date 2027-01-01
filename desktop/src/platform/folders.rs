@@ -13,15 +13,29 @@ pub fn settings() -> Result<PathBuf, String> {
 /// The same from the variables that `of` gives: `%APPDATA%\Kojast` on Windows, elsewhere
 /// `$XDG_CONFIG_HOME/kojast`, which is `~/.config/kojast` unless it is set to a whole path.
 fn settings_by(is_windows: bool, of: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
-    let whole = |name| of(name).map(PathBuf::from).filter(|path| path.has_root());
     if is_windows {
-        let roaming = whole("APPDATA").ok_or("the system names no folder for them (APPDATA)")?;
+        let roaming = of("APPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.has_root());
+        let roaming = roaming.ok_or("the system names no folder for them (APPDATA)")?;
         return Ok(roaming.join("Kojast"));
     }
+    Ok(config_by(of)?.join("kojast"))
+}
+
+/// The folder of this user's settings of every program, on Linux.
+fn config_by(of: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
+    let whole = |name| of(name).map(PathBuf::from).filter(|path| path.has_root());
     let home = || whole("HOME").map(|home| home.join(Path::new(".config")));
     let config = whole("XDG_CONFIG_HOME").or_else(home);
-    let config = config.ok_or("the system names no folder for them (HOME)")?;
-    Ok(config.join("kojast"))
+    config.ok_or_else(|| "the system names no folder for them (HOME)".into())
+}
+
+/// The file that has the desktop start Kojast at sign-in, on Linux.
+#[cfg(unix)]
+pub fn autostart() -> Result<PathBuf, String> {
+    let config = config_by(|name| std::env::var_os(name))?;
+    Ok(config.join("autostart/kojast.desktop"))
 }
 
 /// Writes `file`, whole at every moment: to another beside it, which then takes its place.

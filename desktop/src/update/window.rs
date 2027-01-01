@@ -132,7 +132,14 @@ pub fn tray(
         }
         Told::NotThere(why) => {
             open.presence.can_return = false;
-            super::screen::said(open, format!("No icon beside the clock: {why}"), now)
+            let mut effects = Vec::new();
+            // Nothing else would bring back one that was put away, or never shown.
+            if open.attention == Attention::Hidden {
+                effects = show(sought, shown, open, now);
+            }
+            let why = format!("No icon beside the clock: {why}");
+            effects.extend(super::screen::said(open, why, now));
+            effects
         }
         Told::Show => show(sought, shown, open, now),
         Told::Toggle => toggle(sought, shown, open, now),
@@ -140,6 +147,8 @@ pub fn tray(
             open.presence.no_key = Some(why);
             Vec::new()
         }
+        // Settled in `update`, which has the settings.
+        Told::AtSignIn => Vec::new(),
         Told::Quit => quit(engine, open),
         Told::Asked(ask) => asked(ask, sought, shown, engine, open, now),
     }

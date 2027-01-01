@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use crate::message::{Effect, Message};
 use crate::model::Model;
+use crate::platform::tray::Told;
 
 /// Changes the model by one message, and gives what the shell is to do.
 pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> {
@@ -65,12 +66,15 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::HelpClosed => screen::help_closed(open),
         Message::AllProblemsWished => screen::all_problems_wished(engine),
         Message::Said(text) => screen::said(open, text, now),
+        Message::Tray(Told::AtSignIn) => settings::sign_in_switched(kept),
         Message::Tray(told) => window::tray(told, sought, shown, engine, open, now),
         Message::CloseWished => window::close_wished(kept, shown, open),
         Message::TextSelected => screen::text_selected(open),
         Message::Opened => window::opened(kept, shown, open),
         Message::StaysInTray(stays) => settings::stays_in_tray(kept, stays),
         Message::LeavesAfterOpening(leaves) => settings::leaves_after_opening(kept, leaves),
+        Message::AtSignIn(on) => vec![Effect::AtSignIn(on)],
+        Message::IsAtSignIn(on) => settings::is_at_sign_in(kept, on),
         Message::Placed(place) => settings::placed(kept, place),
         Message::NotKept(why) => settings::not_kept(kept, &why),
         Message::Ending => settings::ending(kept, sought, open),

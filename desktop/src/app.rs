@@ -29,6 +29,7 @@ use crate::keys;
 use crate::message::{Effect, Message};
 use crate::model::{Model, Search};
 use crate::pace::{self, Attention};
+use crate::platform::autostart;
 use crate::platform::instance::{First, What};
 use crate::platform::open;
 use crate::script::player::Player;
@@ -142,8 +143,17 @@ impl App {
         if self.script.is_none() {
             let key = &self.model.settings.kept.key_from_anywhere;
             self.outside.add_tray(&self.ctx, key);
+            self.look_at_sign_in();
         }
         self
+    }
+
+    /// Whether Kojast is started at sign-in. Where the system does not say, there is no
+    /// switch for it.
+    fn look_at_sign_in(&mut self) {
+        if let Ok(on) = autostart::is_on() {
+            self.send(Message::IsAtSignIn(on));
+        }
     }
 
     /// What happened goes to the update, and what the update asks for is carried out. The
@@ -193,6 +203,12 @@ impl App {
                 }
             }
             Effect::TraySays(line) => self.outside.says(&line),
+            Effect::AtSignIn(on) => {
+                if let Err(e) = autostart::set(on) {
+                    self.say(format!("The start at sign-in could not be changed: {e}"));
+                }
+                self.look_at_sign_in();
+            }
             // Only a script asks for a picture.
             Effect::Picture(file) => {
                 if let Some(script) = &self.script {

@@ -108,6 +108,10 @@ pub enum Message {
     StaysInTray(bool),
     /// Whether the window is put away when a file has opened.
     LeavesAfterOpening(bool),
+    /// Whether Kojast is to be started at sign-in.
+    AtSignIn(bool),
+    /// Whether the system has it so.
+    IsAtSignIn(bool),
     /// The engine is ended, if it is Kojast's own, and started again.
     EngineAgain,
     /// The settings could not be written, and why.
@@ -153,6 +157,8 @@ pub enum Effect {
     Show,
     /// What the icon says.
     TraySays(String),
+    /// Have Kojast started at sign-in, or no longer.
+    AtSignIn(bool),
     /// Write these settings to their file.
     Keep(Box<Kept>),
     /// Draw another frame at once, though nothing has happened.

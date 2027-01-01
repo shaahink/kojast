@@ -11,6 +11,7 @@ pub const USAGE: &str = "\
 usage: kojast-desktop [DIR | --root DIR] [--engine FILE] [--connect auto|own|running]
                       [--settings FILE] [--script FILE] [--timing-log FILE]
                       [--show | --toggle | --search TEXT | --quit] [--new-instance]
+                      [--background]
 
 DIR          the folder to search; without it the one of the last time, and the first
              time the window asks for one
@@ -28,6 +29,7 @@ DIR          the folder to search; without it the one of the last time, and the 
              is --show
 --new-instance
              a window beside the one that runs
+--background starts with the window put away, as at sign-in
 --script     plays key presses from FILE, to measure the window (see its README)
 --timing-log writes one line for each question asked to a new FILE: times, counts
              and the text that was searched for";
@@ -57,6 +59,8 @@ pub struct Args {
     pub what: What,
     /// This window runs beside any other.
     pub new_instance: bool,
+    /// The window is not shown at the start.
+    pub background: bool,
     /// Where the settings are kept.
     pub settings: Option<PathBuf>,
     /// Key presses to play.
@@ -118,6 +122,7 @@ fn read(words: impl IntoIterator<Item = OsString>, args: &mut Args) -> Result<()
                 args.what = What::Search(value()?.to_string_lossy().into_owned());
             }
             "--new-instance" => args.new_instance = true,
+            "--background" => args.background = true,
             "--settings" => args.settings = Some(value()?.into()),
             "--script" => args.script = Some(value()?.into()),
             "--timing-log" => args.timing_log = Some(value()?.into()),
@@ -178,6 +183,7 @@ mod tests {
             "--search",
             "two words",
             "--new-instance",
+            "--background",
             "--script",
             "keys.txt",
             "--timing-log",
@@ -190,6 +196,7 @@ mod tests {
             settings: Some("kept.json".into()),
             what: What::Search("two words".into()),
             new_instance: true,
+            background: true,
             script: Some("keys.txt".into()),
             timing_log: Some("times.log".into()),
         };

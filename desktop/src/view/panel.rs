@@ -184,6 +184,13 @@ fn this_window(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     {
         out.push(Message::LeavesAfterOpening(leaves));
     }
+    if let Some(mut on) = model.settings.at_sign_in
+        && ui
+            .checkbox(&mut on, "Start it when I sign in, put away")
+            .clicked()
+    {
+        out.push(Message::AtSignIn(on));
+    }
     if model.screen.presence.can_return {
         let mut stays = kept.stays_in_tray;
         if ui

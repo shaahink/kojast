@@ -15,6 +15,8 @@ pub struct Settings {
     pub has_file: bool,
     /// Nothing is written before this: a window that is dragged changes in every frame.
     pub not_before: Option<Instant>,
+    /// Kojast is started at sign-in. The system keeps it, not the file. `None`: not known.
+    pub at_sign_in: Option<bool>,
     /// What is wrong with the file, in a line of the window.
     pub wrong: Option<String>,
 }
@@ -27,6 +29,7 @@ impl Settings {
             kept: opened.kept,
             has_file: opened.file.is_some(),
             not_before: None,
+            at_sign_in: None,
             wrong: opened.wrong,
         }
     }

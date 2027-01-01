@@ -62,10 +62,13 @@ fn main() -> Result<(), egui_cpu::AppError> {
     let Some(first) = first(&args, wrong.is_some(), &settings) else {
         return Ok(());
     };
+    // Without a folder to search there is a question to answer, and a window is to be seen.
+    let is_hidden = args.background && !settings.kept.root.is_empty();
     let place = settings.kept.place;
     let (width, height) = place.map_or((1180.0, 720.0), |place| place.size);
     let viewport = egui::ViewportBuilder::default()
         .with_title("Kojast")
+        .with_visible(!is_hidden)
         .with_inner_size([width, height])
         .with_maximized(place.is_some_and(|place| place.is_maximized))
         .with_min_inner_size([640.0, 360.0]);

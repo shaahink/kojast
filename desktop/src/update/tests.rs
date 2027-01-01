@@ -699,6 +699,32 @@ fn what_another_start_was_asked_for_is_done_here() {
 }
 
 #[test]
+fn the_start_at_sign_in_is_switched_in_the_panel_and_in_the_menu() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    let wished = update(&mut model, Message::AtSignIn(true), now);
+    assert_eq!(wished, [Effect::AtSignIn(true)]);
+    // What counts is what the system has, not what was wished.
+    assert_eq!(model.settings.at_sign_in, None);
+    assert_eq!(update(&mut model, Message::IsAtSignIn(true), now), []);
+    assert_eq!(model.settings.at_sign_in, Some(true));
+    let chosen = update(&mut model, Message::Tray(Told::AtSignIn), now);
+    assert_eq!(chosen, [Effect::AtSignIn(false)]);
+}
+
+#[test]
+fn a_window_that_was_never_shown_is_shown_if_nothing_else_would_bring_it_back() {
+    let now = Instant::now();
+    let none = || Message::Tray(Told::NotThere("made up".into()));
+    let mut model = model();
+    update(&mut model, Message::Attention(Attention::Hidden), now);
+    let effects = update(&mut model, none(), now);
+    assert!(effects.contains(&Effect::Show), "{effects:?}");
+    update(&mut model, Message::Attention(Attention::Focused), now);
+    assert!(!update(&mut model, none(), now).contains(&Effect::Show));
+}
+
+#[test]
 fn a_key_that_is_not_to_be_had_is_said_in_the_window_and_by_the_icon() {
     let now = Instant::now();
     let mut model = with_tray(model());

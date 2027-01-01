@@ -81,3 +81,14 @@ pub fn not_kept(settings: &mut Settings, why: &str) -> Vec<Effect> {
     settings.wrong = Some(format!("The settings could not be written: {why}."));
     Vec::new()
 }
+
+/// Whether Kojast is started at sign-in, as the system has it now.
+pub fn is_at_sign_in(settings: &mut Settings, on: bool) -> Vec<Effect> {
+    settings.at_sign_in = Some(on);
+    Vec::new()
+}
+
+/// The start at sign-in was chosen in the icon's menu: it is switched to the other.
+pub fn sign_in_switched(settings: &Settings) -> Vec<Effect> {
+    vec![Effect::AtSignIn(!settings.at_sign_in.unwrap_or(false))]
+}

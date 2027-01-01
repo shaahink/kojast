@@ -32,6 +32,8 @@ pub enum Told {
     Toggle,
     /// The key is another program's, or cannot be had for another reason, and why.
     NoKey(String),
+    /// Have Kojast started at sign-in, or no longer.
+    AtSignIn,
     /// End Kojast.
     Quit,
     /// Another start of the program was handed over.

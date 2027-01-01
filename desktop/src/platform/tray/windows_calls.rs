@@ -21,14 +21,15 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP, WNDCLASSW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, MF_CHECKED,
+    MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 
 use super::{Hotkey, SIDE, Told, picture};
+use crate::platform::autostart;
 use crate::platform::instance::windows_calls::{CLASS, told};
 
 /// Something was done to the icon: sent by the shell.
@@ -38,6 +39,7 @@ const SAYS: u32 = WM_APP + 2;
 /// The entries of the menu.
 const SHOW: usize = 1;
 const QUIT: usize = 2;
+const AT_SIGN_IN: usize = 3;
 
 /// The icon, held by the window.
 pub struct Tray {
@@ -267,6 +269,12 @@ fn add(desk: &Desk) {
 fn menu(desk: &Desk) {
     let line = desk.line.lock().unwrap_or_else(PoisonError::into_inner);
     let (line, show, quit) = (wide(&line), wide("Show"), wide("Quit"));
+    let at_sign_in = wide("Start at sign-in");
+    // One that cannot be known is shown as off; choosing it says why.
+    let tick = match autostart::is_on().unwrap_or(false) {
+        true => MF_CHECKED,
+        false => MF_UNCHECKED,
+    };
     let mut at = POINT::default();
     // SAFETY: the menu is made and let go of here. The texts and `at` live for the length of
     // the calls. The window is this thread's own; it is brought to the front, and sent an
@@ -277,6 +285,7 @@ fn menu(desk: &Desk) {
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, line.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, SHOW, show.as_ptr());
+        AppendMenuW(menu, MF_STRING | tick, AT_SIGN_IN, at_sign_in.as_ptr());
         AppendMenuW(menu, MF_STRING, QUIT, quit.as_ptr());
         GetCursorPos(&mut at);
         SetForegroundWindow(desk.window);
@@ -288,6 +297,7 @@ fn menu(desk: &Desk) {
     };
     match chosen as usize {
         SHOW => (desk.tell)(Told::Show),
+        AT_SIGN_IN => (desk.tell)(Told::AtSignIn),
         QUIT => (desk.tell)(Told::Quit),
         _ => {}
     }
