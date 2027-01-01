@@ -229,11 +229,23 @@ impl Window {
         window
     }
 
-    /// What happened goes to the update, and what the update asks for is carried out.
+    /// What happened goes to the update, and what the update asks for is carried out. The
+    /// update is told the beginning of the frame: that is when a key or a click was read.
     fn send(&mut self, message: Message) {
-        for effect in update(&mut self.model, message, self.frame_began) {
+        self.send_at(message, self.frame_began);
+    }
+
+    fn send_at(&mut self, message: Message, now: Instant) {
+        for effect in update(&mut self.model, message, now) {
             self.carry_out(effect);
         }
+    }
+
+    /// Says how something that the shell did has ended. The update is told the moment at
+    /// which that is known, not the beginning of the frame: the doing may have taken longer
+    /// than a note stays, and the note would be over before it was ever drawn.
+    fn say(&mut self, said: String) {
+        self.send_at(Message::Said(said), Instant::now());
     }
 
     fn carry_out(&mut self, effect: Effect) {
@@ -261,7 +273,7 @@ impl Window {
         let handed = std::fs::symlink_metadata(path).and_then(|_| to(path));
         if let Err(e) = handed {
             let shown = format::plain(&path.to_string_lossy()).into_owned();
-            self.send(Message::Said(format!("Not opened: {shown}: {e}")));
+            self.say(format!("Not opened: {shown}: {e}"));
         }
     }
 
@@ -284,7 +296,7 @@ impl Window {
                 Ok(()) => format!("Picture written: {}", file.display()),
                 Err(e) => format!("No picture {}: {e}", file.display()),
             };
-            self.send(Message::Said(said));
+            self.say(said);
             if let Some(player) = &mut self.script.player {
                 player.picture_is_written();
             }
