@@ -664,7 +664,8 @@ fn a_script_has_its_pictures_its_fixed_word_and_its_end() {
     assert_eq!(wished, [Effect::Picture(file)]);
     assert_eq!(update(&mut model, Message::Steady, now), []);
     assert_eq!(model.screen.steady, Steady(true));
-    assert_eq!(update(&mut model, Message::Quit, now), [Effect::Close]);
+    let quit = update(&mut model, Message::Quit, now);
+    assert_eq!(quit, [Effect::EndEngine, Effect::Close]);
 }
 
 /// A status of the made-up engine that came at `at`.
@@ -915,4 +916,171 @@ fn where_the_window_is_is_kept_and_a_file_that_cannot_be_written_is_said() {
     assert_eq!(update(&mut model, why, now), []);
     let said = model.settings.wrong.unwrap_or_default();
     assert_eq!(said, "The settings could not be written: made up.");
+}
+
+/// The engine that answers, and whose it is.
+fn answering(whose: Whose) -> Model {
+    let mut model = model();
+    let engine = link::Engine {
+        root: "made up".into(),
+        whose,
+        note: None,
+        version: None,
+        protocol: Some(kojast::PROTOCOL),
+    };
+    update(
+        &mut model,
+        Message::News(News::Engine(engine)),
+        Instant::now(),
+    );
+    model
+}
+
+/// Whether the effects wish for an engine.
+fn starts(effects: &[Effect]) -> bool {
+    let is_start = |effect: &Effect| matches!(effect, Effect::Ask(Wish::Start(_)));
+    effects.iter().any(is_start)
+}
+
+const OWN: fn() -> Whose = || Whose::Own {
+    program: "kojast".into(),
+    process: 42,
+    stays: true,
+};
+
+#[test]
+fn an_engine_that_ended_is_started_again_after_a_growing_pause() {
+    let mut now = Instant::now();
+    let mut model = answering(OWN());
+    let ended = || Message::News(News::Ended("made up".into()));
+    for seconds in [1, 2, 4, 8, 16] {
+        model.engine.phase = Phase::Running;
+        assert_eq!(update(&mut model, ended(), now), []);
+        assert_eq!(model.engine.phase, Phase::Ended("made up".into()));
+        let due = now + Duration::from_secs(seconds);
+        assert_eq!(model.changes_at(), Some(due));
+        let early = due - Duration::from_millis(1);
+        assert!(!starts(&update(&mut model, Message::FrameBegan, early)));
+        assert!(starts(&update(&mut model, Message::FrameBegan, due)));
+        assert_eq!(model.engine.phase, Phase::Connecting);
+        // Once.
+        assert!(!starts(&update(&mut model, Message::FrameBegan, due)));
+        now = due;
+    }
+    // Long after the last of them it begins again with the shortest pause.
+    now += Duration::from_secs(600);
+    model.engine.phase = Phase::Running;
+    update(&mut model, ended(), now);
+    assert_eq!(model.changes_at(), Some(now + Duration::from_secs(1)));
+}
+
+/// An engine that cannot even be started again counts like one that ended.
+#[test]
+fn after_five_starts_in_ten_minutes_it_stops_and_says_so() {
+    let mut now = Instant::now();
+    let mut model = answering(OWN());
+    update(
+        &mut model,
+        Message::News(News::Ended("made up".into())),
+        now,
+    );
+    let mut count = 0;
+    while let Some(due) = model.changes_at() {
+        now = due;
+        count += usize::from(starts(&update(&mut model, Message::FrameBegan, now)));
+        let none = News::NoEngine("its last words".into());
+        update(&mut model, Message::News(none), now);
+    }
+    assert_eq!(count, 5);
+    assert!(model.engine.restarts.are_over());
+    assert_eq!(model.engine.phase, Phase::Ended("its last words".into()));
+    // By hand it is started, and then counted from the beginning.
+    assert!(starts(&update(&mut model, Message::EngineAgain, now)));
+    assert!(!model.engine.restarts.are_over());
+}
+
+/// A folder that is none, or a program that is not there: asked for by hand, it is said and
+/// not tried again and again.
+#[test]
+fn an_engine_that_never_answered_is_not_started_again_by_itself() {
+    let now = Instant::now();
+    let mut model = model();
+    update(
+        &mut model,
+        Message::News(News::NoEngine("made up".into())),
+        now,
+    );
+    assert_eq!(model.engine.phase, Phase::Ended("made up".into()));
+    assert_eq!(model.changes_at(), None);
+    // Nor is one that the window was told only to find.
+    let mut model = answering(Whose::Served);
+    model.search.connect = Connect::Running;
+    update(
+        &mut model,
+        Message::News(News::Ended("made up".into())),
+        now,
+    );
+    assert_eq!(model.changes_at(), None);
+}
+
+#[test]
+fn the_end_of_an_engine_that_was_replaced_is_no_news() {
+    let now = Instant::now();
+    let mut model = answering(OWN());
+    let effects = update(&mut model, Message::EngineAgain, now);
+    assert_eq!(effects.first(), Some(&Effect::StopEngine));
+    assert!(starts(&effects));
+    update(
+        &mut model,
+        Message::News(News::Ended("made up".into())),
+        now,
+    );
+    assert_eq!(model.engine.phase, Phase::Connecting);
+    assert_eq!(model.changes_at(), None);
+}
+
+#[test]
+fn quit_ends_the_engine_this_window_started() {
+    let now = Instant::now();
+    let ends = [Effect::EndEngine, Effect::Close];
+    let mut model = answering(OWN());
+    assert_eq!(update(&mut model, Message::Quit, now), ends);
+    // Its end is not a reason to start it again.
+    update(
+        &mut model,
+        Message::News(News::Ended("made up".into())),
+        now,
+    );
+    assert_eq!(model.changes_at(), None);
+    // One that is on its way is ended as well.
+    assert_eq!(update(&mut self::model(), Message::Quit, now), ends);
+}
+
+#[test]
+fn quit_ends_an_engine_an_earlier_window_started() {
+    let mut model = answering(Whose::Earlier { process: 42 });
+    assert_eq!(
+        update(&mut model, Message::Quit, Instant::now()),
+        [Effect::EndEngine, Effect::Close]
+    );
+}
+
+#[test]
+fn quit_leaves_an_engine_kojast_did_not_start() {
+    let mut model = answering(Whose::Served);
+    assert_eq!(
+        update(&mut model, Message::Quit, Instant::now()),
+        [Effect::Close]
+    );
+}
+
+#[test]
+fn the_folders_that_engines_serve_are_kept_for_the_first_page() {
+    let mut model = model();
+    let roots = News::Roots(vec!["made up".into()]);
+    assert_eq!(update(&mut model, Message::News(roots), Instant::now()), []);
+    assert_eq!(
+        model.engine.served,
+        ["made up"].map(std::path::PathBuf::from)
+    );
 }

@@ -76,6 +76,7 @@ fn with_figures(usage: Usage, took: [Duration; 4]) -> Result<Model, String> {
         whose: Whose::Own {
             program: "made-up-program".into(),
             process: 424_242,
+            stays: false,
         },
         note: None,
         version: None,
@@ -317,6 +318,7 @@ fn with_an_engine(is_whole: bool) -> Result<Model, String> {
         whose: Whose::Own {
             program: "kojast".into(),
             process: 1,
+            stays: false,
         },
         note: None,
         version: Some(crate::VERSION.into()),

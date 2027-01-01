@@ -63,6 +63,14 @@ impl Probe {
         Ok(Probe(Of::Child(child.id())))
     }
 
+    /// A process that is not a child, by its number, which its caller has just found to be
+    /// that of the process it means.
+    pub fn by(id: u32) -> io::Result<Self> {
+        #[cfg(windows)]
+        let id = crate::platform::process::windows_calls::to_ask(id)?;
+        Ok(Probe(Of::Child(id)))
+    }
+
     /// What it uses now. An error if the system does not say, as when a child has ended on
     /// Linux, or on a system this is not built for.
     pub fn usage(&self) -> io::Result<Usage> {

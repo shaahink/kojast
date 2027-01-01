@@ -95,6 +95,8 @@ pub enum Message {
     Said(String),
     /// The window is at another place on the screen, or has another size.
     Placed(Place),
+    /// The engine is ended, if it is Kojast's own, and started again.
+    EngineAgain,
     /// The settings could not be written, and why.
     NotKept(String),
     /// The window ends after this.
@@ -114,6 +116,8 @@ pub enum Effect {
     Ask(Wish),
     /// End an engine of the window's own now: the thread may be waiting for it.
     StopEngine,
+    /// End it, and any that is still to be started: Kojast ends.
+    EndEngine,
     /// Open this file or folder with its program.
     Open(PathBuf),
     /// Show it in its folder.

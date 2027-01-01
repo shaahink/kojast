@@ -502,9 +502,9 @@ const APART: [Apart; 14] = [
         rule: "B7: one file reads the lines of the engine",
         of: &[],
         no: &["Deserialize", "serde_json"],
-        // `answers.rs` until the typed client of the library (DK27). `settings.rs` reads a file
-        // of the window's own, and no line of the engine.
-        but: &["engine/answers.rs", "settings.rs"],
+        // `answers.rs` until the typed client of the library (DK27). `settings.rs` and
+        // `started.rs` read files of the window's own, and no line of the engine.
+        but: &["engine/answers.rs", "settings.rs", "engine/link/started.rs"],
         fault: (
             "engine/fetch.rs",
             "    let found: Found = serde_json::from_slice(&line)?;",

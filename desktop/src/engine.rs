@@ -41,7 +41,7 @@ use crate::listing::{Listing, Order};
 use crate::pace::Attention;
 use crate::process::Usage;
 use answers::{Refusal, Report, Trust};
-use link::{Engine, Start, Stopper};
+use link::{Engine, Places, Start, Stopper};
 
 /// How many paths of each list of problems the panel about the index names at first.
 pub const PROBLEMS_NAMED: usize = 200;
@@ -78,6 +78,8 @@ pub enum Wish {
     Attention(Attention),
     /// Name so many paths of each list of problems with the status; 0 names all.
     Problems(usize),
+    /// Name the folders that engines serve.
+    Roots,
 }
 
 /// Why a list was made.
@@ -173,8 +175,12 @@ pub enum News {
     NoMore(String),
     /// A question went without an answer; the engine may still be there.
     Unanswered(String),
-    /// There is no engine any more, or none could be had.
+    /// The engine that answered is gone, and how.
     Ended(String),
+    /// None could be had, and why.
+    NoEngine(String),
+    /// The folders that engines serve.
+    Roots(Vec<PathBuf>),
 }
 
 /// What the window keeps of the thread that talks to the engine.
@@ -183,24 +189,25 @@ pub struct Thread {
     pub wishes: Sender<Wish>,
     /// Where the thread's news comes from.
     pub news: Receiver<News>,
-    /// Ends an engine of the window's own at once.
+    /// Ends an engine of Kojast's own at once.
     pub stopper: Stopper,
     /// The thread itself, or why it could not be started.
     pub handle: std::io::Result<JoinHandle<()>>,
 }
 
 /// Starts the thread that talks to the engine. `wake` has the window look at the news,
-/// and the timings go to `log`.
-pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>) -> Thread {
+/// and the timings go to `log`. `places` says where engines are found.
+pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) -> Thread {
     let (wish, wishes) = channel();
     let (tell, news) = channel();
     let stopper = Stopper::default();
-    let for_child = stopper.clone();
+    let (for_child, to_look) = (stopper.clone(), places.clone());
     let worker = Worker {
         wishes,
         news: tell,
         wake,
-        connect: move |start: &Start| link::connect(start, &for_child),
+        connect: move |start: &Start| link::connect(start, &places, &for_child),
+        roots: Box::new(move || link::served_roots(&to_look)),
         tempo: Default::default(),
         log,
     };
@@ -213,16 +220,17 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>) -> Thread {
     }
 }
 
-/// Waits for the thread when the window closes and its wishes have ended. The thread ends
-/// then, and its engine with it: an engine of the window's own ends by itself when its
-/// input ends. One that does not, or does not answer while the thread waits for it, is
-/// ended after a while.
+/// Waits for the thread when the window closes and its wishes have ended. An engine that is
+/// to end with the window ends by itself when its input ends. One of Kojast's own that does
+/// not answer while the thread waits for it is ended after a while.
 pub fn wait_for(thread: JoinHandle<()>, stopper: &Stopper) {
     let until = Instant::now() + Duration::from_secs(3);
     while !thread.is_finished() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }
-    stopper.stop();
+    if !thread.is_finished() {
+        stopper.stop();
+    }
     // Dropped: that the thread panicked. The window is closing either way.
     drop(thread.join());
 }

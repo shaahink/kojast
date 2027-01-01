@@ -77,6 +77,7 @@ impl Window {
             news: tell,
             wake: Box::new(|| {}),
             connect,
+            roots: Box::new(|| vec!["made up".into()]),
             tempo,
             log: Arc::default(),
         };
@@ -891,4 +892,102 @@ pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
         made: Instant::now(),
         says_how_read: found.says_how_read,
     }))
+}
+
+/// The library's engine on a thread, which serves `root` and is found in `folder`. It ends
+/// when its root goes.
+fn serves(root: &Path, folder: &Path) -> Result<Connected, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let (their_input, our_end) = std::io::pipe().map_err(io)?;
+    let (our_output, their_output) = std::io::pipe().map_err(io)?;
+    let service = kojast::Service {
+        folder: folder.to_path_buf(),
+        bounds: kojast::Bounds::default(),
+        or_else: String::new(),
+    };
+    let watched = root.to_path_buf();
+    let spawned = thread::Builder::new().spawn(move || {
+        // Dropped: how it ended. The test sees what it needs in the news.
+        drop(kojast::watch_and_serve(
+            &watched,
+            None,
+            Some(Box::new(BufReader::new(their_input))),
+            their_output,
+            &service,
+            std::io::sink(),
+        ));
+    });
+    spawned.map_err(io)?;
+    let mut own = Own::without_process(Talk::over(our_end, our_output));
+    let hello = own.greet(Path::new("the library"))?;
+    Ok(Connected {
+        link: Link::Own(own),
+        engine: Engine {
+            root: hello.watching.0,
+            whose: Whose::Served,
+            note: None,
+            version: hello.version,
+            protocol: Some(hello.protocol),
+        },
+    })
+}
+
+/// Twenty times in a row, since what is looked for is a race: while the window asks its
+/// engine over its input, others ask it over its channel, and a second window takes it in
+/// place of starting one of its own.
+#[test]
+fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResult {
+    for round in 0..20 {
+        let folder = Folder::new(&format!("shared-{round}"))?;
+        let (root, service) = (folder.0.join("root"), folder.0.join("s"));
+        // The library serves only in a folder that nobody else can enter.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
+        }
+        std::fs::create_dir(&root)?;
+        std::fs::write(root.join("alpha.txt"), "one")?;
+        let places = Places {
+            service: Ok(service.clone()),
+            record: Some(folder.0.join("engines.json")),
+        };
+        assert_eq!(link::served_roots(&places), Vec::<PathBuf>::new());
+
+        let wishes = vec![Wish::Start(start()), Wish::Search(asked("a", Order::USUAL))];
+        let mut connected = Some(serves(&root, &service)?);
+        let connect = move |_: &Start| connected.take().ok_or("started twice".into());
+        let window = Window::open("shared", FAST, wishes, connect)?;
+        window.next(|news| matches!(news, News::Engine(_)).then_some(()))?;
+        for _ in 0..5 {
+            let answer = kojast::ask(&service, Some(&root), "status", LIMIT).answer;
+            assert!(answer.is_ok(), "{round}: {answer:?}");
+            window.status()?;
+        }
+        assert_eq!(link::served_roots(&places), [std::path::absolute(&root)?]);
+
+        // No program of this name is there: it is not started, since one serves.
+        let second = Start {
+            root: root.clone(),
+            program: folder.0.join("no-such-program"),
+            connect: Connect::Auto,
+        };
+        let connected = link::connect(&second, &places, &Stopper::default())?;
+        assert_eq!(connected.engine.whose, Whose::Served);
+        assert_eq!(connected.engine.protocol, Some(kojast::PROTOCOL));
+        assert!(matches!(connected.link, Link::Served(_)));
+    }
+    Ok(())
+}
+
+/// The window's own search for the folders that are served, on its thread.
+#[test]
+fn the_folders_that_are_served_are_told_when_they_are_wished_for() -> TestResult {
+    let window = Window::open("roots", SLOW, vec![Wish::Roots], |_| Err("none".into()))?;
+    let roots = window.next(|news| match news {
+        News::Roots(roots) => Some(roots),
+        _ => None,
+    })?;
+    assert_eq!(roots, ["made up"].map(PathBuf::from));
+    Ok(())
 }

@@ -98,6 +98,9 @@ struct OrderWords {
 pub struct Opened {
     /// What was kept, or the usual.
     pub kept: Kept,
+    /// Where the engines are noted that Kojast started: beside the settings, and there also
+    /// while those are broken. Without a place for settings there is none for these.
+    pub engines: Option<PathBuf>,
     /// Where they are written from now on, if anywhere.
     pub file: Option<PathBuf>,
     /// Why they are not read, or not written, for a person.
@@ -117,7 +120,10 @@ fn file_for(args: &Args) -> Result<Option<PathBuf>, String> {
 /// The settings for a window that was started so.
 pub fn of(args: &Args) -> Opened {
     match file_for(args) {
-        Ok(Some(file)) => open(file),
+        Ok(Some(file)) => Opened {
+            engines: Some(file.with_file_name("engines.json")),
+            ..open(file)
+        },
         Ok(None) => Opened::default(),
         Err(why) => Opened {
             wrong: Some(format!("The settings are not kept: {why}.")),
@@ -144,7 +150,7 @@ fn open(file: PathBuf) -> Opened {
                 return Opened {
                     kept,
                     file: Some(file),
-                    wrong: None,
+                    ..Opened::default()
                 };
             }
             Err(e) => e.to_string(),
@@ -152,12 +158,11 @@ fn open(file: PathBuf) -> Opened {
     };
     let named = format::quoted(&file);
     Opened {
-        kept: Kept::default(),
-        file: None,
         wrong: Some(format!(
             "The settings in {named} are not understood: {why}. This window has the usual ones, \
              keeps nothing, and leaves that file as it is."
         )),
+        ..Opened::default()
     }
 }
 

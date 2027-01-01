@@ -9,7 +9,7 @@ use crate::engine::link::Start;
 use crate::engine::{Asked, Wish};
 use crate::listing::By;
 use crate::message::Effect;
-use crate::model::{Engine, Health, Phase, Results, Screen, Search};
+use crate::model::{Engine, Health, Phase, Restarts, Results, Screen, Search};
 
 /// Wishes for the list of what is typed and chosen now, if an engine was wished for. `now`
 /// is the beginning of the frame that read the key.
@@ -65,11 +65,24 @@ pub fn start(
         connect: sought.connect,
     };
     open.message = None;
+    engine.restarts = Restarts::default();
+    sought.started = Some(start.clone());
+    begin(start, sought, shown, engine, now)
+}
+
+/// Wishes for the engine, in place of the one there was, and for the list of what is in the
+/// search box.
+pub fn begin(
+    start: Start,
+    sought: &Search,
+    shown: &mut Results,
+    engine: &mut Engine,
+    now: Instant,
+) -> Vec<Effect> {
     engine.phase = Phase::Connecting;
     (engine.which, engine.seen) = (None, None);
     (shown.list, shown.refused, shown.unanswered) = (None, None, None);
     engine.health = Health::default();
-    sought.started = Some(start.clone());
     // An engine of our own that does not answer is ended first, since the thread may be
     // waiting for it.
     let mut effects = vec![Effect::StopEngine, Effect::Ask(Wish::Start(start))];

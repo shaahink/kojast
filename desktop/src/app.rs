@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use egui::Ui;
 
 use crate::args::Args;
-use crate::engine::link::{self, Stopper};
+use crate::engine::link::{self, Places, Stopper};
 use crate::engine::{self, News, TimingLog, Wish};
 use crate::format;
 use crate::keys;
@@ -76,7 +76,11 @@ impl App {
         });
         let waker = ctx.clone();
         let wake = Box::new(move || waker.request_repaint());
-        let thread = engine::start(wake, Arc::clone(&log));
+        let places = Places {
+            service: kojast::service_folder().map_err(|e| e.to_string()),
+            record: settings.engines.clone(),
+        };
+        let thread = engine::start(wake, Arc::clone(&log), places);
         let worker = match thread.handle {
             Ok(worker) => Some(worker),
             Err(e) => {
@@ -111,6 +115,8 @@ impl App {
         }
         if starts {
             app.send(Message::Start);
+        } else {
+            app.carry_out(Effect::Ask(Wish::Roots));
         }
         app
     }
@@ -140,6 +146,7 @@ impl App {
             // Dropped: the error that the thread has ended. It ends only with the window.
             Effect::Ask(wish) => drop(self.wishes.send(wish)),
             Effect::StopEngine => self.stopper.stop(),
+            Effect::EndEngine => self.stopper.stop_for_good(),
             Effect::Open(path) => self.handed(&path, open::open(&path)),
             Effect::Reveal(path) => self.handed(&path, open::reveal(&path)),
             Effect::Copy(text) => self.ctx.copy_text(text),
@@ -267,6 +274,8 @@ impl egui_cpu::App for App {
 
     fn on_exit(&mut self, _ctx: &egui::Context) {
         self.send(Message::Ending);
+        // Until the window can be put away, its end is that of the engine it started.
+        self.stopper.stop_for_good();
         // The thread ends when the wishes end.
         let (wishes, _) = channel();
         drop(std::mem::replace(&mut self.wishes, wishes));

@@ -13,6 +13,7 @@ mod search;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod window;
 
 use std::time::Instant;
 
@@ -29,8 +30,13 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         settings: kept,
     } = model;
     match message {
-        Message::News(told) => news::take(sought, shown, engine, told),
-        Message::FrameBegan => results::frame_began(shown, now),
+        Message::News(told) => news::take(sought, shown, engine, told, now),
+        Message::FrameBegan => {
+            let mut effects = results::frame_began(shown, now);
+            effects.extend(window::frame_began(sought, shown, engine, now));
+            effects
+        }
+        Message::EngineAgain => window::engine_again(sought, shown, engine, now),
         Message::FrameDrawn => {
             let mut effects = results::frame_drawn(shown);
             effects.extend(settings::frame_drawn(kept, sought, open, now));
@@ -63,6 +69,6 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::Ending => settings::ending(kept, sought, open),
         Message::PictureWished(file) => vec![Effect::Picture(file)],
         Message::Steady => screen::steady(open),
-        Message::Quit => vec![Effect::Close],
+        Message::Quit => window::quit(engine),
     }
 }

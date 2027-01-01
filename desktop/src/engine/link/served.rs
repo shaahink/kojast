@@ -1,6 +1,7 @@
-//! An engine that serves: one that somebody started with `kojast watch --serve`, asked
-//! through the library, which makes a connection for each question and checks first that
-//! the engine belongs to this user. The window leaves it running.
+//! An engine that serves and that this window did not start: one of an earlier window, or
+//! one that somebody started with `kojast watch --serve`. It is asked through the library,
+//! which makes a connection for each question and checks first that the engine belongs to
+//! this user.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -9,12 +10,15 @@ use kojast::NotAnswered;
 
 use super::Lost;
 use crate::format;
+use crate::process::Probe;
 
 /// An engine that somebody else started and that serves its root.
 pub struct Served {
     /// Where the engines of this user are found.
     pub(super) folder: PathBuf,
     pub(super) root: PathBuf,
+    /// Its process, if it is Kojast's own: of any other its number is not known.
+    pub(super) probe: Option<Probe>,
 }
 
 impl Served {
