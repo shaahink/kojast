@@ -2,29 +2,29 @@
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, FontId, Label, Layout, RichText, Sense, Ui};
-use egui_extras::{Column, TableBuilder};
+use egui_extras::{Column, TableBuilder, TableRow};
 
 use super::look::{self, ROW, TEXT};
 use crate::engine::List;
-use crate::format::{self, Steady};
+use crate::format;
 use crate::listing::By;
-use crate::message::Act;
-use crate::model::Scroll;
+use crate::message::{Act, Message};
+use crate::model::{Model, Scroll};
 use crate::query;
 
 /// What the person did to the table in one frame.
 #[derive(Default)]
-pub struct Done {
+struct Done {
     /// A row was clicked.
-    pub pick: Option<usize>,
+    pick: Option<usize>,
     /// Something is to be done with a row.
-    pub act: Option<(usize, Act)>,
+    act: Option<(usize, Act)>,
     /// The title of a column was clicked.
-    pub order: Option<By>,
+    order: Option<By>,
     /// The last row that was laid out, if any was.
-    pub last_in_view: Option<usize>,
+    last_in_view: Option<usize>,
     /// The line between name and folder was dragged: the name's new share of their width.
-    pub share: Option<f32>,
+    share: Option<f32>,
 }
 
 /// The widths of the columns of the size and of the time, in points.
@@ -60,23 +60,43 @@ const TITLES: [(&str, By, &str); 4] = [
     ),
 ];
 
-/// Draws the rows of `list`. `words` are those of its search, to mark them in the names.
-/// `share` is the name's part of the width it has together with the folder.
-pub fn show(
-    ui: &mut Ui,
-    list: &List,
-    words: &[String],
-    picked: Option<usize>,
-    scroll: Scroll,
-    share: f32,
-    steady: Steady,
-) -> Done {
+/// Draws the rows of the list, and says what the person did to them.
+pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
+    let Some(list) = &model.results.list else {
+        return;
+    };
+    let layout = Layout::top_down(Align::Min);
+    let done = ui.with_layout(layout, |ui| table(model, list, ui)).inner;
+    if let Some(at) = done.pick {
+        out.push(Message::Picked(at));
+    }
+    if let Some(share) = done.share {
+        out.push(Message::NameShare(share));
+    }
+    if let Some(by) = done.order {
+        out.push(Message::ColumnChosen(by));
+    }
+    if let Some((at, act)) = done.act {
+        out.push(Message::Act(act, Some(at)));
+    }
+    // Said once for each list and each last row, and when the table has scrolled to where
+    // it was asked to: the update then ends that wish, and asks for more rows near the end.
+    let in_view = Some((list.serial, done.last_in_view));
+    if model.results.scroll != Scroll::default() || model.results.in_view != in_view {
+        out.push(Message::RowsInView(done.last_in_view));
+    }
+}
+
+/// The table itself. The name's part of the width it has together with the folder is the
+/// model's.
+fn table(model: &Model, list: &List, ui: &mut Ui) -> Done {
     let mut done = Done::default();
+    let scroll = model.results.scroll;
     // The widths are set anew in every frame, from what the table may use now: a table
     // that keeps a width from frame to frame is cut when the window gets narrower.
     let corner = ui.cursor().min;
     let rest = ui.available_width() - ui.spacing().scroll.allocated_width() - SIZE - MODIFIED;
-    let (name, folder) = shares(rest, share);
+    let (name, folder) = shares(rest, model.screen.name_share);
     let mut table = TableBuilder::new(ui)
         .sense(Sense::click())
         .striped(false)
@@ -93,72 +113,10 @@ pub fn show(
     if scroll.to_top {
         table = table.vertical_scroll_offset(0.0);
     }
-    let table = table.header(TITLE, |mut header| {
-        for (title, by, meaning) in TITLES {
-            header.col(|ui| {
-                let button = egui::Button::new(RichText::new(title).small()).frame(false);
-                if ui.add(button).on_hover_text(meaning).clicked() {
-                    done.order = Some(by);
-                }
-                if by == list.order.by {
-                    look::arrow(ui, list.order.descending);
-                }
-            });
-        }
-    });
+    let table = table.header(TITLE, |mut header| titles(&mut header, list, &mut done));
     table.body(|body| {
         body.rows(ROW, list.listing.len(), |mut row| {
-            let at = row.index();
-            let Some(entry) = list.listing.row(at) else {
-                return;
-            };
-            done.last_in_view = Some(at);
-            row.set_selected(picked == Some(at));
-            let (name, folder) = format::parts(&entry.path);
-            row.col(|ui| {
-                look::icon(ui, entry.entry.kind);
-                ui.add(Label::new(marked(ui, &name, words)).truncate());
-            });
-            row.col(|ui| {
-                let shown = format::folder(&list.source.root, &folder);
-                let label = ui.add(Label::new(RichText::new(shown).weak()).truncate());
-                // Made only when the pointer is on it: the whole path.
-                label.on_hover_ui(|ui| {
-                    let whole = list.source.root.join(&folder);
-                    ui.label(format::plain(&whole.to_string_lossy()));
-                });
-            });
-            row.col(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.weak(entry.entry.size.map(format::size).unwrap_or_default());
-                });
-            });
-            row.col(|ui| {
-                ui.weak(steady.when(entry.entry.modified));
-            });
-            let response = row.response();
-            if response.clicked() || response.secondary_clicked() {
-                done.pick = Some(at);
-            }
-            if response.double_clicked() {
-                done.act = Some((at, Act::Open));
-            }
-            response.context_menu(|ui| {
-                let items = [
-                    ("Open", "Enter", Act::Open),
-                    ("Show in folder", "Ctrl+Enter", Act::Reveal),
-                    ("Copy path", "Ctrl+C", Act::CopyPath),
-                    ("Copy name", "Ctrl+Shift+C", Act::CopyName),
-                    ("Copy folder", "", Act::CopyFolder),
-                ];
-                for (title, keys, what) in items {
-                    let item = egui::Button::new(title).shortcut_text(keys);
-                    if ui.add(item).clicked() {
-                        done.act = Some((at, what));
-                        ui.close();
-                    }
-                }
-            });
+            one_row(&mut row, model, list, &mut done);
         });
     });
     // The line between the two titles can be dragged.
@@ -174,6 +132,79 @@ pub fn show(
         done.share = Some((name + handle.drag_delta().x) / rest);
     }
     done
+}
+
+/// The titles of the columns: a click on one chooses its order.
+fn titles(header: &mut TableRow<'_, '_>, list: &List, done: &mut Done) {
+    for (title, by, meaning) in TITLES {
+        header.col(|ui| {
+            let button = egui::Button::new(RichText::new(title).small()).frame(false);
+            if ui.add(button).on_hover_text(meaning).clicked() {
+                done.order = Some(by);
+            }
+            if by == list.order.by {
+                look::arrow(ui, list.order.descending);
+            }
+        });
+    }
+}
+
+/// One row that is in view, and what was done to it.
+fn one_row(row: &mut TableRow<'_, '_>, model: &Model, list: &List, done: &mut Done) {
+    let at = row.index();
+    let Some(entry) = list.listing.row(at) else {
+        return;
+    };
+    done.last_in_view = Some(at);
+    row.set_selected(model.results.picked == Some(at));
+    let (name, folder) = format::parts(&entry.path);
+    row.col(|ui| {
+        look::icon(ui, entry.entry.kind);
+        ui.add(Label::new(marked(ui, &name, &model.results.words)).truncate());
+    });
+    row.col(|ui| {
+        let shown = format::folder(&list.source.root, &folder);
+        let label = ui.add(Label::new(RichText::new(shown).weak()).truncate());
+        // Made only when the pointer is on it: the whole path.
+        label.on_hover_ui(|ui| {
+            let whole = list.source.root.join(&folder);
+            ui.label(format::plain(&whole.to_string_lossy()));
+        });
+    });
+    row.col(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.weak(entry.entry.size.map(format::size).unwrap_or_default());
+        });
+    });
+    row.col(|ui| {
+        ui.weak(model.screen.steady.when(entry.entry.modified));
+    });
+    let response = row.response();
+    if response.clicked() || response.secondary_clicked() {
+        done.pick = Some(at);
+    }
+    if response.double_clicked() {
+        done.act = Some((at, Act::Open));
+    }
+    response.context_menu(|ui| menu(ui, at, done));
+}
+
+/// The menu of a row.
+fn menu(ui: &mut Ui, at: usize, done: &mut Done) {
+    let items = [
+        ("Open", "Enter", Act::Open),
+        ("Show in folder", "Ctrl+Enter", Act::Reveal),
+        ("Copy path", "Ctrl+C", Act::CopyPath),
+        ("Copy name", "Ctrl+Shift+C", Act::CopyName),
+        ("Copy folder", "", Act::CopyFolder),
+    ];
+    for (title, keys, what) in items {
+        let item = egui::Button::new(title).shortcut_text(keys);
+        if ui.add(item).clicked() {
+            done.act = Some((at, what));
+            ui.close();
+        }
+    }
 }
 
 /// The name with the words of the search marked in it. A name with a character that is
@@ -214,35 +245,4 @@ pub fn shares(rest: f32, share: f32) -> (f32, f32) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::shares;
-
-    #[test]
-    fn name_and_folder_share_what_is_left() {
-        assert_eq!(shares(600.0, 0.5), (300.0, 300.0));
-        assert_eq!(shares(600.0, 0.25), (150.0, 450.0));
-    }
-
-    #[test]
-    fn neither_is_narrower_than_its_least_while_there_is_room() {
-        assert_eq!(shares(600.0, 0.99), (460.0, 140.0));
-        assert_eq!(shares(600.0, 0.0), (140.0, 460.0));
-    }
-
-    #[test]
-    fn without_room_they_halve_what_there_is() {
-        assert_eq!(shares(200.0, 0.9), (100.0, 100.0));
-        assert_eq!(shares(-30.0, 0.5), (0.0, 0.0));
-    }
-
-    #[test]
-    fn together_they_are_never_wider_than_what_is_left() {
-        for rest in [0.0_f32, 90.0, 279.0, 280.0, 281.0, 700.0, 2000.0] {
-            for share in [0.0_f32, 0.2, 0.5, 0.8, 1.0, 7.0, f32::NAN] {
-                let (name, folder) = shares(rest, share);
-                assert!((name + folder - rest).abs() < 0.01, "{rest} {share}");
-                assert!(name >= 0.0 && folder >= 0.0, "{rest} {share}");
-            }
-        }
-    }
-}
+mod tests;

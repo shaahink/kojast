@@ -160,17 +160,23 @@ mod tests {
                 .is_some_and(|peak| peak >= own.resident / 2)
         );
 
-        // A program of the system that waits for a line on its input.
+        // A program of the system that says a line and then waits for one on its input.
         let (program, args): (&str, &[&str]) = if cfg!(windows) {
-            ("cmd.exe", &["/d", "/c", "set /p line="])
+            ("cmd.exe", &["/d", "/c", "echo ready& set /p line="])
         } else {
-            ("cat", &[])
+            ("sh", &["-c", "echo ready; read line"])
         };
         let mut child = std::process::Command::new(program)
             .args(args)
             .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()?;
+        // It is asked once it has said its line: a process that is only just started can
+        // still be without memory of its own, and then the system says nothing of it.
+        let mut said = String::new();
+        let output = child.stdout.take().ok_or("the child has no output")?;
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(output), &mut said)?;
+        assert_eq!(said.trim_end(), "ready");
         let probe = Probe::of(&child)?;
         let while_running = probe.usage();
         // Its input ends, and so does it.

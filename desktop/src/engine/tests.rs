@@ -305,7 +305,11 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     );
     assert!(seen.scanned.is_some());
     assert!(seen.window.is_some_and(|usage| usage.resident > 0));
+    the_searches_are_answered(&window, &root)
+}
 
+/// The second half of the test above: four searches of the real engine's tree.
+fn the_searches_are_answered(window: &Window, root: &Path) -> TestResult {
     let names = |list: &List| -> Vec<String> {
         let rows = (0..list.listing.len()).filter_map(|at| list.listing.row(at));
         rows.map(|row| crate::format::parts(&row.path).0).collect()
@@ -318,7 +322,7 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     })?;
     assert_eq!(names(&list), ["Beta Report.txt", "gamma report.rs"]);
     assert_eq!((list.total, list.hidden, list.order), (2, 0, Order::USUAL));
-    assert_eq!(list.source.root, std::path::absolute(&root)?);
+    assert_eq!(list.source.root, std::path::absolute(root)?);
     assert_eq!(list.source.trust.state, State::Live);
 
     // A phrase.
@@ -721,7 +725,12 @@ fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestRe
 /// A status as the thread would tell it, of a live index of 9 entries, with `usage` for
 /// both processes and a first scan of between 7 and 9 seconds.
 pub(crate) fn seen_of(usage: Usage) -> Result<Box<Seen>, String> {
-    let report = match answers::read::<Report>(status_line(0).as_bytes())? {
+    seen_from(&status_line(0), usage)
+}
+
+/// A status as the thread would tell it, read from `line` as the engine would write it.
+pub(crate) fn seen_from(line: &str, usage: Usage) -> Result<Box<Seen>, String> {
+    let report = match answers::read::<Report>(line.as_bytes())? {
         Said::Answer(report) => report,
         Said::Refused(refusal) => return Err(refusal.why),
     };
@@ -741,7 +750,12 @@ pub(crate) fn seen_of(usage: Usage) -> Result<Box<Seen>, String> {
 /// A list of made-up rows as the thread would tell it, for the tests of what the window
 /// does with one: it answers `text`, holds `rows` of `total`, and a key asked for it.
 pub(crate) fn list_of(text: &str, rows: usize, total: usize) -> Result<Box<List>, String> {
-    let line = found_line(rows, total, FIRST_ROWS);
+    list_from(text, &found_line(rows, total, FIRST_ROWS))
+}
+
+/// A list as the thread would tell it, read from `line` as the engine would write it: it
+/// answers `text`, and a key asked for it.
+pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
     let found = match answers::read::<Found>(line.as_bytes())? {
         Said::Answer(found) => found,
         Said::Refused(refusal) => return Err(refusal.why),
@@ -751,7 +765,7 @@ pub(crate) fn list_of(text: &str, rows: usize, total: usize) -> Result<Box<List>
         round_trip: Duration::ZERO,
         read: Duration::ZERO,
         bytes: line.len(),
-        rows,
+        rows: found.rows.len(),
         to_screen: None,
     };
     Ok(Box::new(List {

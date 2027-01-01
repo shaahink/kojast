@@ -1,0 +1,3 @@
+# Rule 2 of the window's code (`tracker/desktop/plan.md`, section 4): a function has at most
+# 60 lines. `clippy::too_many_lines` is denied in `Cargo.toml`.
+too-many-lines-threshold = 60

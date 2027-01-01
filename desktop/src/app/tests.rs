@@ -1,0 +1,282 @@
+//! The tests of the window as a whole: frames of a window that no system shows, with the
+//! keys, the clicks and the news that a system and an engine would give it. What the
+//! window wishes for reaches no engine: the test holds the thread's ends of the channels.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Modifiers};
+
+use super::*;
+use crate::engine::link::{Engine, Whose};
+use crate::engine::tests::list_of;
+use crate::engine::{Cause, PROBLEMS_NAMED};
+use crate::model::{Phase, Scroll};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// A window that no system shows, and the thread's ends of its two channels.
+struct Shown {
+    ctx: egui::Context,
+    app: App,
+    tell: Sender<News>,
+    wished: Receiver<Wish>,
+    /// What the last frame drew.
+    shapes: Vec<egui::epaint::ClippedShape>,
+    frames: u32,
+}
+
+fn shown() -> Shown {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&ctx, Args::default(), None);
+    let (tell, news) = channel();
+    let (wishes, wished) = channel();
+    (app.news, app.wishes) = (news, wishes);
+    Shown {
+        ctx,
+        app,
+        tell,
+        wished,
+        shapes: Vec::new(),
+        frames: 0,
+    }
+}
+
+fn texts_of(shape: &egui::Shape) -> Vec<&egui::epaint::TextShape> {
+    match shape {
+        egui::Shape::Text(text) => vec![text],
+        egui::Shape::Vec(shapes) => shapes.iter().flat_map(texts_of).collect(),
+        _ => Vec::new(),
+    }
+}
+
+impl Shown {
+    /// One frame with these events, a second after the one before. Gives whether another
+    /// frame was asked for at once.
+    fn frame(&mut self, events: Vec<Event>) -> bool {
+        self.frames += 1;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 720.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(f64::from(self.frames)),
+            events,
+            ..egui::RawInput::default()
+        };
+        let app = &mut self.app;
+        let mut output = self.ctx.run_ui(input, |ui| app.frame(ui));
+        // The fonts' texture, which a test gives to no display.
+        output.textures_delta.clear();
+        self.shapes = std::mem::take(&mut output.shapes);
+        let root = output.viewport_output.get(&egui::ViewportId::ROOT);
+        root.is_some_and(|viewport| viewport.repaint_delay.is_zero())
+    }
+
+    /// Frames with no events, until one asks for no other: the first ones lay out what is
+    /// set from the right, and give the keyboard to a field.
+    fn settle(&mut self) -> TestResult {
+        for _ in 0..10 {
+            if !self.frame(Vec::new()) {
+                return Ok(());
+            }
+        }
+        Err("ten frames, and each asked for another".into())
+    }
+
+    /// Every text that the last frame drew.
+    fn drawn(&self) -> String {
+        let shapes = self.shapes.iter();
+        let texts = shapes.flat_map(|shape| texts_of(&shape.shape));
+        let texts: Vec<&str> = texts.map(|text| text.galley.text()).collect();
+        texts.join("\n")
+    }
+
+    /// The middle of the text `wanted`, as the last frame drew it.
+    fn place_of(&self, wanted: &str) -> Result<egui::Pos2, String> {
+        let shapes = self.shapes.iter();
+        let mut texts = shapes.flat_map(|shape| texts_of(&shape.shape));
+        let text = texts.find(|text| text.galley.text() == wanted);
+        let text = text.ok_or(format!("{wanted} is not drawn:\n{}", self.drawn()))?;
+        Ok(text.visual_bounding_rect().center())
+    }
+
+    /// What the window has wished for since this was last asked.
+    fn wished(&self) -> Vec<Wish> {
+        self.wished.try_iter().collect()
+    }
+
+    /// An engine for the folder `made up` answers, with a list of three rows that a key
+    /// asked for, as the thread would tell it.
+    fn with_rows(&mut self) -> TestResult {
+        self.app.send(Message::RootChanged("made up".into()));
+        self.app.send(Message::Start);
+        let engine = Engine {
+            root: "made up".into(),
+            whose: Whose::Served,
+            note: None,
+            version: None,
+            protocol: None,
+        };
+        self.tell.send(News::Engine(engine))?;
+        self.tell.send(News::List(list_of("", 3, 3)?))?;
+        Ok(())
+    }
+}
+
+/// A key pressed and let go.
+fn key(key: Key) -> Vec<Event> {
+    let event = |pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    vec![event(true), event(false)]
+}
+
+/// A click of the first button at `pos`.
+fn click(pos: egui::Pos2) -> Vec<Event> {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    vec![Event::PointerMoved(pos), button(true), button(false)]
+}
+
+/// The views draw before the update runs: what a click did is on the screen one frame
+/// later, and that frame is asked for.
+#[test]
+fn a_click_is_seen_in_the_frame_after_it() -> TestResult {
+    let mut shown = shown();
+    shown.settle()?;
+    let only_in_the_panel = "No search was asked by a key yet.";
+    assert!(!shown.drawn().contains(only_in_the_panel));
+
+    let index = shown.place_of("Index")?;
+    let asks_again = shown.frame(click(index));
+    assert!(asks_again, "no frame was asked for after the click");
+    assert!(shown.app.model.screen.is_panel_open);
+    assert!(!shown.drawn().contains(only_in_the_panel));
+    assert!(shown.wished().contains(&Wish::Problems(PROBLEMS_NAMED)));
+
+    shown.frame(Vec::new());
+    assert!(shown.drawn().contains(only_in_the_panel));
+    Ok(())
+}
+
+/// What a frame owes the update: the news, that it began and was drawn, what the list
+/// drew, the keys, and what was typed.
+#[test]
+fn a_frame_tells_the_update_the_news_the_keys_and_what_was_drawn() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    let asks_again = shown.frame(Vec::new());
+    assert_eq!(shown.app.model.engine.phase, Phase::Running);
+    assert!(shown.drawn().contains("f00000"), "{}", shown.drawn());
+
+    // The list was drawn for the first time: the next frame is asked for, and says that
+    // its rows were on the screen.
+    let to_screen = |shown: &Shown| {
+        let last = shown.app.model.results.figures.last();
+        last.and_then(|timing| timing.to_screen)
+    };
+    assert!(asks_again && to_screen(&shown).is_none());
+    shown.frame(Vec::new());
+    assert!(to_screen(&shown).is_some());
+
+    // The list said what it drew: its wish to begin at the top is over.
+    let results = &shown.app.model.results;
+    assert_eq!(results.scroll, Scroll::default());
+    assert_eq!(results.in_view, Some((1, Some(2))));
+
+    // With no row picked a step picks the first; two more go two rows down.
+    shown.frame(key(Key::ArrowDown));
+    assert_eq!(shown.app.model.results.picked, Some(0));
+    let down_twice = [key(Key::ArrowDown), key(Key::ArrowDown)].concat();
+    shown.frame(down_twice);
+    assert_eq!(shown.app.model.results.picked, Some(2));
+
+    // A list that no key asked for: only the list's own message asks for the frame after.
+    shown.settle()?;
+    let mut renewed = list_of("", 3, 3)?;
+    (renewed.serial, renewed.cause) = (2, Cause::Renewed);
+    shown.tell.send(News::List(renewed))?;
+    assert!(
+        shown.frame(Vec::new()),
+        "the views spoke and no frame was asked for"
+    );
+    // Every frame that egui is asked for at once it follows with one more of its own.
+    shown.frame(Vec::new());
+    assert!(!shown.frame(Vec::new()), "a quiet frame asked for another");
+
+    // The keyboard is the search box's, and what is typed is asked for as of this frame.
+    shown.wished();
+    let before = Instant::now();
+    shown.frame(vec![Event::Text("r".into())]);
+    assert_eq!(shown.app.model.search.text, "r");
+    let searches = |wish: &Wish| matches!(wish, Wish::Search(asked) if asked.text == "r" && asked.at >= before);
+    assert!(shown.wished().iter().any(searches));
+    Ok(())
+}
+
+/// While a folder is being typed, the keys are that field's: Enter there starts an engine.
+#[test]
+fn enter_in_the_field_of_a_folder_starts_an_engine_for_it() -> TestResult {
+    let mut shown = shown();
+    shown.settle()?;
+    shown.frame(vec![Event::Text("made up".into())]);
+    assert_eq!(shown.app.model.search.root_text, "made up");
+    assert_eq!(shown.app.model.engine.phase, Phase::Asking);
+
+    shown.frame(key(Key::Enter));
+    assert_eq!(shown.app.model.engine.phase, Phase::Connecting);
+    let starts =
+        |wish: &Wish| matches!(wish, Wish::Start(start) if start.root.ends_with("made up"));
+    assert!(shown.wished().iter().any(starts));
+    Ok(())
+}
+
+/// As if the act of this frame had taken three seconds, which is longer than a note stays:
+/// a look at a file in a folder of a machine that is gone can take as long.
+fn a_frame_that_began_three_seconds_ago(app: &mut App) -> TestResult {
+    let ago = Instant::now().checked_sub(Duration::from_secs(3));
+    app.frame_began = ago.ok_or("this machine has run for under three seconds")?;
+    Ok(())
+}
+
+/// Enter on a row that cannot be opened says so, and the note stays its time from when
+/// that is known, not from the beginning of the frame that tried.
+#[test]
+fn what_could_not_be_opened_is_said_from_when_that_is_known() -> TestResult {
+    let mut shown = shown();
+    a_frame_that_began_three_seconds_ago(&mut shown.app)?;
+    let gone = Path::new("a made-up folder that is not there").join("made-up.txt");
+    shown.app.carry_out(Effect::Open(gone));
+    shown.frame(Vec::new());
+    shown.frame(Vec::new());
+    assert!(shown.drawn().contains("Not opened: "), "{}", shown.drawn());
+    Ok(())
+}
+
+/// The same of a picture: the note of what became of it counts from after the writing.
+#[test]
+fn what_became_of_a_picture_is_said_from_when_that_is_known() -> TestResult {
+    let mut shown = shown();
+    let script = Player::new(&shown.ctx, Vec::new());
+    let file = Path::new("a made-up folder that is not there").join("made-up.png");
+    let image = Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::BLACK));
+    script.came((file, image));
+    shown.app.script = Some(script);
+    a_frame_that_began_three_seconds_ago(&mut shown.app)?;
+    let app = &mut shown.app;
+    let mut output = shown
+        .ctx
+        .run_ui(egui::RawInput::default(), |ui| app.hear(ui));
+    output.textures_delta.clear();
+    shown.frame(Vec::new());
+    shown.frame(Vec::new());
+    assert!(shown.drawn().contains("No picture "), "{}", shown.drawn());
+    Ok(())
+}

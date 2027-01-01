@@ -1,0 +1,245 @@
+//! The window itself, and the only place where it meets what is outside it: the model,
+//! the ends of the channels to the thread that talks to the engine, and a frame. In a
+//! frame, what happened goes to the update as messages, the views draw the model and say
+//! what the person did, and what the update asks for is carried out here. Nothing is
+//! decided here.
+//!
+//! Nothing here waits for the engine: a frame takes what has arrived and draws it. A frame
+//! is drawn when a key or the pointer did something, when news arrived, or when something
+//! on the screen is due to change; else the window sleeps.
+
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use egui::Ui;
+
+use crate::args::Args;
+use crate::engine::link::{self, Stopper};
+use crate::engine::{self, News, TimingLog, Wish};
+use crate::format;
+use crate::keys;
+use crate::message::{Effect, Message};
+use crate::model::{Model, Search};
+use crate::pace::{self, Attention};
+use crate::platform::open;
+use crate::script::player::Player;
+use crate::update::update;
+use crate::view;
+
+/// The window: the model, and what reaches outside it.
+pub struct App {
+    /// Everything that decides what is drawn. Only the update changes it.
+    model: Model,
+    ctx: egui::Context,
+    wishes: Sender<Wish>,
+    news: Receiver<News>,
+    stopper: Stopper,
+    log: Arc<TimingLog>,
+    worker: Option<JoinHandle<()>>,
+    /// The script that the command line names, if it names one.
+    script: Option<Player>,
+    /// The news that arrived before this frame began.
+    arrived: Vec<News>,
+    /// When this frame began: the moment of everything that happens in it.
+    frame_began: Instant,
+    /// When the frame before this one was let go on.
+    last_frame: Instant,
+}
+
+impl App {
+    /// Opens the window and starts the thread that talks to the engine. If the command
+    /// line names a folder, an engine is found or started for it at once.
+    /// `wrong` says what was wrong with the command line, if anything was.
+    pub fn new(ctx: &egui::Context, args: Args, wrong: Option<String>) -> Self {
+        view::look::set(ctx);
+        let mut message = wrong;
+        let log = TimingLog::at(args.timing_log.as_deref());
+        let log = Arc::new(log.unwrap_or_else(|why| {
+            message = Some(why);
+            TimingLog::default()
+        }));
+        let script = args.script.as_deref();
+        let script = script.map(|path| Player::from_file(ctx, path)).transpose();
+        let script = script.unwrap_or_else(|why| {
+            message = Some(why);
+            None
+        });
+        let waker = ctx.clone();
+        let wake = Box::new(move || waker.request_repaint());
+        let thread = engine::start(wake, Arc::clone(&log));
+        let worker = match thread.handle {
+            Ok(worker) => Some(worker),
+            Err(e) => {
+                message = Some(format!("a thread could not be started: {e}"));
+                None
+            }
+        };
+        let names_root = args.root.is_some();
+        let root = args.root.map(|root| root.to_string_lossy().into_owned());
+        let program = args.engine.unwrap_or_else(link::beside_this_program);
+        let search = Search::new(program, args.connect, root.unwrap_or_default());
+        let starts = names_root && message.is_none();
+        let now = Instant::now();
+        let mut app = App {
+            model: Model::new(search, message),
+            ctx: ctx.clone(),
+            wishes: thread.wishes,
+            news: thread.news,
+            stopper: thread.stopper,
+            log,
+            worker,
+            script,
+            arrived: Vec::new(),
+            frame_began: now,
+            last_frame: now,
+        };
+        if starts {
+            app.send(Message::Start);
+        }
+        app
+    }
+
+    /// What happened goes to the update, and what the update asks for is carried out. The
+    /// update is told the beginning of the frame: that is when a key or a click was read.
+    fn send(&mut self, message: Message) {
+        self.send_at(message, self.frame_began);
+    }
+
+    fn send_at(&mut self, message: Message, now: Instant) {
+        for effect in update(&mut self.model, message, now) {
+            self.carry_out(effect);
+        }
+    }
+
+    /// Says how something that the shell did has ended. The update is told the moment at
+    /// which that is known, not the beginning of the frame: the doing may have taken longer
+    /// than a note stays, and the note would be over before it was ever drawn.
+    fn say(&mut self, said: String) {
+        self.send_at(Message::Said(said), Instant::now());
+    }
+
+    fn carry_out(&mut self, effect: Effect) {
+        use egui::ViewportCommand::{Close, Title};
+        match effect {
+            // Dropped: the error that the thread has ended. It ends only with the window.
+            Effect::Ask(wish) => drop(self.wishes.send(wish)),
+            Effect::StopEngine => self.stopper.stop(),
+            Effect::Open(path) => self.handed(&path, open::open(&path)),
+            Effect::Reveal(path) => self.handed(&path, open::reveal(&path)),
+            Effect::Copy(text) => self.ctx.copy_text(text),
+            Effect::Title(title) => self.ctx.send_viewport_cmd(Title(title)),
+            Effect::Close => self.ctx.send_viewport_cmd(Close),
+            // Only a script asks for a picture.
+            Effect::Picture(file) => {
+                if let Some(script) = &self.script {
+                    script.take_picture(&self.ctx, file);
+                }
+            }
+            Effect::RedrawAfter(wait) if wait.is_zero() => self.ctx.request_repaint(),
+            Effect::RedrawAfter(wait) => self.ctx.request_repaint_after(wait),
+            Effect::Log(line) => self.log.line(|| line),
+        }
+    }
+
+    /// Says so if a file or a folder could not be handed to the system.
+    fn handed(&mut self, path: &Path, handed: std::io::Result<()>) {
+        if let Err(e) = handed {
+            let shown = format::plain(&path.to_string_lossy()).into_owned();
+            self.say(format!("Not opened: {shown}: {e}"));
+        }
+    }
+
+    /// A frame that only a moving pointer, a wheel or an animation asked for keeps its
+    /// distance from the one before; a key, a click and news do not wait.
+    fn keep_distance(&mut self, ctx: &egui::Context) {
+        self.arrived.extend(self.news.try_iter());
+        let is_pressing = !self.arrived.is_empty()
+            || self.model.results.waiting.drawn.is_some()
+            || ctx.input(|input| input.events.iter().any(pace::presses));
+        if let Some(wait) = pace::frame_waits(self.last_frame.elapsed(), is_pressing) {
+            // News ends the wait, since it is pressing.
+            match self.news.recv_timeout(wait) {
+                Ok(news) => self.arrived.push(news),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(wait),
+            }
+        }
+        self.last_frame = Instant::now();
+    }
+
+    /// What happened since the frame before goes to the update, in this order: what became
+    /// of a script's pictures, the news of the engine, how much of the window is seen,
+    /// that a frame began, what a script asked for, and the keys.
+    fn hear(&mut self, ui: &Ui) {
+        let written = self.script.as_mut().map(Player::written);
+        for said in written.unwrap_or_default() {
+            self.say(said);
+        }
+        for news in std::mem::take(&mut self.arrived) {
+            self.send(Message::News(news));
+        }
+        let viewport = ui.input(|input| (input.viewport().visible(), input.viewport().focused));
+        self.send(Message::Attention(Attention::of(viewport.0, viewport.1)));
+        self.send(Message::FrameBegan);
+        if let Some(asked) = self.script.as_mut().and_then(Player::asked) {
+            self.send(asked);
+        }
+        // While a folder is being typed, the arrows and Enter are that field's.
+        let has_list = self.model.engine.phase.has_engine();
+        for message in keys::read(ui.ctx(), has_list, view::rows_of_a_page(ui)) {
+            self.send(message);
+        }
+    }
+
+    /// One frame. It also runs while nothing of the window is seen, ten times a second at
+    /// most and only when something asked for it: nothing is drawn then, and the news is
+    /// still taken, so that it does not pile up.
+    fn frame(&mut self, ui: &mut Ui) {
+        self.frame_began = Instant::now();
+        let ctx = ui.ctx().clone();
+        self.keep_distance(&ctx);
+        self.hear(ui);
+
+        let mut happened = Vec::new();
+        view::draw(&self.model, ui, &mut happened);
+        // The views drew before the update runs: what the person did to them is on the
+        // screen in the frame after this one, which is asked for.
+        if !happened.is_empty() {
+            ctx.request_repaint();
+        }
+        for message in happened {
+            self.send(message);
+        }
+
+        if let Some(since) = self.model.results.waiting.since {
+            // The line under the search box says how long the engine has not answered.
+            let waited = since.elapsed().as_millis() as u64;
+            ctx.request_repaint_after(Duration::from_millis(1000 - waited % 1000));
+        }
+        self.send(Message::FrameDrawn);
+        if let Some(script) = &mut self.script {
+            script.play(&self.model, &ctx);
+        }
+    }
+}
+
+impl egui_cpu::App for App {
+    fn ui(&mut self, ui: &mut Ui, _backend: &mut egui_cpu::Backend) {
+        self.frame(ui);
+    }
+
+    fn on_exit(&mut self, _ctx: &egui::Context) {
+        // The thread ends when the wishes end.
+        let (wishes, _) = channel();
+        drop(std::mem::replace(&mut self.wishes, wishes));
+        if let Some(worker) = self.worker.take() {
+            engine::wait_for(worker, &self.stopper);
+        }
+    }
+}

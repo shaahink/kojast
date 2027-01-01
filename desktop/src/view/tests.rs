@@ -1,0 +1,484 @@
+//! The tests of the views: a model made by hand is drawn into no window, and every text
+//! that was drawn is read, and every message the views gave back. No window, no engine and
+//! no thread.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use super::{look, top};
+use crate::args::Connect;
+use crate::engine::answers::Refusal;
+use crate::engine::link::{Engine, Start, Whose};
+use crate::engine::tests::{list_from, list_of, seen_from, seen_of};
+use crate::engine::{Cause, News};
+use crate::format::{self, Steady};
+use crate::message::Message;
+use crate::model::{Model, Phase, Search};
+use crate::process::Usage;
+use crate::script::picture;
+use crate::update::update;
+use kojast::View;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// A window whose engine for the folder `made up` answers: nothing typed, and no list yet.
+fn model() -> Model {
+    let search = Search::new("kojast".into(), Connect::Auto, "made up".into());
+    let mut model = Model::new(search, None);
+    model.search.started = Some(Start {
+        root: "made up".into(),
+        program: "kojast".into(),
+        connect: Connect::Auto,
+    });
+    model.engine.phase = Phase::Running;
+    model
+}
+
+/// What the engine's thread tells, given to the update as the shell would.
+fn told(model: &mut Model, news: News) {
+    update(model, Message::News(news), Instant::now());
+}
+
+/// Draws the model twice, on a screen high enough for all of the panel: what is laid out
+/// from the right has its room only in the second frame. Gives every text of the second
+/// frame, and the messages the views gave back in it.
+fn drawn(ctx: &egui::Context, model: &Model) -> (String, Vec<Message>) {
+    fn texts_of(shape: &egui::Shape) -> Vec<String> {
+        match shape {
+            egui::Shape::Text(text) => vec![text.galley.text().to_string()],
+            egui::Shape::Vec(shapes) => shapes.iter().flat_map(texts_of).collect(),
+            _ => Vec::new(),
+        }
+    }
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 3000.0));
+    let (mut texts, mut messages) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..egui::RawInput::default()
+        };
+        messages.clear();
+        let mut output = ctx.run_ui(input, |ui| super::draw(model, ui, &mut messages));
+        // The fonts' texture, which a test gives to no display.
+        output.textures_delta.clear();
+        let shapes = output.shapes.iter();
+        texts = shapes.flat_map(|shape| texts_of(&shape.shape)).collect();
+    }
+    (texts.join("\n"), messages)
+}
+
+/// A window with the panel open and a row picked, whose engine, status and list name the
+/// machine and carry the figures `usage` and `took`.
+fn with_figures(usage: Usage, took: [Duration; 4]) -> Result<Model, String> {
+    let mut model = model();
+    let engine = Engine {
+        root: "made-up-root".into(),
+        whose: Whose::Own {
+            program: "made-up-program".into(),
+            process: 424_242,
+        },
+        note: None,
+        version: None,
+        protocol: None,
+    };
+    let mut list = list_of("", 3, 3)?;
+    (list.timing.waited, list.timing.read, list.timing.round_trip) = (took[0], took[1], took[2]);
+    told(&mut model, News::Engine(engine));
+    told(&mut model, News::Status(seen_of(usage)?));
+    told(&mut model, News::List(list));
+    model.results.figures.shown_after(took[3]);
+    (model.screen.is_panel_open, model.results.picked) = (true, Some(0));
+    Ok(model)
+}
+
+/// The step `steady` of a script: what a run measures and what names the machine is one
+/// word, in the bars, the list and the panel, and the rest is drawn as it is.
+#[test]
+fn steady_draws_a_fixed_word_for_what_changes() -> TestResult {
+    let ctx = egui::Context::default();
+    let usage = Usage {
+        private: 31 << 20,
+        resident: 47 << 20,
+        peak_private: Some(59 << 20),
+        peak_resident: None,
+        busy: Duration::from_millis(1234),
+    };
+    let took = [5311, 6421, 7531, 8641].map(Duration::from_millis);
+    let mut model = with_figures(usage, took)?;
+    // A note stays for a time, so whether a picture has it differs from run to run.
+    let note = Some(("a made-up note".to_string(), Instant::now()));
+
+    let mut changing: Vec<String> = took.into_iter().map(format::span).collect();
+    changing.extend([usage.private, usage.resident, 59 << 20].map(format::size));
+    changing.extend(["made-up-root", "made-up-program", "424242"].map(String::from));
+    let local = format::when(1000, &format::local());
+    let utc = format::when(1000, &chrono::Utc);
+
+    // The path of the picked row, with the root as the list names it.
+    let whole = std::path::Path::new("made up").join("f00000");
+    changing.push(whole.to_string_lossy().into_owned());
+
+    let (as_it_is, _) = drawn(&ctx, &model);
+    model.screen.note = note;
+    assert!(drawn(&ctx, &model).0.contains("a made-up note"));
+    for figure in changing.iter().chain([&local]) {
+        assert!(
+            as_it_is.contains(figure),
+            "{figure} is not drawn:\n{as_it_is}"
+        );
+    }
+    assert!(!as_it_is.contains(Steady::WORD), "{as_it_is}");
+
+    update(&mut model, Message::Steady, Instant::now());
+    assert!(!drawn(&ctx, &model).0.contains("a made-up note"));
+    model.screen.note = None;
+    let (steady, _) = drawn(&ctx, &model);
+    for figure in &changing {
+        assert!(
+            !steady.contains(figure),
+            "{figure} is still drawn:\n{steady}"
+        );
+    }
+    assert!(steady.contains(&utc), "{steady}");
+    // What does not change is drawn as before: a name, a count, the engine's state.
+    for text in ["f00000", "3 entries", "9 entries", "Live"] {
+        assert!(
+            as_it_is.contains(text) && steady.contains(text),
+            "{text}:\n{steady}"
+        );
+    }
+    // The path of the picked row is the fixed word and what is below the root.
+    let picked = std::path::Path::new(Steady::WORD).join("f00000");
+    assert!(steady.contains(&*picked.to_string_lossy()), "{steady}");
+    Ok(())
+}
+
+/// Tomorrow's engine refuses `c:\co` and `ext:` on the way to a good question: the list
+/// must not flicker away at each key.
+#[test]
+fn a_refused_search_keeps_the_last_list_and_names_it_as_the_earlier_texts() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut model = model();
+    model.search.text = "rep".into();
+    told(&mut model, News::List(list_of("rep", 3, 3)?));
+    update(&mut model, Message::Picked(1), Instant::now());
+
+    model.search.text = "rep:".into();
+    let refusal = Refusal {
+        why: "a word with a colon is not built".into(),
+        code: None,
+    };
+    let refused = News::Refused {
+        text: "rep:".into(),
+        refusal,
+    };
+    told(&mut model, refused);
+    let list = model.results.list.as_deref().ok_or("the list is gone")?;
+    assert_eq!((list.asked.text.as_str(), list.listing.len()), ("rep", 3));
+    assert_eq!(model.results.picked, Some(1));
+    let earlier = "Rows of the earlier text \"rep\" \u{b7} 3 names match \u{b7} by path";
+    assert_eq!(top::list_line(&model, list), earlier);
+    // And the rows are drawn under that line.
+    let (texts, _) = drawn(&ctx, &model);
+    assert!(
+        texts.contains(earlier) && texts.contains("f00001"),
+        "{texts}"
+    );
+
+    // Only an answer takes their place, and with it the refusal is gone.
+    told(&mut model, News::List(list_of("rep:", 1, 1)?));
+    let list = model.results.list.as_deref().ok_or("no list")?;
+    assert_eq!((list.asked.text.as_str(), list.listing.len()), ("rep:", 1));
+    assert_eq!(
+        top::list_line(&model, list),
+        "1 name matches \u{b7} by path"
+    );
+    Ok(())
+}
+
+/// A view that gave a message back in every frame would have the window drawn without
+/// end: the list says what it drew when that is news, and is silent when the update has
+/// heard it.
+#[test]
+fn the_list_says_what_it_drew_once_and_no_view_speaks_in_a_quiet_frame() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut model = model();
+    told(&mut model, News::List(list_of("", 3, 3)?));
+    let (_, messages) = drawn(&ctx, &model);
+    let rows = |message: &Message| matches!(message, Message::RowsInView(Some(2)));
+    assert!(messages.iter().any(rows), "{messages:?}");
+
+    for message in messages {
+        update(&mut model, message, Instant::now());
+    }
+    let (_, messages) = drawn(&ctx, &model);
+    assert!(messages.is_empty(), "{messages:?}");
+
+    // Another list is said again, though its last row is the same.
+    let mut renewed = list_of("", 3, 3)?;
+    (renewed.serial, renewed.cause) = (2, Cause::Renewed);
+    told(&mut model, News::List(renewed));
+    let (_, messages) = drawn(&ctx, &model);
+    assert!(messages.iter().any(rows), "{messages:?}");
+    Ok(())
+}
+
+/// The size of the window's pictures, in pixels and in points.
+const SIZE: [usize; 2] = [1180, 720];
+
+/// The two recorded pictures of the list. Its bottom bar shows the whole path of the picked
+/// row, which `picked_line` in `status_bar.rs` joins with the separator of the system it is
+/// built for: so this one state has a picture for each separator, each compared where that
+/// separator is the system's. The other five are the same pixels on every system.
+const LISTS: [&str; 2] = ["2-list-backslash.png", "2-list-slash.png"];
+
+/// The picture of the list on this system.
+const LIST: &str = LISTS[(std::path::MAIN_SEPARATOR == '/') as usize];
+
+/// When the pictures' index was taken and every entry of it last changed, in seconds.
+const TAKEN_AT: i64 = 1_772_600_760;
+
+/// The made-up tree of the pictures, as an engine lists it by path: each entry with its
+/// kind and its size. Names that nobody has.
+const TREE: [(&str, &str, u64); 16] = [
+    ("atlas", "folder", 0),
+    ("atlas/.git", "folder", 0),
+    ("atlas/.git/config", "file", 120),
+    ("atlas/readme.md", "file", 1200),
+    ("atlas/src", "folder", 0),
+    ("atlas/src/main.rs", "file", 5000),
+    ("atlas/src/report.rs", "file", 900),
+    ("music", "folder", 0),
+    ("music/evening report.flac", "file", 3_000_000),
+    ("reports", "folder", 0),
+    ("reports/annual report 2025.txt", "file", 2048),
+    ("reports/annual report 2026.txt", "file", 4096),
+    ("reports/figures.csv", "file", 70_000),
+    ("reports/notes on the report.md", "file", 300),
+    ("web", "folder", 0),
+    ("web/package.json", "file", 400),
+];
+
+/// What every answer of the pictures' engine begins with: a live index that is whole, or
+/// one that could not list a folder.
+fn trust(is_whole: bool) -> String {
+    let (status, reasons, refused) = match is_whole {
+        true => ("complete", "", r#"{"count":0,"first":[]}"#.to_string()),
+        false => (
+            "partial",
+            r#""denied""#,
+            r#"{"count":1,"first":[{"path":"atlas/sealed","error":"a made-up refusal"}]}"#
+                .to_string(),
+        ),
+    };
+    format!(
+        r#""status":"{status}","state":"live","reasons":[{reasons}],"pending":0,"unwatched_folders":{{"count":0,"first":[]}},"refused_folders":{refused},"failed_entries":{{"count":0,"first":[]}}"#
+    )
+}
+
+/// The engine's answer to a search of the tree in `view`: the entries that `keeps` keeps,
+/// and how many the view hides.
+fn found(keeps: impl Fn(&str) -> bool, view: View, hidden: usize, is_whole: bool) -> String {
+    let rows = TREE.iter().filter(|(path, _, _)| keeps(path));
+    let rows: Vec<String> = rows
+        .map(|(path, kind, size)| {
+            let size = match *kind {
+                "file" => size.to_string(),
+                _ => "null".to_string(),
+            };
+            format!(r#"{{"path":"{path}","kind":"{kind}","size":{size},"modified":{TAKEN_AT}}}"#)
+        })
+        .collect();
+    let view = match view {
+        View::All => "all",
+        View::Tidy => "tidy",
+    };
+    format!(
+        r#"{{{},"root":"made up","taken_at":{TAKEN_AT},"age_seconds":0,"total":{},"truncated":false,"limit":200,"view":"{view}","hidden":{hidden},"results":[{}]}}"#,
+        trust(is_whole),
+        rows.len(),
+        rows.join(",")
+    )
+}
+
+/// The name of a path: what the engine matches.
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// A window with an engine of its own for the folder `made up`, whose status has come,
+/// drawn steady.
+fn with_an_engine(is_whole: bool) -> Result<Model, String> {
+    let mut model = model();
+    let engine = Engine {
+        root: "made up".into(),
+        whose: Whose::Own {
+            program: "kojast".into(),
+            process: 1,
+        },
+        note: None,
+        version: Some(crate::VERSION.into()),
+        protocol: Some(kojast::PROTOCOL),
+    };
+    told(&mut model, News::Engine(engine));
+    let status = format!(
+        r#"{{{},"entries":16,"marker":null,"events":3,"lost":0}}"#,
+        trust(is_whole)
+    );
+    told(
+        &mut model,
+        News::Status(seen_from(&status, Usage::default())?),
+    );
+    update(&mut model, Message::Steady, Instant::now());
+    Ok(model)
+}
+
+/// The six designed states of the window, each with the name of its picture: without a
+/// folder, with a list, with no match, with the panel about an index that is not whole,
+/// with the help, and in the tidy view. Each is reached as a person reaches it: by what
+/// the engine tells and by messages.
+fn states() -> Result<Vec<(&'static str, Model)>, String> {
+    let now = Instant::now();
+    let search = Search::new("kojast".into(), Connect::Auto, String::new());
+    let mut no_folder = Model::new(search, None);
+    update(&mut no_folder, Message::Steady, now);
+
+    let mut list = with_an_engine(true)?;
+    update(&mut list, Message::TextChanged("report".into()), now);
+    let names_report = |path: &str| name_of(path).contains("report");
+    let reports = found(names_report, View::All, 0, true);
+    told(&mut list, News::List(list_from("report", &reports)?));
+    update(&mut list, Message::Picked(2), now);
+
+    let mut no_match = with_an_engine(true)?;
+    update(
+        &mut no_match,
+        Message::TextChanged("no such name".into()),
+        now,
+    );
+    let none = found(|_| false, View::All, 0, true);
+    told(&mut no_match, News::List(list_from("no such name", &none)?));
+
+    let mut panel = with_an_engine(false)?;
+    let all_of_a_part = found(|_| true, View::All, 0, false);
+    told(&mut panel, News::List(list_from("", &all_of_a_part)?));
+    update(&mut panel, Message::PanelToggled, now);
+
+    let mut help = with_an_engine(true)?;
+    let all = found(|_| true, View::All, 0, true);
+    told(&mut help, News::List(list_from("", &all)?));
+    update(&mut help, Message::HelpToggled, now);
+
+    let mut tidy = with_an_engine(true)?;
+    update(&mut tidy, Message::ViewChosen(View::Tidy), now);
+    let kept = found(|path| !path.contains(".git"), View::Tidy, 2, true);
+    let mut kept = list_from("", &kept)?;
+    kept.asked.view = View::Tidy;
+    told(&mut tidy, News::List(kept));
+
+    Ok(vec![
+        ("1-no-folder.png", no_folder),
+        (LIST, list),
+        ("3-no-match.png", no_match),
+        ("4-panel.png", panel),
+        ("5-help.png", help),
+        ("6-tidy.png", tidy),
+    ])
+}
+
+/// Draws the model into a plain buffer, with no window: three frames a second apart, so
+/// that what is laid out from the right has its room, the search box has the keyboard, and
+/// the page of help has faded in. The pixels of the last frame, four bytes each.
+fn picture_of(model: &Model) -> Vec<u8> {
+    let ctx = egui::Context::default();
+    look::set(&ctx);
+    let [width, height] = SIZE;
+    let screen =
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+    let mut renderer = egui_cpu::Renderer::new(egui_cpu::ColorFieldOrder::Rgba);
+    let mut pixels = vec![[0u8; 4]; width * height];
+    for frame in 1..=3 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(f64::from(frame)),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| super::draw(model, ui, &mut Vec::new()));
+        let mut buffer = egui_cpu::BufferMutRef::new(&mut pixels, width as u32, height as u32);
+        let unknown = egui_cpu::BufferState::Unknown;
+        renderer.render(&mut buffer, unknown, &ctx, &mut output);
+    }
+    pixels.into_iter().flatten().collect()
+}
+
+/// The pixels of a recorded picture, if it has the size of the window's pictures.
+fn recorded(file: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file)?));
+    let mut reader = decoder.read_info()?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or("a picture too large to read")?;
+    let mut pixels = vec![0; size];
+    let info = reader.next_frame(&mut pixels)?;
+    let is_ours = (info.width as usize, info.height as usize) == (SIZE[0], SIZE[1]);
+    let is_ours = is_ours && info.color_type == png::ColorType::Rgba;
+    pixels.truncate(info.buffer_size());
+    is_ours
+        .then_some(pixels)
+        .ok_or("not a picture of the window".into())
+}
+
+/// Where two pictures of the window differ, if they do.
+fn difference(one: &[u8], two: &[u8]) -> Option<String> {
+    let pairs = one.chunks(4).zip(two.chunks(4)).enumerate();
+    let places: Vec<(usize, usize)> = pairs
+        .filter(|(_, (a, b))| a != b)
+        .map(|(at, _)| (at % SIZE[0], at / SIZE[0]))
+        .collect();
+    let (across, down) = *places.first()?;
+    let lowest = places.last().map_or(down, |(_, down)| *down);
+    Some(format!(
+        "pixels that differ: {}; the first at {across} across and {down} down, the last {lowest} down",
+        places.len()
+    ))
+}
+
+/// Each designed state of the window is drawn as its recorded picture in `tests/pictures`,
+/// pixel by pixel. No window, no engine and no thread.
+///
+/// A picture that was changed on purpose is recorded again by running this test with
+/// `KOJAST_RECORD_PICTURES` set to the folder for what is drawn (`tests/pictures`, or
+/// another to look first), on a system of each separator for the picture of the list, and
+/// is looked at before it is committed.
+#[test]
+fn each_designed_state_draws_its_recorded_picture() -> TestResult {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures");
+    let into = std::env::var_os("KOJAST_RECORD_PICTURES");
+    let mut differing = Vec::new();
+    // With the picture of the list for the other separator, which is held and not drawn here.
+    let mut drawn = LISTS.map(String::from).to_vec();
+    for (name, model) in states()? {
+        let pixels = picture_of(&model);
+        drawn.push(name.to_string());
+        if let Some(into) = &into {
+            std::fs::create_dir_all(into)?;
+            let image = egui::ColorImage::from_rgba_premultiplied(SIZE, &pixels);
+            picture::write(&Path::new(into).join(name), &image)?;
+        } else if let Some(how) = difference(&recorded(&folder.join(name))?, &pixels) {
+            differing.push(format!("{name}: {how}"));
+        }
+    }
+    assert!(differing.is_empty(), "{}", differing.join("\n"));
+
+    // The folder holds these pictures and no other: one that no state draws is compared
+    // with nothing.
+    let mut held = Vec::new();
+    for entry in std::fs::read_dir(&folder)? {
+        held.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    held.sort();
+    drawn.sort();
+    drawn.dedup();
+    assert_eq!(held, drawn);
+    Ok(())
+}

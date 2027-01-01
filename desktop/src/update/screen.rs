@@ -83,6 +83,12 @@ pub fn said(open: &mut Screen, text: String, now: Instant) -> Vec<Effect> {
     vec![Effect::RedrawAfter(NOTE_STAYS + Duration::from_millis(50))]
 }
 
+/// Something is selected in the search box, or no longer.
+pub fn box_selects(open: &mut Screen, selects: bool) -> Vec<Effect> {
+    open.box_selects = selects;
+    Vec::new()
+}
+
 /// From here on what differs from run to run is drawn as a fixed word.
 pub fn steady(open: &mut Screen) -> Vec<Effect> {
     open.steady = Steady(true);

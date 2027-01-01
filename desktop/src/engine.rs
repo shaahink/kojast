@@ -25,7 +25,10 @@ mod timing_log;
 mod worker;
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use kojast::View;
 
@@ -38,7 +41,7 @@ use crate::listing::{Listing, Order};
 use crate::pace::Attention;
 use crate::process::Usage;
 use answers::{Refusal, Report, Trust};
-use link::{Engine, Start};
+use link::{Engine, Start, Stopper};
 
 /// How many paths of each list of problems the panel about the index names at first.
 pub const PROBLEMS_NAMED: usize = 200;
@@ -172,4 +175,54 @@ pub enum News {
     Unanswered(String),
     /// There is no engine any more, or none could be had.
     Ended(String),
+}
+
+/// What the window keeps of the thread that talks to the engine.
+pub struct Thread {
+    /// Where the window's wishes go. The thread ends when they end.
+    pub wishes: Sender<Wish>,
+    /// Where the thread's news comes from.
+    pub news: Receiver<News>,
+    /// Ends an engine of the window's own at once.
+    pub stopper: Stopper,
+    /// The thread itself, or why it could not be started.
+    pub handle: std::io::Result<JoinHandle<()>>,
+}
+
+/// Starts the thread that talks to the engine. `wake` has the window look at the news,
+/// and the timings go to `log`.
+pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>) -> Thread {
+    let (wish, wishes) = channel();
+    let (tell, news) = channel();
+    let stopper = Stopper::default();
+    let for_child = stopper.clone();
+    let worker = Worker {
+        wishes,
+        news: tell,
+        wake,
+        connect: move |start: &Start| link::connect(start, &for_child),
+        tempo: Default::default(),
+        log,
+    };
+    let thread = std::thread::Builder::new().name("engine".into());
+    Thread {
+        wishes: wish,
+        news,
+        stopper,
+        handle: thread.spawn(move || worker.run()),
+    }
+}
+
+/// Waits for the thread when the window closes and its wishes have ended. The thread ends
+/// then, and its engine with it: an engine of the window's own ends by itself when its
+/// input ends. One that does not, or does not answer while the thread waits for it, is
+/// ended after a while.
+pub fn wait_for(thread: JoinHandle<()>, stopper: &Stopper) {
+    let until = Instant::now() + Duration::from_secs(3);
+    while !thread.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    stopper.stop();
+    // Dropped: that the thread panicked. The window is closing either way.
+    drop(thread.join());
 }

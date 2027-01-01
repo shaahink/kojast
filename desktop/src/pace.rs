@@ -100,6 +100,16 @@ pub fn frame_waits(since: Duration, is_pressing: bool) -> Option<Duration> {
         .filter(|wait| !wait.is_zero())
 }
 
+/// Whether an event of the input is pressing: a key or a click is, and a moving pointer,
+/// a turning wheel and a key held down with nothing are not.
+pub fn presses(event: &egui::Event) -> bool {
+    use egui::Event::{ModifiersChanged, MouseMoved, MouseWheel, PointerGone, PointerMoved};
+    !matches!(
+        event,
+        PointerMoved(_) | MouseMoved(_) | MouseWheel { .. } | PointerGone | ModifiersChanged(_)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

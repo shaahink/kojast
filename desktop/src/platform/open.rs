@@ -6,13 +6,21 @@ use std::process::Command;
 
 /// Opens `path` as a double click in the system's file manager would.
 pub fn open(path: &Path) -> io::Result<()> {
+    looked_at(path)?;
     hand_over(path, false)
 }
 
 /// Shows `path` in its folder. On Windows it is selected there; on Linux the folder is
 /// opened, since the desktops have no one way to select a file in it.
 pub fn reveal(path: &Path) -> io::Result<()> {
+    looked_at(path)?;
     hand_over(path, true)
+}
+
+/// Looked at first: the system's own message for a file that is gone says nothing of an
+/// index.
+fn looked_at(path: &Path) -> io::Result<()> {
+    std::fs::symlink_metadata(path).map(drop)
 }
 
 #[cfg(windows)]

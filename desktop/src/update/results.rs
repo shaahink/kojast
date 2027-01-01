@@ -106,13 +106,24 @@ pub fn act(
     effects
 }
 
+/// The key for copying copies what is selected in the search box, which the box does
+/// itself; with nothing selected there, the path of the row that is picked.
+pub fn copy_pressed(shown: &mut Results, open: &mut Screen, now: Instant) -> Vec<Effect> {
+    if open.box_selects {
+        return Vec::new();
+    }
+    act(shown, open, Act::CopyPath, None, now)
+}
+
 /// The table drew its rows down to `last_in_view`, scrolled to where it was asked to: more
 /// rows are asked for when the end of what is loaded has come into view, once for a list.
 pub fn rows_in_view(shown: &mut Results, last_in_view: Option<usize>) -> Vec<Effect> {
     shown.scroll = Scroll::default();
     let Some(list) = &shown.list else {
+        shown.in_view = None;
         return Vec::new();
     };
+    shown.in_view = Some((list.serial, last_in_view));
     let held = list.listing.len();
     let is_near = last_in_view.is_some_and(|last| last + NEAR_THE_END >= held);
     let can = query::more_rows(held, list.limit, list.total as usize).is_some();

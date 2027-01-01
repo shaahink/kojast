@@ -24,6 +24,8 @@ panic = "deny"
 dbg_macro = "deny"
 todo = "deny"
 undocumented_unsafe_blocks = "deny"
+# The window's own: a function has at most 60 lines, the threshold of `clippy.toml`.
+too_many_lines = "deny"
 
 # Each with its reason; the list is repeated in `README.md`.
 [dependencies]
