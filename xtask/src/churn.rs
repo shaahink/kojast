@@ -248,7 +248,8 @@ fn record(
 
     let bytes = fs::metadata(folder.join("feed.bin"))?.len();
     let manifest = format!(
-        "date: {}\nsystem: {}\nrecorded with: cargo xtask churn --seed {} --ops {} --record\n\
+        "date: {}\nsystem: {}\nrecorded with: cargo xtask churn --seed {} --ops {} --tree {} \
+         --record\n\
          how: {note}\nfeed.bin: {bytes} bytes, as read from the feed, sha256 {}\n\
          script.txt: the changes that produced it\n\
          listing.txt: kind, size, modified second and path at the end, by the OS tool\n",
@@ -256,6 +257,7 @@ fn record(
         system()?,
         options.seed,
         options.ops,
+        options.tree,
         sha256(&folder.join("feed.bin"))?,
     );
     Ok(fs::write(folder.join("manifest.txt"), manifest)?)

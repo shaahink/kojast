@@ -183,9 +183,10 @@ const FILES: [&str; 8] = [
     "Cargo.toml",
 ];
 
-/// The folder most changes happen in, so that they meet each other. It stays.
 /// Folders with 30 folders in each, in a tree of the usual size.
 const BULK: usize = 40;
+
+/// The folder most changes happen in, so that they meet each other. It stays.
 const BUSY: &str = "busy";
 
 /// Folders with so many files that listing one takes a while, and changes happen in
