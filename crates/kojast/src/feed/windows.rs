@@ -2652,6 +2652,90 @@ mod tests {
         Ok(())
     }
 
+    /// Two folders that differ only in case, and in one of them the short name of a file is being
+    /// taken away. A listing has an old size of that file, so none may be made for what goes on in
+    /// the other folder, not even if the same short name leads to a folder here.
+    #[test]
+    fn a_folder_of_the_same_short_name_in_another_case_is_not_read() -> TestResult {
+        let mut all_wrong = Vec::new();
+        for (meant, other) in [("SRC", "src"), ("src", "SRC")] {
+            for what in ["file", "folder", "renamed"] {
+                let mut held = Held::new()?;
+                let work = held.root.join("WORK");
+                fs::create_dir(&work)?;
+                heed_case(&work)?;
+                fs::create_dir(work.join(meant))?;
+                let beside = work.join(other).join("a long name");
+                fs::create_dir_all(&beside)?;
+                let long = beside.join("some long name");
+                fs::write(&long, "")?;
+                held.catch_up()?;
+                fs::write(&long, "12345")?;
+                held.catch_up()?;
+                assert!(held.wrong()?.is_empty());
+                let stripping = begin_to_strip(&long)?;
+                held.catch_up()?;
+
+                let short = work.join(meant).join("ALONGN~1");
+                match what {
+                    "file" => fs::write(short, "")?,
+                    "folder" => fs::create_dir(short)?,
+                    _ => {
+                        fs::write(work.join(meant).join("x"), "")?;
+                        fs::rename(work.join(meant).join("x"), short)?;
+                    }
+                }
+                held.catch_up()?;
+                drop(stripping);
+                let wrong = held.wrong()?.into_iter();
+                // What is made under a short name can be lost here: issue 158.
+                let old = wrong.filter(|row| format!("{row:?}").contains("some long name"));
+                all_wrong.extend(old.map(|row| (meant, what, row)));
+            }
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    /// The same when the folder that was meant has left before its record is looked at.
+    #[test]
+    fn a_folder_that_has_left_does_not_have_one_of_another_case_read() -> TestResult {
+        let mut all_wrong = Vec::new();
+        for (meant, other) in [("d", "D"), ("D", "d")] {
+            for goes in ["renamed", "removed"] {
+                let mut held = Held::new()?;
+                let cs = held.root.join("cs");
+                fs::create_dir(&cs)?;
+                heed_case(&cs)?;
+                for folder in [meant, other] {
+                    fs::create_dir(cs.join(folder))?;
+                    fs::write(cs.join(folder).join("a long name"), "")?;
+                }
+                held.catch_up()?;
+                let long = cs.join(other).join("a long name");
+                fs::write(&long, "12345")?;
+                fs::remove_file(cs.join(meant).join("a long name"))?;
+                held.catch_up()?;
+                assert!(held.wrong()?.is_empty());
+                let stripping = begin_to_strip(&long)?;
+                held.catch_up()?;
+
+                match goes {
+                    "renamed" => fs::rename(cs.join(meant), cs.join("e"))?,
+                    _ => fs::remove_dir(cs.join(meant))?,
+                }
+                // By hand, as the system gives it only while it remembers the old name.
+                held.apply(&record(0, FILE_ACTION_MODIFIED, r"CS\D\ALONGN~1"))?;
+                held.catch_up()?;
+                drop(stripping);
+                let wrong = held.wrong()?.into_iter();
+                all_wrong.extend(wrong.map(|row| (meant, goes, row)));
+            }
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
     /// What cannot be listed has no entry below it, so nothing is owed there.
     #[test]
     fn a_folder_in_capitals_in_a_refused_one_has_nothing_read() -> TestResult {
