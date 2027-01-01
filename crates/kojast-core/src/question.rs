@@ -76,7 +76,7 @@ enum What {
 
 impl fmt::Display for NotBuilt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let named = &self.named;
+        let named = shown(&self.named);
         let in_quotes = "in quotes it is looked for as letters";
         match self.what {
             What::Below => write!(f, "below a folder is not built: {named}"),
@@ -84,6 +84,19 @@ impl fmt::Display for NotBuilt {
             What::Other(asks) => write!(f, "{named} ({asks}) is not built; {in_quotes}"),
         }
     }
+}
+
+/// What was typed, for a terminal: escaped as `{:?}` does it, but for a backslash and quotes,
+/// on which no terminal acts and which a path should keep as they are.
+fn shown(typed: &str) -> String {
+    let mut text = String::new();
+    for letter in typed.chars() {
+        match letter {
+            '\\' | '"' | '\'' => text.push(letter),
+            _ => text.extend(letter.escape_debug()),
+        }
+    }
+    text
 }
 
 /// The signs that mean something outside quotes, each with what it asks for.
@@ -414,6 +427,24 @@ mod tests {
                 "{words}"
             );
             assert!(!words.contains("quotes"), "{words}");
+        }
+        Ok(())
+    }
+
+    /// A refusal is read on a terminal, which would act on these letters. The rest stays as
+    /// it was typed: a path keeps its single backslashes.
+    #[test]
+    fn a_refusal_escapes_the_letters_that_a_terminal_acts_on() -> TestResult {
+        for (text, named) in [
+            ("/a\u{202e}b\u{1b}[31m", r"/a\u{202e}b\u{1b}[31m"),
+            ("\"c:\\x\u{202e} \u{1b}\"", r"c:\x\u{202e} \u{1b}"),
+            ("*.r\u{202e}s", r"*.r\u{202e}s"),
+            ("a/\u{1b}", r"a/\u{1b}"),
+            ("c:\\it's \u{e9}", r"c:\it's"),
+        ] {
+            let (_, words) = refused(text)?;
+            assert!(words.contains(named), "{text:?}: {words:?}");
+            assert!(!words.contains(['\u{202e}', '\u{1b}']), "{words:?}");
         }
         Ok(())
     }

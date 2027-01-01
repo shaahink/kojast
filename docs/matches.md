@@ -106,6 +106,7 @@ The text of a question is read by one parser, in the engine, for every client (`
 - **Because of the order,** what follows a word with a colon may hold a sign: `size:>1mb` names `size:`, and `regex:a|b` names `regex:`.
 - **A colon alone makes no rule.** `12:30`, `a_b:c` and `.ext:rs` are words: no word of letters, digits and hyphens stands before the colon from the start of the term. A letter is one of any script.
 - **In quotes each of these is plain letters,** so a name that holds a sign is found: `"!important"`, `"a|b"`, `"ext:rs"`, `"*.txt"`. The one exception is a full path, which quotes do not make letters.
+- **A refusal shows what was typed with the letters escaped that a terminal acts on** or does not show, as the line `read as:` does: `\u{202e}`, `\u{1b}`. A backslash and quotes stay as they are.
 - **The rules are the same on every system.** Linux allows a colon, a backslash and every sign in a name; such a name is found in quotes, unless what is typed begins as a full path.
 - **Why refused and not looked for:** before protocol 2 each of these was looked for as its letters, and "no name holds `*.cs`" was true and misled. When a form is built, its text turns from an error into an answer, never from one answer into another.
 

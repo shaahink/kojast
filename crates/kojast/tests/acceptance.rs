@@ -536,6 +536,11 @@ fn a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest() -> Te
         ("a!b", "! (not)"),
         ("ext:rs", "ext: (an ending)"),
         ("/srv a", "below a folder"),
+        // As the line `read as:` would show it.
+        (
+            "/a\u{202e}\u{1b}[31m",
+            r"below a folder is not built: /a\u{202e}\u{1b}[31m",
+        ),
     ] {
         for more in [&[][..], &["--json"]] {
             let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
