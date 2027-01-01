@@ -895,16 +895,6 @@ fn a_file_that_opened_puts_the_window_away() {
     assert_eq!(update(&mut model, Message::Opened, now), []);
 }
 
-/// The shell says what went wrong and nothing else, so that nothing puts the window away.
-#[test]
-fn a_file_that_did_not_open_keeps_the_window_and_says_why() {
-    let now = Instant::now();
-    let mut model = with_tray(model());
-    let why = "Not opened: made up: gone";
-    assert_eq!(update(&mut model, Message::Said(why.into()), now), []);
-    assert_eq!(model.screen.note, Some((why.to_string(), now)));
-}
-
 #[test]
 fn an_engine_that_ended_while_hidden_is_started_again() {
     let now = Instant::now();

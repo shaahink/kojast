@@ -506,3 +506,50 @@ fn a_window_that_is_away_holds_the_first_page_though_the_index_changes() -> Test
     }
     Ok(())
 }
+
+/// A file that did open puts the window away, as the update's own test has it. Here no
+/// file is opened: a program of this machine would come up.
+#[test]
+fn a_file_that_did_not_open_keeps_the_window_and_says_why() {
+    let mut shown = shown();
+    shown.app.send(Message::Tray(Told::IsThere));
+    assert!(shown.app.model.settings.kept.leaves_after_opening);
+    let gone = Path::new("a made-up folder that is not there").join("made-up.txt");
+    shown.app.carry_out(Effect::Open(gone));
+    shown.frame(Vec::new());
+    let hides = egui::ViewportCommand::Visible(false);
+    assert!(!shown.commands.contains(&hides), "{:?}", shown.commands);
+    assert!(!shown.app.model.screen.presence.is_away);
+    let note = shown.app.model.screen.note.as_ref();
+    assert!(note.is_some_and(|(said, _)| said.starts_with("Not opened: ")));
+}
+
+/// The cross of the window, as the system hands it over, where the icon is there.
+#[test]
+fn closing_with_the_icon_there_hides_the_window_and_does_not_end_it() {
+    use egui::ViewportCommand::{CancelClose, Visible};
+    let mut shown = shown();
+    shown.app.send(Message::Tray(Told::IsThere));
+    shown.app.send(Message::StaysInTray(true));
+    shown.window.events = vec![egui::ViewportEvent::Close];
+    shown.frame(Vec::new());
+    for command in [CancelClose, Visible(false)] {
+        assert!(shown.commands.contains(&command), "{:?}", shown.commands);
+    }
+    // With the switch off it ends, as without an icon.
+    shown.app.send(Message::Tray(Told::Show));
+    shown.app.send(Message::StaysInTray(false));
+    shown.frame(Vec::new());
+    assert!(!shown.commands.contains(&CancelClose));
+}
+
+#[test]
+fn a_key_that_another_program_holds_is_said_in_a_line_of_the_window() {
+    let mut shown = shown();
+    let line = "The key from anywhere (Ctrl+Alt+Space) is not to be had: made up";
+    shown.frame(Vec::new());
+    assert!(!shown.drawn().contains(line));
+    shown.app.send(Message::Tray(Told::NoKey("made up".into())));
+    shown.frame(Vec::new());
+    assert!(shown.drawn().contains(line), "{}", shown.drawn());
+}
