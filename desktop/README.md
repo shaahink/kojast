@@ -64,15 +64,17 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 
 **The recorded pictures.** `tests/pictures/` holds a picture of each of the six states, and the test `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) draws each state again and compares pixel by pixel. It opens no window and starts no engine: it makes the model of a state by hand, from answers as an engine writes them about a tree of made-up names, and draws the views into a plain buffer. So it is part of every `cargo test`, on Linux and on Windows, and it is the test of the views; the scripts above stay for what only a real window shows. Five of the pictures are the same pixels on both systems and are compared on both. The list's is recorded twice, `2-list-backslash.png` and `2-list-slash.png`: its bottom bar shows the whole path of the picked row, which the view joins with the separator of the system, so each of the two is compared only where that separator is the system's. A picture that changed on purpose is recorded again with `KOJAST_RECORD_PICTURES=tests/pictures cargo test each_designed_state` (the variable names the folder to write into), on Windows and on Linux for the list's, and is looked at before it is committed.
 
-**Its own engine** is a child that the window asks over its input and output. It ends when the window closes, also when the window is ended from outside, because its input ends. The first scan of a drive takes tens of seconds each time. **A served engine** was started by somebody else and stays when the window closes; the window then opens on a live index at once, and cannot show that engine's memory, because an engine does not say which process it is.
+With `--connect own`, and for a script without `--settings`, the engine ends when the window closes, also when the window is ended from outside, because its input ends, and each start scans the folder anew; an engine that somebody else started stays, and the window cannot show its memory.
 
 ## What it searches
 
 Names only, as the engine does: every word must be in the name, in any order and any case; a phrase in quotes is searched with its spaces. `All` shows every entry, `Tidy` the engine's tidy view, which leaves out what tools keep for themselves and counts what it leaves out. The engine orders by path, and by size with the largest first. The other orders (name, modified, smallest first, path backwards) are arranged by the window, and only when it holds every match (at most 100,000); else the list stays by path and a line says why. The first 200 rows are loaded and more come as you scroll, by asking the same question with a larger limit.
 
-Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine, so they are searched for as plain letters and a line under the search box says so. The line is there only for an answer that does not say how the engine read the text (the field `read`, which no engine sends yet): of an engine that says it, the window says nothing of its own.
+Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine: outside quotes it refuses such a text and names what it has not built, and the window shows its words under the search box. In quotes each of these is plain letters, so `"a|b"` finds a name that holds the sign; only a full path is refused in quotes too. The rules are in `docs/matches.md`, "What a search matches". How the engine read a text it says with each answer (the field `read`), which the window does not use yet.
 
 **A search the engine refuses** is shown by the engine's words. The rows of the earlier text stay on the screen, named as those of the earlier text, and only an answer takes their place. What the window does about a refusal it reads from the engine's `code`, never from the words: `too_large` ends the asking for more rows, and `busy` is asked again, three times at most, before it is said. A code the window does not know is an error like any other.
+
+**The rows that stay are a still picture** of the search before the refused one. Scrolling them asks the engine for nothing and the line above them promises no more, and they are not renewed when files change. A refused text is not asked again by itself, F5 or a key does that; but one that the engine was too `busy` for is, when the index changes, since that passes, and its list then takes the place of the earlier rows. The line says whose rows they are: those of the earlier text, or, where the text is the same, of the earlier view or in the earlier order. If the same search was asked again and refused, the rows are its own, only older, and they are scrolled and renewed as ever. If it was the next rows of a list that were refused, the line promises no more of them until the list is made again.
 
 ## The keys
 
@@ -93,7 +95,7 @@ A right click on a row offers the same. A click on a column's title orders by it
 
 **Under the search box.** How many names match, how many of them are loaded, how many the tidy view hides, and the order with who gave it. At the right, of the last search that a key asked for: `engine`, from the question being written to the first byte of the answer, as the window sees it; and `key to screen`, from the frame that read the key to the frame after the one that drew the rows. The engine does not say how long it took itself. What the system's compositor and the display add after a frame is handed over (up to one refresh) is not seen from the window.
 
-**Amber lines under it**, only when there is something to say: that the list is partial, with the engine's reasons as sentences and counts, taken from the list's own answer; that the engine has not answered for some seconds; that the engine refused the search, and whose rows are still shown; that a question went without an answer; that no more rows can be had; that the order chosen could not be given; what of the text the engine takes as plain letters.
+**Amber lines under it**, only when there is something to say: that the list is partial, with the engine's reasons as sentences and counts, taken from the list's own answer; that the engine has not answered for some seconds; that the engine refused the search, and whose rows are still shown; that a question went without an answer; that no more rows can be had; that the order chosen could not be given.
 
 **The bar at the bottom.** The state of the index as the last `status` gave it, with `complete` or `partial`, the number of entries, entries a second during the first scan, what waits, and losses of events; then the private memory of the engine and of the window. A click opens the index panel.
 
@@ -117,22 +119,26 @@ Measured by the window, not said by the engine, and marked so on hover: the leng
 
 ## What the window needs from the engine and does not have
 
-Each is something the window wanted and the engine does not offer in protocol 1. None is faked.
+Each is something the window wanted and the engine does not offer in protocol 2. None is faked. What the engine has and the window does not use yet is in the second table.
 
 | Wanted | Why | Today |
 |---|---|---|
 | The engine's own time for an answer | To tell the engine's work from the way there and back | The window shows its own round trip and says so |
-| The length and the start of the first scan in `status` | An indicator of the index | Measured by the window, of its own engine only, to within one question |
-| The engine's process id or memory in `status` | Memory of a served engine | Shown for the window's own engine only. The version is in `status` and is shown |
+| The engine's memory in `status` | Memory of an engine that somebody else started | Shown for an engine that Kojast started, in this window or in an earlier one: the window reads it from the system. The engine names its process (`process`), which the window does not use yet, and not its memory |
 | An offset or a continuation for a search | To load the next rows without asking for the first again | More rows are the same question with ten times the limit, up to 100,000 |
 | Orders by name and by time, and both directions | Everything has them | Arranged by the window when it holds every match; else refused with a line that says why |
-| Matching the path, wildcards, regular expressions, "or" and "not" | Everything's search | Not offered; a line says what the text is taken for |
+| Matching the path, wildcards, regular expressions, "or" and "not" | Everything's search | Not offered; the engine refuses it, and the window shows the engine's words |
 | Filters by extension, size, date and kind; a search below one folder | Everything's search | Not offered |
 | More than one root in one engine | A machine has several drives | One window, one root |
-| The words of a query, or the matched ranges of a name | To mark what matched exactly as the engine matched it | The window splits the text itself by the engine's documented rules (`src/query.rs`) |
+| The matched ranges of a name | To mark what matched exactly as the engine matched it | The window marks the places of the words itself (`src/query.rs`) |
 | The count of what a scan will find | A share done for the first scan | Entries so far and entries a second; no bar |
-| A typed client in the library, with the first line and exact paths | Not to read the protocol twice (task W39) | `src/engine/answers.rs` reads the lines; `kojast::ask` is used for a served engine |
 | Serving a saved index | To open a saved index in the window | No way: the state `saved` never reaches a window |
+
+| The engine has | Today in the window | Until |
+|---|---|---|
+| The length and the start of the first scan in `status` (`scan_ms`, `scan_began`) | The window measures the length itself, of its own engine only, to within one question | no task yet |
+| The words of a search (`read.words`) | The window splits the text itself by the engine's documented rules (`src/query.rs`) | DK25 |
+| A typed client in the library (`Client`) | `src/engine/answers.rs` reads the lines; `kojast::ask` is used for a served engine | DK27 |
 
 ## How the code is arranged
 
@@ -169,9 +175,9 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 
 | Exception | Until |
 |---|---|
-| `engine/answers.rs` reads the engine's lines, and its struct `FoundFields` has the 17 fields of an answer | DK27, the typed client of the library |
+| `engine/answers.rs` reads the engine's lines, and its struct `FoundFields` has the 16 fields of an answer | DK27, the typed client of the library |
 | `engine/status.rs` writes the line that asks for the status by hand; `query.rs` has the search line made by `kojast::request` | DK27 |
-| `query.rs` takes the text apart as the engine does, and knows what the engine does not do with it | DK25, when the engine says how it read a text |
+| `query.rs` takes the text apart as the engine does | DK25, when the window takes the words from the engine (`read.words`) |
 | `listing.rs` gives the orders the engine lacks, and `engine/fetch.rs` asks for every match to do so | DK26, when the engine has those orders |
 
 ## The crates, each with its reason

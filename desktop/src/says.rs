@@ -2,11 +2,14 @@
 //! a list shows of what matches, in which order and by whom, what a state means, and why
 //! an index is partial. Text out of numbers; no input or output.
 
+use kojast::View;
+
+use crate::engine::Asked;
 use crate::engine::answers::{Code, Completeness, Refusal, State, Trust};
 use crate::engine::link::Whose;
 use crate::format::{count, plain};
 use crate::listing::Order;
-use crate::model::{Engine, Phase};
+use crate::model::{Engine, Phase, Search};
 use crate::query::MOST_ROWS;
 
 /// Whether the list on the screen can grow.
@@ -16,6 +19,9 @@ pub enum More {
     AllHeld,
     /// More rows are asked for when the end of the list comes into view.
     AsScrolled,
+    /// They are not asked for: the engine refused the search after these rows, or the next
+    /// of them.
+    Still,
     /// The window holds as many as it ever does.
     WindowFull,
     /// The engine does not send more at once.
@@ -57,6 +63,7 @@ pub fn counts(shown: &Shown) -> String {
         text += match shown.more {
             More::AllHeld => "",
             More::AsScrolled => ", more as you scroll",
+            More::Still => ", and scrolling brings no more",
             More::WindowFull => ", and this window loads no more: narrow the search",
             More::EngineRefuses => ", and the engine sends no more at once",
         };
@@ -106,6 +113,36 @@ pub fn earlier(text: &str) -> String {
     match text.trim() {
         "" => "Rows of the empty search box, from before".to_string(),
         text => format!("Rows of the earlier text \"{}\"", plain(text)),
+    }
+}
+
+/// The same of rows that `asked` asked for, by what of it is earlier: the text, or only the
+/// view or the order. `None` if the search box and what is chosen ask for the same.
+pub fn whose(asked: &Asked, sought: &Search) -> Option<String> {
+    if asked.text != sought.text {
+        return Some(earlier(&asked.text));
+    }
+    let view = match asked.view {
+        View::Tidy => "Tidy",
+        _ => "All",
+    };
+    match (asked.view == sought.view, asked.order == sought.order) {
+        (true, true) => None,
+        (true, false) => Some("Rows in the earlier order".into()),
+        (false, true) => Some(format!("Rows of the earlier view, {view}")),
+        (false, false) => Some(format!("Rows of the earlier view, {view}, and order")),
+    }
+}
+
+/// What the hover of a refusal says of the rows below it: whether they are of the search that
+/// was refused, from before, or of another.
+pub fn rows_below(is_same: bool) -> &'static str {
+    match is_same {
+        true => "The rows below are of this search, as it was answered earlier.",
+        false => {
+            "The rows below are still those of the search before it. No more of them are \
+             loaded, and they are not renewed when files change."
+        }
     }
 }
 

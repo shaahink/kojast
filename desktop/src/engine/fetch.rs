@@ -93,6 +93,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         let Some((found, too_many)) = answered else {
             return Ok(None);
         };
+        wanted.is_refused = false;
         let question = Question {
             asked: &wanted.asked,
             cause,
@@ -157,6 +158,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                     return Ok(None);
                 }
                 _ => {
+                    wanted.is_refused = refusal.code != Some(Code::Busy);
                     let text = wanted.asked.text.clone();
                     self.tell(News::Refused { text, refusal });
                     return Ok(None);
@@ -225,7 +227,6 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             total,
             hidden,
             rows,
-            says_how_read,
             ..
         } = found;
         let held = rows.len();
@@ -253,9 +254,9 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             },
             timing,
             made,
-            says_how_read,
         })));
         Made {
+            asked: question.asked.clone(),
             state,
             marker: engine.marker.clone(),
             at: made,

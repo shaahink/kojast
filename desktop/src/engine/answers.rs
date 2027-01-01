@@ -170,9 +170,6 @@ pub struct Found {
     pub hidden: u64,
     /// The first rows, in the order asked for.
     pub rows: Vec<Row>,
-    /// Whether the answer says how the engine read the text (its field `read`). An engine
-    /// that says it takes no sign for plain letters without saying so.
-    pub says_how_read: bool,
 }
 
 /// What a line of the engine is.
@@ -325,9 +322,6 @@ pub struct FoundFields {
     view: View,
     hidden: u64,
     results: Vec<Row>,
-    /// Passed over but for whether it is there.
-    #[serde(default)]
-    read: Option<serde::de::IgnoredAny>,
 }
 
 impl Line for Found {
@@ -353,7 +347,6 @@ impl Line for Found {
             view: fields.view,
             hidden: fields.hidden,
             rows: fields.results,
-            says_how_read: fields.read.is_some(),
         }
     }
 }

@@ -58,7 +58,7 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::Act(act, at) => results::act(sought, shown, open, act, at, now),
         Message::CopyPressed => results::copy_pressed(sought, shown, open, now),
         Message::BoxSelects(selects) => screen::box_selects(open, selects),
-        Message::RowsInView(last) => results::rows_in_view(shown, last),
+        Message::RowsInView(last) => results::rows_in_view(sought, shown, last),
         Message::NameShare(share) => screen::name_share(open, share),
         Message::Escape => screen::escape(shown, open),
         Message::PanelToggled => screen::panel_toggled(engine, open),

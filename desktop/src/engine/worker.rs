@@ -75,10 +75,25 @@ pub(super) struct Wanted {
     pub(super) limit: usize,
     /// The limit before more rows were wanted, to go back to if they cannot be had.
     pub(super) limit_before: usize,
+    /// The engine refused it the last time it was asked, and not for being busy, which passes:
+    /// it is asked again only by hand.
+    pub(super) is_refused: bool,
+}
+
+impl Wanted {
+    /// Whether the list that was made last is one of this search, and not of one before it.
+    fn has(&self, made: &Made) -> bool {
+        let Asked {
+            text, view, order, ..
+        } = &self.asked;
+        made.asked.is_the_search(text, *view, *order)
+    }
 }
 
 /// What is known of the list that was made last.
 pub(super) struct Made {
+    /// What it answers.
+    pub(super) asked: Asked,
     /// The state that the list's own answer gave.
     pub(super) state: State,
     pub(super) marker: Option<Marker>,
@@ -107,12 +122,16 @@ impl Turn {
                     asked,
                     limit: FIRST_ROWS,
                     limit_before: FIRST_ROWS,
+                    is_refused: false,
                 });
                 self.list = Some(Cause::Key);
             }
             Wish::More => {
+                // Of the list on the screen: while that is one of an earlier search, the
+                // question would be for other rows than those that are scrolled.
                 if let (Some(wanted), Some(made)) = (&mut held.wanted, &held.made)
                     && self.list.is_none()
+                    && wanted.has(made)
                     && let Some(limit) = more_rows(made.held, wanted.limit, made.total as usize)
                 {
                     (wanted.limit_before, wanted.limit) = (wanted.limit, limit);
@@ -259,7 +278,12 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         if turn.status && gone.is_none() {
             let status = self.status(engine, held.problems, held.attention, &held.own);
             gone = status.err();
+            // The rows that stay after a refusal are a still picture of an earlier search. What
+            // may be asked for is the answer that a busy engine owes.
+            let wanted = held.wanted.as_ref();
+            let is_still = |made: &Made| wanted.is_some_and(|w| w.is_refused && !w.has(made));
             let made = held.made.as_ref().filter(|_| gone.is_none());
+            let made = made.filter(|made| !is_still(made));
             let renews = made.is_some_and(|made| self.renews(made, engine, held.attention));
             if let (true, Some(wanted)) = (renews, &mut held.wanted) {
                 held.serial += 1;

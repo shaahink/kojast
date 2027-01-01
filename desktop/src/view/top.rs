@@ -117,12 +117,17 @@ fn search_box(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
 /// What can still be loaded of a list.
 fn more_of(model: &Model, list: &List) -> More {
     let held = list.listing.len();
+    // Of rows that stay after a refusal none is asked for, and the next of a list only once.
+    let is_still = model.results.refused.is_some()
+        && (!model.search.is_answered_by(list) || model.results.more_wished == Some(list.serial));
     if held as u64 >= list.total {
         More::AllHeld
     } else if model.results.no_more.is_some() {
         More::EngineRefuses
     } else if query::more_rows(held, list.limit, list.total as usize).is_none() {
         More::WindowFull
+    } else if is_still {
+        More::Still
     } else {
         More::AsScrolled
     }
@@ -146,10 +151,11 @@ fn shown<'a>(model: &Model, list: &'a List) -> Shown<'a> {
 pub(super) fn list_line(model: &Model, list: &List) -> String {
     let shown = shown(model, list);
     let text = format!("{} · {}", says::counts(&shown), says::order(&shown));
-    if model.results.refused.is_some() && !model.search.is_answered_by(list) {
-        return format!("{} · {text}", says::earlier(&list.asked.text));
+    let whose = says::whose(&list.asked, &model.search);
+    match whose.filter(|_| model.results.refused.is_some()) {
+        Some(whose) => format!("{whose} · {text}"),
+        None => text,
     }
-    text
 }
 
 /// One line: how many match and in which order, and at the right what the answer took.
@@ -203,9 +209,15 @@ fn took(model: &Model, ui: &mut Ui) {
         );
 }
 
+/// What the hover of a refusal's line says of the rows below it.
+pub(super) fn hover(model: &Model, list: &List) -> &'static str {
+    let is_refused = model.results.refuses(&list.asked.text);
+    says::rows_below(is_refused && model.search.is_answered_by(list))
+}
+
 /// The lines that are there only when there is something to say: that the list comes
-/// from an index that was not whole, that the engine does not answer, and what of the text
-/// the engine takes as plain letters.
+/// from an index that was not whole, that the engine does not answer, and that it refused the
+/// search.
 fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     let warn = look::tone(ui, Tone::Warn);
     let results = &model.results;
@@ -229,14 +241,14 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
         ui.colored_label(warn, text);
     }
     // With no list the refusal has the page in the middle.
-    if let (Some((text, refusal)), Some(_)) = (&results.refused, &results.list) {
+    if let (Some((text, refusal)), Some(list)) = (&results.refused, &results.list) {
         let asked = match refusal.code {
             Some(Code::Busy) => 1 + BUSY_ASKS_AGAIN,
             _ => 1,
         };
         let text = says::refused(text, refusal, asked);
         ui.add(Label::new(RichText::new(text).color(warn)).truncate())
-            .on_hover_text("The rows below are still those of the search before it.");
+            .on_hover_text(hover(model, list));
     }
     if let Some(why) = &results.unanswered {
         let text = format!("A question went without an answer: {why}. F5 asks again.");
@@ -245,14 +257,6 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     if let Some(why) = &results.no_more {
         let text = format!("No more rows: {why}");
         ui.add(Label::new(RichText::new(text).color(warn)).truncate());
-    }
-    // Not under an engine whose answers say how it read the text: it takes no sign for
-    // plain letters in silence. Of what is typed, so that the line does not come and go
-    // with each answer.
-    let list = results.list.as_ref();
-    let says_how_read = list.is_some_and(|list| list.says_how_read);
-    for hint in query::plain_letters(&model.search.text, says_how_read) {
-        ui.add(Label::new(RichText::new(hint.says()).color(warn)).truncate());
     }
 }
 

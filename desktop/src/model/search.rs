@@ -58,8 +58,6 @@ impl Search {
 
     /// Whether `list` answers what is typed and chosen now.
     pub fn is_answered_by(&self, list: &List) -> bool {
-        let asked = &list.asked;
-        (asked.text.as_str(), asked.view, asked.order)
-            == (self.text.as_str(), self.view, self.order)
+        list.asked.is_the_search(&self.text, self.view, self.order)
     }
 }
