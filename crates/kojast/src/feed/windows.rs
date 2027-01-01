@@ -228,7 +228,7 @@ impl Feed {
         }
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
         let name = self.with_its_folders(&record.name);
-        let event = name.and_then(|name| self.event(&name, change, is_settled));
+        let event = name.and_then(|name| self.event(&name, true, change, is_settled));
         // If that name leads nowhere, what had it has left, and has a record of its own for that
         // with its folders as they are. A listing in its place can bring an old size of another
         // file, see `look_again`. But a file that went can have no other record than this
@@ -238,8 +238,10 @@ impl Feed {
             Event::Name(_, found) => *found == change,
             Event::Lost => true,
         };
+        // An event that is not taken leaves its traces in the feed. Those of a removal do all that
+        // its event would, but the record as it came would have each file asked once more.
         let event = event.filter(is_found);
-        let event = event.or_else(|| self.event(&record.name, change, is_settled));
+        let event = event.or_else(|| self.event(&record.name, false, change, is_settled));
         let mut events = Vec::from_iter(event);
         if change == Change::Vanished {
             self.forget_what_led_to(&events);
@@ -310,9 +312,14 @@ impl Feed {
     /// short names, like `ALONGF~1.TEX`
     /// (`a_change_through_a_short_name_is_reported_under_the_short_name`). Nothing if the
     /// index has no place for what it is about.
+    ///
+    /// If the folders in `name` were in capitals, and `with_its_folders` corrected them, what it
+    /// is about was made anew, and is no folder
+    /// (`a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capitals`).
     fn event(
         &mut self,
         name: &OsStr,
+        is_corrected: bool,
         change: Change,
         is_settled: &dyn Fn(&Path) -> bool,
     ) -> Option<Event> {
@@ -369,11 +376,14 @@ impl Feed {
                 // folder itself, and what replaces that has an event of its own too. But what was
                 // changed below another folder that had the name only reading all of it finds.
                 let gone = self.shortened.entry(path.clone()).or_default();
-                gone.in_depth |=
-                    self.gone_through.contains(&part) || self.gone_through.len() >= MOST_NAMES;
+                // What is made anew is no folder, and a reading in depth can bring an old size of a
+                // file below this one, which is not asked.
+                gone.in_depth |= !is_corrected
+                    && (self.gone_through.contains(&part) || self.gone_through.len() >= MOST_NAMES);
                 // With such an entry, this may be about that, and what was seen to have the name
                 // can have lost it to another without a record. Then the next one is not about it.
-                gone.ask_all |= was.is_none() || is_settled(&whole);
+                // Nor is one in capitals about what another record has seen to have the name.
+                gone.ask_all |= is_corrected || was.is_none() || is_settled(&whole);
                 gone.files.extend(was.map(|(name, _)| name));
                 // The rest is kept back, see `look_again`. A listing comes after the reads that
                 // are there already, so all of them come before the files are asked. And each
@@ -386,10 +396,14 @@ impl Feed {
                 // If the short name has gone to something else since the change, then what
                 // had it has an event of its own for that, or the short name has, as above.
                 Ok((real, id)) => {
-                    if self.led_to.len() >= MOST_LED_TO {
-                        self.led_to.pop_first();
+                    // With an entry, only that one is asked when the name goes, and not the others
+                    // in the folder that are losing theirs. So none is made that need not be.
+                    if !is_corrected {
+                        if self.led_to.len() >= MOST_LED_TO {
+                            self.led_to.pop_first();
+                        }
+                        self.led_to.insert(whole, (real.clone(), id));
                     }
-                    self.led_to.insert(whole, (real.clone(), id));
                     path.push(real);
                 }
                 Err(e) if is_last && is_gone(&e) => {
@@ -422,7 +436,8 @@ impl Feed {
     ///
     /// None if the record is to be taken as it is: one of the folders is in one that heeds case,
     /// where the name can be that of several (`a_folder_that_heeds_case_is_reported_in_capitals_too`,
-    /// issue 158), or the disk does not say. If a folder has gone, that has an event of its own.
+    /// issue 158), or the disk does not say, or it says that all are spelled so. If a folder has
+    /// gone, that has an event of its own.
     fn with_its_folders(&self, name: &OsStr) -> Option<OsString> {
         let units: Vec<u16> = name.encode_wide().collect();
         let parts = units.split(|unit| *unit == u16::from(b'\\'));
@@ -448,7 +463,8 @@ impl Feed {
                 *part = self.real_name(&path).ok()?.0;
             }
         }
-        Some(parts.join(OsStr::new("\\")))
+        // A folder that is in capitals on the disk is so in every record, whatever that is about.
+        Some(parts.join(OsStr::new("\\"))).filter(|corrected| corrected != name)
     }
 
     /// The same event, about something new, or a touch of the nearest folder there is above it
@@ -819,13 +835,13 @@ mod tests {
             (r"x~1\f", Change::Appeared, "", Change::Unsure),
             (r"d\A~1\b\c", Change::Edited, "d", Change::Unsure),
         ] {
-            let event = feed.event(name.as_ref(), change, &|_| false);
+            let event = feed.event(name.as_ref(), false, change, &|_| false);
             if event != Some(Event::Name(folder.into(), expected)) {
                 wrong.push((name, event));
             }
         }
         let is_shut = feed.real_name(Path::new(r"d\shut~1")).is_err();
-        let event = feed.event(r"d\shut~1".as_ref(), Change::Edited, &|_| false);
+        let event = feed.event(r"d\shut~1".as_ref(), false, Change::Edited, &|_| false);
         drop(shut);
         fs::remove_dir_all(&root)?;
         assert!(wrong.is_empty(), "{wrong:?}");
@@ -2911,7 +2927,7 @@ mod tests {
     #[test]
     fn a_record_is_as_it_came_where_case_is_heeded_or_nobody_can_tell() -> TestResult {
         let mut held = Held::new()?;
-        for folder in ["cs", "a shut folder", "open"] {
+        for folder in ["cs", "a shut folder", "open", "SRC"] {
             fs::create_dir(held.root.join(folder))?;
         }
         heed_case(&held.root.join("cs"))?;
@@ -2954,6 +2970,7 @@ mod tests {
             (r"OPEN\IN.\ALONGN~1", None),
             (r"OPEN\IN \ALONGN~1", None),
             // There is nothing to correct.
+            (r"SRC\ALONGN~1", None),
             (r"ALONGF~1\ALONGN~1", None),
         ] {
             let found = held.feed.with_its_folders(name.as_ref());
@@ -2966,7 +2983,6 @@ mod tests {
 
         // One that leads nowhere is as it came too. In a folder that is in capitals on the disk
         // that is its right name.
-        fs::create_dir(held.root.join("SRC"))?;
         for (name, expected) in [(r"SRC\X~1", "SRC"), (r"OPEN\X~1", "OPEN")] {
             let bytes = record(0, FILE_ACTION_MODIFIED, name);
             let said = held.feed.next_events(&mut bytes.as_slice(), &|_| false)?;
