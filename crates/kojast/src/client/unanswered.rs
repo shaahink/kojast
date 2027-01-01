@@ -42,11 +42,15 @@ impl std::error::Error for Unanswered {}
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Why {
-    /// No engine runs, or none for this root.
+    /// No engine runs, or none for this root. This is not said while it is not known: if no
+    /// root was named and the only engine still starts, it is waited for until the deadline,
+    /// which is then [`Why::TimedOut`]; if the folder of the engines cannot be reached, that
+    /// is [`Why::Failed`].
     NoEngine {
         /// The root that was asked for, if one was.
         asked: Option<PathBuf>,
-        /// The roots that are served.
+        /// The roots that are served. An engine that has not said its root yet is not among
+        /// them: [`Unanswered::passed_over`] names its file.
         served: Vec<PathBuf>,
     },
     /// No root was named, and these are served.

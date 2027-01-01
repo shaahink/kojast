@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use super::Why;
 use crate::channel::system;
 use crate::protocol::{Hello, PROTOCOL, VERSION};
-use crate::walk::folder_on_disk;
+use crate::walk::{folder_on_disk, is_unreached};
 
 /// What the file of an engine says; see `serve.rs`.
 #[derive(Serialize, Deserialize)]
@@ -45,7 +45,8 @@ pub(crate) struct EngineFile {
 #[derive(Deserialize)]
 struct Version {
     protocol: u32,
-    /// Of the program. Not in those before 0.2.0, and another protocol may give it any form.
+    /// Of the program. Not in 0.1.0 and the first builds of 0.2.0-dev, and another protocol may
+    /// give it any form.
     #[serde(default)]
     version: serde_json::Value,
 }
@@ -72,7 +73,8 @@ impl Version {
 const EXTENSION: &str = "engine";
 
 /// How long a file that is held may be empty before a client that only looks which engines
-/// there are passes it over. An engine fills it within milliseconds.
+/// there are passes it over. An engine fills it within milliseconds. If it is the only one,
+/// the client goes on waiting for it: see [`the_only`].
 const TO_START: Duration = Duration::from_secs(2);
 
 /// The file for this root in `folder`. The hash is FNV-1a with 64 bits, written out here
@@ -86,8 +88,16 @@ pub(crate) fn engine_file(folder: &Path, resolved: &Path) -> PathBuf {
 }
 
 /// What the disk said about `path`, or `None` if nothing is there. `cannot` begins the error.
-fn on_disk<T>(cannot: &str, path: &Path, said: io::Result<T>) -> Result<Option<T>, String> {
+/// A share that cannot be reached is an error of its own: there may be engines on it.
+pub(crate) fn on_disk<T>(
+    cannot: &str,
+    path: &Path,
+    said: io::Result<T>,
+) -> Result<Option<T>, String> {
     match said {
+        Err(e) if is_unreached(&e) => Err(format!(
+            "cannot reach {path:?}, so whether an engine runs is not known: {e}"
+        )),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         said => said
             .map(Some)
@@ -113,6 +123,15 @@ pub(crate) fn read_engine_file(path: &Path) -> Result<Option<EngineFile>, String
 
 fn failed(why: impl Into<String>) -> Why {
     Why::Failed(why.into())
+}
+
+/// As good as no end, and a time that every system can count to from now.
+const LONGEST: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+
+/// When a question that begins now gives up. A caller may name any length, also
+/// `Duration::MAX`, which no system can add to its clock.
+pub(crate) fn deadline(give_up: Duration) -> Instant {
+    Instant::now() + give_up.min(LONGEST)
 }
 
 /// The time ran out while this was waited for.
@@ -229,20 +248,28 @@ fn look(path: &Path) -> Result<Look, String> {
     }
 }
 
-/// The files that are held, and the roots they are for, in the order of the roots. One
-/// that says nothing yet is waited for, not long. One that is of no use costs only its own
-/// engine: why is added to `passed_over`.
-fn running(
+/// What [`running`] found.
+#[derive(Default)]
+pub(crate) struct Running {
+    /// The files that are held, and the roots they are for, in the order of the roots.
+    all: Vec<(PathBuf, PathBuf)>,
+    /// Whether another is held and did not say its root in the time it was given.
+    one_starts: bool,
+}
+
+/// The engines that are found in `folder`. One that says nothing yet is waited for, not long.
+/// One that is of no use costs only its own engine: why is added to `passed_over`.
+pub(crate) fn running(
     folder: &Path,
     until: Instant,
     passed_over: &mut Vec<String>,
-) -> Result<Vec<(PathBuf, PathBuf)>, Why> {
+) -> Result<Running, Why> {
     let broken = |e: io::Error| failed(format!("cannot list {folder:?}: {e}"));
     let listed = on_disk("cannot list", folder, fs::read_dir(folder));
     let Some(items) = listed.map_err(failed)? else {
-        return Ok(Vec::new());
+        return Ok(Running::default());
     };
-    let mut all = Vec::new();
+    let (mut all, mut one_starts) = (Vec::new(), false);
     for item in items {
         let path = item.map_err(broken)?.path();
         if path.extension() != Some(EXTENSION.as_ref()) {
@@ -253,6 +280,7 @@ fn running(
             match look(&path) {
                 Ok(Look::Starting) if Instant::now() < until => thread::sleep(PAUSE),
                 Ok(Look::Starting) => {
+                    one_starts = true;
                     break Err(format!("{path:?} is held by an engine and says nothing"));
                 }
                 looked => break looked,
@@ -265,7 +293,37 @@ fn running(
         }
     }
     all.sort();
-    Ok(all.into_iter().map(|(root, path)| (path, root)).collect())
+    let all = all.into_iter().map(|(root, path)| (path, root)).collect();
+    Ok(Running { all, one_starts })
+}
+
+/// The file of the only engine that runs. While none is found but one that still starts, that
+/// one is waited for until the deadline, as if its root were named: that no engine runs would
+/// not be true. `passed_over` has what the last look passed over.
+fn the_only(folder: &Path, until: Instant, passed_over: &mut Vec<String>) -> Result<PathBuf, Why> {
+    loop {
+        passed_over.clear();
+        let Running {
+            mut all,
+            one_starts,
+        } = running(folder, until, passed_over)?;
+        match (all.pop(), all.is_empty()) {
+            (None, _) if one_starts => wait(until, "it is still starting")?,
+            (None, _) => {
+                return Err(Why::NoEngine {
+                    asked: None,
+                    served: Vec::new(),
+                });
+            }
+            (Some((path, _)), true) => return Ok(path),
+            (Some(last), false) => {
+                all.push(last);
+                return Err(Why::WhichRoot(
+                    all.into_iter().map(|(_, root)| root).collect(),
+                ));
+            }
+        }
+    }
 }
 
 /// Between two looks at what may change soon.
@@ -279,7 +337,8 @@ fn wait(until: Instant, why: &str) -> Result<(), Why> {
     Ok(())
 }
 
-/// That no engine runs for `root`, with those that do.
+/// That no engine runs for `root`, with those that do. One that still starts is not among
+/// them, and `passed_over` names its file: it is not the one for `root`, whose own file was looked at.
 fn no_engine(
     folder: &Path,
     root: Option<&Path>,
@@ -288,9 +347,9 @@ fn no_engine(
 ) -> Why {
     let asked = root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.into()));
     match running(folder, until, passed_over) {
-        Ok(all) => Why::NoEngine {
+        Ok(running) => Why::NoEngine {
             asked,
-            served: all.into_iter().map(|(_, root)| root).collect(),
+            served: running.all.into_iter().map(|(_, root)| root).collect(),
         },
         Err(why) => why,
     }
@@ -346,28 +405,18 @@ pub(crate) fn reach(
     if !is_there {
         return Err(no_engine(folder, root, until, passed_over));
     }
-    let (path, resolved) = if let Some((path, resolved)) = place {
-        (path, Some(resolved))
-    } else {
-        let mut all = running(folder, until, passed_over)?;
-        match (all.pop(), all.is_empty()) {
-            (None, _) => {
-                return Err(Why::NoEngine {
-                    asked: None,
-                    served: Vec::new(),
-                });
-            }
-            (Some((path, _)), true) => (path, None),
-            (Some(last), false) => {
-                all.push(last);
-                return Err(Why::WhichRoot(
-                    all.into_iter().map(|(_, root)| root).collect(),
-                ));
-            }
-        }
+    let (mut path, resolved) = match place {
+        Some((path, resolved)) => (path, Some(resolved)),
+        None => (the_only(folder, until, passed_over)?, None),
     };
     loop {
         let engine = match look(&path).map_err(failed)? {
+            // It has ended since it was found, and another may have begun.
+            Look::NoEngine if resolved.is_none() => {
+                wait(until, "it has ended")?;
+                path = the_only(folder, until, passed_over)?;
+                continue;
+            }
             Look::NoEngine => return Err(no_engine(folder, root, until, passed_over)),
             Look::Starting => {
                 wait(until, "it is still starting")?;
@@ -442,43 +491,4 @@ pub(crate) fn greet(
         )));
     }
     Ok(Engine { hello, lines })
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    /// W39-3. Windows says 53 if the machine does not answer and 67 if it has no such share,
-    /// and the standard library calls both "not found". The errors are made by hand: for 53
-    /// the system takes some 20 seconds.
-    #[test]
-    fn a_share_that_cannot_be_reached_is_not_taken_for_an_empty_place() {
-        let folder = Path::new("the folder");
-        let said = |code| {
-            let error = io::Error::from_raw_os_error(code);
-            on_disk::<()>("cannot look at", folder, Err(error))
-        };
-        for code in [53, 67] {
-            let why = said(code).err().unwrap_or_default();
-            for part in ["cannot reach", "the folder", "is not known"] {
-                assert!(why.contains(part), "{code}: {why:?}");
-            }
-        }
-        for code in [2, 3] {
-            assert_eq!(said(code), Ok(None), "nothing is there, {code}");
-        }
-    }
-
-    /// W39-3. The listing by itself: a client looks at the folder first, and the share can go
-    /// between the two. This machine has no such share, which the system says at once.
-    #[test]
-    fn engines_on_a_share_that_cannot_be_reached_are_not_listed_as_none() {
-        let folder = Path::new(r"\\localhost\kojast-no-such-share\engines");
-        let listed = running(folder, Instant::now(), &mut Vec::new());
-        let why = listed.map(drop).map_err(|why| why.to_string());
-        assert!(
-            why.as_ref().is_err_and(|why| why.contains("cannot reach")),
-            "{why:?}"
-        );
-    }
 }

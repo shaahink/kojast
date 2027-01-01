@@ -174,6 +174,7 @@ fn main() -> ExitCode {
                 Some(Why::WhichRoot(roots)) => {
                     (format!("; say which with --root:{}", list(roots)), 2)
                 }
+                Some(Why::TimedOut(_)) => ("; ask again in a moment".into(), 1),
                 _ => (String::new(), 1),
             };
             eprintln!("kojast: {e}{more}");
