@@ -92,7 +92,7 @@ struct Shortened {
     in_depth: bool,
     /// What the names had led to.
     files: BTreeSet<OsString>,
-    /// Whether nobody knows that of one of them.
+    /// Whether a short name went, and not only one of `there`.
     ask_all: bool,
 }
 
@@ -380,10 +380,9 @@ impl Feed {
                 // file below this one, which is not asked.
                 gone.in_depth |= !is_corrected
                     && (self.gone_through.contains(&part) || self.gone_through.len() >= MOST_NAMES);
-                // With such an entry, this may be about that, and what was seen to have the name
-                // can have lost it to another without a record. Then the next one is not about it.
-                // Nor is one in capitals about what another record has seen to have the name.
-                gone.ask_all |= is_corrected || was.is_none() || is_settled(&whole);
+                // Also if it is known which file it was: the listing has old sizes of all others that
+                // are losing theirs (`a_short_name_that_was_looked_up_hides_no_old_size_of_another_file`).
+                gone.ask_all = true;
                 gone.files.extend(was.map(|(name, _)| name));
                 // The rest is kept back, see `look_again`. A listing comes after the reads that
                 // are there already, so all of them come before the files are asked. And each
@@ -396,14 +395,10 @@ impl Feed {
                 // If the short name has gone to something else since the change, then what
                 // had it has an event of its own for that, or the short name has, as above.
                 Ok((real, id)) => {
-                    // With an entry, only that one is asked when the name goes, and not the others
-                    // in the folder that are losing theirs. So none is made that need not be.
-                    if !is_corrected {
-                        if self.led_to.len() >= MOST_LED_TO {
-                            self.led_to.pop_first();
-                        }
-                        self.led_to.insert(whole, (real.clone(), id));
+                    if self.led_to.len() >= MOST_LED_TO {
+                        self.led_to.pop_first();
                     }
+                    self.led_to.insert(whole, (real.clone(), id));
                     path.push(real);
                 }
                 Err(e) if is_last && is_gone(&e) => {
@@ -550,8 +545,8 @@ impl Feed {
     /// While a short name is being taken away, its folder has an old size and time of the file,
     /// and nothing is reported when that is over
     /// (`a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`). So the file is
-    /// looked at after the folder is read anew. If nobody knows which one it was, all are asked
-    /// first, and those that say something else are it; if none does, that is over, and a
+    /// looked at after the folder is read anew. Others in it can be losing theirs too, so all are
+    /// asked first, and those that say something else are it; if none does, that is over, and a
     /// listing from now on is right. That is dear, so it is done once for all names that went
     /// until nothing is awaited, and not for each read. A folder comes before what is in it.
     pub fn look_again(&mut self) -> io::Result<Vec<Event>> {
@@ -1864,7 +1859,7 @@ mod tests {
     }
 
     #[test]
-    fn a_short_name_that_was_looked_up_has_no_other_file_asked() -> TestResult {
+    fn a_short_name_that_goes_has_each_file_asked_once_though_it_was_looked_up() -> TestResult {
         let mut held = Held::new()?;
         for step in [
             "write one_long_name 1",
@@ -1874,9 +1869,11 @@ mod tests {
         ] {
             assert!(held.step(step)?, "{step}");
         }
+        // The first look had a marker of its own, and the next one makes another.
+        let files = fs::read_dir(&held.root)?.count() + 1;
         held.feed.asked.take();
         assert!(held.step("short one_long_name ")? && held.step("look")?);
-        assert_eq!(held.feed.asked.take(), 0);
+        assert_eq!(held.feed.asked.take(), files);
         assert!(held.wrong()?.is_empty());
         Ok(())
     }
@@ -2723,6 +2720,43 @@ mod tests {
                 Ok(None)
             });
             all_wrong.extend(wrong?.into_iter().map(|row| ("back", others.len(), row)));
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    /// #204. Something was written through the short name of `a long name`, so the feed has seen what
+    /// that leads to. When the name goes, the folder is listed while others in it are losing theirs,
+    /// and has old sizes of those.
+    #[test]
+    fn a_short_name_that_was_looked_up_hides_no_old_size_of_another_file() -> TestResult {
+        let mut all_wrong = Vec::new();
+        for (folder, others) in [("", 1), ("", 3), ("d", 1), ("d", 3)] {
+            let mut held = Held::new()?;
+            let at = held.root.join(folder);
+            fs::create_dir_all(&at)?;
+            let long = at.join("a long name");
+            let names = (0..others).map(|n| at.join(format!("some other long name {n}")));
+            let names = Vec::from_iter(names);
+            for file in names.iter().chain([&long]) {
+                fs::write(file, "")?;
+            }
+            held.catch_up()?;
+            for file in &names {
+                fs::write(file, "12345")?;
+            }
+            let strips = names.iter().map(|file| begin_to_strip(file));
+            let strips = strips.collect::<io::Result<Vec<_>>>()?;
+            held.catch_up()?;
+
+            fs::write(at.join("ALONGN~1"), "123")?;
+            held.catch_up()?;
+            let strip = begin_to_strip(&long)?;
+            held.catch_up()?;
+            drop((strips, strip));
+            held.catch_up()?;
+            let wrong = held.wrong()?.into_iter();
+            all_wrong.extend(wrong.map(|row| (folder, others, row)));
         }
         assert!(all_wrong.is_empty(), "{all_wrong:?}");
         Ok(())
