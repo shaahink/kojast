@@ -71,10 +71,6 @@ pub struct Feed {
     /// Folders in which something new was reported and that were there when the disk was asked,
     /// so that it is not asked for each new file. No guess about later: `forget_what_went`.
     there: BTreeSet<PathBuf>,
-    /// What the folders in capitals of this batch can mean, see `folders_in_capitals`. All that is
-    /// in a batch had happened before the first of them was asked for, and what has happened since
-    /// has a record of its own in a later one.
-    meant: BTreeMap<PathBuf, Vec<OsString>>,
     /// Which question fails: whether case is heeded, or what names there are.
     #[cfg(test)]
     fails: std::cell::Cell<Option<Question>>,
@@ -168,7 +164,6 @@ impl Feed {
             led_to: BTreeMap::new(),
             shortened: BTreeMap::new(),
             there: BTreeSet::new(),
-            meant: BTreeMap::new(),
             #[cfg(test)]
             fails: Default::default(),
             #[cfg(test)]
@@ -258,9 +253,6 @@ impl Feed {
             _ => events.iter().for_each(|event| self.forget_what_went(event)),
         }
         self.renamed = is_old.then_some(record.name);
-        if batch.is_empty() {
-            self.meant.clear();
-        }
         Ok(events)
     }
 
@@ -369,11 +361,8 @@ impl Feed {
                 let mut names = self.folders_in_capitals(&path, part);
                 let name = names.pop()?;
                 is_guess |= !names.is_empty();
-                others.extend(
-                    names
-                        .iter()
-                        .map(|name| (path.join(name), &parts[n + 1..], is_guess)),
-                );
+                let others_in = |name| (path.join(name), &parts[n + 1..], is_guess);
+                others.extend(names.iter().map(others_in));
                 path.push(name);
                 continue;
             }
@@ -472,19 +461,14 @@ impl Feed {
     /// it is taken as it is, and `above` is read with all below it: see `look_again`.
     fn folders_in_capitals(&mut self, above: &Path, name: &OsStr) -> Vec<OsString> {
         let whole = above.join(name);
-        if let Some(names) = self.meant.get(&whole) {
-            return names.clone();
-        }
-        let names = match self.names_in_any_case(above, name) {
+        match self.names_in_any_case(above, name) {
             Ok(names) => names,
             Err(e) if is_gone(&e) || self.is_refused(&whole) || self.is_refused(above) => vec![],
             Err(_) => {
                 self.shortened.entry(above.into()).or_default().in_depth = true;
-                return vec![name.to_os_string()];
+                vec![name.to_os_string()]
             }
-        };
-        self.meant.insert(whole, names.clone());
-        names
+        }
     }
 
     #[cfg(test)]
@@ -2707,36 +2691,6 @@ mod tests {
         }
     }
 
-    /// What is in a batch had all happened before the first of it was asked about.
-    #[test]
-    fn a_folder_in_capitals_is_asked_for_once_in_a_batch() -> TestResult {
-        let temp = Temp::new()?;
-        let (mut feed, ..) = Feed::open(&temp.0)?;
-        fs::create_dir(temp.0.join("d"))?;
-        fs::write(temp.0.join("d").join("a long name"), "")?;
-        let name = r"D\ALONGN~1";
-        let length = u32::try_from(record(0, 0, name).len())?;
-        let batch = [length, length, 0].map(|next| record(next, FILE_ACTION_MODIFIED, name));
-        let batch = batch.concat();
-        for _ in 0..2 {
-            let mut batch = batch.as_slice();
-            while !batch.is_empty() {
-                feed.next_events(&mut batch, &|_| false)?;
-            }
-            assert_eq!(
-                feed.looked_up.take(),
-                4,
-                "one for the folder, three for the file"
-            );
-        }
-        // A folder that comes in its place has another name.
-        fs::rename(temp.0.join("d"), temp.0.join("D"))?;
-        let bytes = record(0, FILE_ACTION_MODIFIED, name);
-        let said = feed.next_events(&mut bytes.as_slice(), &|_| false)?;
-        assert_eq!(said, [Event::Name(r"D\a long name".into(), Change::Edited)]);
-        Ok(())
-    }
-
     /// Where case is heeded, a record about a folder whose name has no small letter is about that
     /// folder as well, whatever else it can mean: the file whose short name goes is asked.
     #[test]
@@ -2807,6 +2761,18 @@ mod tests {
             feed.next_events(&mut bytes.as_slice(), &|_| false)?;
             let read = Event::Name(above.into(), Change::Unsure);
             assert!(feed.look_again()?.contains(&read), "{folder}");
+        }
+
+        // It can be spelled as it is, so that is asked too: a listing can have an old size.
+        for (question, folder) in [(Question::Case, "D"), (Question::Names, "cs/D")] {
+            let mut held = until_it_has_its_old_name(&[folder], folder, |_| Ok(()))?;
+            held.feed.fails.set(Some(question));
+            let folder = folder.replace('/', r"\");
+            let name = format!(r"{}\ALONGN~1", folder.to_uppercase());
+            let bytes = record(0, FILE_ACTION_MODIFIED, &name);
+            let said = held.feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+            let edited = Event::Name(Path::new(&folder).join("a long name"), Change::Edited);
+            assert_eq!(said, [edited], "{folder}");
         }
         Ok(())
     }
