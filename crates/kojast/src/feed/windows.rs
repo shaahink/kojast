@@ -2695,6 +2695,19 @@ mod tests {
             Ok(Some(begin_to_strip(folder)?))
         });
         all_wrong.extend(wrong?.into_iter().map(|row| ("its folder", 1, row)));
+        // Something else has written through the short name, which has led to the file since. When
+        // the record that it went is looked at, the file is back, and the short name is another's.
+        for others in [one, three] {
+            let wrong = beside_a_strip(("d", "d", others), (false, true), |held, made, long| {
+                fs::write(long.with_file_name("ALONGN~1"), "1234")?;
+                held.catch_up()?;
+                rename_by(&made, &long.with_file_name("backup of it"))?;
+                fs::write(long.with_file_name("a long name too"), "")?;
+                rename_by(&made, long)?;
+                Ok(None)
+            });
+            all_wrong.extend(wrong?.into_iter().map(|row| ("back", others.len(), row)));
+        }
         assert!(all_wrong.is_empty(), "{all_wrong:?}");
         Ok(())
     }
