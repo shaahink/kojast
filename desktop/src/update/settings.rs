@@ -44,6 +44,11 @@ pub fn frame_drawn(
     now: Instant,
 ) -> Vec<Effect> {
     gather(settings, sought, open);
+    if settings.has_file && settings.wrong.is_some() && !settings.is_due() {
+        // What could not be written was taken back: the file lacks nothing.
+        settings.wrong = None;
+        return vec![Effect::Redraw];
+    }
     if settings.not_before.is_some_and(|at| now < at) {
         return Vec::new();
     }
