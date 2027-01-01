@@ -34,6 +34,7 @@ impl HowRead {
 
 /// Why a text is not searched for.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Unread {
     /// It has too many words.
     TooManyWords(TooManyWords),

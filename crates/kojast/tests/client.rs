@@ -23,8 +23,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use denied::Denied;
 use kojast::{
-    Bounds, Client, Code, Kind, NotAnswered, PROTOCOL, Question, Service, Sort, State, Status,
-    View, Why, ask, watch_and_serve,
+    Bounds, Client, Code, Kind, PROTOCOL, Question, Service, Sort, State, Status, View, Why,
+    watch_and_serve,
 };
 use serde_json::Value;
 
@@ -508,16 +508,6 @@ fn a_client_may_have_the_longest_deadline_there_is() {
     );
 }
 
-/// W39-3. The same for the older form.
-#[test]
-fn the_older_ask_may_have_the_longest_deadline_there_is() {
-    let asked = ask(Path::new("no such folder"), None, "status", Duration::MAX);
-    assert!(
-        matches!(asked.answer, Err(NotAnswered::NoEngine { .. })),
-        "{asked:?}"
-    );
-}
-
 /// W39-3. The far deadline goes on into the system's own waits, and those take it.
 #[test]
 fn an_engine_answers_a_client_with_the_longest_deadline() -> Result<(), String> {
@@ -531,8 +521,6 @@ fn an_engine_answers_a_client_with_the_longest_deadline() -> Result<(), String> 
         ] {
             assert_eq!(client.search(&Question::new("file"))?.read()?.total(), 3);
         }
-        let asked = ask(&home.engines(), Some(&root), "status", Duration::MAX);
-        assert!(asked.answer.is_ok(), "{asked:?}");
         Ok(())
     })
 }

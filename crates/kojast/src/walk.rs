@@ -56,7 +56,7 @@ impl Found {
             Look::Entry(entry) => self.entries.push((path, entry)),
             Look::Nothing => {}
             Look::Unreadable(error) | Look::Failed(error) => {
-                self.failed.push(Problem { path, error })
+                self.failed.push(Problem::new(path, error))
             }
         }
     }
@@ -112,17 +112,14 @@ fn in_path_order(mut entries: Vec<(PathBuf, Entry)>) -> Vec<Row> {
         if entry.kind == Kind::Folder {
             open.extend(listings.remove(path));
         }
-        rows.push(Row {
-            path: std::mem::take(path),
-            entry: *entry,
-        });
+        rows.push(Row::new(std::mem::take(path), *entry));
     }
     // A path that was taken above is empty now. No entry has an empty path of its own: each
     // is a folder's path and a name.
     let left = entries
         .into_iter()
         .filter(|(path, _)| !path.as_os_str().is_empty());
-    rows.extend(left.map(|(path, entry)| Row { path, entry }));
+    rows.extend(left.map(|(path, entry)| Row::new(path, entry)));
     rows
 }
 
@@ -195,10 +192,7 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
                         io::ErrorKind::PermissionDenied => &mut found.refused,
                         _ => &mut found.failed,
                     };
-                    list.push(Problem {
-                        path: folder.clone(),
-                        error: e.to_string(),
-                    });
+                    list.push(Problem::new(folder.clone(), e.to_string()));
                 }
             }
         }
@@ -253,11 +247,11 @@ fn entry_of(meta: &fs::Metadata) -> io::Result<Entry> {
     } else {
         Kind::Other
     };
-    Ok(Entry {
+    Ok(Entry::new(
         kind,
-        size: (kind == Kind::File).then_some(meta.len()),
-        modified: unix_seconds(meta.modified()?).map_err(io::Error::other)?,
-    })
+        (kind == Kind::File).then_some(meta.len()),
+        unix_seconds(meta.modified()?).map_err(io::Error::other)?,
+    ))
 }
 
 /// What is at `path` now.
@@ -346,11 +340,7 @@ mod tests {
     fn a_folder_that_vanished_before_it_was_listed_is_gone() -> TestResult {
         let root = nowhere("folder");
         fs::create_dir(&root)?;
-        let folder = Entry {
-            kind: Kind::Folder,
-            size: None,
-            modified: 0,
-        };
+        let folder = Entry::new(Kind::Folder, None, 0);
         let mut all = Found::default();
         all.entries.push(("kept".into(), folder));
         all.entries.push(("gone".into(), folder));
@@ -368,13 +358,7 @@ mod tests {
     /// the engine.
     #[test]
     fn a_doubled_name_counts_once_and_a_doubled_folder_is_walked_once() {
-        let entry = |kind| {
-            Look::Entry(Entry {
-                kind,
-                size: None,
-                modified: 0,
-            })
-        };
+        let entry = |kind| Look::Entry(Entry::new(kind, None, 0));
         let (file, folder) = (entry(Kind::File), entry(Kind::Folder));
         let of = |looks: &[&Look]| {
             let names = looks.iter().map(|look| ("d".into(), (*look).clone()));
@@ -399,11 +383,7 @@ mod tests {
     /// As a disk that another system wrote can list them. `kojast index` ended with an error.
     #[test]
     fn a_name_that_is_not_one_here_is_failed_and_the_rest_is_indexed() -> TestResult {
-        let entry = |kind| Entry {
-            kind,
-            size: None,
-            modified: 0,
-        };
+        let entry = |kind| Entry::new(kind, None, 0);
         let names = [
             ("a:b", Kind::File),
             (r"a\b", Kind::File),
@@ -449,11 +429,7 @@ mod tests {
             ("d/a/y", Kind::File),
             ("b/c/x", Kind::File),
         ];
-        let entry = |kind| Entry {
-            kind,
-            size: None,
-            modified: 0,
-        };
+        let entry = |kind| Entry::new(kind, None, 0);
         let entries = |more: &[(&str, Kind)]| {
             let all = kinds.iter().chain(more);
             Vec::from_iter(all.map(|(path, kind)| (PathBuf::from(path), entry(*kind))))

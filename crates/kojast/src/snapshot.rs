@@ -104,10 +104,7 @@ impl Snapshot {
 }
 
 fn problems(all: &ProblemsByPath, most: usize) -> Problems {
-    let problem = |(path, error): (&PathBuf, &String)| Problem {
-        path: path.clone(),
-        error: error.clone(),
-    };
+    let problem = |(path, error): (&PathBuf, &String)| Problem::new(path.clone(), error.clone());
     Problems::of(all.iter().map(problem), most)
 }
 

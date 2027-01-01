@@ -22,7 +22,6 @@ use kojast_core::live::Live;
 use serde_json::{Value, json};
 
 use super::{Bounds, Complaints, Place, Service, attend, claim, drop_the_rest, system, write_all};
-use crate::ask::{Asked, NotAnswered, ask};
 use crate::client::reach::{engine_file, exchange, greet, reach, read_engine_file};
 use crate::protocol::{PROTOCOL, hello};
 use crate::questions::Questions;
@@ -52,6 +51,22 @@ fn limited(body: impl FnOnce() -> Fallible<()> + Send + 'static) -> Result<(), S
 
 fn soon() -> Instant {
     Instant::now() + LIMIT
+}
+
+/// What came of a line that was sent as it stands, where a [`Client`] makes its own.
+#[derive(Debug)]
+struct Asked {
+    answer: Result<Vec<u8>, Why>,
+    passed_over: Vec<String>,
+}
+
+fn ask(folder: &Path, root: Option<&Path>, request: &str, give_up: Duration) -> Asked {
+    let (until, mut passed_over) = (Instant::now() + give_up, Vec::new());
+    let answered = crate::client::reach::ask(folder, root, request, until, &mut passed_over);
+    Asked {
+        answer: answered.map(|(_, line)| line),
+        passed_over,
+    }
 }
 
 /// The client's end as the standard library reads and writes: a test has its own limit, so
@@ -195,7 +210,7 @@ impl Engine {
         Ok(system::open(&file, engine.pipe.as_deref())?)
     }
 
-    fn ask_within(&self, request: &str, give_up: Duration) -> Result<Vec<u8>, NotAnswered> {
+    fn ask_within(&self, request: &str, give_up: Duration) -> Result<Vec<u8>, Why> {
         ask(&self.service_folder(), Some(&self.root()), request, give_up).answer
     }
 
@@ -505,7 +520,7 @@ fn a_client_too_many_waits_and_gives_up_by_itself() -> Result<(), String> {
         let first = engine.connect()?;
         let _second = engine.connect()?;
         let refused = engine.ask_within("status", Duration::from_millis(300));
-        let Err(NotAnswered::Failed(why)) = refused else {
+        let Err(Why::Failed(why) | Why::TimedOut(why)) = refused else {
             return Err(format!("{refused:?}").into());
         };
         assert!(why.contains("no answer"), "{why}");
@@ -1488,7 +1503,7 @@ fn two_roots_with_one_file_are_not_taken_for_each_other() -> Result<(), String> 
         );
 
         let asked = ask(&run, Some(&root), "status", LIMIT);
-        let Err(NotAnswered::NoEngine { served, .. }) = asked.answer else {
+        let Err(Why::NoEngine { served, .. }) = asked.answer else {
             return Err(format!("{asked:?}").into());
         };
         assert_eq!(served, [Path::new("the other")]);
@@ -1560,7 +1575,7 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
         let held = held_with(&engine_file(&run, &root), later)?;
         let asked = ask(&run, Some(&root), "status", HOUR);
         assert!(
-            matches!(&asked.answer, Err(NotAnswered::Failed(why)) if why.contains("version 99")),
+            matches!(&asked.answer, Err(Why::Failed(why)) if why.contains("version 99")),
             "{asked:?}"
         );
         drop(held);

@@ -23,22 +23,17 @@ const PACKED_AT_ONCE: usize = 32;
 
 /// `folders` folders with `files` files in each.
 fn tree(folders: usize, files: usize) -> Vec<Row> {
-    let entry = |kind, size| Entry {
-        kind,
-        size,
-        modified: 0,
-    };
+    let entry = |kind, size| Entry::new(kind, size, 0);
     let mut rows = Vec::new();
     for i in 0..folders {
         let folder = PathBuf::from(format!("folder {i:04}"));
-        rows.extend((0..files).map(|j| Row {
-            path: folder.join(format!("File {j:05}.txt")),
-            entry: entry(Kind::File, Some(j as u64)),
+        rows.extend((0..files).map(|j| {
+            Row::new(
+                folder.join(format!("File {j:05}.txt")),
+                entry(Kind::File, Some(j as u64)),
+            )
         }));
-        rows.push(Row {
-            path: folder,
-            entry: entry(Kind::Folder, None),
-        });
+        rows.push(Row::new(folder, entry(Kind::Folder, None)));
     }
     rows
 }
@@ -65,7 +60,7 @@ fn packed(index: &SavedIndex) -> Result<Blocks> {
 /// Filled as a scan does it: a listing at a time, a folder before those in it.
 fn by_listing(index: &SavedIndex) -> Result<Blocks> {
     let mut listings = BTreeMap::<(usize, PathBuf), BTreeMap<_, _>>::new();
-    for Row { path, entry } in index.entries.rows() {
+    for Row { path, entry, .. } in index.entries.rows() {
         let folder = path.parent().ok_or("an entry without a folder")?;
         let name = path.file_name().ok_or("an entry without a name")?;
         let depth = folder.components().count();
@@ -167,13 +162,9 @@ fn the_standard_questions() -> Result<()> {
 }
 
 fn question(text: &str, sort: Sort, view: View) -> Query<'_> {
-    Query {
-        text,
-        sort,
-        limit: 100,
-        view,
-        problems: 0,
-    }
+    let mut query = Query::new(text);
+    (query.sort, query.view, query.limit) = (sort, view, 100);
+    query
 }
 
 /// Asks, builds the rows, and gives the total.
@@ -236,7 +227,7 @@ fn what_a_snapshot_costs() -> Result<()> {
         let mut held = None;
         let mut at = rows.iter().cycle();
         let put = times(rows.len(), || {
-            if let Some(Row { path, entry }) = at.next() {
+            if let Some(Row { path, entry, .. }) = at.next() {
                 let mut entry = *entry;
                 entry.modified ^= 1 + i64::from(is_held);
                 held = is_held.then(|| blocks.clone());

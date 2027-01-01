@@ -433,11 +433,7 @@ mod tests {
 
     /// Folders with files in them, and some that `tidy` hides.
     fn made_up(folders: usize, files: usize) -> Vec<Row> {
-        let entry = |kind, size| Entry {
-            kind,
-            size,
-            modified: 0,
-        };
+        let entry = |kind, size| Entry::new(kind, size, 0);
         let mut rows = Vec::new();
         for i in 0..folders {
             let folder = PathBuf::from(format!("folder {i:04}"));
@@ -448,19 +444,16 @@ mod tests {
                     2 => format!("Module {j}.js"),
                     _ => format!("File {j:05}.txt"),
                 };
-                Row {
-                    path: folder.join(name),
-                    entry: entry(Kind::File, Some((i * 31 + j * 7) as u64 % 5000)),
-                }
+                Row::new(
+                    folder.join(name),
+                    entry(Kind::File, Some((i * 31 + j * 7) as u64 % 5000)),
+                )
             }));
-            rows.push(Row {
-                path: folder.join(".DS_Store"),
-                entry: entry(Kind::File, Some(1)),
-            });
-            rows.push(Row {
-                path: folder,
-                entry: entry(Kind::Folder, None),
-            });
+            rows.push(Row::new(
+                folder.join(".DS_Store"),
+                entry(Kind::File, Some(1)),
+            ));
+            rows.push(Row::new(folder, entry(Kind::Folder, None)));
         }
         rows
     }
@@ -470,13 +463,10 @@ mod tests {
     }
 
     fn wanted(text: &str, sort: Sort, view: View, limit: usize) -> Result<Wanted> {
-        let query = Query {
-            text,
-            sort,
-            limit,
-            view,
-            problems: 0,
-        };
+        let mut query = Query::new(text);
+        query.sort = sort;
+        query.limit = limit;
+        query.view = view;
         Ok(Wanted::new(&query).map_err(|why| format!("{why:?}"))?)
     }
 

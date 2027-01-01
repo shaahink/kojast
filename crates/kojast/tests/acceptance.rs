@@ -111,7 +111,7 @@ type Tree = BTreeMap<PathBuf, (Kind, Option<(u64, i64)>)>;
 
 fn tree(index: &SavedIndex) -> Tree {
     let mut tree = Tree::new();
-    for Row { path, entry } in index.entries.rows() {
+    for Row { path, entry, .. } in index.entries.rows() {
         let details = entry.size.map(|size| (size, entry.modified));
         tree.insert(path, (entry.kind, details));
     }
@@ -154,13 +154,10 @@ fn result_paths(answer: &Answer) -> Vec<PathBuf> {
 /// Everything is shown, whatever the default view is.
 fn search<'a>(index: &'a SavedIndex, text: &str, sort: Sort, limit: usize, now: i64) -> Answer<'a> {
     let view = View::All;
-    let query = Query {
-        text,
-        sort,
-        limit,
-        view,
-        problems: 0,
-    };
+    let mut query = Query::new(text);
+    query.sort = sort;
+    query.limit = limit;
+    query.view = view;
     answered(index, &query, now)
 }
 
@@ -186,15 +183,13 @@ fn index_of(files: &[(&str, u64)]) -> SavedIndex {
 }
 
 fn entry(kind: Kind, size: Option<u64>) -> Entry {
-    Entry {
-        kind,
-        size,
-        modified: 0,
-    }
+    Entry::new(kind, size, 0)
 }
 
 fn saved(entries: BTreeMap<PathBuf, Entry>) -> SavedIndex {
-    let rows = entries.into_iter().map(|(path, entry)| Row { path, entry });
+    let rows = entries
+        .into_iter()
+        .map(|(path, entry)| Row::new(path, entry));
     let entries = match Index::from_rows(rows.collect()) {
         Ok(entries) => entries,
         Err(why) => unreachable!("a tree that a test made: {why}"),
@@ -468,10 +463,7 @@ fn problems_are_escaped_and_other_letters_are_not() -> TestResult {
     let bad: String = misleading().collect();
     let plain = "é\u{a0}\u{ae}\u{61b}\u{200a}\u{2010}\u{2027}\u{202f}\u{2070}\u{ff01}🦀";
     let mut index = index_of(&[(plain, 1)]);
-    let problem = Problem {
-        path: bad.clone().into(),
-        error: "no".into(),
-    };
+    let problem = Problem::new(bad.clone().into(), "no".into());
     index.refused.push(problem.clone());
     index.failed.push(problem);
     save(&index, &file)?;
@@ -684,10 +676,7 @@ fn a_limit_cuts_the_rows_and_the_answer_says_so() -> TestResult {
     let answer = serde_json::to_value(search(&index, "none", Sort::Path, 1, 0))?;
     assert_eq!(cut(&answer), (json!(0), json!(false), json!(1), Some(0)));
 
-    index.refused.push(Problem {
-        path: "b".into(),
-        error: "no".into(),
-    });
+    index.refused.push(Problem::new("b".into(), "no".into()));
     let answer = serde_json::to_value(search(&index, "a", Sort::Path, 1, 0))?;
     assert_eq!(cut(&answer), (json!(4), json!(true), json!(1), Some(1)));
     assert_eq!(answer["status"], "partial");
@@ -869,10 +858,7 @@ fn an_answer_from_a_saved_index_has_the_fields_of_a_live_one() -> TestResult {
     for field in ["pending", "unwatched_folders"] {
         assert_eq!(answer.get(field), Some(&Value::Null), "{field}");
     }
-    let problem = |path: &str| Problem {
-        path: path.into(),
-        error: "no".into(),
-    };
+    let problem = |path: &str| Problem::new(path.into(), "no".into());
     index.refused.push(problem("shut"));
     index.failed.push(problem("odd"));
     let answer = search(&index, "none", Sort::Path, 0, 1000);
@@ -890,10 +876,7 @@ fn a_long_list_of_problems_is_counted_and_cut_unless_asked_for() -> TestResult {
     let temp = TempDir::new()?;
     let file = temp.0.join("saved");
     let mut index = index_of(&[("a", 1)]);
-    let problem = |n: usize| Problem {
-        path: format!("shut {n:02}").into(),
-        error: "no".into(),
-    };
+    let problem = |n: usize| Problem::new(format!("shut {n:02}").into(), "no".into());
     index.refused.extend((0..11).map(problem));
     index.failed.extend((0..2).map(problem));
     save(&index, &file)?;
@@ -1119,13 +1102,10 @@ fn walked(files: &[&str]) -> Result<SavedIndex, Box<dyn Error>> {
 
 /// An answer as a program reads it.
 fn viewed(index: &SavedIndex, view: View, text: &str, sort: Sort, limit: usize) -> Value {
-    let query = Query {
-        text,
-        sort,
-        limit,
-        view,
-        problems: 0,
-    };
+    let mut query = Query::new(text);
+    query.sort = sort;
+    query.limit = limit;
+    query.view = view;
     json!(answered(index, &query, 0))
 }
 
@@ -1364,13 +1344,8 @@ fn tidy_agrees_with_the_model_on_generated_trees() {
         let is_shown = |path: &&PathBuf| !is_hidden_by_model(&entries, path);
         let expected: Vec<_> = entries.keys().filter(is_shown).cloned().collect();
         let index = saved(entries);
-        let query = Query {
-            text: "",
-            sort: Sort::Path,
-            limit: 0,
-            view: View::Tidy,
-            problems: 0,
-        };
+        let mut query = Query::new("");
+        query.view = View::Tidy;
         let answer = answered(&index, &query, 0);
         assert_eq!(result_paths(&answer), expected);
         hidden += index.entries.len() - expected.len();

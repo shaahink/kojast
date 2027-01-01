@@ -254,7 +254,7 @@ mod tests {
     }
 
     /// A question that gives up leaves no thread behind, because nothing that a question goes
-    /// through starts one: this file, all that is under `client/`, the older form over them,
+    /// through starts one: this file, all that is under `client/`,
     /// the system's part of the channel for every system, and the one function of `walk.rs`
     /// that resolves a root. They are read here, the folders by listing them, so a new file
     /// is read too.
@@ -262,7 +262,7 @@ mod tests {
     fn nothing_of_the_client_starts_a_thread() -> Result<(), Box<dyn std::error::Error>> {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
-        for file in ["client.rs", "ask.rs", "channel.rs"] {
+        for file in ["client.rs", "channel.rs"] {
             files.push(src.join(file));
         }
         files_below(&src.join("client"), &mut files)?;

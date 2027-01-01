@@ -10,7 +10,7 @@ use kojast_core::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 
 use crate::misleading::{is_misleading, write_json};
 use crate::protocol::{
-    Answer, Hello, Problems, Reply, Report, Request, SearchRequest, Status, Taken, Trust,
+    Answer, Hello, Problems, Reply, Report, SearchRequest, Status, Taken, Trust,
 };
 use crate::{Error, Index, SavedIndex};
 
@@ -30,28 +30,14 @@ pub struct Hints<'a> {
     pub all_problems: &'a str,
 }
 
-/// The line that asks an engine `query`, without its end. Every choice is in it, so that
-/// the defaults are those of the client.
-pub fn request(query: &Query) -> String {
-    let request = SearchRequest {
-        search: query.text.into(),
-        limit: query.limit,
-        view: query.view,
-        sort: query.sort,
-        problems: query.problems,
-    };
-    Request::Search(request).line()
-}
-
 impl<'a> From<&'a SearchRequest> for Query<'a> {
     fn from(request: &'a SearchRequest) -> Self {
-        Query {
-            text: &request.search,
-            sort: request.sort,
-            limit: request.limit,
-            view: request.view,
-            problems: request.problems,
-        }
+        let mut query = Query::new(&request.search);
+        query.sort = request.sort;
+        query.limit = request.limit;
+        query.view = request.view;
+        query.problems = request.problems;
+        query
     }
 }
 

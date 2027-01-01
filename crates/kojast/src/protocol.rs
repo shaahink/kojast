@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::answer::OUTPUT_BUFFER;
 use crate::misleading::{escaped, write_json};
-use crate::{Error, Kind, Problem, Row, View};
+use crate::{Error, Problem, Row, View};
 
 /// The version of the lines that a client and an engine send. What raises it, and what does
 /// not: `docs/versions.md`. It is 2 since a text is read by rules and no longer as letters alone.
@@ -191,6 +191,7 @@ fn default_view() -> View {
 
 /// Paths that something is wrong with: how many, and the first of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Problems {
     /// All of them.
     pub count: usize,
@@ -212,6 +213,7 @@ impl Problems {
 /// Whether the index has everything under its root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Status {
     /// No [`Reason`] applies. What that promises, and what not, is at [`Trust::status`].
     Complete,
@@ -223,6 +225,7 @@ pub enum Status {
 /// so, it is the first of them; the reasons name the others too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum State {
     /// The first scan is not finished.
     Scanning,
@@ -240,6 +243,7 @@ pub enum State {
 /// Why something may be missing from an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Reason {
     /// As [`State::Scanning`]. Work that waits is then part of the scan, and `Behind`
     /// is not given beside it.
@@ -269,6 +273,7 @@ pub(crate) struct Following {
 /// one place, `Trust::judge`. `T` is what an answer to a search has in the middle of them,
 /// [`Taken`]; the answer to `status` has nothing there. In JSON all of it is one object.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Trust<T> {
     /// Whether anything may be missing.
     ///
@@ -304,6 +309,7 @@ pub struct Trust<T> {
 
 /// Which folder an answer is about, and as of when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Taken {
     /// The indexed folder; every other path is relative to it.
     #[serde(with = "exact_path")]
@@ -743,13 +749,9 @@ fn write_row(out: &mut Vec<u8>, row: &Row) -> serde_json::Result<()> {
         rest = &rest[at + 1..];
     }
     out.extend_from_slice(rest);
-    let kind: &[u8] = match row.entry.kind {
-        Kind::File => br#"","kind":"file","size":"#,
-        Kind::Folder => br#"","kind":"folder","size":"#,
-        Kind::Link => br#"","kind":"link","size":"#,
-        Kind::Other => br#"","kind":"other","size":"#,
-    };
-    out.extend_from_slice(kind);
+    out.extend_from_slice(br#"","kind":""#);
+    out.extend_from_slice(row.entry.kind.word().as_bytes());
+    out.extend_from_slice(br#"","size":"#);
     match row.entry.size {
         Some(size) => write_number(out, size),
         None => out.extend_from_slice(b"null"),
@@ -967,12 +969,8 @@ impl Code {
     }
 }
 
-/// Why the engine could not answer, if its `line` has the field for it, whatever that holds.
-pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
-    Ok(refusal_in(line)?.map(|(words, _)| words))
-}
-
-/// As [`error_in`], with the code, if the line has one that this program knows.
+/// Why the engine could not answer, if its `line` has the field for it, whatever that holds;
+/// with the code, if the line has one that this program knows.
 pub(crate) fn refusal_in(line: &[u8]) -> Result<Option<(String, Option<Code>)>, serde_json::Error> {
     /// An `Option` alone would take a `null` for a field that is not there.
     fn there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<serde_json::Value>, D::Error> {
@@ -996,6 +994,7 @@ pub(crate) fn refusal_in(line: &[u8]) -> Result<Option<(String, Option<Code>)>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Kind;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -1054,7 +1053,7 @@ mod tests {
             scan_ms: None,
         };
         let line = to_line(&report, usize::MAX, "")?;
-        assert_eq!(error_in(&line)?, None);
+        assert_eq!(refusal_in(&line)?, None);
         let older: Older = serde_json::from_slice(&line)?;
         assert_eq!(
             (older.status, older.state),
@@ -1079,8 +1078,8 @@ mod tests {
         assert_eq!(read(&line("live", ""))?.results.len(), 1);
         let added = line("live", r#","new":{"a":[1]}"#);
         assert_eq!(read(&added)?.results.len(), 1);
-        assert_eq!(error_in(added.as_bytes())?, None);
-        assert!(error_in(line("live", r#","error":0"#).as_bytes())?.is_some());
+        assert_eq!(refusal_in(added.as_bytes())?, None);
+        assert!(refusal_in(line("live", r#","error":0"#).as_bytes())?.is_some());
         assert!(read(&line("resting", "")).is_err());
         assert!(read(&line("live", "").replace(r#""hidden":0,"#, "")).is_err());
         Ok(())
@@ -1110,20 +1109,16 @@ mod tests {
             (Kind::Other, None),
         ] {
             let modified = 0;
-            let entry = crate::Entry {
-                kind,
-                size,
-                modified,
-            };
+            let entry = crate::Entry::new(kind, size, modified);
             let path = "a".into();
-            let row = Row { path, entry };
+            let row = Row::new(path, entry);
             assert!(
                 length(&|| serde_json::to_string(&row))? >= LEAST_ROW,
                 "{row:?}"
             );
         }
         let (path, error) = (PathBuf::new(), String::new());
-        let problem = Problem { path, error };
+        let problem = Problem::new(path, error);
         assert_eq!(length(&|| serde_json::to_string(&problem))?, LEAST_PROBLEM);
         Ok(())
     }
@@ -1142,17 +1137,14 @@ mod tests {
             for kind in [Kind::File, Kind::Folder, Kind::Link, Kind::Other] {
                 for size in [None, Some(0), Some(9), Some(10), Some(u64::MAX)] {
                     for modified in [0, 9, 10, 99_999, 100_000, i64::MAX, -1, i64::MIN] {
-                        let entry = crate::Entry {
-                            kind,
-                            size,
-                            modified,
-                        };
+                        let entry = crate::Entry::new(kind, size, modified);
                         let path = path.clone();
-                        let row = Row { path, entry };
+                        let row = Row::new(path, entry);
                         let (mut short, mut long) = (Vec::new(), Vec::new());
                         write_row(&mut short, &row)?;
                         write_json(&mut long, &row)?;
                         assert_eq!(short, long, "{row:?}");
+                        assert_eq!(serde_json::from_slice::<Row>(&short)?, row);
                     }
                 }
             }
@@ -1168,12 +1160,17 @@ mod tests {
             br#"{"since":[1,{"a":2}],"error":"request not understood: no"}"#,
             br#" { "error" : "request not understood: no", "since" : 1 } "#,
         ] {
-            let (said, why) = (String::from_utf8_lossy(line), error_in(line)?);
-            assert_eq!(why.as_deref(), Some("request not understood: no"), "{said}");
+            let (said, why) = (String::from_utf8_lossy(line), refusal_in(line)?);
+            let words = why.map(|(words, _)| words);
+            assert_eq!(
+                words.as_deref(),
+                Some("request not understood: no"),
+                "{said}"
+            );
         }
         // An answer with a row that has this name is none.
         assert_eq!(
-            error_in(br#"{"total":1,"results":[{"path":"error"}]}"#)?,
+            refusal_in(br#"{"total":1,"results":[{"path":"error"}]}"#)?,
             None
         );
         Ok(())
