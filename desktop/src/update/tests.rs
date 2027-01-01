@@ -840,7 +840,30 @@ fn escape_closes_a_page_first_and_otherwise_puts_the_window_away() {
     assert!(model.screen.is_panel_open);
     // Where nothing would bring a hidden window back it is made small.
     let put_away = update(&mut self::model(), Message::Escape, now);
-    assert_eq!(put_away, [Effect::Minimize, FIRST_PAGE]);
+    assert_eq!(put_away, [Effect::Minimize]);
+}
+
+/// Where Escape can only make the window small (no icon, or Wayland), the system brings it
+/// back without a word to the window, and nothing would ask for the rows again.
+#[test]
+fn a_window_that_is_only_made_small_lets_go_of_nothing() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(5 * FIRST_ROWS)?;
+    model.results.picked = Some(FIRST_ROWS);
+    assert_eq!(
+        update(&mut model, Message::PutAway, now),
+        [Effect::Minimize]
+    );
+    assert!(!model.screen.presence.is_away);
+    let held = model.results.list.as_ref().map(|list| list.listing.len());
+    assert_eq!(held, Some(5 * FIRST_ROWS));
+    assert_eq!(model.results.picked, Some(FIRST_ROWS));
+    // Nor of one that comes while it is small.
+    let more = list_of("", 6 * FIRST_ROWS, 6 * FIRST_ROWS)?;
+    update(&mut model, Message::News(News::List(more)), now);
+    let held = model.results.list.as_ref().map(|list| list.listing.len());
+    assert_eq!(held, Some(6 * FIRST_ROWS));
+    Ok(())
 }
 
 #[test]

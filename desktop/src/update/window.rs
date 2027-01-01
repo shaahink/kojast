@@ -63,17 +63,17 @@ pub fn quit(engine: &mut Engine, open: &mut Screen) -> Vec<Effect> {
 }
 
 /// Puts the window away. Nothing ends; the rows beyond the first page are let go of, since
-/// the list is asked for again when the window is shown.
+/// the list is asked for again when the window is shown. Where nothing would show it again
+/// it is made small and lets go of nothing: the system brings such a window back without a
+/// word to it, and no list would be asked for.
 pub fn put_away(shown: &mut Results, open: &mut Screen) -> Vec<Effect> {
-    first_page(shown);
     let presence = &mut open.presence;
     presence.is_away = presence.can_return;
-    let leaves = match presence.is_away {
-        true => Effect::Hide,
-        // The system says of a window that is small that nothing of it is seen.
-        false => Effect::Minimize,
-    };
-    vec![leaves, Effect::Ask(Wish::FirstPage)]
+    if !presence.is_away {
+        return vec![Effect::Minimize];
+    }
+    first_page(shown);
+    vec![Effect::Hide, Effect::Ask(Wish::FirstPage)]
 }
 
 /// Lets go of the rows beyond the first page.
