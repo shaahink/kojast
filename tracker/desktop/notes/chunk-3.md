@@ -3,13 +3,14 @@
 Written by the builder of the chunk, and kept current with each commit. Nothing here is green
 unless a hosted run is named beside it.
 
-## For whoever goes on (written 2027-01-01, after DK-E2a; a second reader reads it next)
+## For whoever goes on (written 2027-01-01, after DK-E2a-fix; the chunk waits for chunk 2)
 
 **Where the chunk stands.** On `task/dk-c3`, over `phase-4` at `9477fb1`, in the draft pull
 request 150: W39 (`70becbc`), four repairs of what its second reader found (`67eb5eb`,
-`383fa0e`, `1da8876`, `cfb8382`; "W39-fix" below), DK-E6 (`f7101fd`) and DK-E2a (`bec34e2`,
-with its hosted runs under "DK-E2a" below). The reader's second
-look said **holds** at `e5c66b1`; its three small points are `cfb8382`. A finding is repaired in
+`383fa0e`, `1da8876`, `cfb8382`; "W39-fix" below), DK-E6 (`f7101fd`), DK-E2a (`bec34e2`) and
+the repairs of what its reader found (`d92af24` to `58e8ae1`; "DK-E2a-fix" below). The second
+look at W39 said **holds** at `e5c66b1`; its three small points are `cfb8382`. The reader of
+DK-E2a said **holds** at `bec34e2`. A finding is repaired in
 a new commit, `DK-C3: W39-fix, ...`; a pushed commit is never rewritten. `task/dk-c3-wip` is an
 older copy of W39 in pieces and is of no use any more.
 
@@ -18,17 +19,15 @@ older copy of W39 in pieces and is of no use any more.
 | W39: `kojast search` and `kojast status` through the client | Done, `70becbc`; read twice, `holds` |
 | The reader's findings, both looks | Repaired, each with a test seen red: "W39-fix" below. **Two things are said and not repaired:** a root that a person types on Windows is resolved on the disk (X-DK-C3-5), and a folder of engines on a share that does not answer is still told as "no engine" (X-DK-C3-6) |
 | DK-E6: `status` names the process and the scan's times | Done, `f7101fd`: "DK-E6" below |
-| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | Done, `bec34e2`, and **not yet read by a second reader:** "DK-E2a" below, with what ran where. What the reader is asked stands at its end |
-| **The window's hosted check at `bec34e2`** | **Red on the merge with today's `phase-4`, in one test, by the number 2 in one recorded picture;** green on the commit's own tree. Nothing under `desktop/` may be changed here, so it is the orchestrator's to decide: "DK-E2a", "The window's check" |
-| The lines outside tests | `tracker/phase-4/notes/DK-C3.md`: 1,626 for the chunk, of 1,080 expected; the stop line for the chunk is 2,160. DK-E2a has 390 of 350 expected (its stop line is 700) |
+| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | Done, `bec34e2`; read once, `holds`, with seven findings. Six are repaired: "DK-E2a-fix" below. The seventh is the next row |
+| **The window's hosted check, from `bec34e2` on** | **Red on the merge with `phase-4`, in one test, by the number 2 in one recorded picture;** green on each commit's own tree. Ruled by the orchestrator: chunk 2 draws that line as a fixed word and lands first; nothing is changed here. "DK-E2a", "The window's check" |
+| The lines outside tests | `tracker/phase-4/notes/DK-C3.md`: 1,654 for the chunk, of 1,080 expected; the stop line for the chunk is 2,160. DK-E2a has 390 of 350 expected (its stop line is 700), and its repairs 28 |
 | `tracker/phase-4/notes/DK-C3.md` | **At its forty lines.** A new row needs one taken out. The parser's own choices have no row there for that reason: "DK-E2a", "Decided" |
 
-**Next, in order:** (0) the orchestrator decides how the window's recorded picture follows the
-number 2 ("DK-E2a", "The window's check"); (1) a second reader reads DK-E2a: it changes the protocol's number and how
-a text is read; a finding is repaired as `DK-C3: DK-E2a-fix, ...`; (2) before each push `git
+**Next, in order:** (1) chunk 2 lands, and with it the window's picture no longer holds the
+number; (2) DK27 and W39-2, neither begun, which need chunk 2 landed; (3) before each push `git
 fetch origin` and `tools/outgoing.ps1`; no rebase, since the branch is pushed (the landing
-script rebases in its own clone); (3) the chunk stops before DK27 and W39-2, which need chunk 2
-landed.
+script rebases in its own clone).
 
 **The red branch, `task/dk-c3-red`, has three more commits over `d7bed11`:** the tree of W39 as
 pushed, the red test of the first repair alone (`cdbba11`), and the same over `phase-4` as it
@@ -468,22 +467,22 @@ is at its forty lines; `docs/matches.md` states each as a rule.
 - **390 lines outside tests against 350 expected** (the stop line is 700): `question.rs` 236,
   `protocol.rs` 36, `watcher.rs` 37, the rest under 25 each; 99 went.
 
-**Each test with the line it guards.** "Stub" is the red run before the rules were written, with
+**Each test with the line it guards,** the lines as in `58e8ae1`. "Stub" is the red run before the rules were written, with
 `not_a_word` answering "a word" for everything; a fault is one of the five below.
 
 | Test | The line it guards | Seen red |
 |---|---|---|
-| `a_sign_outside_quotes_is_refused_and_named` (`question.rs`) | `question.rs:208`, the sign that is named | Stub |
-| `a_word_and_a_colon_is_refused_whatever_the_word` | `question.rs:194` and `word_with_colon` (`228`) | Stub; and once more while the rules were written, when `a:` was taken for a drive: the test now asks `ab:` and the drive has its own (`Z:`) |
-| `a_form_that_is_not_built_yet_is_refused_by_its_name` | `FORMS`, and `*.ending` at `question.rs:202` | Stub |
-| `a_full_path_is_a_folder_in_quotes_too_and_refused_by_name` | `question.rs:187`, which stands before the quotes are looked at | Stub |
-| `a_part_of_a_path_is_refused` | `question.rs:211` | Stub |
-| `in_quotes_every_sign_is_a_letter` | `question.rs:191` | Fault 1 |
+| `a_sign_outside_quotes_is_refused_and_named` (`question.rs`) | `question.rs:221`, the sign that is named | Stub |
+| `a_word_and_a_colon_is_refused_whatever_the_word` | `question.rs:207` and `word_with_colon` (`241`) | Stub; and once more while the rules were written, when `a:` was taken for a drive: the test now asks `ab:` and the drive has its own (`Z:`) |
+| `a_form_that_is_not_built_yet_is_refused_by_its_name` | `FORMS`, and `*.ending` at `question.rs:215` | Stub |
+| `a_full_path_is_a_folder_in_quotes_too_and_refused_by_name` | `question.rs:200`, which stands before the quotes are looked at | Stub |
+| `a_part_of_a_path_is_refused` | `question.rs:224` | Stub |
+| `in_quotes_every_sign_is_a_letter` | `question.rs:204` | Fault 1 |
 | `every_word_that_is_named_stands_in_the_name_of_every_row`: seven texts against ten made-up names, the words and the totals | `words.rs:27` and `search.rs:115`: what is named and what is looked for come from one reading | Faults 1 and 2 |
 | `a_word_said_again_is_named_once_and_the_longest_first` | The order and the dropping of repeats in `read` | Not by this builder: the old test, moved |
 | The three tests of `words.rs` | `looked_for` | Fault 2 |
 | `a_sign_that_is_not_built_is_refused_and_named`, `the_same_sign_in_quotes_is_searched_as_letters`, `an_answer_says_how_it_was_read`, `the_first_line_says_protocol_2` (`tests/serve.rs`); `a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built` (`tests/client.rs`) | The engine and the client, end to end | On the red branch, `d7bed11`, hosted run 53095680016; the first, the second and the last again by faults 0 and 1 |
-| `with_json_an_error_of_the_engine_is_passed_on_with_its_code` (`tests/serve.rs`): the passed-on line is the engine's own, byte for byte | `main.rs:441` | Fault 3, and fault 0 |
+| `with_json_an_error_of_the_engine_is_passed_on_with_its_code` (`tests/serve.rs`): the passed-on line is the engine's own, byte for byte | `main.rs:443` | Fault 3, and fault 0 |
 | `an_answer_too_large_says_how_else_to_get_it_as_in_version_1` | The same, for `too_large` | Fault 3 |
 | `what_is_not_built_is_an_error_with_its_code_and_in_quotes_it_is_letters` (`tests/watch.rs`): the bytes of seven errors on the engine's own input | `protocol.rs:919` and the words of `NotBuilt` | Faults 0 and 1 |
 | `a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest` (`tests/acceptance.rs`) | `answer.rs:88`, `128`, `166`; `error.rs` | Faults 0 and 1 |
@@ -495,17 +494,18 @@ byte with their copies afterwards):
 
 | Fault | The change | What went red |
 |---|---|---|
-| 1, the plan's first: **a sign inside quotes is refused** | `question.rs:191` to `193` taken out (`if is_quoted { return None; }`) | `in_quotes_every_sign_is_a_letter` (`"a|b"`: "| (or) is not built"), `every_word_that_is_named_...`, `the_same_sign_in_quotes_is_searched_as_letters`, the test of `tests/watch.rs` at its quoted text, the test of `tests/acceptance.rs` |
+| 1, the plan's first: **a sign inside quotes is refused** | `question.rs:204` to `206` taken out (`if is_quoted { return None; }`) | `in_quotes_every_sign_is_a_letter` (`"a|b"`: "| (or) is not built"), `every_word_that_is_named_...`, `the_same_sign_in_quotes_is_searched_as_letters`, the test of `tests/watch.rs` at its quoted text, the test of `tests/acceptance.rs` |
 | 2, the plan's second: **a word is listed in `read` that does not stand in a row's name** | `words.rs:27` turned, so that a word that is *not* within another is dropped from the search while `read` still names it | `every_word_that_is_named_...` (`"a|b" RS b.`: 2 rows and not 1), the three tests of `words.rs`; and **`cargo xtask churn --seed 1 --shadow` ended with 3:** "kojast watch names the word "d", which "bulk1" lacks". **`an_answer_says_how_it_was_read` stayed green:** its one file holds both of its words |
 | 0: nothing is refused | `not_a_word` answers "a word" at once | The tests of `tests/serve.rs`, `tests/watch.rs`, `tests/client.rs` and `tests/acceptance.rs` that were written after the rules, and the red branch's two of the sign |
-| 3: the error is not passed on | `main.rs:441` prints nothing | `with_json_an_error_of_the_engine_is_passed_on_with_its_code`, `an_answer_too_large_...` |
+| 3: the error is not passed on | `main.rs:443` prints nothing | `with_json_an_error_of_the_engine_is_passed_on_with_its_code`, `an_answer_too_large_...` |
 | 4: the watcher compares nothing | `watcher.rs:399` never finds a word | `a_word_of_read_that_a_row_lacks_is_seen_and_so_is_no_read` |
 
 **Not done, and not checked.**
 
 - **The window's hosted check is not green at this commit,** which the plan asks of it: "The
   window's check" below. Not repaired.
-- **Linux was not run locally.** The hosted Linux jobs stand in (the table below).
+- **Linux was not run locally** at `bec34e2`, and so the long check of the blocks, which the gate
+  does not run, was red there unseen: "DK-E2a-fix", finding 1.
 - **Nothing was measured on a quiet machine.** The quick look below is rough by the brief.
 - **A search of a saved index passes no code on** (above).
 - **`misread` passes over a row whose name is not Unicode,** and compares in lower case letter
@@ -551,7 +551,8 @@ the picture is recorded again in a tree that has both (`KOJAST_RECORD_PICTURES`,
 comment says), or the drawn state names a number of its own, so that no number of the engine
 is in a picture. Neither is this task's to make: nothing under `desktop/` is changed here, and
 this branch does not hold that tree (it is not rebased). The same state names the window's own
-version, so a rise of the version will do the same. **Not repaired; the orchestrator decides.**
+version, so a rise of the version will do the same. **Ruled by the orchestrator:** chunk 2 draws
+that line as a fixed word and lands first; until then the two jobs stay red in this one test.
 
 **The quick look** (plan, section 6), once, rough: the owner's machine was in use, and nothing
 was measured on a quiet machine. `pwsh tools/quick-look.ps1 -Builds 9477fb1,bec34e2 -Root <the
@@ -578,3 +579,61 @@ W39 and DK-E6 are in the difference too. Medians of the four rounds:
   slower search from the order within a round or from the machine.
 - **Not done:** a second take with the builds in the other order, which would tell; the brief
   allows one. DK-O1, the optimising round, measures on a quiet machine.
+
+## DK-E2a-fix
+
+The second reader read DK-E2a at `bec34e2` and said `holds`, with seven findings; the comment is
+on pull request 150. Six are repaired here, and the seventh (the window's picture) is ruled. The
+lines are as in `58e8ae1`.
+
+| # | What was found | Repaired by | The test, and how it was seen red | The line it guards |
+|---|---|---|---|---|
+| 1 | The long check of the blocks at the usual limits was red on Linux: it asked a quoted part of a name that begins with two backslashes, a full path, which is rightly refused | `d92af24`, `b4f4d84`: every branch of `some_text` begins such a text at the last of these backslashes (`in_quotes`) | The long check itself, and `every_made_up_text_can_be_asked_for` in the ordinary tests: red in the container with that loop taken out by hand (`below a folder is not built`). Where a backslash separates it has no such name and only asks | `blocks/check/made_up.rs:253` |
+| 2 | The comment on `watch`, the reference for the lines, was that of protocol 1 | `58e8ae1`: `read`, `unsupported`, and a text that is not built among what is an error | None: words | |
+| 3 | A refusal put the typed term on the terminal as it was | `d8ca9b3`: escaped as `read as:` does it, in the words of `NotBuilt`, so for an engine and a saved index alike. A backslash and quotes stay as they are | `a_refusal_escapes_the_letters_that_a_terminal_acts_on`, and a fourth text in `a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest`. Both red on Windows before the change | `question.rs:79` |
+| 4 | The lines "passed over: ..." stand before the line of JSON, which nothing said | `58e8ae1`: the usage and `docs/architecture.md`, section 7: a program takes the line that begins with `{`. The order is as it was | None: words | |
+| 5 | The usage did not say that a saved index refuses the same texts | `58e8ae1`: it does, in words alone, with no code, also with `--json` | None: words; `a_saved_index_refuses_...` holds that it refuses | |
+| 6 | No test saw `found` without its call of `misread` | `0da2aa9` | `an_answer_whose_read_is_wrong_is_not_taken_for_found`. Red on Windows with the call taken out by hand: "it was found" | `watcher.rs:268` |
+
+**Finding 1, before and after,** in the Linux container, 100 seeds of 200 steps (`cargo test
+--locked --release -p kojast-core --lib ... -- --ignored --nocapture`):
+
+| Tree | Result |
+|---|---|
+| `8e8f28c`, before | Red after 210 s: `below a folder is not built: \\\\:` (as the error is printed, its backslashes doubled) |
+| `d92af24` | Green: "seeds 1..=100 of 200 steps, no difference", with every test of `blocks::check`, in 384 s |
+
+**What the check compares now, against what it asked at `f89b4f4`.** Counted in a copy of the
+tree that made each text both ways from the same random numbers: of 40,000 made-up texts,
+
+- 39,441 are the same, letter for letter;
+- 559 (1.4 in a hundred) are written otherwise. These are all that `f89b4f4` asked and the
+  parser refuses;
+- of the 559, 555 name the same words as at `f89b4f4`, now in quotes, so they ask the same. At
+  `bec34e2` a part with a sign and a space was asked as one word; it is two again;
+- 4 (1 in 10,000) name other words: each held two backslashes at the beginning of a word, and now
+  begins at the last of them. They are still a part of the same name.
+
+So no kind is lost but the one that the product refuses: a word that begins with two
+backslashes. A name that holds two is still made and still asked for, and 422 of the texts begin
+with one backslash in quotes. `in_quotes` takes nothing else out, so a text in quotes that is
+refused for any other reason still ends the check.
+
+**Which hosted job runs it:** none of a pull request, and not the full gate. `blocks-full`, by
+hand, and the nightly run (on `main`'s tree, so not on this one) do, on both systems.
+
+| Commit | `linux`, `windows` | The window's check: `every commit` green; the two others red in the one picture test and in nothing else |
+|---|---|---|
+| `d92af24` | 53127656126: **red**, in `cfg_for_a_system_only_in_listed_files` alone: the new test had a `cfg(unix)`. Repaired by `b4f4d84` | 53127656131 |
+| `b4f4d84` | 53128179172, green | 53128179022 |
+| `d8ca9b3` | 53128633351, green | 53128633346 |
+| `0da2aa9` | 53129238073, green | 53129238071 |
+| `58e8ae1` | 53129931921, green | 53129931875 |
+
+The full gate at `58e8ae1`: run 53129985592, green on both systems. `blocks-full`: run 53127651627 at
+`d92af24` and run 53129999456 at `58e8ae1`, green on both systems.
+
+**Not done, and not checked.** No figure was taken: a search runs through no changed line, only a
+refusal does. The words of a refusal in JSON now hold the escape as text (`\\u{202e}`), not the
+letter. The order of the lines under 4 has no test. Nothing under `desktop/` was changed or run
+here but by the hosted check.
