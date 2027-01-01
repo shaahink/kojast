@@ -2,19 +2,22 @@
 //! that was drawn is read, and every message the views gave back. No window, no engine and
 //! no thread.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::top;
+use super::{look, top};
 use crate::args::Connect;
 use crate::engine::answers::Refusal;
 use crate::engine::link::{Engine, Start, Whose};
-use crate::engine::tests::{list_of, seen_of};
+use crate::engine::tests::{list_from, list_of, seen_from, seen_of};
 use crate::engine::{Cause, News};
 use crate::format::{self, Steady};
 use crate::message::Message;
 use crate::model::{Model, Phase, Search};
 use crate::process::Usage;
+use crate::script::picture;
 use crate::update::update;
+use kojast::View;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -210,5 +213,245 @@ fn the_list_says_what_it_drew_once_and_no_view_speaks_in_a_quiet_frame() -> Test
     told(&mut model, News::List(renewed));
     let (_, messages) = drawn(&ctx, &model);
     assert!(messages.iter().any(rows), "{messages:?}");
+    Ok(())
+}
+
+/// The size of the window's pictures, in pixels and in points.
+const SIZE: [usize; 2] = [1180, 720];
+
+/// When the pictures' index was taken and every entry of it last changed, in seconds.
+const TAKEN_AT: i64 = 1_772_600_760;
+
+/// The made-up tree of the pictures, as an engine lists it by path: each entry with its
+/// kind and its size. Names that nobody has.
+const TREE: [(&str, &str, u64); 16] = [
+    ("atlas", "folder", 0),
+    ("atlas/.git", "folder", 0),
+    ("atlas/.git/config", "file", 120),
+    ("atlas/readme.md", "file", 1200),
+    ("atlas/src", "folder", 0),
+    ("atlas/src/main.rs", "file", 5000),
+    ("atlas/src/report.rs", "file", 900),
+    ("music", "folder", 0),
+    ("music/evening report.flac", "file", 3_000_000),
+    ("reports", "folder", 0),
+    ("reports/annual report 2025.txt", "file", 2048),
+    ("reports/annual report 2026.txt", "file", 4096),
+    ("reports/figures.csv", "file", 70_000),
+    ("reports/notes on the report.md", "file", 300),
+    ("web", "folder", 0),
+    ("web/package.json", "file", 400),
+];
+
+/// What every answer of the pictures' engine begins with: a live index that is whole, or
+/// one that could not list a folder.
+fn trust(is_whole: bool) -> String {
+    let (status, reasons, refused) = match is_whole {
+        true => ("complete", "", r#"{"count":0,"first":[]}"#.to_string()),
+        false => (
+            "partial",
+            r#""denied""#,
+            r#"{"count":1,"first":[{"path":"atlas/sealed","error":"a made-up refusal"}]}"#
+                .to_string(),
+        ),
+    };
+    format!(
+        r#""status":"{status}","state":"live","reasons":[{reasons}],"pending":0,"unwatched_folders":{{"count":0,"first":[]}},"refused_folders":{refused},"failed_entries":{{"count":0,"first":[]}}"#
+    )
+}
+
+/// The engine's answer to a search of the tree in `view`: the entries that `keeps` keeps,
+/// and how many the view hides.
+fn found(keeps: impl Fn(&str) -> bool, view: View, hidden: usize, is_whole: bool) -> String {
+    let rows = TREE.iter().filter(|(path, _, _)| keeps(path));
+    let rows: Vec<String> = rows
+        .map(|(path, kind, size)| {
+            let size = match *kind {
+                "file" => size.to_string(),
+                _ => "null".to_string(),
+            };
+            format!(r#"{{"path":"{path}","kind":"{kind}","size":{size},"modified":{TAKEN_AT}}}"#)
+        })
+        .collect();
+    let view = match view {
+        View::All => "all",
+        View::Tidy => "tidy",
+    };
+    format!(
+        r#"{{{},"root":"made up","taken_at":{TAKEN_AT},"age_seconds":0,"total":{},"truncated":false,"limit":200,"view":"{view}","hidden":{hidden},"results":[{}]}}"#,
+        trust(is_whole),
+        rows.len(),
+        rows.join(",")
+    )
+}
+
+/// The name of a path: what the engine matches.
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// A window with an engine of its own for the folder `made up`, whose status has come,
+/// drawn steady.
+fn with_an_engine(is_whole: bool) -> Result<Model, String> {
+    let mut model = model();
+    let engine = Engine {
+        root: "made up".into(),
+        whose: Whose::Own {
+            program: "kojast".into(),
+            process: 1,
+        },
+        note: None,
+        version: Some(crate::VERSION.into()),
+        protocol: Some(kojast::PROTOCOL),
+    };
+    told(&mut model, News::Engine(engine));
+    let status = format!(
+        r#"{{{},"entries":16,"marker":null,"events":3,"lost":0}}"#,
+        trust(is_whole)
+    );
+    told(
+        &mut model,
+        News::Status(seen_from(&status, Usage::default())?),
+    );
+    update(&mut model, Message::Steady, Instant::now());
+    Ok(model)
+}
+
+/// The six designed states of the window, each with the name of its picture: without a
+/// folder, with a list, with no match, with the panel about an index that is not whole,
+/// with the help, and in the tidy view. Each is reached as a person reaches it: by what
+/// the engine tells and by messages.
+fn states() -> Result<Vec<(&'static str, Model)>, String> {
+    let now = Instant::now();
+    let search = Search::new("kojast".into(), Connect::Auto, String::new());
+    let mut no_folder = Model::new(search, None);
+    update(&mut no_folder, Message::Steady, now);
+
+    let mut list = with_an_engine(true)?;
+    update(&mut list, Message::TextChanged("report".into()), now);
+    let names_report = |path: &str| name_of(path).contains("report");
+    let reports = found(names_report, View::All, 0, true);
+    told(&mut list, News::List(list_from("report", &reports)?));
+    update(&mut list, Message::Picked(2), now);
+
+    let mut no_match = with_an_engine(true)?;
+    update(
+        &mut no_match,
+        Message::TextChanged("no such name".into()),
+        now,
+    );
+    let none = found(|_| false, View::All, 0, true);
+    told(&mut no_match, News::List(list_from("no such name", &none)?));
+
+    let mut panel = with_an_engine(false)?;
+    let all_of_a_part = found(|_| true, View::All, 0, false);
+    told(&mut panel, News::List(list_from("", &all_of_a_part)?));
+    update(&mut panel, Message::PanelToggled, now);
+
+    let mut help = with_an_engine(true)?;
+    let all = found(|_| true, View::All, 0, true);
+    told(&mut help, News::List(list_from("", &all)?));
+    update(&mut help, Message::HelpToggled, now);
+
+    let mut tidy = with_an_engine(true)?;
+    update(&mut tidy, Message::ViewChosen(View::Tidy), now);
+    let kept = found(|path| !path.contains(".git"), View::Tidy, 2, true);
+    let mut kept = list_from("", &kept)?;
+    kept.asked.view = View::Tidy;
+    told(&mut tidy, News::List(kept));
+
+    Ok(vec![
+        ("1-no-folder.png", no_folder),
+        ("2-list.png", list),
+        ("3-no-match.png", no_match),
+        ("4-panel.png", panel),
+        ("5-help.png", help),
+        ("6-tidy.png", tidy),
+    ])
+}
+
+/// Draws the model into a plain buffer, with no window: three frames a second apart, so
+/// that what is laid out from the right has its room, the search box has the keyboard, and
+/// the page of help has faded in. The pixels of the last frame, four bytes each.
+fn picture_of(model: &Model) -> Vec<u8> {
+    let ctx = egui::Context::default();
+    look::set(&ctx);
+    let [width, height] = SIZE;
+    let screen =
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+    let mut renderer = egui_cpu::Renderer::new(egui_cpu::ColorFieldOrder::Rgba);
+    let mut pixels = vec![[0u8; 4]; width * height];
+    for frame in 1..=3 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(f64::from(frame)),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| super::draw(model, ui, &mut Vec::new()));
+        let mut buffer = egui_cpu::BufferMutRef::new(&mut pixels, width as u32, height as u32);
+        let unknown = egui_cpu::BufferState::Unknown;
+        renderer.render(&mut buffer, unknown, &ctx, &mut output);
+    }
+    pixels.into_iter().flatten().collect()
+}
+
+/// The pixels of a recorded picture, if it has the size of the window's pictures.
+fn recorded(file: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file)?));
+    let mut reader = decoder.read_info()?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or("a picture too large to read")?;
+    let mut pixels = vec![0; size];
+    let info = reader.next_frame(&mut pixels)?;
+    let is_ours = (info.width as usize, info.height as usize) == (SIZE[0], SIZE[1]);
+    let is_ours = is_ours && info.color_type == png::ColorType::Rgba;
+    pixels.truncate(info.buffer_size());
+    is_ours
+        .then_some(pixels)
+        .ok_or("not a picture of the window".into())
+}
+
+/// Where two pictures of the window differ, if they do.
+fn difference(one: &[u8], two: &[u8]) -> Option<String> {
+    let pairs = one.chunks(4).zip(two.chunks(4)).enumerate();
+    let places: Vec<(usize, usize)> = pairs
+        .filter(|(_, (a, b))| a != b)
+        .map(|(at, _)| (at % SIZE[0], at / SIZE[0]))
+        .collect();
+    let (across, down) = *places.first()?;
+    let lowest = places.last().map_or(down, |(_, down)| *down);
+    Some(format!(
+        "pixels that differ: {}; the first at {across} across and {down} down, the last {lowest} down",
+        places.len()
+    ))
+}
+
+/// Each designed state of the window is drawn as its recorded picture in `tests/pictures`,
+/// pixel by pixel. No window, no engine and no thread.
+///
+/// A picture that was changed on purpose is recorded again by running this test with
+/// `KOJAST_RECORD_PICTURES` set to anything, and then looked at before it is committed.
+#[test]
+fn each_designed_state_draws_its_recorded_picture() -> TestResult {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures");
+    let records = std::env::var_os("KOJAST_RECORD_PICTURES").is_some();
+    if records {
+        std::fs::create_dir_all(&folder)?;
+    }
+    let mut differing = Vec::new();
+    for (name, model) in states()? {
+        let pixels = picture_of(&model);
+        let file = folder.join(name);
+        if records {
+            let image = egui::ColorImage::from_rgba_premultiplied(SIZE, &pixels);
+            picture::write(&file, &image)?;
+            continue;
+        }
+        if let Some(how) = difference(&recorded(&file)?, &pixels) {
+            differing.push(format!("{name}: {how}"));
+        }
+    }
+    assert!(differing.is_empty(), "{}", differing.join("\n"));
     Ok(())
 }
