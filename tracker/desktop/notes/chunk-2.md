@@ -10,9 +10,10 @@ Branch `task/dk-c2`, draft pull request 156 into `phase-4`, commit titles `DK-C2
 |---|---|
 | five repairs carried in from chunk 1 | done, hosted green |
 | DK6 settings | done, hosted green but for a test that named a home folder (repaired by `DK6-fix`) |
-| DK7 an engine that stays | done here, pushed |
-| DK8 put away, the icon, Esc, Enter | done here, pushed |
-| DK9 to DK12 | to do |
+| DK7 an engine that stays | done, hosted green |
+| DK8 put away, the icon, Esc, Enter | done, hosted green; the hosted Windows machine took the icon |
+| DK9 a key from anywhere | done here; **the check point**: 2,516 lines added (code 2,433, documents and notes 83), 270 removed, against 1,350 expected and 2,700 at most |
+| DK10 to DK12 | to do |
 
 ## The planted faults: each test and the line it guards
 
@@ -44,12 +45,14 @@ For each fault the line was changed by hand, the test named was red, and the lin
 | | `update/window.rs`, `keep_first(FIRST_ROWS)` | `hiding_lets_go_of_rows_beyond_the_first_page` |
 | | `update/screen.rs`, `put_away` in `escape` | `escape_with_text_in_the_box_puts_the_window_away_in_one_press` |
 | | `view/top.rs`, `out.push(Message::TextSelected)` | `a_window_that_comes_back_has_its_text_selected` |
+| **DK9** | `update/window.rs`, `Attention::Background` beside `Hidden` in `toggle` | `the_key_from_anywhere_shows_the_window_and_puts_away_the_one_in_front` |
+| | `platform/hotkey.rs`, a key without Ctrl, Alt or the Windows key is refused | `a_key_that_cannot_be_is_said_with_its_reason` |
 
 **The rules test (carried in 3):** each form that was green was planted in the real files and turned the test red: a view with `use ... Model as Whole`, with `&'a mut Model`, with `&mut crate::model::Screen`, with `std::fs::read`; `use egui_cpu::App as Program`; a second `App for` in `app.rs` and one in `view/app.rs`; `[dependencies.kojast-core]`; 13 fields with a comment after the brace, with a `where` clause, as a tuple; a second reader through `answers::read`; `{\"status\"...` in an ordinary string; `elapsed()` under `update/`; a string that holds `\n//` and one that holds `#[cfg(test)]`; `#[allow(clippy::too_many_lines)]`. **Left:** a line of the engine taken apart by hand with no word of the protocol in it is not seen; that needs a parser.
 
 ## What a newcomer would get wrong
 
-1. **The product's own rules read `desktop/` too:** `xtask/tests/rules.rs` lets no path below a home folder stand in any file, not even a made-up one; `tools/outgoing.ps1` lets `/home/user` by and the gate does not. Write `/made up`.
+1. **The product's own rules read `desktop/` too:** `xtask/tests/rules.rs` lets no path below a home folder stand in any file, not even a made-up one; `tools/outgoing.ps1` lets some such made-up paths by and the gate does not. Write `/made up`.
 2. **Windows code is linted without Windows:** in the container, `cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings` (the target's `rust-std` was added to the toolchain in the build volume). It links nothing and runs no test: those are the hosted machine's.
 3. **Tests that touch the desktop** (the icon, the key) do nothing unless `KOJAST_HOSTED` is set, which only the job `window` of `desktop.yml` does. Never set it on a person's machine.
 4. **A window made in a test adds no icon and reads no settings:** `App::new` does neither. `main.rs` calls `with_tray`, and hands in what `settings::of` read.
