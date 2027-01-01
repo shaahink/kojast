@@ -228,8 +228,19 @@ impl Feed {
         }
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
         let name = self.with_its_folders(&record.name);
-        let name = name.as_deref().unwrap_or(&record.name);
-        let mut events = Vec::from_iter(self.event(name, change, is_settled));
+        let event = name.and_then(|name| self.event(&name, change, is_settled));
+        // If that name leads nowhere, what had it has left, and has a record of its own for that
+        // with its folders as they are. A listing in its place can bring an old size of another
+        // file, see `look_again`. But a file that went can have no other record than this
+        // (`a_file_made_anew_that_its_own_handle_deletes_is_reported_in_capitals_alone`).
+        let is_found = |event: &Event| match event {
+            Event::Name(_, Change::Touched) => change == Change::Vanished,
+            Event::Name(_, found) => *found == change,
+            Event::Lost => true,
+        };
+        let event = event.filter(is_found);
+        let event = event.or_else(|| self.event(&record.name, change, is_settled));
+        let mut events = Vec::from_iter(event);
         if change == Change::Vanished {
             self.forget_what_led_to(&events);
         }
@@ -2769,6 +2780,15 @@ mod tests {
         assert!(asked.is_err(), "the question is refused");
         let itself = held.feed.real_name(r"ASHUTF~1\IN".as_ref())?;
         assert_eq!(itself.0, "in");
+
+        // One that leads nowhere is as it came too. In a folder that is in capitals on the disk
+        // that is its right name.
+        fs::create_dir(held.root.join("SRC"))?;
+        for (name, expected) in [(r"SRC\X~1", "SRC"), (r"OPEN\X~1", "OPEN")] {
+            let bytes = record(0, FILE_ACTION_MODIFIED, name);
+            let said = held.feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+            assert_eq!(said, [Event::Name(expected.into(), Change::Touched)]);
+        }
         Ok(())
     }
 
