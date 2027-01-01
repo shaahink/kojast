@@ -74,6 +74,8 @@ pub enum Wish {
     More,
     /// The same list again, now.
     Again,
+    /// From here on the first page of the list and no more: the window was put away.
+    FirstPage,
     /// How much of the window is seen.
     Attention(Attention),
     /// Name so many paths of each list of problems with the status; 0 names all.

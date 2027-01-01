@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::search;
+use super::{results, search};
+use crate::engine::Wish;
 use crate::engine::link::Whose;
 use crate::message::Effect;
 use crate::model::{Engine, Phase, Results, Screen, Search, Settings};
@@ -14,19 +15,20 @@ use crate::platform::tray::Told;
 use crate::query::FIRST_ROWS;
 use crate::says;
 
-/// A frame began: an engine that ended is started again if that is due.
+/// A frame began: what the one before it drew is on the screen, and an engine that ended is started again if that is due.
 pub fn frame_began(
     sought: &Search,
     shown: &mut Results,
     engine: &mut Engine,
     now: Instant,
 ) -> Vec<Effect> {
-    match &sought.started {
-        Some(start) if engine.restarts.take_due(now) => {
-            search::begin(start.clone(), sought, shown, engine, now)
-        }
-        _ => Vec::new(),
+    let mut effects = results::frame_began(shown, now);
+    if let Some(start) = &sought.started
+        && engine.restarts.take_due(now)
+    {
+        effects.extend(search::begin(start.clone(), sought, shown, engine, now));
     }
+    effects
 }
 
 /// The engine is wished for again by hand: the one that runs is ended, if it is Kojast's.
@@ -62,20 +64,37 @@ pub fn quit(engine: &mut Engine, open: &mut Screen) -> Vec<Effect> {
 
 /// Puts the window away. Nothing ends; the rows beyond the first page are let go of, since
 /// the list is asked for again when the window is shown.
-pub fn put_away(shown: &mut Results, open: &Screen) -> Vec<Effect> {
+pub fn put_away(shown: &mut Results, open: &mut Screen) -> Vec<Effect> {
+    first_page(shown);
+    let presence = &mut open.presence;
+    presence.is_away = presence.can_return;
+    let leaves = match presence.is_away {
+        true => Effect::Hide,
+        // The system says of a window that is small that nothing of it is seen.
+        false => Effect::Minimize,
+    };
+    vec![leaves, Effect::Ask(Wish::FirstPage)]
+}
+
+/// Lets go of the rows beyond the first page.
+fn first_page(shown: &mut Results) {
     if let Some(list) = &mut shown.list {
         list.listing.keep_first(FIRST_ROWS);
     }
     shown.picked = shown.picked.filter(|at| *at < FIRST_ROWS);
-    vec![match open.presence.can_return {
-        true => Effect::Hide,
-        false => Effect::Minimize,
-    }]
+}
+
+/// News of the engine was taken: a list with more rows that was on its way when the window
+/// was put away is cut like the one before it.
+pub fn news_taken(shown: &mut Results, open: &Screen) {
+    if open.presence.is_away {
+        first_page(shown);
+    }
 }
 
 /// The window was asked to close: it is put away, if the icon brings it back and the person
 /// wants it so. Else it ends, and its engine stays.
-pub fn close_wished(settings: &Settings, shown: &mut Results, open: &Screen) -> Vec<Effect> {
+pub fn close_wished(settings: &Settings, shown: &mut Results, open: &mut Screen) -> Vec<Effect> {
     let presence = &open.presence;
     if presence.is_quitting || !presence.can_return || !settings.kept.stays_in_tray {
         return Vec::new();
@@ -88,7 +107,7 @@ pub fn close_wished(settings: &Settings, shown: &mut Results, open: &Screen) -> 
 /// The window is to be seen: its box has the keyboard, with its text selected, and the list
 /// is asked for again.
 pub fn show(sought: &Search, shown: &mut Results, open: &mut Screen, now: Instant) -> Vec<Effect> {
-    open.presence.selects_text = true;
+    (open.presence.selects_text, open.presence.is_away) = (true, false);
     let mut effects = vec![Effect::Show];
     effects.extend(search::ask(sought, shown, now));
     effects
@@ -102,15 +121,24 @@ pub fn toggle(
     now: Instant,
 ) -> Vec<Effect> {
     match open.attention {
-        Attention::Focused => put_away(shown, open),
-        Attention::Background | Attention::Hidden => show(sought, shown, open, now),
+        Attention::Focused if !open.presence.is_away => put_away(shown, open),
+        _ => show(sought, shown, open, now),
     }
 }
 
 /// A file has opened.
-pub fn opened(settings: &Settings, shown: &mut Results, open: &Screen) -> Vec<Effect> {
+pub fn opened(settings: &Settings, shown: &mut Results, open: &mut Screen) -> Vec<Effect> {
     match settings.kept.leaves_after_opening {
         true => put_away(shown, open),
+        false => Vec::new(),
+    }
+}
+
+/// Nothing can bring the window back any more: one that is away is shown.
+fn alone(sought: &Search, shown: &mut Results, open: &mut Screen, now: Instant) -> Vec<Effect> {
+    open.presence.can_return = false;
+    match open.presence.is_away {
+        true => show(sought, shown, open, now),
         false => Vec::new(),
     }
 }
@@ -131,16 +159,12 @@ pub fn tray(
             Vec::new()
         }
         Told::NotThere(why) => {
-            open.presence.can_return = false;
-            let mut effects = Vec::new();
-            // Nothing else would bring back one that was put away, or never shown.
-            if open.attention == Attention::Hidden {
-                effects = show(sought, shown, open, now);
-            }
+            let mut effects = alone(sought, shown, open, now);
             let why = format!("No icon beside the clock: {why}");
             effects.extend(super::screen::said(open, why, now));
             effects
         }
+        Told::Alone => alone(sought, shown, open, now),
         Told::Show => show(sought, shown, open, now),
         Told::Toggle => toggle(sought, shown, open, now),
         Told::NoKey(why) => {

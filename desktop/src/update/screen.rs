@@ -9,8 +9,13 @@ use crate::message::Effect;
 use crate::model::{Engine, Results, Screen};
 use crate::pace::Attention;
 
-/// How much of the window is seen: the engine's thread is told when that changes.
+/// How much of the window is seen, as the system has it: the engine's thread is told when
+/// that changes. Of a window that was put away nothing is seen, whatever the system says.
 pub fn attention(open: &mut Screen, seen: Attention) -> Vec<Effect> {
+    let seen = match open.presence.is_away {
+        true => Attention::Hidden,
+        false => seen,
+    };
     if seen == open.attention {
         return Vec::new();
     }

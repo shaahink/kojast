@@ -31,12 +31,12 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         settings: kept,
     } = model;
     match message {
-        Message::News(told) => news::take(sought, shown, engine, told, now),
-        Message::FrameBegan => {
-            let mut effects = results::frame_began(shown, now);
-            effects.extend(window::frame_began(sought, shown, engine, now));
+        Message::News(told) => {
+            let effects = news::take(sought, shown, engine, told, now);
+            window::news_taken(shown, open);
             effects
         }
+        Message::FrameBegan => window::frame_began(sought, shown, engine, now),
         Message::EngineAgain => window::engine_again(sought, shown, engine, now),
         Message::FrameDrawn => {
             let mut effects = results::frame_drawn(shown);

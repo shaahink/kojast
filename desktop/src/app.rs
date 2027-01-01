@@ -105,6 +105,7 @@ impl App {
                 None
             }
         };
+        let is_away = args.starts_away(&settings.kept.root);
         let search = sought(args, &settings.kept);
         let starts = !search.root_text.is_empty() && message.is_none();
         let (opens_panel, file) = (settings.kept.is_panel_open, settings.file.clone());
@@ -123,6 +124,7 @@ impl App {
             frame_began: now,
             last_frame: now,
         };
+        app.model.screen.presence.is_away = is_away;
         if opens_panel {
             app.send(Message::PanelToggled);
         }

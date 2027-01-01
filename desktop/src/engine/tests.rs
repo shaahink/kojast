@@ -576,6 +576,45 @@ fn an_order_of_the_windows_own_is_given_only_over_every_match() -> TestResult {
     Ok(())
 }
 
+/// A window that was put away holds the first page, so no later list brings more.
+#[test]
+fn a_list_after_the_window_was_put_away_has_the_first_page_only() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open("put away", SLOW, wishes, move |_| {
+        fake(plain(5000), lines.clone())
+    })?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    window.wish(Wish::More)?;
+    assert!(window.list()?.listing.len() > FIRST_ROWS);
+    window.wish(Wish::FirstPage)?;
+    window.wish(Wish::Again)?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    Ok(())
+}
+
+/// The two ends of a thread that talks to an engine with `total` names, whose every status
+/// says that the index has changed. Lists are renewed as the window is seen, and at once.
+pub(crate) fn of_a_busy_index(total: usize) -> std::io::Result<(Sender<Wish>, Receiver<News>)> {
+    const TEMPO: Tempo = Tempo {
+        status_every: |_, _| Duration::from_millis(5),
+        renews: |change, _, _, seen| change != Change::None && seen != Attention::Hidden,
+    };
+    let (lines, _) = channel();
+    let window = Window::open("busy", TEMPO, Vec::new(), move |_| {
+        let (mut events, mut rows) = (0, plain(total));
+        let reply = move |line: &str| match line.contains("\"search\"") {
+            true => rows(line),
+            false => {
+                events += 1;
+                Some(status_line(events))
+            }
+        };
+        fake(reply, lines.clone())
+    })?;
+    Ok((window.wishes, window.news))
+}
+
 #[test]
 fn the_list_is_made_again_when_the_status_shows_a_change() -> TestResult {
     let (lines, _asked_lines) = channel();

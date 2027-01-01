@@ -35,6 +35,9 @@ pub struct Screen {
 pub struct Presence {
     /// Something can bring the window back once it is hidden: the icon beside the clock.
     pub can_return: bool,
+    /// The window was put away, or started so, and was not shown since. The model knows it
+    /// by itself: Windows does not tell the toolkit that a window is hidden.
+    pub is_away: bool,
     /// Kojast ends: a request to close is not turned into putting away.
     pub is_quitting: bool,
     /// The window has come back: the text in the box is to be selected.

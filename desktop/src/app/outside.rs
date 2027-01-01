@@ -42,7 +42,7 @@ impl Outside {
             // Another start can bring the window back. On Wayland no program can show a
             // window again that it has hidden.
             Ok(()) if std::env::var_os("WAYLAND_DISPLAY").is_none() => tell(Told::IsThere),
-            Ok(()) => {}
+            Ok(()) => tell(Told::Alone),
             Err(e) => tell(Told::NotThere(e.to_string())),
         }
         self.first = Some(first);
@@ -68,6 +68,11 @@ impl Outside {
         #[cfg(not(windows))]
         let name = "";
         self.tray = Tray::start(name, key, tell);
+        // On Windows another start, too, comes through the icon's thread.
+        let is_reached = cfg!(unix) && self.first.is_some();
+        if self.tray.is_none() && !is_reached {
+            self.teller(ctx)(Told::Alone);
+        }
     }
 
     /// Takes what the desktop tells from whatever thread, and has the window look at it.

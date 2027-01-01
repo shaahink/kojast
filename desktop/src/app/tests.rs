@@ -9,12 +9,13 @@ use egui::{Event, Key, Modifiers};
 
 use super::*;
 use crate::engine::link::{Engine, Whose};
-use crate::engine::tests::list_of;
+use crate::engine::tests::{list_of, of_a_busy_index};
 use crate::engine::{Cause, PROBLEMS_NAMED};
 use crate::model::{NOTE_STAYS, Phase, Scroll};
 
 use crate::listing::By;
 use crate::platform::tray::Told;
+use crate::query::FIRST_ROWS;
 use crate::settings;
 use crate::settings::tests::Folder;
 
@@ -28,6 +29,10 @@ struct Shown {
     wished: Receiver<Wish>,
     /// What the last frame drew.
     shapes: Vec<egui::epaint::ClippedShape>,
+    /// What the system says of the window.
+    window: egui::ViewportInfo,
+    /// What the last frame asked of the window.
+    commands: Vec<egui::ViewportCommand>,
     /// What the last frame gave to the clipboard, in this order.
     copied: Vec<String>,
     frames: u32,
@@ -41,8 +46,13 @@ fn shown() -> Shown {
 
 /// The same with these settings.
 fn shown_with(settings: Opened) -> Shown {
+    shown_by(Args::default(), settings)
+}
+
+/// The same with this command line.
+fn shown_by(args: Args, settings: Opened) -> Shown {
     let ctx = egui::Context::default();
-    let mut app = App::new(&ctx, Args::default(), None, settings);
+    let mut app = App::new(&ctx, args, None, settings);
     let (tell, news) = channel();
     let (wishes, wished) = channel();
     (app.news, app.wishes) = (news, wishes);
@@ -52,6 +62,8 @@ fn shown_with(settings: Opened) -> Shown {
         tell,
         wished,
         shapes: Vec::new(),
+        window: egui::ViewportInfo::default(),
+        commands: Vec::new(),
         copied: Vec::new(),
         frames: 0,
         next: Duration::ZERO,
@@ -76,6 +88,7 @@ impl Shown {
             screen_rect: Some(screen),
             time: Some(f64::from(self.frames)),
             events,
+            viewports: std::iter::once((egui::ViewportId::ROOT, self.window.clone())).collect(),
             ..egui::RawInput::default()
         };
         let app = &mut self.app;
@@ -89,8 +102,9 @@ impl Shown {
             _ => None,
         });
         self.copied = copied.collect();
-        let root = output.viewport_output.get(&egui::ViewportId::ROOT);
-        self.next = root.map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+        let root = output.viewport_output.remove(&egui::ViewportId::ROOT);
+        let root = root.map(|root| (root.repaint_delay, root.commands));
+        (self.next, self.commands) = root.unwrap_or((Duration::MAX, Vec::new()));
         self.next.is_zero()
     }
 
@@ -413,5 +427,65 @@ fn what_became_of_a_picture_is_said_from_when_that_is_known() -> TestResult {
     shown.frame(Vec::new());
     shown.frame(Vec::new());
     assert!(shown.drawn().contains("No picture "), "{}", shown.drawn());
+    Ok(())
+}
+
+/// Started with `--background`, and the shell takes no icon.
+#[test]
+fn a_window_started_away_is_shown_when_there_is_no_icon() {
+    let args = Args {
+        background: true,
+        root: Some("a made-up folder that is not there".into()),
+        ..Args::default()
+    };
+    let mut shown = shown_by(args, Opened::default());
+    // All that Windows says of a hidden window.
+    shown.window.focused = Some(false);
+    shown.frame(Vec::new());
+    assert_eq!(shown.app.model.screen.attention, Attention::Hidden);
+    shown
+        .app
+        .send(Message::Tray(Told::NotThere("made up".into())));
+    shown.frame(Vec::new());
+    let shows = egui::ViewportCommand::Visible(true);
+    assert!(shown.commands.contains(&shows), "{:?}", shown.commands);
+    assert_eq!(shown.app.model.screen.attention, Attention::Background);
+}
+
+/// What the second reader of chunk 2 ran: the rows that were loaded come back to a window
+/// that is away, with the first change of the index.
+#[test]
+fn a_window_that_is_away_holds_the_first_page_though_the_index_changes() -> TestResult {
+    let mut shown = shown();
+    (shown.app.wishes, shown.app.news) = of_a_busy_index(50 * FIRST_ROWS)?;
+    shown.app.send(Message::RootChanged("made up".into()));
+    shown.app.send(Message::Start);
+    shown.app.send(Message::Tray(Told::IsThere));
+    let held = |shown: &Shown| {
+        let list = shown.app.model.results.list.as_ref();
+        list.map_or(0, |list| list.listing.len())
+    };
+    let began = Instant::now();
+    let mut more = false;
+    while held(&shown) <= FIRST_ROWS {
+        assert!(began.elapsed() < Duration::from_secs(20), "no more rows");
+        if held(&shown) == FIRST_ROWS && !more {
+            more = true;
+            shown.app.send(Message::MoreWished);
+        }
+        shown.frame(Vec::new());
+    }
+    shown.app.send(Message::Escape);
+    shown.window.focused = Some(false);
+    let events = |shown: &Shown| {
+        let seen = shown.app.model.engine.seen.as_ref();
+        seen.map_or(0, |seen| seen.report.events)
+    };
+    let before = events(&shown);
+    while events(&shown) < before + 20 {
+        assert!(began.elapsed() < Duration::from_secs(40), "no status");
+        shown.frame(Vec::new());
+        assert_eq!(held(&shown), FIRST_ROWS);
+    }
     Ok(())
 }

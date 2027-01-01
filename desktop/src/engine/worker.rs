@@ -119,6 +119,11 @@ impl Turn {
                     self.list = Some(Cause::More);
                 }
             }
+            Wish::FirstPage => {
+                if let Some(wanted) = &mut held.wanted {
+                    (wanted.limit, wanted.limit_before) = (FIRST_ROWS, FIRST_ROWS);
+                }
+            }
             Wish::Again => self.list = self.list.or(Some(Cause::Again)),
             Wish::Attention(now) => {
                 // Seen again: what is shown is brought up to date at once.

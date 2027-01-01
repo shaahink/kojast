@@ -26,6 +26,8 @@ pub enum Told {
     IsThere,
     /// It could not be had, and why.
     NotThere(String),
+    /// Nothing can bring back a window that is hidden.
+    Alone,
     /// Show the window.
     Show,
     /// The key was pressed: show the window, or put it away if it is in front.

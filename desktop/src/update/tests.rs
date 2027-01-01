@@ -577,6 +577,9 @@ fn the_line_between_name_and_folder_is_kept() {
     assert_eq!(model.screen.name_share, 0.25);
 }
 
+/// What the thread is asked when the window is put away.
+const FIRST_PAGE: Effect = Effect::Ask(Wish::FirstPage);
+
 /// A window that the icon beside the clock brings back.
 fn with_tray(mut model: Model) -> Model {
     let there = Message::Tray(Told::IsThere);
@@ -591,7 +594,7 @@ fn a_close_with_the_tray_hides_and_cancels() {
     // The usual on Windows; on Linux the person chooses it.
     assert_eq!(update(&mut model, Message::StaysInTray(true), now), []);
     let closed = update(&mut model, Message::CloseWished, now);
-    assert_eq!(closed, [Effect::KeepOpen, Effect::Hide]);
+    assert_eq!(closed, [Effect::KeepOpen, Effect::Hide, FIRST_PAGE]);
     // Quit is not turned into putting away.
     update(&mut model, Message::Tray(Told::Quit), now);
     assert_eq!(update(&mut model, Message::CloseWished, now), []);
@@ -621,7 +624,10 @@ fn hiding_lets_go_of_rows_beyond_the_first_page() -> TestResult {
     let now = Instant::now();
     let mut model = with_tray(with_rows(5 * FIRST_ROWS)?);
     model.results.picked = Some(FIRST_ROWS);
-    assert_eq!(update(&mut model, Message::PutAway, now), [Effect::Hide]);
+    assert_eq!(
+        update(&mut model, Message::PutAway, now),
+        [Effect::Hide, FIRST_PAGE]
+    );
     let held = model.results.list.as_ref().map(|list| list.listing.len());
     assert_eq!((held, model.results.picked), (Some(FIRST_ROWS), None));
     Ok(())
@@ -678,7 +684,7 @@ fn what_another_start_was_asked_for_is_done_here() {
     // In front, as the window of these tests is.
     assert_eq!(
         update(&mut model, ask(What::Toggle, None), now),
-        [Effect::Hide]
+        [Effect::Hide, FIRST_PAGE]
     );
 
     // The folder that is searched is not started again, and another is.
@@ -712,16 +718,62 @@ fn the_start_at_sign_in_is_switched_in_the_panel_and_in_the_menu() {
     assert_eq!(chosen, [Effect::AtSignIn(false)]);
 }
 
+/// As on Windows, which says of a hidden window only that it has not the keyboard.
+#[test]
+fn a_window_that_is_away_is_hidden_whatever_the_system_says() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    update(&mut model, Message::Escape, now);
+    let behind = || Message::Attention(Attention::Background);
+    let told = update(&mut model, behind(), now);
+    assert_eq!(told, [Effect::Ask(Wish::Attention(Attention::Hidden))]);
+    assert_eq!(update(&mut model, behind(), now), []);
+    let shown = update(&mut model, Message::Tray(Told::Toggle), now);
+    assert_eq!(shown.first(), Some(&Effect::Show));
+    let told = update(&mut model, behind(), now);
+    assert_eq!(told, [Effect::Ask(Wish::Attention(Attention::Background))]);
+
+    // The key from anywhere brings it back also in the frame that put it away, when it had
+    // the keyboard a moment ago.
+    let mut model = with_tray(self::model());
+    update(&mut model, Message::Escape, now);
+    assert_eq!(model.screen.attention, Attention::Focused);
+    let shown = update(&mut model, Message::Tray(Told::Toggle), now);
+    assert_eq!(shown.first(), Some(&Effect::Show));
+}
+
+#[test]
+fn a_list_that_was_on_its_way_when_the_window_was_put_away_is_cut() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    update(&mut model, Message::PutAway, now);
+    let list = || list_of("", 5 * FIRST_ROWS, 5 * FIRST_ROWS);
+    let held = |model: &Model| model.results.list.as_ref().map(|list| list.listing.len());
+    update(&mut model, Message::News(News::List(list()?)), now);
+    assert_eq!(held(&model), Some(FIRST_ROWS));
+    update(&mut model, Message::Tray(Told::Show), now);
+    update(&mut model, Message::News(News::List(list()?)), now);
+    assert_eq!(held(&model), Some(5 * FIRST_ROWS));
+    Ok(())
+}
+
 #[test]
 fn a_window_that_was_never_shown_is_shown_if_nothing_else_would_bring_it_back() {
     let now = Instant::now();
-    let none = || Message::Tray(Told::NotThere("made up".into()));
-    let mut model = model();
-    update(&mut model, Message::Attention(Attention::Hidden), now);
-    let effects = update(&mut model, none(), now);
-    assert!(effects.contains(&Effect::Show), "{effects:?}");
-    update(&mut model, Message::Attention(Attention::Focused), now);
-    assert!(!update(&mut model, none(), now).contains(&Effect::Show));
+    for told in [
+        || Told::NotThere("made up".into()),
+        // No icon is tried, and no other start would reach it.
+        || Told::Alone,
+    ] {
+        let mut model = model();
+        let quiet = update(&mut model, Message::Tray(told()), now);
+        assert!(!quiet.contains(&Effect::Show), "{quiet:?}");
+        // As the shell starts it with `--background`.
+        model.screen.presence.is_away = true;
+        update(&mut model, Message::Attention(Attention::Background), now);
+        let effects = update(&mut model, Message::Tray(told()), now);
+        assert!(effects.contains(&Effect::Show), "{effects:?}");
+    }
 }
 
 #[test]
@@ -744,12 +796,15 @@ fn escape_closes_a_page_first_and_otherwise_puts_the_window_away() {
     update(&mut model, Message::PanelToggled, now);
     assert_eq!(update(&mut model, Message::Escape, now), []);
     assert!(!model.screen.is_help_open);
-    assert_eq!(update(&mut model, Message::Escape, now), [Effect::Hide]);
+    assert_eq!(
+        update(&mut model, Message::Escape, now),
+        [Effect::Hide, FIRST_PAGE]
+    );
     // The panel lies beside the list and not over it: it is there when the window is.
     assert!(model.screen.is_panel_open);
     // Where nothing would bring a hidden window back it is made small.
     let put_away = update(&mut self::model(), Message::Escape, now);
-    assert_eq!(put_away, [Effect::Minimize]);
+    assert_eq!(put_away, [Effect::Minimize, FIRST_PAGE]);
 }
 
 #[test]
@@ -757,7 +812,10 @@ fn escape_with_text_in_the_box_puts_the_window_away_in_one_press() {
     let now = Instant::now();
     let mut model = with_tray(model());
     update(&mut model, Message::TextChanged("rep".into()), now);
-    assert_eq!(update(&mut model, Message::Escape, now), [Effect::Hide]);
+    assert_eq!(
+        update(&mut model, Message::Escape, now),
+        [Effect::Hide, FIRST_PAGE]
+    );
     assert_eq!(model.search.text, "rep");
 }
 
@@ -790,7 +848,10 @@ fn enter_opens_nothing_while_the_list_is_of_an_earlier_text() -> TestResult {
 fn a_file_that_opened_puts_the_window_away() {
     let now = Instant::now();
     let mut model = with_tray(model());
-    assert_eq!(update(&mut model, Message::Opened, now), [Effect::Hide]);
+    assert_eq!(
+        update(&mut model, Message::Opened, now),
+        [Effect::Hide, FIRST_PAGE]
+    );
     assert_eq!(
         update(&mut model, Message::LeavesAfterOpening(false), now),
         []
@@ -813,7 +874,7 @@ fn an_engine_that_ended_while_hidden_is_started_again() {
     let now = Instant::now();
     let mut model = with_tray(answering(OWN()));
     update(&mut model, Message::Escape, now);
-    update(&mut model, Message::Attention(Attention::Hidden), now);
+    update(&mut model, Message::Attention(Attention::Background), now);
     update(
         &mut model,
         Message::News(News::Ended("made up".into())),
