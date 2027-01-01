@@ -734,3 +734,36 @@ fn a_change_whose_write_failed_is_tried_again_at_the_end() -> TestResult {
     assert_eq!(fields_of(&file)?["leaves_after_opening"], false);
     Ok(())
 }
+
+/// Nothing is owed to the file any more, so nothing would ever be written that ends the line.
+#[test]
+fn the_line_goes_when_the_change_that_was_not_written_is_taken_back() -> TestResult {
+    let folder = Folder::new("taken-back")?;
+    let (mut shown, _) = after_a_failed_write(&folder)?;
+    shown.app.send(Message::LeavesAfterOpening(true));
+    shown.frame(Vec::new());
+    shown.frame(Vec::new());
+    let drawn = shown.drawn();
+    assert!(!drawn.contains("could not be written"), "{drawn}");
+    Ok(())
+}
+
+/// That line is about a file which the window never writes, whatever is due.
+#[test]
+fn the_line_about_a_file_that_was_broken_at_the_start_stays() -> TestResult {
+    let folder = Folder::new("broken-at-the-start")?;
+    let file = folder.0.join("settings.json");
+    std::fs::write(&file, "{")?;
+    let mut shown = with_settings_in(&file);
+    for leaves in [false, true] {
+        shown.app.send(Message::LeavesAfterOpening(leaves));
+        shown.frame(Vec::new());
+    }
+    shown.frame(Vec::new());
+    assert!(
+        shown.drawn().contains("are not understood"),
+        "{}",
+        shown.drawn()
+    );
+    Ok(())
+}
