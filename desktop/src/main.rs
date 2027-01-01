@@ -18,7 +18,11 @@
 //! | `script.rs` | A script of key presses, for measuring |
 //! | `process.rs`, `process/` | The memory and processor time of a process |
 //! | `engine.rs`, `engine/` | The engine's side: the thread that talks to it, the two ways to it, and what its lines say |
-//! | `window.rs`, `window/` | The window itself: what is drawn, and the keys |
+//! | `model.rs`, `model/` | What the window holds that decides what it draws: plain data in four parts |
+//! | `message.rs` | What can happen to the window, and what it then does outside itself |
+//! | `update.rs`, `update/` | Every decision: a message changes the model and asks for effects |
+//! | `keys.rs` | The keys, in one table, and their lines on the page of help |
+//! | `window.rs`, `window/` | The window itself: a frame, the effects carried out, and what is drawn |
 //!
 //! Laid out by egui and drawn on the processor by `egui_cpu`, without a graphics driver.
 //! Nothing is drawn while nothing changes, and then only what changed.
@@ -32,12 +36,16 @@ mod engine;
 mod figures;
 mod format;
 mod health;
+mod keys;
 mod listing;
+mod message;
+mod model;
 mod pace;
 mod process;
 mod query;
 mod says;
 mod script;
+mod update;
 mod window;
 
 fn main() -> Result<(), egui_cpu::AppError> {

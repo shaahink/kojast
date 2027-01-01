@@ -318,8 +318,8 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     })?;
     assert_eq!(names(&list), ["Beta Report.txt", "gamma report.rs"]);
     assert_eq!((list.total, list.hidden, list.order), (2, 0, Order::USUAL));
-    assert_eq!(list.root, std::path::absolute(&root)?);
-    assert_eq!(list.trust.state, State::Live);
+    assert_eq!(list.source.root, std::path::absolute(&root)?);
+    assert_eq!(list.source.trust.state, State::Live);
 
     // A phrase.
     window.wish(Wish::Search(asked("\"a rep\"", Order::USUAL)))?;
@@ -628,11 +628,11 @@ fn a_list_of_the_first_scan_is_renewed_when_the_scan_is_over() -> TestResult {
         fake(engine, lines.clone())
     })?;
     let first = window.list()?;
-    assert_eq!(first.trust.state, State::Scanning);
+    assert_eq!(first.source.trust.state, State::Scanning);
     assert_eq!(first.listing.len(), 1);
     let renewed = window.list()?;
     assert_eq!(renewed.cause, Cause::Renewed);
-    assert_eq!(renewed.trust.state, State::Live);
+    assert_eq!(renewed.source.trust.state, State::Live);
     assert_eq!(renewed.listing.len(), 3);
     let after = renewed.made.saturating_duration_since(first.made);
     assert!(
@@ -763,10 +763,12 @@ pub(crate) fn list_of(text: &str, rows: usize, total: usize) -> Result<Box<List>
         total: found.total,
         hidden: found.hidden,
         limit: FIRST_ROWS,
-        trust: found.trust,
-        root: found.root,
-        taken_at: found.taken_at,
-        age_seconds: found.age_seconds,
+        source: Source {
+            trust: found.trust,
+            root: found.root,
+            taken_at: found.taken_at,
+            age_seconds: found.age_seconds,
+        },
         timing,
         made: Instant::now(),
         says_how_read: found.says_how_read,

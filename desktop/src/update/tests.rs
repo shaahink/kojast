@@ -1,0 +1,667 @@
+//! The tests of the update: a model made by hand, one message, and then what the model
+//! holds and what the shell is asked to do. No window, no engine and no thread.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use kojast::View;
+
+use super::update;
+use crate::args::Connect;
+use crate::engine::answers::Refusal;
+use crate::engine::link::{self, Start, Whose};
+use crate::engine::tests::{list_of, seen_of};
+use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Wish};
+use crate::format::Steady;
+use crate::listing::{By, Listing, Order};
+use crate::message::{Act, Effect, Message, Move};
+use crate::model::{Model, NOTE_STAYS, Phase, Scroll, Search};
+use crate::pace::Attention;
+use crate::process::Usage;
+use crate::query::FIRST_ROWS;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn start(root: &str) -> Start {
+    Start {
+        root: root.into(),
+        program: "kojast".into(),
+        connect: Connect::Auto,
+    }
+}
+
+/// A window whose engine for the folder `made up` answers: nothing typed, and no list yet.
+fn model() -> Model {
+    let search = Search::new("kojast".into(), Connect::Auto, "made up".into());
+    let mut model = Model::new(search, None);
+    model.search.started = Some(start("made up"));
+    model.engine.phase = Phase::Running;
+    model
+}
+
+/// The same with a list of `rows` rows, `f00000` and so on, that answers the empty box.
+fn with_rows(rows: usize) -> Result<Model, String> {
+    let mut model = model();
+    let effects = update(
+        &mut model,
+        Message::News(News::List(list_of("", rows, rows)?)),
+        Instant::now(),
+    );
+    assert_eq!(effects, []);
+    Ok(model)
+}
+
+/// A list of the same made-up rows in another order, arranged by the window.
+fn list_in(order: Order, text: &str, rows: usize, total: usize) -> Result<Box<List>, String> {
+    let mut list = list_of(text, rows, total)?;
+    let sent = (0..rows).filter_map(|at| list.listing.row(at).cloned());
+    list.listing = Listing::arranged(sent.collect(), order);
+    (list.order, list.asked.order) = (order, order);
+    Ok(list)
+}
+
+/// The search that is wished for when `text` is typed at `now`, in the usual view and order.
+fn search(text: &str, view: View, order: Order, now: Instant) -> Effect {
+    Effect::Ask(Wish::Search(Asked {
+        text: text.into(),
+        view,
+        order,
+        at: now,
+    }))
+}
+
+#[test]
+fn an_engine_that_answers_gives_the_window_its_title() {
+    let mut model = model();
+    model.engine.phase = Phase::Connecting;
+    let which = link::Engine {
+        root: "made up".into(),
+        whose: Whose::Served,
+        note: None,
+        version: Some("9.8.7".into()),
+        protocol: Some(kojast::PROTOCOL),
+    };
+    let effects = update(
+        &mut model,
+        Message::News(News::Engine(which.clone())),
+        Instant::now(),
+    );
+    assert_eq!(effects, [Effect::Title("Kojast: made up".into())]);
+    assert_eq!(model.engine.phase, Phase::Running);
+    assert_eq!(model.engine.which, Some(which));
+}
+
+#[test]
+fn what_the_processes_did_is_worked_out_between_two_statuses() -> TestResult {
+    let usage = |busy: u64| Usage {
+        private: 1,
+        resident: 1,
+        peak_private: None,
+        peak_resident: None,
+        busy: Duration::from_secs(busy),
+    };
+    let mut model = model();
+    model.results.unanswered = Some("No status from the engine".into());
+    let now = Instant::now();
+    let mut first = seen_of(usage(1))?;
+    first.at = now;
+    assert_eq!(
+        update(&mut model, Message::News(News::Status(first)), now),
+        []
+    );
+    assert_eq!(model.results.unanswered, None);
+    assert_eq!(model.engine.health.engine_share, None);
+
+    let mut second = seen_of(usage(4))?;
+    second.at = now + Duration::from_secs(10);
+    second.window = Some(usage(2));
+    assert_eq!(
+        update(&mut model, Message::News(News::Status(second)), now),
+        []
+    );
+    let ten = Duration::from_secs(10);
+    assert_eq!(
+        model.engine.health.engine_share,
+        Some((Duration::from_secs(3), ten))
+    );
+    assert_eq!(
+        model.engine.health.window_share,
+        Some((Duration::from_secs(1), ten))
+    );
+    // The same 9 entries in both: the index grew by none a second.
+    assert_eq!(model.engine.health.rate, Some(0));
+    assert!(model.engine.seen.is_some());
+    Ok(())
+}
+
+#[test]
+fn a_list_that_a_key_asked_for_is_read_from_its_top() -> TestResult {
+    let mut model = with_rows(5)?;
+    model.results.picked = Some(3);
+    model.results.no_more = Some("no more".into());
+    model.results.more_wished = Some(1);
+    let count = model.results.figures.count();
+
+    model.search.text = "f".into();
+    let list = list_of("f", 4, 4)?;
+    let (serial, key_at) = (list.serial, list.asked.at);
+    model.results.waiting.since = Some(key_at);
+    assert_eq!(
+        update(&mut model, Message::News(News::List(list)), Instant::now()),
+        []
+    );
+    let shown = &model.results;
+    assert_eq!((shown.picked, shown.scroll.to_top), (None, true));
+    assert_eq!((&shown.no_more, shown.more_wished), (&None, None));
+    assert_eq!(shown.figures.count(), count + 1);
+    assert_eq!(shown.waiting.first_drawn, Some((serial, key_at)));
+    // It answers what is typed, so nothing is waited for.
+    assert_eq!(shown.waiting.since, None);
+    assert_eq!(shown.words, ["f"]);
+    Ok(())
+}
+
+#[test]
+fn a_renewed_list_keeps_the_picked_row_by_its_path() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(5)?;
+    // The list has been drawn, from its top, and timed; then the fourth row was clicked.
+    assert_eq!(update(&mut model, Message::RowsInView(Some(4)), now), []);
+    assert_eq!(update(&mut model, Message::FrameDrawn, now).len(), 1);
+    assert_eq!(update(&mut model, Message::FrameBegan, now).len(), 1);
+    assert_eq!(update(&mut model, Message::Picked(3), now), []);
+    let count = model.results.figures.count();
+
+    // The same rows the other way round: `f00003` is the second now.
+    let backwards = Order {
+        by: By::Path,
+        descending: true,
+    };
+    let mut renewed = list_in(backwards, "", 5, 5)?;
+    renewed.cause = Cause::Renewed;
+    let renewed = Message::News(News::List(renewed));
+    assert_eq!(update(&mut model, renewed, now), []);
+    assert_eq!(model.results.picked, Some(1));
+    assert!(!model.results.scroll.to_top);
+    // Only a list that a key asked for is timed.
+    assert_eq!(model.results.figures.count(), count);
+    assert_eq!(model.results.waiting.first_drawn, None);
+
+    // A list that has lost the row has no row picked.
+    let mut shorter = list_of("", 3, 3)?;
+    shorter.cause = Cause::Again;
+    let shorter = Message::News(News::List(shorter));
+    assert_eq!(update(&mut model, shorter, now), []);
+    assert_eq!(model.results.picked, None);
+    Ok(())
+}
+
+#[test]
+fn a_refused_search_keeps_the_rows_and_the_picked_row() -> TestResult {
+    let mut model = with_rows(3)?;
+    model.results.picked = Some(1);
+    model.search.text = "rep:".into();
+    model.results.waiting.since = Some(Instant::now());
+    let refusal = Refusal {
+        why: "a word with a colon is not built".into(),
+        code: None,
+    };
+    let refused = News::Refused {
+        text: "rep:".into(),
+        refusal: refusal.clone(),
+    };
+    assert_eq!(
+        update(&mut model, Message::News(refused), Instant::now()),
+        []
+    );
+    let shown = &model.results;
+    assert_eq!(shown.list.as_ref().map(|list| list.listing.len()), Some(3));
+    assert_eq!((shown.picked, shown.waiting.since), (Some(1), None));
+    assert_eq!(shown.refused, Some(("rep:".to_string(), refusal)));
+    assert!(shown.refuses("rep:") && !shown.refuses("rep"));
+
+    // Only an answer takes their place, and with it the refusal is gone.
+    let answer = News::List(list_of("rep:", 1, 1)?);
+    assert_eq!(
+        update(&mut model, Message::News(answer), Instant::now()),
+        []
+    );
+    assert_eq!(model.results.refused, None);
+    assert_eq!(
+        model.results.list.as_ref().map(|list| list.listing.len()),
+        Some(1)
+    );
+    Ok(())
+}
+
+#[test]
+fn what_the_engine_did_not_do_is_kept_for_its_line() -> TestResult {
+    let mut model = with_rows(3)?;
+    model.results.waiting.since = Some(Instant::now());
+    let no_more = News::NoMore("The engine does not send 2,000 rows at once".into());
+    assert_eq!(
+        update(&mut model, Message::News(no_more), Instant::now()),
+        []
+    );
+    assert!(model.results.no_more.is_some() && model.results.waiting.since.is_some());
+
+    let unanswered = News::Unanswered("No answer from the engine".into());
+    assert_eq!(
+        update(&mut model, Message::News(unanswered), Instant::now()),
+        []
+    );
+    assert_eq!(
+        model.results.unanswered.as_deref(),
+        Some("No answer from the engine")
+    );
+    assert_eq!(model.results.waiting.since, None);
+    assert!(model.results.list.is_some());
+    Ok(())
+}
+
+#[test]
+fn an_engine_that_ended_leaves_no_rows_and_no_state() -> TestResult {
+    let usage = Usage {
+        private: 1,
+        resident: 1,
+        peak_private: None,
+        peak_resident: None,
+        busy: Duration::ZERO,
+    };
+    let mut model = with_rows(3)?;
+    model.results.picked = Some(2);
+    model.results.waiting.since = Some(Instant::now());
+    let now = Instant::now();
+    assert_eq!(
+        update(
+            &mut model,
+            Message::News(News::Status(seen_of(usage)?)),
+            now
+        ),
+        []
+    );
+    let ended = News::Ended("The engine ended: its output ended.".into());
+    assert_eq!(update(&mut model, Message::News(ended), now), []);
+    let (engine, shown) = (&model.engine, &model.results);
+    assert_eq!(
+        engine.phase,
+        Phase::Ended("The engine ended: its output ended.".into())
+    );
+    assert!(engine.which.is_none() && engine.seen.is_none());
+    assert!(shown.list.is_none() && shown.picked.is_none());
+    assert_eq!(shown.waiting.since, None);
+    // The page says that rows were lost with it.
+    assert!(engine.lost_rows);
+    Ok(())
+}
+
+#[test]
+fn a_list_is_on_the_screen_one_frame_after_the_frame_that_drew_it() -> TestResult {
+    let mut model = model();
+    let list = list_of("", 2, 2)?;
+    let (serial, key_at) = (list.serial, list.asked.at);
+    assert_eq!(
+        update(&mut model, Message::News(News::List(list)), key_at),
+        []
+    );
+    // A frame with nothing new to time asks for nothing.
+    assert_eq!(update(&mut model, Message::FrameBegan, key_at), []);
+
+    // The frame that drew it asks for one more.
+    let again = update(&mut model, Message::FrameDrawn, key_at);
+    assert_eq!(again, [Effect::RedrawAfter(Duration::ZERO)]);
+    assert_eq!(model.results.waiting.drawn, Some((serial, key_at)));
+    assert_eq!(update(&mut model, Message::FrameDrawn, key_at), []);
+
+    // That one says how long the key took to the screen, here and in the file of timings.
+    let took = Duration::from_micros(4321);
+    let logged = update(&mut model, Message::FrameBegan, key_at + took);
+    assert_eq!(logged, [Effect::Log(format!("shown\t{serial}\t4321"))]);
+    let last = model.results.figures.last().ok_or("no timing")?;
+    assert_eq!(last.to_screen, Some(took));
+    assert_eq!(model.results.waiting.drawn, None);
+    Ok(())
+}
+
+#[test]
+fn the_thread_is_told_how_much_is_seen_only_when_that_changes() {
+    let mut model = model();
+    let now = Instant::now();
+    assert_eq!(
+        update(&mut model, Message::Attention(Attention::Focused), now),
+        []
+    );
+    let hidden = update(&mut model, Message::Attention(Attention::Hidden), now);
+    assert_eq!(hidden, [Effect::Ask(Wish::Attention(Attention::Hidden))]);
+    assert_eq!(model.screen.attention, Attention::Hidden);
+    assert_eq!(
+        update(&mut model, Message::Attention(Attention::Hidden), now),
+        []
+    );
+}
+
+#[test]
+fn a_new_text_is_asked_for_once_an_engine_was_wished_for() {
+    let now = Instant::now();
+    let mut model = model();
+    let asked = update(&mut model, Message::TextChanged("rep".into()), now);
+    assert_eq!(asked, [search("rep", View::All, Order::USUAL, now)]);
+    assert_eq!(model.search.text, "rep");
+    assert_eq!(model.results.waiting.since, Some(now));
+    // The same text again is no new question.
+    assert_eq!(
+        update(&mut model, Message::TextChanged("rep".into()), now),
+        []
+    );
+
+    // Before a folder is named there is nobody to ask.
+    model.search.started = None;
+    model.results.waiting.since = None;
+    assert_eq!(
+        update(&mut model, Message::TextChanged("repo".into()), now),
+        []
+    );
+    assert_eq!(model.search.text, "repo");
+    assert_eq!(model.results.waiting.since, None);
+}
+
+#[test]
+fn a_start_ends_the_engine_before_and_asks_for_the_folder_and_its_list() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(3)?;
+    model.search.text = "rep".into();
+    model.screen.message = Some("usage".into());
+    model.results.unanswered = Some("No answer".into());
+    assert_eq!(
+        update(
+            &mut model,
+            Message::RootChanged("  another folder ".into()),
+            now
+        ),
+        []
+    );
+    assert_eq!(model.search.root_text, "  another folder ");
+
+    let effects = update(&mut model, Message::Start, now);
+    let wished = start("another folder");
+    let expected = [
+        Effect::StopEngine,
+        Effect::Ask(Wish::Start(wished.clone())),
+        search("rep", View::All, Order::USUAL, now),
+    ];
+    assert_eq!(effects, expected);
+    assert_eq!(model.engine.phase, Phase::Connecting);
+    assert_eq!(model.search.started, Some(wished));
+    assert!(model.results.list.is_none() && model.results.unanswered.is_none());
+    assert_eq!(model.screen.message, None);
+
+    // No folder, no engine.
+    assert_eq!(
+        update(&mut model, Message::RootChanged("   ".into()), now),
+        []
+    );
+    assert_eq!(update(&mut model, Message::Start, now), []);
+    Ok(())
+}
+
+#[test]
+fn the_other_view_is_asked_for() {
+    let now = Instant::now();
+    let mut model = model();
+    let tidy = update(&mut model, Message::ViewToggled, now);
+    assert_eq!(tidy, [search("", View::Tidy, Order::USUAL, now)]);
+    assert_eq!(model.search.view, View::Tidy);
+    // The view that is shown already is no new question.
+    assert_eq!(update(&mut model, Message::ViewChosen(View::Tidy), now), []);
+    let all = update(&mut model, Message::ViewChosen(View::All), now);
+    assert_eq!(all, [search("", View::All, Order::USUAL, now)]);
+    let tidy = update(&mut model, Message::ViewToggled, now);
+    assert_eq!(tidy, [search("", View::Tidy, Order::USUAL, now)]);
+    let all = update(&mut model, Message::ViewToggled, now);
+    assert_eq!(all, [search("", View::All, Order::USUAL, now)]);
+}
+
+#[test]
+fn a_column_chosen_twice_turns_its_order() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(3)?;
+    let largest_first = Order {
+        by: By::Size,
+        descending: true,
+    };
+    let asked = update(&mut model, Message::ColumnChosen(By::Size), now);
+    assert_eq!(asked, [search("", View::All, largest_first, now)]);
+    assert_eq!(model.search.order, largest_first);
+
+    // Until its list is there the rows are still by path, so the same click asks nothing new.
+    assert_eq!(update(&mut model, Message::ColumnChosen(By::Size), now), []);
+    let list = News::List(list_in(largest_first, "", 3, 3)?);
+    assert_eq!(update(&mut model, Message::News(list), now), []);
+
+    let smallest_first = Order {
+        by: By::Size,
+        descending: false,
+    };
+    let asked = update(&mut model, Message::ColumnChosen(By::Size), now);
+    assert_eq!(asked, [search("", View::All, smallest_first, now)]);
+    assert_eq!(model.search.order, smallest_first);
+    Ok(())
+}
+
+#[test]
+fn a_key_and_a_script_ask_again_and_for_more() {
+    let now = Instant::now();
+    let mut model = model();
+    assert_eq!(
+        update(&mut model, Message::Again, now),
+        [Effect::Ask(Wish::Again)]
+    );
+    assert_eq!(
+        update(&mut model, Message::MoreWished, now),
+        [Effect::Ask(Wish::More)]
+    );
+}
+
+#[test]
+fn a_step_down_with_no_row_picked_picks_the_first() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(5)?;
+    // The row it went to is brought into view, until the table has drawn.
+    let to = |model: &mut Model, to: Move| {
+        assert_eq!(update(model, Message::Move(to), now), []);
+        let went = (model.results.picked, model.results.scroll.bring);
+        assert_eq!(update(model, Message::RowsInView(None), now), []);
+        assert_eq!(model.results.scroll, Scroll::default());
+        went
+    };
+    assert_eq!(to(&mut model, Move::By(1)), (Some(0), Some(0)));
+    assert_eq!(to(&mut model, Move::By(2)), (Some(2), Some(2)));
+    // The list ends where it ends.
+    assert_eq!(to(&mut model, Move::By(100)), (Some(4), Some(4)));
+    assert_eq!(to(&mut model, Move::By(-1)), (Some(3), Some(3)));
+    assert_eq!(to(&mut model, Move::By(-100)), (Some(0), Some(0)));
+    assert_eq!(to(&mut model, Move::Last), (Some(4), Some(4)));
+    assert_eq!(to(&mut model, Move::First), (Some(0), Some(0)));
+    // No step, nothing to bring into view.
+    assert_eq!(to(&mut model, Move::By(0)), (Some(0), None));
+
+    // A step up with no row picked picks the first too; without rows there is none to pick.
+    model.results.picked = None;
+    assert_eq!(to(&mut model, Move::By(-1)), (Some(0), Some(0)));
+    let mut empty = with_rows(0)?;
+    assert_eq!(to(&mut empty, Move::By(1)), (None, None));
+    assert_eq!(to(&mut self::model(), Move::Last), (None, None));
+    Ok(())
+}
+
+#[test]
+fn a_click_picks_its_row() -> TestResult {
+    let mut model = with_rows(5)?;
+    assert_eq!(update(&mut model, Message::Picked(3), Instant::now()), []);
+    assert_eq!(model.results.picked, Some(3));
+    Ok(())
+}
+
+#[test]
+fn a_row_is_opened_by_the_shell_and_what_is_copied_is_said() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(5)?;
+    // With no row picked a key does nothing.
+    assert_eq!(update(&mut model, Message::Act(Act::Open, None), now), []);
+
+    model.results.picked = Some(1);
+    let path = Path::new("made up").join("f00001");
+    let opened = update(&mut model, Message::Act(Act::Open, None), now);
+    assert_eq!(opened, [Effect::Open(path.clone())]);
+    let revealed = update(&mut model, Message::Act(Act::Reveal, None), now);
+    assert_eq!(revealed, [Effect::Reveal(path.clone())]);
+    assert_eq!(model.screen.note, None);
+
+    let stays = Effect::RedrawAfter(NOTE_STAYS + Duration::from_millis(50));
+    let whole = path.to_string_lossy().into_owned();
+    let copied = update(&mut model, Message::Act(Act::CopyPath, None), now);
+    assert_eq!(copied, [Effect::Copy(whole.clone()), stays]);
+    assert_eq!(model.screen.note, Some((format!("Copied {whole}"), now)));
+
+    // From the menu of a row, which is then the picked one.
+    let copied = update(&mut model, Message::Act(Act::CopyName, Some(4)), now);
+    assert_eq!(copied.first(), Some(&Effect::Copy("f00004".into())));
+    assert_eq!(model.results.picked, Some(4));
+    assert_eq!(model.screen.note, Some(("Copied f00004".to_string(), now)));
+    let copied = update(&mut model, Message::Act(Act::CopyFolder, Some(0)), now);
+    assert_eq!(copied.first(), Some(&Effect::Copy("made up".into())));
+
+    // A row that is not there is not acted on.
+    assert_eq!(
+        update(&mut model, Message::Act(Act::CopyPath, Some(99)), now),
+        []
+    );
+    Ok(())
+}
+
+#[test]
+fn more_rows_are_wished_once_for_a_list() -> TestResult {
+    let now = Instant::now();
+    let mut model = model();
+    let list = News::List(list_of("", FIRST_ROWS, 5000)?);
+    assert_eq!(update(&mut model, Message::News(list), now), []);
+    // Far from the end of what is loaded, nothing is asked.
+    assert_eq!(update(&mut model, Message::RowsInView(Some(10)), now), []);
+    assert_eq!(update(&mut model, Message::RowsInView(None), now), []);
+
+    let last = Some(FIRST_ROWS - 1);
+    let wished = update(&mut model, Message::RowsInView(last), now);
+    assert_eq!(wished, [Effect::Ask(Wish::More)]);
+    assert_eq!(update(&mut model, Message::RowsInView(last), now), []);
+
+    // Not at all once the engine has said that it sends no more, and not of a list that
+    // is whole.
+    model.results.more_wished = None;
+    model.results.no_more = Some("no more".into());
+    assert_eq!(update(&mut model, Message::RowsInView(last), now), []);
+    let mut whole = with_rows(3)?;
+    assert_eq!(update(&mut whole, Message::RowsInView(Some(2)), now), []);
+    Ok(())
+}
+
+#[test]
+fn the_line_between_name_and_folder_is_kept() {
+    let mut model = model();
+    assert_eq!(
+        update(&mut model, Message::NameShare(0.25), Instant::now()),
+        []
+    );
+    assert_eq!(model.screen.name_share, 0.25);
+}
+
+#[test]
+fn escape_closes_the_help_then_empties_the_box_then_closes_the_panel() {
+    let now = Instant::now();
+    let mut model = model();
+    assert_eq!(update(&mut model, Message::HelpToggled, now), []);
+    let opened = update(&mut model, Message::PanelToggled, now);
+    assert_eq!(opened, [Effect::Ask(Wish::Problems(PROBLEMS_NAMED))]);
+    let typed = update(&mut model, Message::TextChanged("rep".into()), now);
+    assert_eq!(typed.len(), 1);
+    let open = |model: &Model| (model.screen.is_help_open, model.screen.is_panel_open);
+    assert_eq!(
+        (open(&model), model.search.text.as_str()),
+        ((true, true), "rep")
+    );
+
+    assert_eq!(update(&mut model, Message::Escape, now), []);
+    assert_eq!(
+        (open(&model), model.search.text.as_str()),
+        ((false, true), "rep")
+    );
+
+    let emptied = update(&mut model, Message::Escape, now);
+    assert_eq!(emptied, [search("", View::All, Order::USUAL, now)]);
+    assert_eq!(
+        (open(&model), model.search.text.as_str()),
+        ((false, true), "")
+    );
+
+    let closed = update(&mut model, Message::Escape, now);
+    assert_eq!(closed, [Effect::Ask(Wish::Problems(1))]);
+    assert_eq!(open(&model), (false, false));
+    // And then it has nothing left to do.
+    assert_eq!(update(&mut model, Message::Escape, now), []);
+}
+
+#[test]
+fn the_open_panel_has_more_of_the_problems_named() {
+    let now = Instant::now();
+    let mut model = model();
+    let opened = update(&mut model, Message::PanelToggled, now);
+    assert_eq!(opened, [Effect::Ask(Wish::Problems(PROBLEMS_NAMED))]);
+    assert!(model.screen.is_panel_open);
+
+    let all = update(&mut model, Message::AllProblemsWished, now);
+    assert_eq!(all, [Effect::Ask(Wish::Problems(0))]);
+    assert!(model.engine.names_all_problems);
+
+    // Closed, the status names one of each, and the next opening begins again.
+    let closed = update(&mut model, Message::PanelToggled, now);
+    assert_eq!(closed, [Effect::Ask(Wish::Problems(1))]);
+    assert!(!model.screen.is_panel_open && !model.engine.names_all_problems);
+}
+
+#[test]
+fn the_help_is_opened_and_closed() {
+    let now = Instant::now();
+    let mut model = model();
+    assert_eq!(update(&mut model, Message::HelpClosed, now), []);
+    assert!(!model.screen.is_help_open);
+    assert_eq!(update(&mut model, Message::HelpToggled, now), []);
+    assert!(model.screen.is_help_open);
+    assert_eq!(update(&mut model, Message::HelpClosed, now), []);
+    assert!(!model.screen.is_help_open);
+}
+
+#[test]
+fn what_was_done_outside_is_said_for_a_while() {
+    let now = Instant::now();
+    let mut model = model();
+    let said = update(&mut model, Message::Said("Not opened: made up".into()), now);
+    assert_eq!(
+        said,
+        [Effect::RedrawAfter(NOTE_STAYS + Duration::from_millis(50))]
+    );
+    assert_eq!(
+        model.screen.note,
+        Some(("Not opened: made up".to_string(), now))
+    );
+}
+
+#[test]
+fn a_script_has_its_pictures_its_fixed_word_and_its_end() {
+    let now = Instant::now();
+    let mut model = model();
+    let file = PathBuf::from("a picture.png");
+    let wished = update(&mut model, Message::PictureWished(file.clone()), now);
+    assert_eq!(wished, [Effect::Picture(file)]);
+    assert_eq!(update(&mut model, Message::Steady, now), []);
+    assert_eq!(model.screen.steady, Steady(true));
+    assert_eq!(update(&mut model, Message::Quit, now), [Effect::Close]);
+}

@@ -126,3 +126,156 @@ fn the_window_has_no_protocol_number_of_its_own() -> TestResult {
     }
     Ok(())
 }
+
+/// The structs of a source text with named fields, and how many fields each has. A field
+/// is a line one step in from its struct that names something and its type; a comment, an
+/// attribute and the later lines of a long type are none.
+fn structs(text: &str) -> Vec<(String, usize)> {
+    let mut found = Vec::new();
+    let mut inside: Option<(String, String, usize)> = None;
+    for line in text.lines() {
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let trimmed = line.trim();
+        match &mut inside {
+            None => {
+                let opens = trimmed.ends_with('{');
+                let mut words = trimmed.split_whitespace();
+                let names = words.by_ref().any(|word| word == "struct");
+                let is_code = !trimmed.starts_with("//");
+                if let (true, true, true, Some(name)) = (is_code, names, opens, words.next()) {
+                    let name = name.split(['<', '{']).next().unwrap_or(name);
+                    inside = Some((indent.to_string(), name.to_string(), 0));
+                }
+            }
+            Some((outer, _, _)) if indent == outer && trimmed.starts_with('}') => {
+                found.extend(inside.take().map(|(_, name, fields)| (name, fields)));
+            }
+            Some((outer, _, fields)) => {
+                let one_step_in = indent.len() == outer.len() + 4;
+                let names = trimmed.split_once(':').is_some_and(|(name, _)| {
+                    let name = name
+                        .trim_start_matches("pub ")
+                        .trim_start_matches("pub(crate) ");
+                    let name = name.trim_start_matches("pub(super) ");
+                    !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|letter| letter.is_alphanumeric() || letter == '_')
+                });
+                if one_step_in && names && !trimmed.starts_with("//") {
+                    *fields += 1;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether `path` is the file `name` below `desktop/src`, such as `engine/answers.rs`.
+fn is_file(path: &Path, name: &str) -> bool {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    path.strip_prefix(source)
+        .is_ok_and(|below| below == Path::new(name))
+}
+
+/// Rule 3 of section 4: a struct with more than twelve fields holds more than one thing,
+/// and is taken apart.
+///
+/// One file is passed over: `engine/answers.rs` reads the engine's lines, and a struct
+/// there has the fields of a line, which are the engine's to count. The file goes when the
+/// library gives out the typed client (DK27).
+#[test]
+fn no_struct_has_over_twelve_fields() -> TestResult {
+    const MOST: usize = 12;
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    for (path, text) in &sources()? {
+        if is_file(path, "engine/answers.rs") {
+            continue;
+        }
+        for (name, fields) in structs(text) {
+            seen += 1;
+            if fields > MOST {
+                wrong.push(format!("{}: {name} has {fields}", path.display()));
+            }
+        }
+    }
+    assert!(seen > 20, "only {seen} structs were found");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The rule counts what it should, and passes over what is no field.
+    let text = "\
+/// One.
+#[derive(Default)]
+pub struct One<'a> {
+    /// A comment: with a colon.
+    pub first: &'a str,
+    #[allow(dead_code)]
+    second: Option<(
+        u64,
+        Instant,
+    )>,
+    pub(crate) third: Vec<u8>,
+}
+
+struct Unit;
+struct Pair(u8, u8);
+
+impl One<'_> {
+    fn new() -> Self {
+        let made = One {
+            first: \"\",
+            second: None,
+            third: Vec::new(),
+        };
+        made
+    }
+}
+
+    struct Inner {
+        only: u8,
+    }
+";
+    let counted = structs(text);
+    assert_eq!(counted, [("One".to_string(), 3), ("Inner".to_string(), 1)]);
+    let many: String = (0..13).map(|at| format!("    field_{at}: u8,\n")).collect();
+    let counted = structs(&format!("struct Wide {{\n{many}}}\n"));
+    assert_eq!(counted, [("Wide".to_string(), 13)]);
+    Ok(())
+}
+
+/// The update hands each message on to a function that takes the parts of the model it
+/// changes by name (section 4): only `update.rs` itself has the whole model in its hand.
+/// So what a function can change is read from its first line.
+#[test]
+fn no_function_under_update_takes_the_whole_model() -> TestResult {
+    let takes_it = |line: &str| line.contains("&mut Model") || line.contains(": Model");
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    let update = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("update");
+    for (path, text) in &sources()? {
+        // The tests make a model by hand and give it to the update.
+        let is_tests = path.file_name().is_some_and(|name| name == "tests.rs");
+        if !path.starts_with(&update) || is_tests {
+            continue;
+        }
+        seen += 1;
+        for line in text.lines().filter(|line| takes_it(line)) {
+            wrong.push(format!("{}: {}", path.display(), line.trim()));
+        }
+    }
+    assert!(seen >= 4, "only {seen} files below update/ were found");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    assert!(takes_it(
+        "pub fn escape(model: &mut Model, now: Instant) -> Vec<Effect> {"
+    ));
+    assert!(takes_it("    model: Model,"));
+    assert!(!takes_it(
+        "pub fn escape(sought: &mut Search, open: &mut Screen) {"
+    ));
+    assert!(!takes_it("use crate::model::{Results, Screen};"));
+    Ok(())
+}

@@ -8,22 +8,9 @@ use super::look::{self, ROW, TEXT};
 use crate::engine::List;
 use crate::format::{self, Steady};
 use crate::listing::By;
+use crate::message::Act;
+use crate::model::Scroll;
 use crate::query;
-
-/// What can be done with a row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Act {
-    /// Open it with its program.
-    Open,
-    /// Show it in its folder.
-    Reveal,
-    /// Copy its whole path.
-    CopyPath,
-    /// Copy its name.
-    CopyName,
-    /// Copy the path of its folder.
-    CopyFolder,
-}
 
 /// What the person did to the table in one frame.
 #[derive(Default)]
@@ -38,15 +25,6 @@ pub struct Done {
     pub last_in_view: Option<usize>,
     /// The line between name and folder was dragged: the name's new share of their width.
     pub share: Option<f32>,
-}
-
-/// Where the table is to be scrolled to before it is drawn.
-#[derive(Default)]
-pub struct Scroll {
-    /// A row to bring into view.
-    pub bring: Option<usize>,
-    /// Back to the first row.
-    pub to_top: bool,
 }
 
 /// The widths of the columns of the size and of the time, in points.
@@ -142,11 +120,11 @@ pub fn show(
                 ui.add(Label::new(marked(ui, &name, words)).truncate());
             });
             row.col(|ui| {
-                let shown = format::folder(&list.root, &folder);
+                let shown = format::folder(&list.source.root, &folder);
                 let label = ui.add(Label::new(RichText::new(shown).weak()).truncate());
                 // Made only when the pointer is on it: the whole path.
                 label.on_hover_ui(|ui| {
-                    let whole = list.root.join(&folder);
+                    let whole = list.source.root.join(&folder);
                     ui.label(format::plain(&whole.to_string_lossy()));
                 });
             });

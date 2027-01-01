@@ -1,0 +1,122 @@
+//! What can happen to the window, and what the window then does to the world outside it.
+//!
+//! A [`Message`] is something that happened: a key, a click, news of the engine, a step of
+//! a script, a frame. `update` takes one and changes the model. An [`Effect`] is what is
+//! left for the shell to do, since the update does no input and no output itself.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use kojast::View;
+
+use crate::engine::{News, Wish};
+use crate::listing::By;
+use crate::pace::Attention;
+
+/// What can be done with a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Open it with its program.
+    Open,
+    /// Show it in its folder.
+    Reveal,
+    /// Copy its whole path.
+    CopyPath,
+    /// Copy its name.
+    CopyName,
+    /// Copy the path of its folder.
+    CopyFolder,
+}
+
+/// Where the picked row goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// So many rows down, or up if it is below zero.
+    By(isize),
+    /// To the first row that is loaded.
+    First,
+    /// To the last row that is loaded.
+    Last,
+}
+
+/// Something that happened.
+#[derive(Debug)]
+pub enum Message {
+    /// The engine's thread told something.
+    News(News),
+    /// A frame began.
+    FrameBegan,
+    /// A frame was drawn and given to the display.
+    FrameDrawn,
+    /// How much of the window is seen.
+    Attention(Attention),
+    /// The search box holds another text.
+    TextChanged(String),
+    /// The field for the folder holds another text.
+    RootChanged(String),
+    /// An engine is wished for the folder in its field.
+    Start,
+    /// The view was chosen.
+    ViewChosen(View),
+    /// The other view was asked for.
+    ViewToggled,
+    /// The title of a column was clicked.
+    ColumnChosen(By),
+    /// The list is asked for again.
+    Again,
+    /// More rows are asked for.
+    MoreWished,
+    /// The picked row is moved.
+    Move(Move),
+    /// A row was clicked.
+    Picked(usize),
+    /// Something is to be done with the row at this place, or with the picked one.
+    Act(Act, Option<usize>),
+    /// The table drew its rows, down to this one.
+    RowsInView(Option<usize>),
+    /// The line between name and folder was dragged: the name's new share of their width.
+    NameShare(f32),
+    /// Escape was pressed.
+    Escape,
+    /// The panel about the index is opened or closed.
+    PanelToggled,
+    /// The page of help is opened or closed.
+    HelpToggled,
+    /// The page of help was closed.
+    HelpClosed,
+    /// Every path of the engine's problems is wished for.
+    AllProblemsWished,
+    /// Something was done outside, and this is to be said of it.
+    Said(String),
+    /// A script asks for a picture in this file.
+    PictureWished(PathBuf),
+    /// A script asks for what differs from run to run to be drawn as a fixed word.
+    Steady,
+    /// A script closes the window.
+    Quit,
+}
+
+/// What the shell does for the update.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Tell the engine's thread a wish.
+    Ask(Wish),
+    /// End an engine of the window's own now: the thread may be waiting for it.
+    StopEngine,
+    /// Open this file or folder with its program.
+    Open(PathBuf),
+    /// Show it in its folder.
+    Reveal(PathBuf),
+    /// Put this text on the clipboard.
+    Copy(String),
+    /// Give the window this title.
+    Title(String),
+    /// Close the window.
+    Close,
+    /// Write what the window draws to this file.
+    Picture(PathBuf),
+    /// Draw again after so long, though nothing has happened.
+    RedrawAfter(Duration),
+    /// Write this line to the file of timings, if there is one.
+    Log(String),
+}

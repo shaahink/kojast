@@ -61,7 +61,7 @@ pub struct Asked {
 }
 
 /// What the window wants of the thread.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Wish {
     /// Let go of the engine, if there is one, and find or start the one for this.
     Start(Start),
@@ -90,6 +90,19 @@ pub enum Cause {
     Renewed,
 }
 
+/// The index an answer was read from, as the engine said it with the answer.
+#[derive(Debug)]
+pub struct Source {
+    /// How far the answer can be trusted.
+    pub trust: Trust,
+    /// The root, as the engine names it.
+    pub root: PathBuf,
+    /// The last moment at which the index is known to have been right.
+    pub taken_at: i64,
+    /// Seconds since then, when the answer was made.
+    pub age_seconds: i64,
+}
+
 /// One answer to a search, ready to be shown.
 #[derive(Debug)]
 pub struct List {
@@ -110,14 +123,8 @@ pub struct List {
     pub hidden: u64,
     /// The limit the rows were asked with.
     pub limit: usize,
-    /// How far the answer can be trusted.
-    pub trust: Trust,
-    /// The root, as the engine names it.
-    pub root: PathBuf,
-    /// The last moment at which the index is known to have been right.
-    pub taken_at: i64,
-    /// Seconds since then, when the answer was made.
-    pub age_seconds: i64,
+    /// The index it was read from.
+    pub source: Source,
     /// What it took.
     pub timing: Timing,
     /// When it was ready.

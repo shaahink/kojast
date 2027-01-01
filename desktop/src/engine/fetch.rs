@@ -8,7 +8,7 @@ use kojast::{Row, Sort};
 use super::answers::{self, Code, Found, Said};
 use super::link::{Connected, Lost, Start};
 use super::worker::{Made, Session, Wanted, Worker};
-use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Wish};
+use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Source, Wish};
 use crate::figures::Timing;
 use crate::listing::{Listing, Order, Step, settle};
 use crate::query::{MOST_ROWS, Want, one_line};
@@ -245,10 +245,12 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             total,
             hidden,
             limit,
-            trust,
-            root,
-            taken_at,
-            age_seconds,
+            source: Source {
+                trust,
+                root,
+                taken_at,
+                age_seconds,
+            },
             timing,
             made,
             says_how_read,

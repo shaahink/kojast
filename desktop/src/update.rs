@@ -1,0 +1,57 @@
+//! The update: every decision of the window. [`update`] takes what happened and changes
+//! the model; what is to be done outside comes back as effects. It only hands each message
+//! on to a function below `update/`, and each of those takes the parts of the model it
+//! changes by name.
+//!
+//! Nothing here does input or output, reads a clock, or draws: `now` is the beginning of
+//! the frame in which the message came.
+
+mod news;
+mod results;
+mod screen;
+mod search;
+#[cfg(test)]
+mod tests;
+
+use std::time::Instant;
+
+use crate::message::{Effect, Message};
+use crate::model::Model;
+
+/// Changes the model by one message, and gives what the shell is to do.
+pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> {
+    let Model {
+        search: sought,
+        results: shown,
+        engine,
+        screen: open,
+    } = model;
+    match message {
+        Message::News(told) => news::take(sought, shown, engine, told),
+        Message::FrameBegan => results::frame_began(shown, now),
+        Message::FrameDrawn => results::frame_drawn(shown),
+        Message::Attention(seen) => screen::attention(open, seen),
+        Message::TextChanged(text) => search::text_changed(sought, shown, text, now),
+        Message::RootChanged(text) => search::root_changed(sought, text),
+        Message::Start => search::start(sought, shown, engine, open, now),
+        Message::ViewChosen(view) => search::view_chosen(sought, shown, view, now),
+        Message::ViewToggled => search::view_toggled(sought, shown, now),
+        Message::ColumnChosen(by) => search::column_chosen(sought, shown, by, now),
+        Message::Again => search::again(),
+        Message::MoreWished => results::more_wished(),
+        Message::Move(to) => results::moved(shown, to),
+        Message::Picked(at) => results::picked(shown, at),
+        Message::Act(act, at) => results::act(shown, open, act, at, now),
+        Message::RowsInView(last) => results::rows_in_view(shown, last),
+        Message::NameShare(share) => screen::name_share(open, share),
+        Message::Escape => screen::escape(sought, shown, engine, open, now),
+        Message::PanelToggled => screen::panel_toggled(engine, open),
+        Message::HelpToggled => screen::help_toggled(open),
+        Message::HelpClosed => screen::help_closed(open),
+        Message::AllProblemsWished => screen::all_problems_wished(engine),
+        Message::Said(text) => screen::said(open, text, now),
+        Message::PictureWished(file) => vec![Effect::Picture(file)],
+        Message::Steady => screen::steady(open),
+        Message::Quit => vec![Effect::Close],
+    }
+}

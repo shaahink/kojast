@@ -4,12 +4,14 @@
 use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 use kojast::View;
 
+use super::Window;
 use super::look::{self, Tone};
-use super::table::Act;
-use super::{NOTE_STAYS, Phase, Window};
 use crate::engine::answers::{Code, Completeness, State};
 use crate::engine::{BUSY_ASKS_AGAIN, List};
 use crate::format;
+use crate::keys;
+use crate::message::{Act, Message};
+use crate::model::{NOTE_STAYS, Phase};
 use crate::query;
 use crate::says::{self, More, Shown};
 
@@ -18,7 +20,10 @@ const SAYS_IT_WAITS: u128 = 400;
 
 /// The search box, the view, and what the list under them is.
 pub fn top(window: &mut Window, ui: &mut Ui, copies: bool) {
-    let has_engine = matches!(window.phase, Phase::Connecting | Phase::Running);
+    let has_engine = matches!(
+        window.model.engine.phase,
+        Phase::Connecting | Phase::Running
+    );
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
@@ -26,34 +31,38 @@ pub fn top(window: &mut Window, ui: &mut Ui, copies: bool) {
                 .on_hover_text("What this searches, and the keys (F1)")
                 .clicked()
             {
-                window.is_help_open = !window.is_help_open;
+                window.send(Message::HelpToggled);
             }
             let tidy = ui
-                .selectable_label(window.view == View::Tidy, "Tidy")
+                .selectable_label(window.model.search.view == View::Tidy, "Tidy")
                 .on_hover_text(
                     "The engine's tidy view: leaves out what tools make and keep for \
                  themselves (histories, installed packages, build output, caches), a \
                  folder with everything below it. What it leaves out is counted. (Ctrl+T)",
                 );
             if tidy.clicked() {
-                window.view = View::Tidy;
+                window.send(Message::ViewChosen(View::Tidy));
             }
             let all = ui
-                .selectable_label(window.view == View::All, "All")
+                .selectable_label(window.model.search.view == View::All, "All")
                 .on_hover_text("Every entry of the index (Ctrl+T)");
             if all.clicked() {
-                window.view = View::All;
+                window.send(Message::ViewChosen(View::All));
             }
-            let hint = match &window.engine {
+            let hint = match &window.model.engine.which {
                 Some(engine) => format!(
                     "Search the names below {}",
                     window
+                        .model
+                        .screen
                         .steady
                         .figure(format::plain(&engine.root.to_string_lossy()))
                 ),
                 None => "Search names".to_string(),
             };
-            let search = TextEdit::singleline(&mut window.text)
+            // The box changes a copy of the text: what it holds then goes to the update.
+            let mut text = window.model.search.text.clone();
+            let search = TextEdit::singleline(&mut text)
                 .hint_text(hint)
                 .desired_width(f32::INFINITY)
                 .margin(egui::Margin::symmetric(8, 6))
@@ -61,14 +70,17 @@ pub fn top(window: &mut Window, ui: &mut Ui, copies: bool) {
             let output = ui.add_enabled_ui(has_engine, |ui| search.show(ui)).inner;
             // The keyboard is the search box's whenever there is something to search:
             // typing searches, whatever was clicked before.
-            if has_engine && !window.is_help_open && !output.response.has_focus() {
+            if has_engine && !window.model.screen.is_help_open && !output.response.has_focus() {
                 output.response.request_focus();
             }
             // The key for copying copies what is selected in the box; with nothing
             // selected there, the path of the row that is picked.
             let selects = output.cursor_range.is_some_and(|range| !range.is_empty());
-            if let (true, false, Some(at)) = (copies, selects, window.picked) {
-                window.act(ui.ctx(), at, Act::CopyPath);
+            if copies && !selects {
+                window.send(Message::Act(Act::CopyPath, None));
+            }
+            if text != window.model.search.text {
+                window.send(Message::TextChanged(text));
             }
         });
     });
@@ -84,7 +96,7 @@ fn more_of(window: &Window, list: &List) -> More {
     let held = list.listing.len();
     if held as u64 >= list.total {
         More::AllHeld
-    } else if window.no_more.is_some() {
+    } else if window.model.results.no_more.is_some() {
         More::EngineRefuses
     } else if query::more_rows(held, list.limit, list.total as usize).is_none() {
         More::WindowFull
@@ -111,7 +123,7 @@ fn shown<'a>(window: &Window, list: &'a List) -> Shown<'a> {
 pub(super) fn list_line(window: &Window, list: &List) -> String {
     let shown = shown(window, list);
     let text = format!("{} · {}", says::counts(&shown), says::order(&shown));
-    if window.refused.is_some() && !window.is_current(list) {
+    if window.model.results.refused.is_some() && !window.model.search.is_answered_by(list) {
         return format!("{} · {text}", says::earlier(&list.asked.text));
     }
     text
@@ -120,8 +132,8 @@ pub(super) fn list_line(window: &Window, list: &List) -> String {
 /// One line: how many match and in which order, and at the right what the answer took.
 fn result_line(window: &Window, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        let Some(list) = &window.list else {
-            let text = match (&window.refused, &window.phase) {
+        let Some(list) = &window.model.results.list else {
+            let text = match (&window.model.results.refused, &window.model.engine.phase) {
                 (Some(_), _) => "No answer to this search",
                 (None, Phase::Connecting) => "Finding or starting the engine",
                 (None, _) => "Waiting for the first answer",
@@ -130,12 +142,20 @@ fn result_line(window: &Window, ui: &mut Ui) {
             return;
         };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if let Some(timing) = window.figures.last() {
+            if let Some(timing) = window.model.results.figures.last() {
                 let to_screen = timing.to_screen.map(format::span);
                 let text = format!(
                     "engine {} · key to screen {}",
-                    window.steady.figure(format::span(timing.round_trip)),
-                    window.steady.figure(to_screen.as_deref().unwrap_or("…"))
+                    window
+                        .model
+                        .screen
+                        .steady
+                        .figure(format::span(timing.round_trip)),
+                    window
+                        .model
+                        .screen
+                        .steady
+                        .figure(to_screen.as_deref().unwrap_or("…"))
                 );
                 ui.add(Label::new(RichText::new(text).weak()).extend())
                     .on_hover_text(
@@ -150,7 +170,7 @@ fn result_line(window: &Window, ui: &mut Ui) {
                 let text = list_line(window, list);
                 // A list that answers an earlier text is still on the screen while the
                 // answer to this one is on its way, or after the engine refused this one.
-                let text = if window.is_current(list) {
+                let text = if window.model.search.is_answered_by(list) {
                     RichText::new(text)
                 } else {
                     RichText::new(text).weak()
@@ -169,7 +189,12 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
     let mut opens_panel = false;
     // Of the list on the screen, by its own answer: a later status may say otherwise of
     // the index, and is in the bar at the bottom.
-    if let Some(trust) = window.list.as_ref().map(|list| &list.trust)
+    if let Some(trust) = window
+        .model
+        .results
+        .list
+        .as_ref()
+        .map(|list| &list.source.trust)
         && trust.completeness != Completeness::Complete
     {
         let reasons: Vec<String> = trust
@@ -186,18 +211,18 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
             .on_hover_text("Open the index panel (Ctrl+I)")
             .clicked();
     }
-    if opens_panel && !window.is_panel_open {
-        window.toggle_panel();
+    if opens_panel && !window.model.screen.is_panel_open {
+        window.send(Message::PanelToggled);
     }
-    let not_arranged = window.list.as_ref().and_then(|list| {
+    let not_arranged = window.model.results.list.as_ref().and_then(|list| {
         // Only of a list that answers what is chosen now.
-        let is_current = window.is_current(list);
+        let is_current = window.model.search.is_answered_by(list);
         says::not_arranged(&shown(window, list)).filter(|_| is_current)
     });
     if let Some(text) = not_arranged {
         ui.add(Label::new(RichText::new(text).color(warn)).truncate());
     }
-    if let Some(since) = window.waiting_since
+    if let Some(since) = window.model.results.waiting.since
         && since.elapsed().as_millis() >= SAYS_IT_WAITS
     {
         let text = format!(
@@ -208,7 +233,9 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
         ui.colored_label(warn, text);
     }
     // With no list the refusal has the page in the middle.
-    if let (Some((text, refusal)), Some(_)) = (&window.refused, &window.list) {
+    if let (Some((text, refusal)), Some(_)) =
+        (&window.model.results.refused, &window.model.results.list)
+    {
         let asked = match refusal.code {
             Some(Code::Busy) => 1 + BUSY_ASKS_AGAIN,
             _ => 1,
@@ -217,19 +244,24 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
         ui.add(Label::new(RichText::new(text).color(warn)).truncate())
             .on_hover_text("The rows below are still those of the search before it.");
     }
-    if let Some(why) = &window.unanswered {
+    if let Some(why) = &window.model.results.unanswered {
         let text = format!("A question went without an answer: {why}. F5 asks again.");
         ui.add(Label::new(RichText::new(text).color(warn)).truncate());
     }
-    if let Some(why) = &window.no_more {
+    if let Some(why) = &window.model.results.no_more {
         let text = format!("No more rows: {why}");
         ui.add(Label::new(RichText::new(text).color(warn)).truncate());
     }
     // Not under an engine whose answers say how it read the text: it takes no sign for
     // plain letters in silence. Of what is typed, so that the line does not come and go
     // with each answer.
-    let says_how_read = window.list.as_ref().is_some_and(|list| list.says_how_read);
-    for hint in query::plain_letters(&window.text, says_how_read) {
+    let says_how_read = window
+        .model
+        .results
+        .list
+        .as_ref()
+        .is_some_and(|list| list.says_how_read);
+    for hint in query::plain_letters(&window.model.search.text, says_how_read) {
         ui.add(Label::new(RichText::new(hint.says()).color(warn)).truncate());
     }
 }
@@ -249,7 +281,7 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let mut clicked = false;
-        match (&window.phase, &window.seen) {
+        match (&window.model.engine.phase, &window.model.engine.seen) {
             (Phase::Asking, _) => {
                 look::dot(ui, Tone::Quiet);
                 ui.weak("No folder yet");
@@ -275,7 +307,9 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
                     Completeness::Other(word) => said.push(word.clone()),
                 }
                 said.push(format!("{} entries", format::count(report.entries)));
-                if let (State::Scanning, Some(rate)) = (&trust.state, window.health.rate) {
+                if let (State::Scanning, Some(rate)) =
+                    (&trust.state, window.model.engine.health.rate)
+                {
                     said.push(format!("{} a second", format::count(rate)));
                 }
                 if let Some(pending) = trust.pending.filter(|pending| *pending > 0) {
@@ -289,7 +323,11 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
                 let hover = format!("{meaning}\n\nClick for the index panel (Ctrl+I).");
                 clicked |= ui.add(line).on_hover_text(hover).clicked();
                 let memory = |usage: Option<crate::process::Usage>| match usage {
-                    Some(usage) => window.steady.figure(format::size(usage.private)),
+                    Some(usage) => window
+                        .model
+                        .screen
+                        .steady
+                        .figure(format::size(usage.private)),
                     None => "?".to_string(),
                 };
                 let text = format!(
@@ -310,13 +348,20 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let index = ui
-                .selectable_label(window.is_panel_open, "Index")
+                .selectable_label(window.model.screen.is_panel_open, "Index")
                 .on_hover_text("Everything about the index and the timings (Ctrl+I)");
             clicked |= index.clicked();
             // A note stays for a time: whether a picture has it differs from run to run.
-            let stays = |at: &std::time::Instant| !window.steady.0 && at.elapsed() < NOTE_STAYS;
-            let note = window.note.as_ref().filter(|(_, at)| stays(at));
-            match (note, &window.list) {
+            let stays = |at: &std::time::Instant| {
+                !window.model.screen.steady.0 && at.elapsed() < NOTE_STAYS
+            };
+            let note = window
+                .model
+                .screen
+                .note
+                .as_ref()
+                .filter(|(_, at)| stays(at));
+            match (note, &window.model.results.list) {
                 (Some((note, _)), _) => {
                     ui.add(Label::new(note.as_str()).truncate());
                 }
@@ -328,29 +373,40 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
             }
         });
         if clicked {
-            window.toggle_panel();
+            window.send(Message::PanelToggled);
         }
     });
 }
 
 /// The whole path of the row that is picked, or how old the list is.
 fn picked_line(window: &Window, list: &List) -> String {
-    let picked = window.picked.and_then(|at| list.listing.row(at));
+    let picked = window
+        .model
+        .results
+        .picked
+        .and_then(|at| list.listing.row(at));
     match picked {
         Some(row) => {
             // The root is a path of this machine; what is below it is the row's own.
-            let root = window.steady.figure(list.root.to_string_lossy());
+            let root = window
+                .model
+                .screen
+                .steady
+                .figure(list.source.root.to_string_lossy());
             let path = std::path::Path::new(&root).join(&row.path);
             format::plain(&path.to_string_lossy()).into_owned()
         }
         None => {
-            let age = list.age_seconds + list.made.elapsed().as_secs() as i64;
+            let age = list.source.age_seconds + list.made.elapsed().as_secs() as i64;
             let when = format!(
                 "{} ({})",
-                format::clock(list.taken_at, &format::local()),
+                format::clock(list.source.taken_at, &format::local()),
                 format::ago(age)
             );
-            format!("index right as of {}", window.steady.figure(when))
+            format!(
+                "index right as of {}",
+                window.model.screen.steady.figure(when)
+            )
         }
     }
 }
@@ -375,16 +431,6 @@ regular expressions, or / not, filters by extension, size, date or kind, searchi
 below one folder, more than one root. Such signs are searched for as plain letters,
 and the window says so under the search box.";
 
-const KEYS: &str = "\
-type             search; the keyboard is always the search box's
-Up Down          pick a row            PgUp PgDn    a page
-Ctrl+Home / End  first / last loaded row
-Enter            open                  Ctrl+Enter   show in its folder
-Ctrl+C           copy the path         Ctrl+Shift+C copy the name
-Esc              empty the search box  F5           ask again
-Ctrl+T           all / tidy            Ctrl+I       the index panel
-F1               this page             right click  the same for a row";
-
 /// What the window searches and does not, and its keys.
 pub fn help(window: &mut Window, ctx: &egui::Context) {
     let mut is_open = true;
@@ -394,10 +440,11 @@ pub fn help(window: &mut Window, ctx: &egui::Context) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            let keys = keys::help();
             for (title, text) in [
                 ("Searching", SEARCHES),
                 ("Not yet", NOT_YET),
-                ("Keys", KEYS),
+                ("Keys", keys.as_str()),
             ] {
                 ui.strong(title);
                 ui.add(Label::new(RichText::new(text).monospace().size(12.0)).extend());
@@ -405,6 +452,6 @@ pub fn help(window: &mut Window, ctx: &egui::Context) {
             }
         });
     if !is_open {
-        window.is_help_open = false;
+        window.send(Message::HelpClosed);
     }
 }
