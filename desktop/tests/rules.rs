@@ -181,21 +181,21 @@ fn is_file(path: &Path, name: &str) -> bool {
 /// Rule 3 of section 4: a struct with more than twelve fields holds more than one thing,
 /// and is taken apart.
 ///
-/// One file is passed over: `engine/answers.rs` reads the engine's lines, and a struct
-/// there has the fields of a line, which are the engine's to count. The file goes when the
-/// library gives out the typed client (DK27).
+/// One struct is passed over, by its name: `FoundFields` in `engine/answers.rs` has the
+/// fields of the engine's answer to a search, which are the engine's to count. It goes
+/// with task DK27 of `tracker/desktop/plan.md`, when the library gives out the typed
+/// client, and this exception goes with it.
 #[test]
 fn no_struct_has_over_twelve_fields() -> TestResult {
     const MOST: usize = 12;
     let mut wrong = Vec::new();
     let mut seen = 0;
     for (path, text) in &sources()? {
-        if is_file(path, "engine/answers.rs") {
-            continue;
-        }
+        let is_answers = is_file(path, "engine/answers.rs");
         for (name, fields) in structs(text) {
             seen += 1;
-            if fields > MOST {
+            let is_the_engines_line = is_answers && name == "FoundFields";
+            if fields > MOST && !is_the_engines_line {
                 wrong.push(format!("{}: {name} has {fields}", path.display()));
             }
         }
