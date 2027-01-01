@@ -66,8 +66,14 @@ pub struct Feed {
     /// something else can get the same name. Dropped when the name goes or what it led to does,
     /// all of it after a loss, and at any time without harm: see `old_in`.
     led_to: BTreeMap<PathBuf, (OsString, u64)>,
-    /// Folders in which a short name went, since `look_again` was last called.
+    /// Folders in which a short name went, or one of `there`, since `look_again` was last called.
     shortened: BTreeMap<PathBuf, Shortened>,
+    /// Folders in which something new was reported and that were there when the disk was asked,
+    /// so that it is not asked for each new file. No guess about later: `forget_what_went`.
+    there: BTreeSet<PathBuf>,
+    /// How many times the disk was asked whether a folder is there.
+    #[cfg(test)]
+    folders_asked: std::cell::Cell<usize>,
     /// How many times a file was asked whether its folder is right about it.
     #[cfg(test)]
     asked: std::cell::Cell<usize>,
@@ -95,6 +101,9 @@ const MOST_LED_TO: usize = 256;
 
 /// How many are kept in `Feed::known_short`, and in `Feed::gone_through`.
 const MOST_NAMES: usize = 1024;
+
+/// How many are kept in `Feed::there`. Each name that goes is looked for among them.
+const MOST_THERE: usize = 256;
 
 /// Where the root is.
 pub struct Place {
@@ -143,6 +152,9 @@ impl Feed {
             renamed: None,
             led_to: BTreeMap::new(),
             shortened: BTreeMap::new(),
+            there: BTreeSet::new(),
+            #[cfg(test)]
+            folders_asked: Default::default(),
             #[cfg(test)]
             asked: Default::default(),
             #[cfg(test)]
@@ -196,6 +208,7 @@ impl Feed {
             self.renamed = None;
             self.led_to.clear();
             self.gone_through.clear();
+            self.there.clear();
             return Ok(vec![Event::Lost]);
         }
         let record = Record::take(batch)?;
@@ -214,11 +227,19 @@ impl Feed {
             self.note_if_set_by_hand(&record.name);
         }
         let is_old = record.action == FILE_ACTION_RENAMED_OLD_NAME;
-        let events = Vec::from_iter(self.event(&record.name, change, is_settled));
-        self.renamed = is_old.then_some(record.name);
+        let mut events = Vec::from_iter(self.event(&record.name, change, is_settled));
         if change == Change::Vanished {
             self.forget_what_led_to(&events);
         }
+        match change {
+            Change::Appeared => {
+                let event = events.pop();
+                events.extend(event.map(|event| self.where_there_is_a_folder(event)));
+            }
+            Change::Edited => {}
+            _ => events.iter().for_each(|event| self.forget_what_went(event)),
+        }
+        self.renamed = is_old.then_some(record.name);
         Ok(events)
     }
 
@@ -374,6 +395,68 @@ impl Feed {
             return Some(Event::Name(path, Change::Unsure));
         }
         Some(Event::Name(path, change))
+    }
+
+    /// The same event, about something new, or a touch of the nearest folder there is above it
+    /// if the disk has none where it should be. Then that folder has gone since, which has an
+    /// event of its own; or it never was one, and the name has a backslash in it, which only
+    /// the listing of the folder it is in can tell. Of what is gone nothing is said here: at the
+    /// worst its name stays failed, and a deleted tree would have a listing for all in it.
+    fn where_there_is_a_folder(&mut self, event: Event) -> Event {
+        let Event::Name(path, change) = &event else {
+            return event;
+        };
+        let is_new = *change == Change::Appeared;
+        // Any other is about names in the folder itself.
+        let folder = if is_new {
+            path.parent()
+        } else {
+            Some(path.as_path())
+        };
+        let folder = folder.unwrap_or(Path::new(""));
+        if folder.as_os_str().is_empty() || self.there.contains(folder) {
+            return event;
+        }
+        let mut above = folder.ancestors();
+        match above.find(|path| path.as_os_str().is_empty() || self.is_folder(path)) {
+            Some(there) if there != folder => Event::Name(there.into(), Change::Touched),
+            _ => {
+                if self.there.len() >= MOST_THERE {
+                    self.there.pop_first();
+                }
+                self.there.insert(folder.to_path_buf());
+                event
+            }
+        }
+    }
+
+    /// Takes out of `there` what may have gone, by the event about a name that went. A folder
+    /// goes before anything else can have its name, and the feed says so in that order.
+    ///
+    /// If it was in there, the folder above it is to be listed too. A name such as `a\b` that
+    /// was reported while there was a folder `a` was taken for a name in that one, and with `a`
+    /// gone nothing else would say what it was. That is kept back, see `look_again`: one listing
+    /// does for all that went until then, and what goes while it is awaited has another.
+    fn forget_what_went(&mut self, event: &Event) {
+        let Event::Name(path, change) = event else {
+            return;
+        };
+        let was_there = *change == Change::Vanished && self.there.contains(path);
+        // Else it had a short name, or is not known: any folder in `path` may be the one.
+        let is_itself = *change == Change::Vanished;
+        let went = |folder: &PathBuf| folder.starts_with(path) && (is_itself || folder != path);
+        self.there.retain(|folder| !went(folder));
+        if let Some(above) = path.parent().filter(|_| was_there) {
+            self.shortened.entry(above.into()).or_default();
+        }
+    }
+
+    /// Any error that does not say "gone" says nothing.
+    fn is_folder(&self, path: &Path) -> bool {
+        #[cfg(test)]
+        self.folders_asked.set(self.folders_asked.get() + 1);
+        let there = fs::symlink_metadata(self.root.join(path));
+        there.map_or_else(|e| !is_gone(&e), |there| there.is_dir())
     }
 
     /// How `path` is spelled on the disk, or why that cannot be found out. That
@@ -812,6 +895,347 @@ mod tests {
                 assert_eq!(live.failed.keys().count(), failed, "{name}, {action}");
             }
         }
+        Ok(())
+    }
+
+    /// X-W45-2. A record of the file `a\b` cannot be told from one of `b` in the folder `a`. But
+    /// there is no such folder, or no folder of that name, so what is above it is listed.
+    #[test]
+    fn a_name_with_a_backslash_that_comes_by_an_event_is_failed() -> TestResult {
+        for (folder, odd) in [
+            ("", r"a\b"),
+            ("", r"a\b\c"),
+            ("", r"a\b:c"),
+            ("", r"a\B~1"),
+            ("", r"file\b"),
+            ("d", r"a\b"),
+        ] {
+            let mut held = Held::new()?;
+            fs::create_dir(held.root.join("d"))?;
+            fs::write(held.root.join("file"), "")?;
+            held.catch_up()?;
+            let name = match folder {
+                "" => odd.to_string(),
+                folder => format!(r"{folder}\{odd}"),
+            };
+            for action in [FILE_ACTION_ADDED, FILE_ACTION_RENAMED_NEW_NAME] {
+                let bytes = record(0, action, &name);
+                for event in held.feed.next_events(&mut bytes.as_slice(), &|_| false)? {
+                    let root = &held.root;
+                    held.live.apply(event, |path| look_for(&root.join(path)))?;
+                }
+                let mut asked = Vec::new();
+                while let Some(work) = held.live.next_work() {
+                    if let Work::List(of, point) = work {
+                        let Listing::Names(mut names) = list(&held.root.join(&of)) else {
+                            return Err("not listed".into());
+                        };
+                        names.push((odd.into(), look(&held.root.join("file"))));
+                        let listing = Listing::Names(with_stand_ins(names));
+                        held.live.listed(&of, point, listing)?;
+                        asked.push(of);
+                    }
+                }
+                assert_eq!(asked, [Path::new(folder)], "{name}, {action}");
+                assert_eq!(held.live.failed.keys().count(), 1, "{name}, {action}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Every record in a batch of its own, as they come when the reader keeps up.
+    #[test]
+    fn new_files_do_not_have_the_disk_asked_for_their_folder_each_time() -> TestResult {
+        for folders in [1, 200] {
+            let temp = Temp::new()?;
+            let (mut feed, ..) = Feed::open(&temp.0)?;
+            for folder in 0..folders {
+                fs::create_dir(temp.0.join(folder.to_string()))?;
+            }
+            for file in 0..20_000 {
+                let name = format!(r"{}\new {file}", file % folders);
+                let bytes = record(0, FILE_ACTION_ADDED, &name);
+                let events = feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+                assert_eq!(events, [Event::Name(name.into(), Change::Appeared)]);
+            }
+            assert_eq!(feed.folders_asked.get(), folders);
+        }
+        Ok(())
+    }
+
+    /// What is remembered of a folder ends with the record that it went, whichever way it is
+    /// named there: the next name that begins with it is no name in it.
+    #[test]
+    fn a_folder_that_has_gone_is_not_taken_for_one_that_is_there() -> TestResult {
+        let (removed, renamed) = (FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_OLD_NAME);
+        let has_the_root_listed = |event: &Event| {
+            let changes = [Change::Touched, Change::Unsure];
+            changes
+                .map(|change| Event::Name(PathBuf::new(), change))
+                .contains(event)
+        };
+        // The last is a real name that looks like a short one. It goes as itself if the index
+        // has it, and else as one that nobody knows.
+        for (real, gone, is_settled) in [
+            ("a long folder", "a long folder", false),
+            ("a long folder", "ALONGF~1", false),
+            ("REAL~1", "REAL~1", false),
+            ("REAL~1", "REAL~1", true),
+        ] {
+            for (by, below) in [
+                (removed, ""),
+                (removed, r"\below"),
+                (renamed, ""),
+                (renamed, r"\below"),
+            ] {
+                let temp = Temp::new()?;
+                let (mut feed, ..) = Feed::open(&temp.0)?;
+                let name = format!(r"{real}{below}\b");
+                fs::create_dir_all(temp.0.join(format!("{real}{below}")))?;
+                let mut say = |action, name: &str| {
+                    let bytes = record(0, action, name);
+                    let mut said = feed.next_events(&mut bytes.as_slice(), &|_| is_settled)?;
+                    said.extend(feed.look_again()?);
+                    io::Result::Ok(said)
+                };
+                let there = [Event::Name(name.clone().into(), Change::Appeared)];
+                assert_eq!(say(FILE_ACTION_ADDED, &name)?, there);
+                fs::remove_dir_all(temp.0.join(real))?;
+                let said = say(by, gone)?;
+                let case = format!("{gone}, {by}, {is_settled}");
+                assert!(
+                    said.iter().any(has_the_root_listed) || !below.is_empty(),
+                    "{case}: {said:?}"
+                );
+                let said = say(FILE_ACTION_ADDED, &name)?;
+                assert!(
+                    said.len() == 1 && has_the_root_listed(&said[0]),
+                    "{case}: {said:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// A folder that is remembered, and then the name `a\b` beside it. The records are read
+    /// late, when all of it has happened, or in one batch; they are the same.
+    #[test]
+    fn a_remembered_folder_hides_no_name_with_a_backslash() -> TestResult {
+        const NEW: u32 = FILE_ACTION_ADDED;
+        const GONE: u32 = FILE_ACTION_REMOVED;
+        let away = [
+            (FILE_ACTION_RENAMED_OLD_NAME, "top"),
+            (FILE_ACTION_RENAMED_NEW_NAME, "other"),
+        ];
+        /// The remembered folder, what is reported then, and the odd name if it comes last.
+        type Case<'a> = (&'a str, &'a [(u32, &'a str)], &'a str);
+        let cases: [Case; 4] = [
+            // It goes with a folder above it, which alone is named.
+            (r"top\a", &away, r"top\a\b"),
+            // A file takes its place.
+            ("a", &[(GONE, "a"), (NEW, "a")], r"a\b"),
+            // The name comes when the folder has gone and the record of that has come.
+            ("a", &[(GONE, "a")], r"a\b"),
+            // The name comes first: only the folder's end can tell.
+            ("a", &[(NEW, r"a\b"), (GONE, "a")], ""),
+        ];
+        for (folder, records, odd) in cases {
+            let temp = Temp::new()?;
+            let (mut feed, ..) = Feed::open(&temp.0)?;
+            fs::create_dir_all(temp.0.join(folder))?;
+            let mut say = |action, name: &str| {
+                let bytes = record(0, action, name);
+                let mut said = feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+                said.extend(feed.look_again()?);
+                io::Result::Ok(said)
+            };
+            say(NEW, &format!(r"{folder}\new"))?;
+            match folder {
+                "a" => fs::remove_dir(temp.0.join("a"))?,
+                _ => fs::rename(temp.0.join("top"), temp.0.join("other"))?,
+            }
+            if records.contains(&(NEW, "a")) {
+                fs::write(temp.0.join("a"), "")?;
+            }
+            let mut said = Vec::new();
+            for (action, name) in records {
+                said = say(*action, name)?;
+            }
+            if !odd.is_empty() {
+                said = say(NEW, odd)?;
+            }
+            let touched = Event::Name(PathBuf::new(), Change::Touched);
+            assert_eq!(said.last(), Some(&touched), "{records:?}, {odd}");
+        }
+        Ok(())
+    }
+
+    /// The records that were lost can have said that the folder went.
+    #[test]
+    fn a_folder_is_not_remembered_after_a_loss() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        fs::create_dir(temp.0.join("a"))?;
+        let new = record(0, FILE_ACTION_ADDED, r"a\new");
+        feed.next_events(&mut new.as_slice(), &|_| false)?;
+        assert_eq!(feed.there.len(), 1);
+        fs::remove_dir(temp.0.join("a"))?;
+        feed.next_events(&mut [].as_slice(), &|_| false)?;
+        let odd = record(0, FILE_ACTION_ADDED, r"a\b");
+        let events = feed.next_events(&mut odd.as_slice(), &|_| false)?;
+        assert_eq!(events, [Event::Name(PathBuf::new(), Change::Touched)]);
+        Ok(())
+    }
+
+    /// The next one can have its short name, and no record says so.
+    #[test]
+    fn a_remembered_folder_that_goes_is_not_what_its_short_name_led_to() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        fs::create_dir(temp.0.join("a long folder"))?;
+        let new = record(0, FILE_ACTION_ADDED, r"ALONGF~1\new");
+        feed.next_events(&mut new.as_slice(), &|_| false)?;
+        assert_eq!((feed.there.len(), feed.led_to.len()), (1, 1));
+        let gone = record(0, FILE_ACTION_RENAMED_OLD_NAME, "a long folder");
+        let events = feed.next_events(&mut gone.as_slice(), &|_| false)?;
+        assert_eq!((events.len(), feed.look_again()?.len()), (1, 1));
+        assert_eq!((feed.there.len(), feed.led_to.len()), (0, 0));
+        Ok(())
+    }
+
+    /// One more than are remembered: one is asked for again, and none is believed for it.
+    #[test]
+    fn no_more_folders_are_remembered_than_the_most() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        let names = Vec::from_iter((0..=MOST_THERE).map(|n| format!("d{n:03}")));
+        let mut say = |action, name: &str| {
+            let events = feed.next_events(&mut record(0, action, name).as_slice(), &|_| false);
+            events.map(|events| (events, feed.there.len(), feed.folders_asked.get()))
+        };
+        for (n, name) in names.iter().enumerate() {
+            fs::create_dir(temp.0.join(name))?;
+            let (_, kept, asked) = say(FILE_ACTION_ADDED, &format!(r"{name}\new"))?;
+            assert_eq!((kept, asked), (MOST_THERE.min(n + 1), n + 1));
+        }
+        let (_, _, asked) = say(FILE_ACTION_ADDED, r"d256\more")?;
+        assert_eq!(asked, MOST_THERE + 1, "the last is remembered");
+        for name in &names {
+            fs::remove_dir(temp.0.join(name))?;
+        }
+        // The first is not remembered any more, so the disk is asked.
+        let (events, ..) = say(FILE_ACTION_ADDED, r"d000\b")?;
+        assert_eq!(events, [Event::Name(PathBuf::new(), Change::Touched)]);
+        for name in &names {
+            say(FILE_ACTION_REMOVED, name)?;
+            let (events, ..) = say(FILE_ACTION_ADDED, &format!(r"{name}\b"))?;
+            assert_eq!(events, [Event::Name(PathBuf::new(), Change::Touched)]);
+        }
+        Ok(())
+    }
+
+    /// Each listing that is asked for has come before the next folder goes, so none of them is
+    /// spared because one is awaited.
+    #[test]
+    fn remembered_folders_that_end_in_a_row_have_the_one_above_listed_once() -> TestResult {
+        const FOLDERS: usize = 200;
+        let mut held = Held::new()?;
+        for n in 0..FOLDERS {
+            fs::create_dir(held.root.join(format!("d{n}")))?;
+            fs::write(held.root.join(format!(r"d{n}\new")), "")?;
+        }
+        held.catch_up()?;
+        assert_eq!(held.feed.there.len(), FOLDERS);
+        held.listings = 0;
+        for n in 0..FOLDERS {
+            fs::remove_dir_all(held.root.join(format!("d{n}")))?;
+            held.apply(&record(0, FILE_ACTION_REMOVED, &format!(r"d{n}\new")))?;
+            held.apply(&record(0, FILE_ACTION_REMOVED, &format!("d{n}")))?;
+        }
+        held.settle()?;
+        assert_eq!(held.listings, 1);
+        Ok(())
+    }
+
+    /// A listing that is read before a folder goes cannot tell what a name was that came while the
+    /// folder was there. So the end of each has one that is asked for later, and only one is
+    /// awaited at a time.
+    #[test]
+    fn a_folder_that_ends_while_the_one_above_is_listed_has_it_listed_once_more() -> TestResult {
+        let mut held = Held::new()?;
+        for folder in ["a", "c", "e"] {
+            fs::create_dir(held.root.join(folder))?;
+            fs::write(held.root.join(folder).join("new"), "")?;
+        }
+        held.catch_up()?;
+        // The records of this are given by hand, with one for the file `c\b`, which comes while
+        // there is a folder `c` and is there from then on.
+        let odd = look(&held.root.join("a").join("new"));
+        let root = held.root.clone();
+        let read = |has_odd: bool| -> Result<Listing, Box<dyn std::error::Error>> {
+            let Listing::Names(mut names) = list(&root) else {
+                return Err("not listed".into());
+            };
+            names.extend(has_odd.then(|| (r"c\b".into(), odd.clone())));
+            Ok(Listing::Names(with_stand_ins(names)))
+        };
+        // Nothing is listed but by hand.
+        held.is_slow = true;
+        let awaited = |held: &mut Held| -> Result<Vec<u64>, Box<dyn std::error::Error>> {
+            let mut points = Vec::new();
+            for event in match held.live.waiting() {
+                0 => held.feed.look_again()?,
+                _ => Vec::new(), // As the engine, which asks only if nothing is awaited.
+            } {
+                held.live.apply(event, |path| look_for(&root.join(path)))?;
+            }
+            while let Some(work) = held.live.next_work() {
+                if let Work::List(_, point) = work {
+                    points.push(point);
+                }
+            }
+            Ok(points)
+        };
+        fs::remove_dir_all(held.root.join("a"))?;
+        held.apply(&record(0, FILE_ACTION_REMOVED, "a"))?;
+        let first = awaited(&mut held)?;
+        assert_eq!(first.len(), 1);
+        let before = read(false)?;
+        held.apply(&record(0, FILE_ACTION_ADDED, r"c\b"))?;
+        for folder in ["c", "e"] {
+            fs::remove_dir_all(held.root.join(folder))?;
+            held.apply(&record(0, FILE_ACTION_REMOVED, folder))?;
+            assert!(awaited(&mut held)?.is_empty(), "one at a time");
+        }
+        held.live.listed(Path::new(""), first[0], before)?;
+        assert_eq!(held.live.failed.keys().count(), 0, "it was read too early");
+        let second = awaited(&mut held)?;
+        assert_eq!(second.len(), 1, "one for both");
+        held.live.listed(Path::new(""), second[0], read(true)?)?;
+        assert_eq!(held.live.failed.keys().count(), 1);
+        assert!(awaited(&mut held)?.is_empty());
+        Ok(())
+    }
+
+    /// Or the folder above would be listed for each new name in such a folder, and the name be
+    /// dropped.
+    #[test]
+    fn a_folder_that_cannot_be_asked_about_is_not_taken_for_one_that_has_gone() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        let folder = Path::new("d").join("shut");
+        fs::create_dir_all(temp.0.join(&folder))?;
+        // Both, as Windows else answers from the folder above.
+        let shut = Denied::rights(temp.0.join(&folder), "F")?;
+        let above = Denied::rights(temp.0.join("d"), "F")?;
+        let asked = fs::symlink_metadata(temp.0.join(&folder)).map_err(|e| e.kind());
+        let new = record(0, FILE_ACTION_ADDED, r"d\shut\new");
+        let events = feed.next_events(&mut new.as_slice(), &|_| false);
+        drop(above); // First, or the one below cannot be reached.
+        drop(shut);
+        assert_eq!(asked.err(), Some(io::ErrorKind::PermissionDenied));
+        let itself = folder.join("new");
+        assert_eq!(events?, [Event::Name(itself, Change::Appeared)]);
         Ok(())
     }
 
