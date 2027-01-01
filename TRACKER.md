@@ -51,7 +51,7 @@ Given on 2026-12-30. The rows are K170 to K177 in `docs/decisions.md`; what the 
 
 **Only the owner:**
 
-- Merges phase four: the landed part at Mark 5 (K284), when the run says that pull request 82 is ready, by a merge commit and not a squash. Both repairs that it waited for, DK-F1 and DK-F2, have landed (K292); W45-4 is not waited for (K291). **This is the next step.** That approves the versioning scheme (`docs/versions.md`, written by V1) and R1 to R22.
+- Merges phase four: the landed part at Mark 5 (K284), when the run says that pull request 82 is ready, by a merge commit and not a squash. All that it waited for has landed: DK-F1 and DK-F2 (K292), and W45-4 (K296). **This is the next step,** when the run says that the head is green again. That approves the versioning scheme (`docs/versions.md`, written by V1) and R1 to R22.
 - Makes a release: a tag and its notes.
 - Sets up access to the VPS, if he wants it for long Linux runs, and says whether it is in production.
 - Gives a second Windows account for the tests that need one; switches on private vulnerability reporting on GitHub; decides whether folders that were given up are looked at again on a timer (issue 48).
@@ -148,8 +148,8 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 10 | W30c folders on another file system say so | #65: repaired on the phase branch, closes at the merge into `main`; #35 on Linux: repaired on the phase branch, stays open for Windows (W30f) | P1 | W30a; T4 for `mounts` | done: `4e8352c`, pull request 107 |
 | 11 | W45 the Windows feed | #36, #46: repaired on the phase branch, close at the merge into `main`; what is left: #141 to #144 | the next free seat | its third point: W30a | done: `029b384`, pull request 110, with W45-3 in it (K245) |
 | 11-2 | W45-2 a name with a backslash that comes by an event (K238, K243) | #37 for events: repaired on the phase branch, closes at the merge into `main`; what is left: #153 (a cost, by K280), #154 | the seat of W45 | W45 | done: `b883a8d`, pull request 117 |
-| 11-3 | W45-4 a file saved through a short path can be missing for good (X178) | #128 | the seat of W45 | W45-2 | doing: pull request 155, cut by K286; its reader found it broken a fourth time, and it lands into the next pull request (K291); what it leaves: #170, with W45-6 |
-| 11-4 | W45-5 an old size stays when a folder that is read in depth drops the question to a deeper file (found by Mark 4's cold read); with it what else goes wrong when a short name has gone (issue 196) | #152, #174, #143 | the engine seat | W45-4 | todo: next on that seat, before W30b-4 |
+| 11-3 | W45-4 a file saved through a short path can be missing for good (X178) | #128: repaired on the phase branch, closes at the merge into `main`; what is left: #158 (W45-7), #157 and #170 (W45-6), #204 (W45-5) | the seat of W45 | W45-2 | done: `0f074b1`, pull request 155, cut by K286; its reader holds at the fifth look (X215) |
+| 11-4 | W45-5 an old size stays when a folder that is read in depth drops the question to a deeper file (found by Mark 4's cold read); with it what else goes wrong when a short name has gone (issue 196) | #152, #174, #143, #204 | the engine seat | W45-4 | todo: next on that seat, before W30b-4 |
 | 11-5 | W45-6 a file written through the handle that renamed it keeps an old size; with it a look for a folder in capitals that fails (issue 196) | #157, #170 | the engine seat | W45-4 | todo |
 | 11-6 | W45-7 folders that heed case: a file saved anew goes to the folder of another case (K286) | #158 | the engine seat | W45-4 | todo |
 | 12 | W30d the live rules, two points | #49, #50, #58: repaired on the phase branch, close at the merge into `main` | P2 | W30b | done: `93d0bc0`, pull request 120 |
@@ -168,7 +168,7 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 20 | W27b what the engine holds for each folder | the memory must | P2 | W30d | todo |
 | | **Mark 3, after landing 20, and then a mark after every sixth landing** | | | | doing: cold read on 2026-12-31 at `a0ab3ce` (X186); its figures are owed, with DK-C6's round (K278) |
 | | **Mark 4, after landing 26** | | | | doing: cold read on 2027-01-01 at `4d3fafa`, without `desktop/` (X206, X207, issue 152); its figures are owed, with DK-C6's round (K278) |
-| | **Mark 5: the landed part goes into `main`** (K284, K291). No figures are taken at it | | | | done: cold read on 2027-01-01 at `41aed0c`, `desktop/` with it, in three parts (X213; issues 181 to 194). No wrong answer from the index beyond the open issues, and the window of chunk 1 does all that the window on `main` did. Its two repairs, DK-F1 and DK-F2, are in (K292). **Next: the owner merges pull request 82** |
+| | **Mark 5: the landed part goes into `main`** (K284, K296). No figures are taken at it | | | | done: cold read on 2027-01-01 at `41aed0c`, `desktop/` with it, in three parts (X213; issues 181 to 194). No wrong answer from the index beyond the open issues, and the window of chunk 1 does all that the window on `main` did. Its two repairs, DK-F1 and DK-F2, are in (K292). W45-4 landed after that reading and is in too (K296). **Next: the owner merges pull request 82,** when told that the head is green again |
 | | M3-1 two tests that a planted fault left green, from Mark 3's cold read | | T | | done: `758a2e0`, pull request 133 |
 | 21 | W28a catching up after a burst | the burst must; with W28b: #161, #173 | P2 | W30b | todo |
 | 22 | EX3 wildcards (E3), what "smaller" could mean (E5) | | E | | todo |
@@ -200,6 +200,7 @@ Rows 30 to 36 are in `tracker/desktop/plan.md`, section 7.
 **Open issues without a task** (K285; what each needs is in the issue; which ones belong together: issue 196):
 
 - Answers that can be wrong: 154 (a name with a backslash stays hidden until its folder is listed again).
+- **No issue yet, the orchestrator files it:** on Windows, when a file was made and deleted 200 times by its own handle, another file one folder down that was losing its short name kept an old size in the engine: 20 of 20 rounds, before W45-4 and with it. The cause was not looked for (the fifth look at pull request 155, section 2).
 - The engine behind: 153 (many short-lived folders in a big folder).
 - To be decided: 183 (is a word with a colon still one if it holds a combining mark).
 - The window: 167 ("Live" for up to 30 s after its engine has ended; named at DK7 in the desktop plan), 189 (a frame each second on the page "No engine" after a click on All / Tidy), 199 (what the tests of the icon's menu do not see).
@@ -210,7 +211,7 @@ Rows 30 to 36 are in `tracker/desktop/plan.md`, section 7.
 
 ## For the owner
 
-**Open now: issue 128, Windows.** A file that a program saves through a short path can be missing from the index for good, while the answer says `complete` and `live`. It is older than this phase and was found by a reader, not by a user. Its task is W45-4, in pull request 155. It lands into the next pull request, not before your merge (K291): `main` has the fault already. What it leaves is issues 157, 158 and 170, which are as old and have their tasks.
+**Repaired before your merge: issue 128, Windows** (W45-4, `0f074b1`, K296). A file that a program saved through a short path could be missing from the index for good, while the answer said `complete` and `live`. What is left are rarer cases, as old as it was: issues 157, 158, 170 and 204, each with its task.
 
 **Landed with a finding, by your word (K285): issue 159.** In two hours of showing and putting away on hosted Windows the window's memory moved by 1.14 MB, where 1 MB is the limit. The cause is not known; its task is DK12-2.
 
@@ -218,7 +219,7 @@ Rows 30 to 36 are in `tracker/desktop/plan.md`, section 7.
 
 **Open by your word, to be decided later: issue 119, Linux.** What the engine cannot follow does not make the answer `partial` today: a file system of a kind that Kojast does not know, where changes from other computers can be missed, and a device, a pipe or a socket that is mounted over a file, whose time can be old. To say `partial` for all of it would do so in many containers all the time, and often for nothing elsewhere. What each costs: X-W30m-3, X-W30m-4 and X-W30m-3-1.
 
-**Your word of 2027-01-01** (K252, K253, K260 to K267): the desktop window and the search forms of E1 are taken up, by `tracker/desktop/plan.md`, in six chunks; and after W45, W45-2 and W26d2 no new task of the list is started until you have had the report of their landings. Since then (K276 to K278): one engine seat works beside the desktop lanes, on the faults where an answer can be wrong, W45-4 first and then W30b-4, while the missed musts and the experiments wait until the desktop work is in. At most four agents run at a time, all on Opus (K283), and the quiet measuring round comes after the desktop work. The landed part goes into `main` at Mark 5 (K284), which has been taken; W45-4 is not waited for (K291), and the two repairs that were, DK-F1 and DK-F2, are in (K292). Issues that belong together are connected now and then, and issue 196 is the map (K293).
+**Your word of 2027-01-01** (K252, K253, K260 to K267): the desktop window and the search forms of E1 are taken up, by `tracker/desktop/plan.md`, in six chunks; and after W45, W45-2 and W26d2 no new task of the list is started until you have had the report of their landings. Since then (K276 to K278): one engine seat works beside the desktop lanes, on the faults where an answer can be wrong, W45-4 first and then W30b-4, while the missed musts and the experiments wait until the desktop work is in. At most four agents run at a time, all on Opus (K283), and the quiet measuring round comes after the desktop work. The landed part goes into `main` at Mark 5 (K284), which has been taken; the two repairs that it waited for, DK-F1 and DK-F2, are in (K292), and so is W45-4 (K296). Issues that belong together are connected now and then, and issue 196 is the map (K293).
 
 Nothing here stops the run. What waits for you now is the list "Only the owner" above. What phase three left for you, with the answers you gave, is in `tracker/phase-3.md`, "For the owner".
 
@@ -267,3 +268,4 @@ Ten landings. Three sessions in one window, none in use, disturbed or failed; `b
 - 2027-01-01, after landing 29: the session that leads the run was reset a second time and has taken the run up from the same hand-over file (K281). 29 landings, head `4d3fafa`.
 - 2027-01-01, after landing 32: 32 landings, head `b8d876d`. Landing 30 is W45-2, 31 DK-C1b, 32 DK-C2; with them chunks 1 and 2 of the desktop plan are in, chunk 2 with its long run red (issue 159). In work: W45-4 (pull request 155) and chunk 3 (pull request 150). What the two audits found in the older documents is the second part of fold 12.
 - 2027-01-01, after landing 35: 35 landings, head `97a3a83`. Landing 33 is DK-C3, 34 DK-F2, 35 DK-F1: chunk 3 of the desktop plan is in, without DK27 and W39-2, which are DK-C3b and next. Mark 5 is taken at `41aed0c` (X213), its two repairs are in, and the merge of pull request 82 is the owner's next step.
+- 2027-01-01, after landing 36: 36 landings, head `0f074b1`. Landing 36 is W45-4, before the owner's merge by his word (K296). The merge of pull request 82 is his next step, when he is told that the head is green again.

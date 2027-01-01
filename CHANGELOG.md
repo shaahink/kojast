@@ -63,6 +63,7 @@ Protocol 2, saved file format 1.
 - On Windows the window no longer freezes while the menu of the icon beside the clock is open, and the icon's thread ends at once when Kojast quits (#190). The quit of the whole program with the menu open is still to be tried by hand (#178). <!-- L-DK-F2-1 -->
 - In the desktop window, scrolling the rows that stay after a refused search no longer asks for the refused text, and the line above them says what is earlier: the text, the view or the order. <!-- L-DK-F1-1 -->
 - The window's help says that signs such as `*` are refused outside quotes and are plain letters in them. <!-- L-DK-F1-2 -->
+- On Windows, a file that a program saves through a short path (with a name such as `ALONGN~1` in it), by deleting or renaming the old one and making it anew, is no longer missing from the index (#128), but for folders that are set to heed case (#158). <!-- L-W45-4-1 -->
 
 ### Known
 
@@ -80,7 +81,7 @@ Faults and limits that a user can meet on this branch today. A number with # is 
 - On Linux, a device, a pipe or a socket that is mounted over a file, as containers do with `/dev/null`, is found with its kind, but its time of change is as it was last listed, and the answer still says `complete` and `live`. Its size is never given, as for every device (#132). <!-- L-W30m-3-1 -->
 - On Windows, a change made through a short name that was set by hand is still missed if the name was set before Kojast started, outside the watched folder, or among changes that the system lost; the answer then says `complete` (#141). <!-- L-W45-4 -->
 - On Windows, a file can still keep an old size, and the answer then says `complete`, if its short name was taken away and the program that did it kept the file open for longer (#142, #144), or if the name went to another file in between (#143). <!-- L-W45-7 -->
-- On Windows, a file that a program saves through a short path (with a name such as `ALONGN~1` in it), by deleting or renaming the old one and making it anew, can be missing from the index for good, and the answer still says `complete` and `live` (#128). <!-- L-W45-8 -->
+- On Windows, a file that a program saves through a short path can still be missing or keep an old size in rarer cases, and the answer then says `complete`: in a folder that is set to heed case (#158), if the program goes on writing through the handle with which it made and renamed the file (#157), if the disk fails for a moment when its folder is looked up (#170), or if files of one folder lose their short names at about the same time (#204). <!-- L-W45-8 -->
 - On Windows, a name such as `a\b` that appears beside a folder `a` while Kojast runs is not named, and the answer says `complete` until the folder that holds both is listed again (#154). <!-- L-W45-2-2 -->
 - On Windows, while many folders a second are made, used and removed in a folder with tens of thousands of files, answers stay `behind` and the engine uses most of one processor core (#153). <!-- L-W45-2-3 -->
 - A file made a moment ago can be missing from an answer that says `complete`, until the system has reported it: `complete` means that all the system has reported is in the index (#164).
