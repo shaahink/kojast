@@ -463,6 +463,24 @@ mod tests {
         })
     }
 
+    /// Every search of churn and of shadow mode goes through `found`, which has to look: a
+    /// churn without a fault says nothing of whether it does.
+    #[test]
+    fn an_answer_whose_read_is_wrong_is_not_taken_for_found() -> Result<()> {
+        let (output, _out) = std::io::pipe()?;
+        let mut held = held(output, thread::spawn(|| Ok(())))?;
+        let mut found = |words: &str| {
+            let rows = r#"[{"path":"d/ReadMe.md"}]"#;
+            let line = format!(r#"{{"total":1,"read":{{"words":["{words}"]}},"results":{rows}}}"#);
+            held.lines.send(Ok(line)).map_err(|e| e.to_string())?;
+            held.watcher.found().map_err(|e| e.to_string())
+        };
+        assert_eq!(found("readme"), Ok(1));
+        let wrong = found("x").err().ok_or("it was found")?;
+        assert!(wrong.contains("names the word \"x\""), "{wrong}");
+        Ok(())
+    }
+
     /// The program lists its first folder when it has written its first line. Whoever makes the
     /// changes must go on then, or none of them falls into the first scan.
     #[test]
