@@ -520,6 +520,25 @@ fn an_engine_that_serves_outlives_its_input() -> TestResult {
     Ok(())
 }
 
+/// W39-3. The user's folder is on a share that this machine does not have. To start an engine,
+/// which exit code 3 advises, would be wrong: one may be running.
+#[cfg(windows)]
+#[test]
+fn a_user_folder_that_cannot_be_reached_is_told_and_not_as_no_engine() -> TestResult {
+    let home = Home::new()?;
+    for command in [&["status"][..], &["search", "file"]] {
+        let output = home
+            .command()
+            .env(PLACE, r"\\localhost\kojast-no-such-share")
+            .args(command)
+            .output()?;
+        assert_said(&output, 1, &["cannot reach", "is not known"]);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!said.contains("--serve"), "{said}");
+    }
+    Ok(())
+}
+
 #[test]
 fn the_first_line_says_the_root_both_ways_and_the_version() -> TestResult {
     let home = Home::new()?;

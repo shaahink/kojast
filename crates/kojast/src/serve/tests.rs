@@ -1576,3 +1576,63 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
         assert_passed_over("4.engine", "os error")
     })
 }
+
+/// W39-3. The only engine holds its file and has not filled it yet, and no root is named. That
+/// no engine runs is not true then: a program that believed it would start a second one.
+/// First the control, with the root named.
+#[test]
+fn a_deadline_beside_an_engine_that_still_starts_is_told_as_a_deadline() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let (run, root) = (folder.join("run/kojast"), folder.join("root"));
+        system::prepare(&run, &me)?;
+        let file = engine_file(&run, &root);
+        let held = system::hold(&file)?.ok_or("not held")?;
+        // The second is longer than the 2 seconds after which a client that only looks which
+        // engines there are passes such a file over.
+        for give_up in [SHORT, Duration::from_secs(3)] {
+            let client = Client::new(&run, give_up);
+            for client in [client.clone().root(&root), client] {
+                let refused = client.status(0).map(drop);
+                let unanswered = refused.err().ok_or("answered")?;
+                let Why::TimedOut(why) = unanswered.why() else {
+                    return Err(format!("{give_up:?}, {client:?}: {unanswered:?}").into());
+                };
+                assert!(why.contains("still starting"), "{why}");
+            }
+        }
+        drop(held);
+        fs::remove_dir_all(&folder)?;
+        Ok(())
+    })
+}
+
+/// W39-3. It fills its file after those 2 seconds and is asked then: its client has time left.
+/// However the machine stands still, this is answered.
+#[test]
+fn the_only_engine_is_waited_for_while_it_starts() -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    limited(|| {
+        let me = system::this_user()?;
+        let mut slow = StandIn::new(&me)?;
+        let (run, root) = slow.places();
+        let text = fs::read(engine_file(&run, &root))?;
+        slow.place._file.set_len(0)?;
+        let client = Client::new(&run, LIMIT);
+        let asking = thread::spawn(move || client.status(0).map_err(|e| format!("{e:?}")));
+        thread::sleep(Duration::from_millis(2500));
+        if asking.is_finished() {
+            return Err(format!("not waited for: {:?}", joined(asking)?).into());
+        }
+        slow.place._file.seek(SeekFrom::Start(0))?;
+        slow.place._file.write_all(&text)?;
+        let lines = vec![slow.hello(PROTOCOL)?, b"{}\n".to_vec()];
+        let said = slow.talk(lines, false);
+        let answered = joined(asking)??;
+        assert_eq!(answered.line(), b"{}\n");
+        assert_eq!(answered.passed_over(), [""; 0]);
+        joined(said)??;
+        Ok(())
+    })
+}

@@ -85,11 +85,20 @@ pub(crate) fn engine_file(folder: &Path, resolved: &Path) -> PathBuf {
     folder.join(format!("{hash:016x}.{EXTENSION}"))
 }
 
+/// What the disk said about `path`, or `None` if nothing is there. `cannot` begins the error.
+fn on_disk<T>(cannot: &str, path: &Path, said: io::Result<T>) -> Result<Option<T>, String> {
+    match said {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        said => said
+            .map(Some)
+            .map_err(|e| format!("{cannot} {path:?}: {e}")),
+    }
+}
+
 /// `None` if nothing, or not all, is written yet. An error says why it is of no use.
 pub(crate) fn read_engine_file(path: &Path) -> Result<Option<EngineFile>, String> {
-    let text = match fs::read(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        text => text.map_err(|e| format!("{path:?} cannot be read: {e}"))?,
+    let Some(text) = on_disk("cannot read", path, fs::read(path))? else {
+        return Ok(None);
     };
     let strange = |e| format!("{path:?} is held by an engine and is not understood: {e}");
     let version: Version = match serde_json::from_slice(&text) {
@@ -214,11 +223,9 @@ enum Look {
 
 /// An error names the file.
 fn look(path: &Path) -> Result<Look, String> {
-    match system::is_held(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Look::NoEngine),
-        Err(e) => Err(format!("cannot look at {path:?}: {e}")),
-        Ok(false) => Ok(Look::NoEngine),
-        Ok(true) => Ok(read_engine_file(path)?.map_or(Look::Starting, Look::Runs)),
+    match on_disk("cannot look at", path, system::is_held(path))? {
+        None | Some(false) => Ok(Look::NoEngine),
+        Some(true) => Ok(read_engine_file(path)?.map_or(Look::Starting, Look::Runs)),
     }
 }
 
@@ -231,9 +238,9 @@ fn running(
     passed_over: &mut Vec<String>,
 ) -> Result<Vec<(PathBuf, PathBuf)>, Why> {
     let broken = |e: io::Error| failed(format!("cannot list {folder:?}: {e}"));
-    let items = match fs::read_dir(folder) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        items => items.map_err(broken)?,
+    let listed = on_disk("cannot list", folder, fs::read_dir(folder));
+    let Some(items) = listed.map_err(failed)? else {
+        return Ok(Vec::new());
     };
     let mut all = Vec::new();
     for item in items {
@@ -320,8 +327,8 @@ pub(crate) fn reach(
     passed_over: &mut Vec<String>,
 ) -> Result<Engine, Why> {
     // An error is not "no": a folder that cannot be looked at may have engines.
-    let looked = folder.try_exists();
-    let is_there = looked.map_err(|e| failed(format!("cannot look at {folder:?}: {e}")))?;
+    let looked = on_disk("cannot look at", folder, fs::metadata(folder));
+    let is_there = looked.map_err(failed)?.is_some();
     if is_there {
         system::check(folder, user).map_err(failed)?;
     }
@@ -435,4 +442,43 @@ pub(crate) fn greet(
         )));
     }
     Ok(Engine { hello, lines })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// W39-3. Windows says 53 if the machine does not answer and 67 if it has no such share,
+    /// and the standard library calls both "not found". The errors are made by hand: for 53
+    /// the system takes some 20 seconds.
+    #[test]
+    fn a_share_that_cannot_be_reached_is_not_taken_for_an_empty_place() {
+        let folder = Path::new("the folder");
+        let said = |code| {
+            let error = io::Error::from_raw_os_error(code);
+            on_disk::<()>("cannot look at", folder, Err(error))
+        };
+        for code in [53, 67] {
+            let why = said(code).err().unwrap_or_default();
+            for part in ["cannot reach", "the folder", "is not known"] {
+                assert!(why.contains(part), "{code}: {why:?}");
+            }
+        }
+        for code in [2, 3] {
+            assert_eq!(said(code), Ok(None), "nothing is there, {code}");
+        }
+    }
+
+    /// W39-3. The listing by itself: a client looks at the folder first, and the share can go
+    /// between the two. This machine has no such share, which the system says at once.
+    #[test]
+    fn engines_on_a_share_that_cannot_be_reached_are_not_listed_as_none() {
+        let folder = Path::new(r"\\localhost\kojast-no-such-share\engines");
+        let listed = running(folder, Instant::now(), &mut Vec::new());
+        let why = listed.map(drop).map_err(|why| why.to_string());
+        assert!(
+            why.as_ref().is_err_and(|why| why.contains("cannot reach")),
+            "{why:?}"
+        );
+    }
 }
