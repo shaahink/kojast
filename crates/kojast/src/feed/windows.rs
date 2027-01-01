@@ -1067,6 +1067,39 @@ mod tests {
         Ok(())
     }
 
+    /// The records that were lost can have said that the folder went.
+    #[test]
+    fn a_folder_is_not_remembered_after_a_loss() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        fs::create_dir(temp.0.join("a"))?;
+        let new = record(0, FILE_ACTION_ADDED, r"a\new");
+        feed.next_events(&mut new.as_slice(), &|_| false)?;
+        assert_eq!(feed.there.len(), 1);
+        fs::remove_dir(temp.0.join("a"))?;
+        feed.next_events(&mut [].as_slice(), &|_| false)?;
+        let odd = record(0, FILE_ACTION_ADDED, r"a\b");
+        let events = feed.next_events(&mut odd.as_slice(), &|_| false)?;
+        assert_eq!(events, [Event::Name(PathBuf::new(), Change::Touched)]);
+        Ok(())
+    }
+
+    /// The next one can have its short name, and no record says so.
+    #[test]
+    fn a_remembered_folder_that_goes_is_not_what_its_short_name_led_to() -> TestResult {
+        let temp = Temp::new()?;
+        let (mut feed, ..) = Feed::open(&temp.0)?;
+        fs::create_dir(temp.0.join("a long folder"))?;
+        let new = record(0, FILE_ACTION_ADDED, r"ALONGF~1\new");
+        feed.next_events(&mut new.as_slice(), &|_| false)?;
+        assert_eq!((feed.there.len(), feed.led_to.len()), (1, 1));
+        let gone = record(0, FILE_ACTION_RENAMED_OLD_NAME, "a long folder");
+        let events = feed.next_events(&mut gone.as_slice(), &|_| false)?;
+        assert_eq!(events.len(), 2, "itself, and the one above it");
+        assert_eq!((feed.there.len(), feed.led_to.len()), (0, 0));
+        Ok(())
+    }
+
     /// One more than are remembered: one is asked for again, and none is believed for it.
     #[test]
     fn no_more_folders_are_remembered_than_the_most() -> TestResult {
