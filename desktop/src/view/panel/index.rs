@@ -33,7 +33,7 @@ pub(super) fn show(model: &Model, seen: &Seen, ui: &mut Ui) {
         ui,
         "First scan took",
         scanned(model, seen),
-        "Measured by this window, of its own engine only: from the engine's first line to \
+        "Measured by this window, of its own engine only: from the engine's first answer to \
          between the last answer that said scanning and the first that did not. The engine \
          does not say it.",
     );

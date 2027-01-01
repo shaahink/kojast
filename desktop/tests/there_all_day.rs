@@ -81,6 +81,18 @@ impl Place {
         })
     }
 
+    /// The process of the engine that serves the tree, by what it says itself.
+    fn engine_process(&self) -> Option<String> {
+        let mut command = self.program(engine().ok()?);
+        command.args(["status", "--root"]);
+        // Dropped: why it could not be asked. Then there is none to end.
+        let output = command.arg(self.folder.join("tree")).output().ok()?;
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        let (_, after) = said.split_once("process ")?;
+        let number: String = after.chars().take_while(char::is_ascii_digit).collect();
+        (!number.is_empty()).then_some(number)
+    }
+
     /// Waits until the window's engine has the tree.
     fn is_found(&self) -> TestResult {
         let found = || {
@@ -113,6 +125,16 @@ impl Drop for Place {
     fn drop(&mut self) {
         // Dropped: the errors. What was left by a red test is ended as far as it can be.
         drop(self.second(&["--quit"]));
+        // An engine that no record names, or that `--quit` could not end.
+        if let Some(number) = self.engine_process() {
+            let mut end = Command::new(if cfg!(windows) { "taskkill" } else { "kill" });
+            end.args(if cfg!(windows) {
+                ["/F", "/PID"]
+            } else {
+                ["-s", "KILL"]
+            });
+            drop(end.arg(number).status());
+        }
         if let Some((display, _)) = &mut self.display {
             drop(display.kill());
             drop(display.wait());
@@ -174,6 +196,8 @@ fn one_kojast_however_often_it_is_started_and_its_engine_outlives_it() -> TestRe
     let mut first = place.window(&["--timing-log", &log_text])?;
     // The engine of the window answers the command line too.
     place.is_found()?;
+    // What ends one that a red test leaves behind has to find it.
+    assert!(place.engine_process().is_some(), "its process is not named");
 
     // Asked to search, the second start hands it over and ends.
     let took = place.second(&["--search", "quarterly"])?;
@@ -208,17 +232,25 @@ fn one_kojast_however_often_it_is_started_and_its_engine_outlives_it() -> TestRe
     ended(&mut next, Duration::from_secs(20))?;
     assert_eq!(place.searched("quarterly")?, None, "an engine is left");
 
-    // Where no window runs any more, `--quit` ends the engine that one has left.
-    let mut last = place.window(&[])?;
-    place.is_found()?;
-    wait_for("the engine to be noted", Duration::from_secs(30), || {
-        let now = std::fs::read_to_string(place.folder.join("engines.json"))?;
-        Ok(now != noted && now.contains("began"))
-    })?;
-    last.kill()?;
-    last.wait()?;
-    assert!(place.searched("quarterly")?.is_some(), "the engine ended");
-    place.second(&["--quit"])?;
-    assert_eq!(place.searched("quarterly")?, None, "an engine is left");
+    // Where no window runs any more, `--quit` ends the engine that one has left: also one
+    // that was to end with its window.
+    let mut noted = noted;
+    for args in [&[][..], &["--connect", "own"]] {
+        let mut last = place.window(args)?;
+        place.is_found()?;
+        wait_for("the engine to be noted", Duration::from_secs(30), || {
+            let now = std::fs::read_to_string(place.folder.join("engines.json"))?;
+            let is_noted = now != noted && now.contains("began");
+            if is_noted {
+                noted = now;
+            }
+            Ok(is_noted)
+        })?;
+        last.kill()?;
+        last.wait()?;
+        assert!(place.searched("quarterly")?.is_some(), "the engine ended");
+        place.second(&["--quit"])?;
+        assert_eq!(place.searched("quarterly")?, None, "an engine is left");
+    }
     Ok(())
 }

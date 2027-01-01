@@ -1,62 +1,50 @@
-//! An engine that this window started: `kojast watch --root DIR` as a child, asked over its
-//! input and answered over its output, a line each. It ends when its input ends, and so
-//! with the window, however the window ends; but one that is to stay is started with
-//! `--serve`, goes on without its window, and is ended through the [`Stopper`].
+//! An engine that this window started: `kojast watch --root DIR --serve` as a child. It is
+//! asked as any other, over its channel, and goes on without its window; one that is not to
+//! stay is ended through the [`Stopper`] when the window lets go of it. What is held here is
+//! the process and what it wrote to its error output.
 
-use std::cell::Cell;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::Lost;
+use kojast::{Answered, Client, Report};
+
 use super::stopper::{Held, Stopper};
-use super::talk::Talk;
-use crate::engine::answers::{self, Hello, Said};
+use super::{OF_ANOTHER, PATIENCE};
 use crate::format;
 use crate::process::Probe;
 
 /// How much of what an engine wrote to its error output is kept: the end of it.
 const LAST_WORDS: usize = 4096;
 
+/// What the library says of an engine that would show an administrator's names to ordinary
+/// programs, and so does not serve (`objection` in `serve/windows.rs` of `kojast`). It has no
+/// kind of its own for it, and what it advises is for who started the engine, not the window.
+const ELEVATED: &str = "an engine that runs as administrator";
+
+/// How long the window waits before it looks again for an engine that it has just started.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+
 /// An engine of the window's own.
 pub struct Own {
-    talk: Talk,
     stopper: Stopper,
-    /// It serves, and does not end with its input.
+    /// It goes on without the window.
     stays: bool,
-    /// It was found to have ended.
-    has_ended: Cell<bool>,
-    pub(super) probe: Option<Probe>,
     /// The end of what it wrote to its error output.
     said: Arc<Mutex<String>>,
 }
 
 impl Own {
-    /// An engine that is talked to over `talk` and is no process of its own: for tests,
-    /// which run the library's engine on a thread.
-    #[cfg(test)]
-    pub fn without_process(talk: Talk) -> Self {
-        Own {
-            talk,
-            stopper: Stopper::default(),
-            stays: false,
-            has_ended: Cell::new(false),
-            probe: None,
-            said: Arc::default(),
-        }
-    }
-
-    /// The command that starts an engine for `root`, with its three pipes.
-    fn command(program: &Path, root: &Path, stays: bool) -> Command {
+    /// The command that starts an engine for `root`. Only its error output is read.
+    fn command(program: &Path, root: &Path) -> Command {
         let mut command = Command::new(program);
-        command.arg("watch").arg("--root").arg(root);
-        command.args(stays.then_some("--serve"));
+        command.arg("watch").arg("--root").arg(root).arg("--serve");
         command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
             .stderr(Stdio::piped());
         #[cfg(windows)]
         {
@@ -68,26 +56,24 @@ impl Own {
         command
     }
 
-    /// Starts `program watch --root root`, with nothing read from it yet. `stays`: it
-    /// serves, and goes on without the window.
+    /// Starts an engine for `root`, which is not asked yet. `stays`: it goes on without the
+    /// window. With it, the number of its process, and what its use is read from.
     pub(super) fn start(
         program: &Path,
         root: &Path,
         stopper: &Stopper,
         stays: bool,
-    ) -> Result<(Self, u32), String> {
-        let mut child = Self::command(program, root, stays).spawn().map_err(|e| {
+    ) -> Result<(Self, u32, Option<Probe>), String> {
+        let mut child = Self::command(program, root).spawn().map_err(|e| {
             format!(
                 "the engine, {}, cannot be started: {e}",
                 format::quoted(program)
             )
         })?;
-        let (Some(input), Some(output), Some(errors)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
+        let Some(errors) = child.stderr.take() else {
             // Dropped: the error that it has ended already.
             drop(child.kill());
-            return Err("the engine started without its pipes".into());
+            return Err("the engine started without its error output".into());
         };
         let said = Arc::new(Mutex::new(String::new()));
         let heard = Arc::clone(&said);
@@ -111,82 +97,75 @@ impl Own {
         let probe = Probe::of(&child).ok();
         stopper.hold(Held::Child(child), stays);
         let own = Own {
-            talk: Talk::over(input, output),
             stopper: stopper.clone(),
             stays,
-            has_ended: Cell::new(false),
-            probe,
             said,
         };
         match started {
-            Ok(_) => Ok((own, process)),
+            Ok(_) => Ok((own, process, probe)),
             Err(e) => Err(format!("a thread could not be started: {e}")),
         }
     }
 
-    /// Reads the engine's first line. An error, for a person, if it is none or is of
-    /// another version of the protocol; `program` is named in it.
-    pub fn greet(&mut self, program: &Path) -> Result<Hello, String> {
-        let line = self.talk.line().map_err(|how| match self.ended(&how) {
-            Lost::Ended(why) | Lost::NotNow(why) => why,
-        })?;
-        let hello = match answers::read::<Hello>(&line) {
-            Ok(Said::Answer(hello)) => hello,
-            Ok(Said::Refused(refusal)) => {
-                return Err(format!("The engine began with an error: {}", refusal.why));
+    /// Waits until this engine, which is the process with the number `id`, answers `client`.
+    /// The error is for a person: that it ended, that it is of another version of the
+    /// protocol, or that it does not answer.
+    pub(super) fn answers(&self, client: &Client, id: u32) -> Result<Answered<Report>, String> {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let why = match client.status(1).and_then(|said| Ok((said.read()?, said))) {
+                Ok((report, said)) if report.process().is_none_or(|one| one == id) => {
+                    return Ok(said);
+                }
+                // This one is then about to end, and says so.
+                Ok(_) => "another engine serves the folder".to_string(),
+                Err(why) => why.to_string(),
+            };
+            if self.has_ended() {
+                return Err(self.ended(&why));
             }
-            Err(why) => return Err(format!("The engine's first line was not understood: {why}")),
-        };
-        if hello.protocol != kojast::PROTOCOL {
-            return Err(another_protocol(program, &hello));
+            if why.contains(OF_ANOTHER) {
+                let build = "Build the window and the engine from the same sources";
+                return Err(format!("The engine is of another version: {why}. {build}."));
+            }
+            if Instant::now() >= until {
+                return Err(format!(
+                    "The engine was started and does not answer: {why}."
+                ));
+            }
+            thread::sleep(LOOK_AGAIN);
         }
-        Ok(hello)
+    }
+
+    /// Whether its process has ended.
+    pub(super) fn has_ended(&self) -> bool {
+        self.stopper.has_ended()
     }
 
     /// How the engine ended: what went wrong on this side, and its own last words.
-    fn ended(&self, how: &str) -> Lost {
-        self.has_ended.set(true);
+    pub(super) fn ended(&self, how: &str) -> String {
         // Its last words may still be on their way.
         thread::sleep(Duration::from_millis(150));
         let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         let said = said.trim();
-        Lost::Ended(match said {
+        match said {
             "" => format!("The engine ended: {how}."),
+            said if said.contains(ELEVATED) => format!(
+                "The engine does not start with an administrator's rights: start Kojast without \
+                 them. It said: {said}"
+            ),
             said => format!("The engine ended: {how}. It said: {said}"),
-        })
-    }
-
-    pub(super) fn ask(&mut self, line: &str) -> Result<Vec<u8>, Lost> {
-        if let Err(e) = self.talk.send(line) {
-            return Err(self.ended(&format!("it takes no more questions ({e})")));
         }
-        self.talk.line().map_err(|how| self.ended(&how))
     }
-}
-
-/// Why an engine of another protocol is not asked: both numbers and both versions. The
-/// window's number is the library's, so it is that of the `kojast` it was built with.
-fn another_protocol(program: &Path, hello: &Hello) -> String {
-    let theirs = match &hello.version {
-        Some(version) => format!("is kojast {}", format::plain(version)),
-        None => "does not name its version".into(),
-    };
-    format!(
-        "The engine {} speaks version {} of the protocol and {theirs}; this window speaks \
-         version {} and is kojast-desktop {}. Build both from the same sources.",
-        format::quoted(program),
-        hello.protocol,
-        kojast::PROTOCOL,
-        crate::VERSION
-    )
 }
 
 impl Drop for Own {
     fn drop(&mut self) {
-        // Its input ends, which is how it is told to end.
-        self.talk.input = None;
+        if !self.stays {
+            self.stopper.stop();
+        }
         // One that stays is waited for only if it ends: else it goes on without the window.
-        if !self.stays || self.has_ended.get() || self.stopper.is_told() {
+        if self.has_ended() || self.stopper.is_told() {
             self.stopper.settle();
         }
     }

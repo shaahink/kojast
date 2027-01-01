@@ -512,6 +512,60 @@ fn said_of_the_rows(model: &Model) -> Result<(String, &'static str), &'static st
     Ok((top::list_line(model, list), top::hover(model, list)))
 }
 
+/// As after a refusal: also once the engine answers a status again, and until a list comes.
+#[test]
+fn rows_after_a_search_without_an_answer_are_named_as_the_earlier_texts() -> TestResult {
+    let mut model = with_rep(200, 1000)?;
+    model.search.text = "repo".into();
+    // While the answer is on its way the line stays as it is.
+    let (line, _) = said_of_the_rows(&model)?;
+    assert!(!line.contains("earlier"), "{line}");
+
+    let usage = Usage {
+        private: 1,
+        resident: 1,
+        peak_private: None,
+        peak_resident: None,
+        busy: Duration::ZERO,
+    };
+    let unanswered = News::Unanswered("No answer from the engine: it took too long".into());
+    for news in [unanswered, News::Status(seen_of(usage)?)] {
+        told(&mut model, news);
+        let (line, _) = said_of_the_rows(&model)?;
+        assert_eq!(
+            line,
+            "Rows of the earlier text \"rep\" \u{b7} 1,000 names match \u{b7} the first 200 \
+             are loaded, and scrolling brings no more \u{b7} by path"
+        );
+    }
+    told(&mut model, News::List(list_of("repo", 3, 3)?));
+    let (line, _) = said_of_the_rows(&model)?;
+    assert_eq!(line, "3 names match \u{b7} by path");
+    Ok(())
+}
+
+/// An answer over the engine's bound: the rows before it stay, and the line says what to do.
+#[test]
+fn an_answer_that_is_too_large_leaves_the_rows_and_advises_a_longer_text() -> TestResult {
+    let mut model = with_rep(200, 1000)?;
+    model.search.text = "r".into();
+    refuse(&mut model, "r", Some(Code::TooLarge));
+    let (texts, _) = drawn(&egui::Context::default(), &model);
+    for part in [
+        "a made-up refusal",
+        "a longer text matches fewer names",
+        "f00001",
+    ] {
+        assert!(texts.contains(part), "{part}:\n{texts}");
+    }
+    assert!(
+        said_of_the_rows(&model)?
+            .0
+            .starts_with("Rows of the earlier text")
+    );
+    Ok(())
+}
+
 /// No row comes by scrolling the rows that stay, so none is promised.
 #[test]
 fn rows_that_stay_after_a_refusal_promise_no_more_of_them() -> TestResult {

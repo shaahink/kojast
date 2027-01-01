@@ -1,4 +1,4 @@
-//! One status: the question, written by hand, and what is told of its answer.
+//! One status: the question, and what is told of its answer.
 
 use std::time::Instant;
 
@@ -8,15 +8,6 @@ use super::worker::{Session, Worker};
 use super::{News, Seen};
 use crate::pace::Attention;
 use crate::process::Probe;
-
-/// The question for the status, with so many paths of each list of problems; 0 for all.
-/// Written by hand: the library has a form for a search only.
-fn status_line(problems: usize) -> String {
-    match problems {
-        1 => r#"{"problems":1,"status":true}"#.to_string(),
-        most => format!(r#"{{"problems":{most},"status":true}}"#),
-    }
-}
 
 impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
     /// Asks for the status and tells it. The error is that the engine is gone.
@@ -28,7 +19,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         own: &Probe,
     ) -> Result<(), String> {
         let asked = Instant::now();
-        let answer = match engine.link.ask(&status_line(problems)) {
+        let answer = match engine.link.status(problems) {
             Ok(answer) => answer,
             Err(Lost::Ended(why)) => return Err(why),
             Err(Lost::NotNow(why)) => {

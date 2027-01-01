@@ -27,7 +27,7 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 | Option | Does |
 |---|---|
 | `--connect auto` | The default: uses an engine that already serves the folder (`kojast watch --root DIR --serve`), and starts one of its own if none does |
-| `--connect own` | Always starts its own engine |
+| `--connect own` | Always starts its own engine, which ends with the window. Beside an engine that already serves the folder it cannot start, and the page has that refusal |
 | `--connect running` | Only uses an engine that already serves the folder |
 | `--engine FILE` | The engine's program; without it the one beside the window, else the one on the `PATH` |
 | `--settings FILE` | Where what is chosen is kept, in place of the user's own file (below) |
@@ -39,7 +39,7 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 
 **What is kept.** The folder, which engine is used, the view, the order, the width of the name, the window's size and place, and whether the panel is open are there at the next start. A folder is kept whole, whatever way it was named. Two ways to name one folder can still be two folders to a second start, which then ends the engine and starts it anew: on Linux a path with `..` in it, since a link may stand before it, and on Windows another case of letters. A place that is on no screen any more is not used on Windows, and the system chooses one. On Linux the window asks for its old place without a look at the screens; what becomes of it there was not tried. They are in one JSON file, `%APPDATA%\Kojast\settings.json` on Windows and `$XDG_CONFIG_HOME/kojast/settings.json` on Linux (`~/.config` if that is not set), written at most once a second and at the end, through a file beside it and a rename. A field that is missing has its usual value, and one that the window does not know is passed over. A file that cannot be understood is left as it is: the window says so in a line, has the usual settings and keeps nothing. With `--script` nothing is read or kept, unless `--settings` names a file.
 
-**The engine stays.** The window starts its engine as `kojast watch --root DIR --serve`, so `kojast search` and other programs can ask it too. It is noted in `engines.json` beside the settings: its folder, its process, when that process began, its version and protocol. A later window that finds it takes it for Kojast's own only if a living process has that number and that beginning. **Quit** (Ctrl+Shift+Q, or the button in the panel) ends the window and the engine that Kojast started; one that somebody else started goes on, and the panel says so. An engine of another protocol is replaced if it is Kojast's own, else a page names both versions. An engine that ended is started again after 1, 2, 4, 8 and 16 seconds, five times in ten minutes at most. With `--connect own`, and for a script without `--settings`, the engine is started without `--serve` and ends with the window.
+**The engine stays.** The window starts its engine as `kojast watch --root DIR --serve`, so `kojast search` and other programs can ask it too. It is noted in `engines.json` beside the settings: its folder, its process, when that process began, its version and protocol. A later window that finds it takes it for Kojast's own only if a living process has that number and that beginning. **Quit** (Ctrl+Shift+Q, or the button in the panel) ends the window and the engine that Kojast started; one that somebody else started goes on, and the panel says so. An engine of another protocol is replaced if it is Kojast's own, else a page names both versions. An engine that ended is started again after 1, 2, 4, 8 and 16 seconds, five times in ten minutes at most. With `--connect own`, and for a script without `--settings`, the engine is started the same way and the window ends it when it closes.
 
 **What ends an engine.** Only one that Kojast started is ever ended, and it goes on through everything but these:
 
@@ -47,10 +47,10 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 - Another folder, or another way to use an engine, chosen in the window: the engine of the one before ends, also if it was still starting.
 - "Start the engine again" in the panel: the new one takes its place.
 - Another protocol: a window that needs another version of it replaces the engine that it finds.
-- No answer: a window with `--connect auto` that looks for the engine of its folder and could not ask it within 3 seconds ends it and starts another. So it does with one that still runs by `engines.json` while nobody serves the folder.
-- A start that went wrong: an engine that was just started, and whose output ends before its first line or begins with one that the window does not take.
+- No answer: a window with `--connect auto` that looks for the engine of its folder and could not ask it within 3 seconds ends it and starts another, if it is Kojast's own. So it does with one that still runs by `engines.json` while nobody serves the folder. An engine that somebody else started is not ended: the page names the folder and what went wrong, and no second one is started, since it could not serve the folder beside the first.
+- A start that went wrong: an engine that was just started and is of another protocol, or has not answered within 20 seconds.
 - A start again by itself: where the window took its engine for ended, the process is ended, if it still runs, before the next one is started.
-- The end of the window, for an engine that is not served (`--connect own`, a script).
+- The end of the window, for an engine that is not to stay (`--connect own`, a script without `--settings`).
 
 **Putting it away.** Esc puts the window away, whatever the box holds (it first closes the help or a menu, if one is open), and so does a file that has opened (a switch in the panel). On Windows there is an icon beside the clock: closing the window then hides it (a switch too), a click on the icon shows it again with its text selected, and its menu has the state of the index and Quit. **Ctrl+Alt+Space** shows the window from anywhere, and puts it away when it is in front; another key is `key_from_anywhere` in the settings, and an empty text is none. A key that another program holds is said in a line of the window.
 
@@ -64,7 +64,14 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 
 **The recorded pictures.** `tests/pictures/` holds a picture of each of the six states, and the test `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) draws each state again and compares pixel by pixel. It opens no window and starts no engine: it makes the model of a state by hand, from answers as an engine writes them about a tree of made-up names, and draws the views into a plain buffer. So it is part of every `cargo test`, on Linux and on Windows, and it is the test of the views; the scripts above stay for what only a real window shows. Five of the pictures are the same pixels on both systems and are compared on both. The list's is recorded twice, `2-list-backslash.png` and `2-list-slash.png`: its bottom bar shows the whole path of the picked row, which the view joins with the separator of the system, so each of the two is compared only where that separator is the system's. A picture that changed on purpose is recorded again with `KOJAST_RECORD_PICTURES=tests/pictures cargo test each_designed_state` (the variable names the folder to write into), on Windows and on Linux for the list's, and is looked at before it is committed.
 
-With `--connect own`, and for a script without `--settings`, the engine ends when the window closes, also when the window is ended from outside, because its input ends, and each start scans the folder anew; an engine that somebody else started stays, and the window cannot show its memory.
+**An engine that is not to stay** (`--connect own`, a script without `--settings`) is ended by the window when it closes, and each start scans the folder anew. **A window that is ended from outside cannot do that, and leaves its engine running.** With `--connect own` it is in `engines.json`, so a later window or `--quit` ends it. A script without `--settings` has no such file: nothing notes its engine, and it has to be ended by hand.
+
+**No engine without a place to serve in.** The window asks every engine over the channel, its own too, so where an engine cannot serve there is none, and the page says why:
+
+- There is no folder for it. On Linux that is a folder named by `XDG_RUNTIME_DIR`, or `/run/user/UID` where that is not set or is no whole path, and it has to be there; on Windows `LOCALAPPDATA` has to name one.
+- The engine refuses. On Windows it does with the rights of an administrator that your other programs do not have: start Kojast without them. On Linux it does if others can enter that folder.
+
+An engine that somebody else started stays, and the window cannot show its memory.
 
 ## What it searches
 
@@ -111,7 +118,7 @@ A right click on a row offers the same. A click on a column's title orders by it
 
 **The index panel** (Ctrl+I). Which engine answers and whose it is, with the window's version, the engine's version and the version of the protocol. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, with the most it was, and in real memory), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
 
-Measured by the window, not said by the engine, and marked so on hover: the length of the first scan (of its own engine only, from the engine's first line to between two answers), the time to recover from lost events (no finer than the questions), all memory and processor figures (read from the system), all timings.
+Measured by the window, not said by the engine, and marked so on hover: the length of the first scan (of its own engine only, from the engine's first answer to between two answers), the time to recover from lost events (no finer than the questions), all memory and processor figures (read from the system), all timings.
 
 **How often `status` is asked:** every 250 ms during the first scan, every 500 ms while catching up, else every 2 s in front, 10 s behind other windows, 30 s when nothing of the window is seen. It asks for one path of each problem list, 200 while the panel is open. A list is renewed by itself when the status shows that the index changed, at most once a second and at most a twentieth of the time.
 
@@ -138,7 +145,6 @@ Each is something the window wanted and the engine does not offer in protocol 2.
 |---|---|---|
 | The length and the start of the first scan in `status` (`scan_ms`, `scan_began`) | The window measures the length itself, of its own engine only, to within one question | no task yet |
 | The words of a search (`read.words`) | The window splits the text itself by the engine's documented rules (`src/query.rs`) | DK25 |
-| A typed client in the library (`Client`) | `src/engine/answers.rs` reads the lines; `kojast::ask` is used for a served engine | DK27 |
 
 ## How the code is arranged
 
@@ -164,8 +170,8 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | Every message has a test of `update` | `every_message_is_named_in_a_test_of_the_update` |
 | Whatever the model holds many of has a row in the table of bounds at the top of `model.rs` | `what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds` |
 | A crate has its row in the table below; the one crate taken by its path is `kojast`; the product does not know the window | `the_manifests_keep_the_window_and_the_product_apart` |
-| The window has no protocol number of its own, writes no line of the protocol, takes no question apart, and reads the engine's lines in one file, by the code that asks the engine and no other. A line taken apart by hand, with no word of the protocol, is not seen: that needs a parser | `the_window_has_no_protocol_number_of_its_own`, `the_kinds_of_code_are_kept_apart` |
-| The search line is the library's | `a_question_is_the_line_of_version_1` (`src/query/tests.rs`) |
+| The window has no protocol number of its own, writes no line of it, reads the engine's in one file, holds neither end of the engine's lines, and takes no question apart. All it asks goes through the library's client. A line taken apart by hand, with no word of the protocol, is not seen: that needs a parser | `the_window_has_no_protocol_number_of_its_own`, `the_window_writes_no_line_of_the_protocol`, `the_kinds_of_code_are_kept_apart` |
+| A question is made by the library's builder, and asks for what is typed and chosen | `a_question_is_made_by_the_builder`, `a_question_asks_for_what_is_wanted` (`src/query/tests.rs`) |
 | A mark is a place where a word of the search stands in the name; a list holds the rows the engine sent | `every_place_of_every_word_is_marked_once` (`src/query/tests.rs`), `rows_as_sent_keep_their_order` (`src/listing/tests.rs`) |
 | A designed state has a recorded picture | `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) |
 
@@ -175,8 +181,7 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 
 | Exception | Until |
 |---|---|
-| `engine/answers.rs` reads the engine's lines, and its struct `FoundFields` has the 16 fields of an answer | DK27, the typed client of the library |
-| `engine/status.rs` writes the line that asks for the status by hand; `query.rs` has the search line made by `kojast::request` | DK27 |
+| `engine/answers.rs` reads the engine's lines, and its struct `FoundFields` has the 16 fields of an answer | DK27, its second part: the window holds the library's types |
 | `query.rs` takes the text apart as the engine does | DK25, when the window takes the words from the engine (`read.words`) |
 | `listing.rs` gives the orders the engine lacks, and `engine/fetch.rs` asks for every match to do so | DK26, when the engine has those orders |
 
@@ -188,7 +193,7 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | `egui_cpu` | Draws on the processor, only what changed, and shows it in a winit window. It took the place of `eframe` with OpenGL, whose graphics driver held most of the window's memory (finding X81) |
 | `egui_extras` | The table that lays out only the rows in view |
 | `egui_system_font_provider` | A font of the system for a name in a script the built-in fonts lack; the fonts are listed when the first such name is shown |
-| `kojast` | The client's side of a served engine, and the types of a row |
+| `kojast` | The client that asks every engine, and the types of a row |
 | `serde`, `serde_json` | The engine's lines and the settings are JSON |
 | `chrono` | The local time of "modified" |
 | `png` | The pictures a script takes |

@@ -9,7 +9,7 @@
 //! | File | What |
 //! |---|---|
 //! | `answers.rs` | What the engine's lines say |
-//! | `link.rs`, `link/` | The two ways to an engine |
+//! | `link.rs`, `link/` | The way to an engine, through the library's client |
 //! | `worker.rs` | The thread's loop: the wishes gathered, and what a turn does |
 //! | `fetch.rs` | One list: the asking, the asking for every match, the arranging |
 //! | `status.rs` | One status |
@@ -228,9 +228,9 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) ->
 }
 
 /// Waits for the thread when the window closes and its wishes have ended. An engine that is
-/// to end with the window ends by itself when its input ends; one that does not is ended
-/// after a while. One that stays is left alone, and so is a thread that still waits for its
-/// answer, or for one of an engine that is not Kojast's.
+/// to end with the window is ended by the thread, or from here if that waits for an answer.
+/// One that stays is left alone, and so is a thread that still waits for its answer, or for
+/// one of an engine that is not Kojast's.
 pub fn wait_for(thread: JoinHandle<()>, stopper: &Stopper) {
     wait_at_most(Duration::from_secs(3), thread, stopper);
 }

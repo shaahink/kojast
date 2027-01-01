@@ -11,25 +11,24 @@ fn want(text: &str, limit: usize) -> Want {
     }
 }
 
-/// The bytes are those of `each_request_is_byte_for_byte_that_of_version_1` in
-/// `kojast`, with this window's number of problems.
+/// What is typed and chosen reaches the library's question whole, with this window's number of
+/// problems.
 #[test]
-fn a_question_is_the_line_of_version_1() {
+fn a_question_asks_for_what_is_wanted() {
     let asked = Want {
         text: "a \"b\" \u{e9}".into(),
         view: View::Tidy,
         sort: Sort::Size,
         limit: 200,
     };
-    assert_eq!(
-        asked.line(),
-        "{\"limit\":200,\"problems\":1,\"search\":\"a \\\"b\\\" \u{e9}\",\"sort\":\"size\",\
-             \"view\":\"tidy\"}"
-    );
-    assert_eq!(
-        want("", 100_000).line(),
-        r#"{"limit":100000,"problems":1,"search":"","sort":"path","view":"all"}"#
-    );
+    let question = asked.question();
+    let asks = question.query();
+    assert_eq!((asks.text, asks.view), ("a \"b\" \u{e9}", View::Tidy));
+    assert_eq!((asks.sort, asks.limit, asks.problems), (Sort::Size, 200, 1));
+    let question = want("", 100_000).question();
+    let asks = question.query();
+    assert_eq!((asks.text, asks.view), ("", View::All));
+    assert_eq!((asks.sort, asks.limit), (Sort::Path, 100_000));
 }
 
 #[test]

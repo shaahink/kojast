@@ -25,7 +25,7 @@ impl Scanned {
     }
 }
 
-/// Follows the answers of an engine from its first line on, to tell how long its first
+/// Follows the answers of an engine from its first one on, to tell how long its first
 /// scan took.
 #[derive(Clone, Copy, Debug)]
 pub struct ScanClock {

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use super::started;
 use crate::platform::process::Process;
 
-/// How long an engine gets to end once its input has ended, or once it was ended from here.
+/// How long an engine gets to end once it was ended from here.
 pub const TO_END: Duration = Duration::from_secs(2);
 
 /// An engine of Kojast's own.
@@ -70,7 +70,7 @@ impl Stopper {
         state.held = Some(held);
     }
 
-    /// Ends the engine now, if there is one. Its output ends with it, which whoever waits
+    /// Ends the engine now, if there is one. Its channel ends with it, which whoever waits
     /// for an answer takes as its end. Whether there was one.
     pub fn stop(&self) -> bool {
         let mut state = self.state();
@@ -91,6 +91,11 @@ impl Stopper {
     pub fn stays(&self) -> bool {
         let state = self.state();
         state.stays && !state.is_told
+    }
+
+    /// Whether no engine runs here any more.
+    pub fn has_ended(&self) -> bool {
+        self.state().held.as_mut().is_none_or(Held::has_ended)
     }
 
     /// Whether the engine was ended from here.

@@ -40,7 +40,7 @@ egui_cpu = { version = "0.1", default-features = false, features = ["std", "wini
 egui_system_font_provider = "0.38"
 # The table that lays out only the rows in view.
 egui_extras = { version = "0.38", default-features = false }
-# The client's side of an engine that serves (`ask`), and the types of a row and a problem.
+# The client that asks every engine, and the types of a row and a problem.
 kojast = { path = "../crates/kojast" }
 # Writes the pictures that a script takes of the window.
 png = "0.18"

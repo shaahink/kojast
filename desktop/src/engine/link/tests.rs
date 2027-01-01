@@ -16,7 +16,6 @@ fn an_engine_of_another_protocol_that_kojast_started_is_replaced() {
     let then = what_to_do(Found::OfAnother(WHY.into()), true, Connect::Auto);
     let Then::Start {
         ends_other: true,
-        stays: true,
         note: Some(note),
     } = then
     else {
@@ -38,12 +37,7 @@ fn an_engine_of_another_protocol_that_kojast_did_not_start_is_named_at_once() {
 }
 
 #[test]
-fn an_engine_that_answers_is_used_and_where_there_is_none_one_that_stays_is_started() {
-    let starts = |ends_other, stays, note| Then::Start {
-        ends_other,
-        stays,
-        note,
-    };
+fn an_engine_that_answers_is_used_and_where_there_is_none_one_is_started() {
     for is_ours in [true, false] {
         for connect in [Connect::Auto, Connect::Running] {
             assert_eq!(what_to_do(Found::Answers, is_ours, connect), Then::Use);
@@ -52,7 +46,10 @@ fn an_engine_that_answers_is_used_and_where_there_is_none_one_that_stays_is_star
         let none = Found::None("none".into());
         assert_eq!(
             what_to_do(none.clone(), is_ours, Connect::Auto),
-            starts(is_ours, true, None)
+            Then::Start {
+                ends_other: is_ours,
+                note: None
+            }
         );
         // Told to start none, the window starts none and ends none.
         for found in [
@@ -66,19 +63,38 @@ fn an_engine_that_answers_is_used_and_where_there_is_none_one_that_stays_is_star
             );
         }
     }
-    // Beside one that holds the folder and does not answer, ours cannot serve it.
+}
+
+/// The window asks only an engine that serves, and beside one that holds the folder and does
+/// not answer no other can serve it.
+#[test]
+fn beside_an_engine_that_does_not_answer_none_is_started() {
     let then = what_to_do(Found::Silent(WHY.into()), false, Connect::Auto);
-    assert!(
-        matches!(
-            then,
-            Then::Start {
-                ends_other: false,
-                stays: false,
-                note: Some(_)
-            }
-        ),
-        "{then:?}"
+    let is_named = matches!(
+        &then,
+        Then::Refuse(why) if why.starts_with(WHY) && why.contains("end it where it was started")
     );
+    assert!(is_named, "{then:?}");
+}
+
+/// Every engine is asked through the folder that it serves in, one of the window's own too.
+#[test]
+fn without_a_folder_to_serve_in_no_engine_is_started_and_the_page_says_why() {
+    let places = Places {
+        service: Err("LOCALAPPDATA does not name this user's folder".into()),
+        record: None,
+    };
+    for connect in [Connect::Auto, Connect::Own, Connect::Running] {
+        let start = Start {
+            root: std::env::temp_dir(),
+            program: "no-such-program".into(),
+            connect,
+        };
+        let why = super::connect(&start, &places, &Stopper::default()).err();
+        let why = why.unwrap_or_default();
+        assert!(why.contains("LOCALAPPDATA does not name"), "{why}");
+        assert!(!why.contains("no-such-program"), "{why}");
+    }
 }
 
 /// A program of the system that waits for a line, in place of an engine. Its input is held
