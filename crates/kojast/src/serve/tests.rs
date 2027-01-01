@@ -1672,3 +1672,62 @@ fn engines_on_a_share_that_cannot_be_reached_are_not_listed_as_none() {
     let is_told = |why: &String| why.contains("cannot reach");
     assert!(why.as_ref().is_err_and(is_told), "{why:?}");
 }
+
+/// W39-3. No root is named and the only file is passed over: it is that of an engine of 0.1.0,
+/// it is not understood, or it may not be looked at. An engine runs, or that is not known, so
+/// the reason is the answer, and "no engine" does not stand beside it.
+#[test]
+fn an_only_engine_that_is_passed_over_is_not_told_as_none() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let run = folder.join("run/kojast");
+        system::prepare(&run, &me)?;
+        let assert_told = |name: &str, parts: &[&str]| -> Fallible<()> {
+            let refused = Client::new(&run, LIMIT).status(0).map(drop);
+            let unanswered = refused.err().ok_or("answered")?;
+            let Why::Failed(why) = unanswered.why() else {
+                return Err(format!("{name}: {unanswered:?}").into());
+            };
+            assert!(why.contains(name), "{why}");
+            assert!(parts.iter().all(|part| why.contains(part)), "{why}");
+            // Said once.
+            assert_eq!(unanswered.passed_over(), [""; 0], "{why}");
+            Ok(())
+        };
+        let older = r#"{"protocol":1,"watching":"a","resolved":"a","pipe":null}"#;
+        for (name, text, parts) in [
+            ("1.engine", older, &["version 1", "restart that engine"][..]),
+            (
+                "2.engine",
+                "nonsense",
+                &["held by an engine", "not understood"],
+            ),
+        ] {
+            let held = held_with(&run.join(name), text)?;
+            assert_told(name, parts)?;
+            drop(held);
+            fs::remove_file(run.join(name))?;
+        }
+        shut(&run.join("3.engine"))?;
+        assert_told(
+            "3.engine",
+            &["cannot look at", "whether an engine runs is not known"],
+        )?;
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
+/// Makes what nobody can open as a file.
+fn shut(path: &Path) -> Fallible<()> {
+    #[cfg(windows)]
+    fs::create_dir(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(path, "")?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000))?;
+    }
+    Ok(())
+}
