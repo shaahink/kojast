@@ -1166,6 +1166,29 @@ mod tests {
         Ok(())
     }
 
+    /// Each listing that is asked for has come before the next folder goes, so none of them is
+    /// spared because one is awaited.
+    #[test]
+    fn remembered_folders_that_end_in_a_row_have_the_one_above_listed_once() -> TestResult {
+        const FOLDERS: usize = 200;
+        let mut held = Held::new()?;
+        for n in 0..FOLDERS {
+            fs::create_dir(held.root.join(format!("d{n}")))?;
+            fs::write(held.root.join(format!(r"d{n}\new")), "")?;
+        }
+        held.catch_up()?;
+        assert_eq!(held.feed.there.len(), FOLDERS);
+        held.listings = 0;
+        for n in 0..FOLDERS {
+            fs::remove_dir_all(held.root.join(format!("d{n}")))?;
+            held.apply(&record(0, FILE_ACTION_REMOVED, &format!(r"d{n}\new")))?;
+            held.apply(&record(0, FILE_ACTION_REMOVED, &format!("d{n}")))?;
+        }
+        held.settle()?;
+        assert_eq!(held.listings, 1);
+        Ok(())
+    }
+
     /// The other form of a loss. No drive at hand reports it, so the reader is given the error
     /// in place of what a read gave. The first read may be the one that has it: whoever waits
     /// for the feed to begin goes on waiting for the next.
