@@ -292,6 +292,15 @@ impl Hits<'_> {
         }
     }
 
+    /// Makes the order of the rows, if the first row would, and asks `stop` meanwhile. The map
+    /// has it from the start.
+    pub fn put_in_order(&self, stop: &dyn Fn() -> bool) -> Result<(), Stopped> {
+        match &self.0 {
+            Found::Map(_) => Ok(()),
+            Found::Blocks(hits) => hits.put_in_order(stop),
+        }
+    }
+
     /// The first matches in the order asked for, no more than the limit.
     pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
         let rows: Box<dyn Iterator<Item = Row>> = match &self.0 {

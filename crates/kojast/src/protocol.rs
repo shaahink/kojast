@@ -1,13 +1,14 @@
 //! What an engine and its clients say to each other: the requests, the answers and the
 //! errors, as types for both sides, and how each becomes a line.
 
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use kojast_core::{Hits, Sort, TooManyWords, exact_path};
+use kojast_core::{Hits, Sort, Stopped, TooManyWords, exact_path};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 
+use crate::answer::OUTPUT_BUFFER;
 use crate::misleading::{escaped, write_json};
 use crate::{Error, Kind, Problem, Row, View};
 
@@ -521,14 +522,14 @@ type Bytes = (usize, Option<Vec<u8>>);
 
 /// What an engine answers with, as one line of JSON.
 pub(crate) trait Line: Serialize {
-    /// Writes it without the end of the line into `bytes`, or only counts.
-    fn write(
-        &self,
-        bound: usize,
-        bytes: Option<Vec<u8>>,
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Written<Bytes>, Error> {
-        write(bound, bytes, stop, |out| write_json(out, &self))
+    /// Does what the first row would wait for and `stop` could not end there.
+    fn prepare(&self, _stop: &dyn Fn() -> bool) -> Result<(), Stopped> {
+        Ok(())
+    }
+
+    /// Without the end of the line. The same bytes each time.
+    fn write(&self, out: &mut dyn Write) -> serde_json::Result<()> {
+        write_json(out, &self)
     }
 }
 
@@ -537,27 +538,54 @@ impl Line for Report {}
 impl Line for Answer<'_> {
     /// The same bytes as by `serde`, which writes a row in some twenty pieces. Here it is one,
     /// as a large answer is gone through twice (X69).
-    fn write(
-        &self,
-        bound: usize,
-        bytes: Option<Vec<u8>>,
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Written<Bytes>, Error> {
-        write(bound, bytes, stop, |out| {
-            let mut text = Vec::new();
-            write_json(&mut text, &self.with([(); 0]))?;
-            text.truncate(text.len() - "]}".len());
-            for (n, row) in self.rows().enumerate() {
-                if n > 0 {
-                    text.push(b',');
-                }
-                write_row(&mut text, &row)?;
-                out.write_all(&text).map_err(serde_json::Error::io)?;
-                text.clear();
+    fn write(&self, out: &mut dyn Write) -> serde_json::Result<()> {
+        let mut text = Vec::new();
+        write_json(&mut text, &self.with([(); 0]))?;
+        text.truncate(text.len() - "]}".len());
+        for (n, row) in self.rows().enumerate() {
+            if n > 0 {
+                text.push(b',');
             }
-            text.extend(b"]}");
-            out.write_all(&text).map_err(serde_json::Error::io)
-        })
+            write_row(&mut text, &row)?;
+            out.write_all(&text).map_err(serde_json::Error::io)?;
+            text.clear();
+        }
+        text.extend(b"]}");
+        out.write_all(&text).map_err(serde_json::Error::io)
+    }
+
+    fn prepare(&self, stop: &dyn Fn() -> bool) -> Result<(), Stopped> {
+        self.results.put_in_order(stop)
+    }
+}
+
+/// Takes a piece of an answer to whoever asked, all of it, or says why it could not.
+pub(crate) type To<'a> = dyn FnMut(&[u8]) -> io::Result<()> + Send + 'a;
+
+/// Sends the line with its end while it is written, through one buffer of [`OUTPUT_BUFFER`]
+/// bytes; only a row that is longer goes by itself. The error inside is that of `to`. After any
+/// error nothing more is sent, so the line has no end, and that is how a client knows that it
+/// is cut. So all that can refuse an answer has to be asked before this.
+pub(crate) fn send_line(value: &impl Line, to: &mut To) -> Result<io::Result<()>, Error> {
+    struct Pieces<'a, 'b>(&'a mut To<'b>);
+    impl Write for Pieces<'_, '_> {
+        fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+            (self.0)(piece).map(|()| piece.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = BufWriter::with_capacity(OUTPUT_BUFFER, Pieces(to));
+    let end = |out: &mut BufWriter<_>| out.write_all(b"\n").and_then(|()| out.flush());
+    let written = value.write(&mut out);
+    let written = written.and_then(|()| end(&mut out).map_err(serde_json::Error::io));
+    // Dropped: what an error has left there. By itself the buffer would try to send it.
+    drop(out.into_parts());
+    match written {
+        Err(e) if !e.is_io() => Err(Error::io("write", Path::new("an answer"), e.into())),
+        written => Ok(written.map_err(Into::into)),
     }
 }
 
@@ -609,15 +637,13 @@ fn write_number(out: &mut Vec<u8>, mut number: u64) {
     out.extend_from_slice(&digits[first..]);
 }
 
-/// One line with its end, which the `bound` does not count. `room` is taken for it at the
-/// start, and more as it is needed.
+/// One line with its end, which the `bound` does not count.
 pub(crate) fn line_of(
     value: &impl Line,
     bound: usize,
-    room: usize,
     stop: &dyn Fn() -> bool,
 ) -> Result<Written<Vec<u8>>, Error> {
-    let written = value.write(bound, Some(Vec::with_capacity(room)), stop)?;
+    let written = write(bound, Some(Vec::new()), stop, |out| value.write(out))?;
     Ok(written.map(ended))
 }
 
@@ -633,7 +659,8 @@ pub(crate) fn length_of(
     bound: usize,
     stop: &dyn Fn() -> bool,
 ) -> Result<Written<usize>, Error> {
-    Ok(value.write(bound, None, stop)?.map(|(length, _)| length))
+    let written = write(bound, None, stop, |out| value.write(out))?;
+    Ok(written.map(|(length, _)| length))
 }
 
 fn write(

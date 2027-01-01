@@ -12,9 +12,12 @@
 //! one line and gets one. Each of a few threads does this with one client at a time, with
 //! a deadline for each half, and makes the answer itself. So a client that is silent or slow
 //! holds up its own place, for some seconds, and nothing else. One that has left is noticed
-//! only when its answer is sent: if that is a large one, it is still made, in its turn, and
+//! only when its answer is sent: a large one is counted before that, in its turn, and
 //! others who want one wait for that as well (`questions.rs`). Eight who wait for their turn
 //! hold all the places, so whoever comes then waits until one of them is answered or refused.
+//!
+//! **A large answer is sent while it is made.** What goes wrong then ends the connection before
+//! the end of the line, and a line without its end is no answer.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -50,7 +53,8 @@ pub struct Bounds {
     pub answer: usize,
     /// For sending the whole question.
     pub to_ask: Duration,
-    /// For reading the whole answer once it is there, and closing the connection.
+    /// For reading the whole answer and closing the connection. It is the time in which we
+    /// wait for the client, and not that in which we make more of the answer.
     pub to_read: Duration,
 }
 
@@ -246,18 +250,25 @@ fn talk(
     questions: &Questions,
     bounds: &Bounds,
 ) -> io::Result<Engine> {
-    let until = Instant::now() + bounds.to_ask;
-    write_all(&mut stream, hello, until)?;
-    let answer = match read_line(&mut stream, bounds.line, until)? {
+    let (until, mut left) = (Instant::now() + bounds.to_ask, bounds.to_ask);
+    let write = |part: &[u8], until| stream.write(part, until);
+    write_all(hello, &mut left, Instant::now, write)?;
+    let line = read_line(&mut stream, bounds.line, until)?;
+    // One for all pieces.
+    let mut left = bounds.to_read;
+    let mut to = |piece: &[u8]| {
+        let write = |part: &[u8], until| stream.write(part, until);
+        write_all(piece, &mut left, Instant::now, write)
+    };
+    match line {
         Line::None => return Ok(Engine::GoesOn),
-        Line::Wrong(why) => why.line(),
-        Line::Text(line) => match questions.answer(&line, bounds.answer) {
-            Some(answer) => answer,
+        Line::Wrong(why) => to(&why.line())?,
+        Line::Text(line) => match questions.answer_to(&line, bounds.answer, &mut to) {
+            Some(sent) => sent?,
             None => return Ok(Engine::Ends),
         },
-    };
-    let until = Instant::now() + bounds.to_read;
-    write_all(&mut stream, &answer, until)?;
+    }
+    let until = Instant::now() + left;
     // Until it closes: what it has not read yet would be lost
     // (`what_a_client_has_not_read_is_lost_when_it_is_disconnected`), and what it still
     // sends is dropped.
@@ -280,11 +291,21 @@ fn drop_the_rest(
     Ok(())
 }
 
-fn write_all(stream: &mut system::Stream, mut bytes: &[u8], until: Instant) -> io::Result<()> {
+/// Has `write` write all of `bytes`, a part at a time and each until a deadline, and takes the
+/// time it needs from what is `left`. The clock is given, for the tests.
+fn write_all(
+    mut bytes: &[u8],
+    left: &mut Duration,
+    now: impl Fn() -> Instant,
+    mut write: impl FnMut(&[u8], Instant) -> io::Result<usize>,
+) -> io::Result<()> {
     while !bytes.is_empty() {
-        bytes = &bytes[stream.write(bytes, until)?..];
+        let begin = now();
+        let written = write(bytes, begin + *left);
+        *left = left.saturating_sub(now().saturating_duration_since(begin));
+        bytes = &bytes[written?..];
         // A client that takes a little each time never makes a single write late.
-        if !bytes.is_empty() && Instant::now() >= until {
+        if !bytes.is_empty() && left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
     }
