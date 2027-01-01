@@ -44,6 +44,8 @@ pub fn features(seed: u64, shadow: bool, fault: Option<Fault>) -> &'static [&'st
 pub struct Options {
     pub seed: u64,
     pub ops: usize,
+    /// How many times as many folders as usual the tree has, see [`script::write`].
+    pub tree: usize,
     pub with_fault: bool,
     /// Judges this `kojast`, whatever it was built with, and builds none.
     pub program: Option<PathBuf>,
@@ -91,7 +93,7 @@ pub fn run(options: &Options) -> Result<Verdict> {
 
 pub fn run_in(workspace: &mut Workspace, kojast: &Path, options: &Options) -> Result<Verdict> {
     let start = Instant::now();
-    let script = script::write(options.seed, options.ops);
+    let script = script::write(options.seed, options.ops, options.tree);
     let ran = match change_and_compare(workspace, kojast, options, &script) {
         // The engine has said where, on stderr.
         Err(e) if e.is::<Differs>() => {
@@ -700,6 +702,7 @@ mod tests {
                 let options = Options {
                     seed: 0,
                     ops: script.ops.len(),
+                    tree: 1,
                     with_fault: false,
                     program: None,
                     shadow: None,
@@ -752,7 +755,7 @@ mod tests {
             name.bytes().map(u32::from).sum::<u32>().is_multiple_of(8)
         };
         for seed in crate::check::FAULTED_SEEDS {
-            let script = script::write(seed, 200);
+            let script = script::write(seed, 200, 1);
             let (during, after) = script.ops.split_at(script.ops.len() / 2);
             let mut files = BTreeSet::new();
             script.before.iter().for_each(|op| note(op, &mut files));
@@ -775,6 +778,7 @@ mod tests {
                 let options = Options {
                     seed,
                     ops: 200,
+                    tree: 1,
                     with_fault: false,
                     program: None,
                     shadow: None,
