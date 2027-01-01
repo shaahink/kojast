@@ -59,7 +59,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
     /// kept in `early` for the next turn of the loop.
     fn is_overtaken(&self, early: &mut Vec<Wish>) -> bool {
         early.extend(self.wishes.try_iter());
-        let overtakes = |wish: &Wish| matches!(wish, Wish::Search(_) | Wish::Start(_));
+        let overtakes = |wish: &Wish| matches!(wish, Wish::Search(_) | Wish::Start(..));
         early.iter().any(overtakes)
     }
 

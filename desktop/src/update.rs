@@ -31,8 +31,8 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         settings: kept,
     } = model;
     match message {
-        Message::News(told) => {
-            let effects = news::take(sought, shown, engine, told, now);
+        Message::News(of, told) => {
+            let effects = news::take(sought, shown, engine, (of, told), now);
             window::news_taken(shown, open);
             effects
         }

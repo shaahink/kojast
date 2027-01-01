@@ -26,7 +26,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 struct Shown {
     ctx: egui::Context,
     app: App,
-    tell: Sender<News>,
+    tell: Sender<(u64, News)>,
     wished: Receiver<Wish>,
     /// What the last frame drew.
     shapes: Vec<egui::epaint::ClippedShape>,
@@ -154,8 +154,9 @@ impl Shown {
             version: None,
             protocol: None,
         };
-        self.tell.send(News::Engine(engine))?;
-        self.tell.send(News::List(list_of("", 3, 3)?))?;
+        let of = self.app.model.engine.start;
+        self.tell.send((of, News::Engine(engine)))?;
+        self.tell.send((of, News::List(list_of("", 3, 3)?)))?;
         Ok(())
     }
 }
@@ -240,7 +241,8 @@ fn a_frame_tells_the_update_the_news_the_keys_and_what_was_drawn() -> TestResult
     shown.settle()?;
     let mut renewed = list_of("", 3, 3)?;
     (renewed.serial, renewed.cause) = (2, Cause::Renewed);
-    shown.tell.send(News::List(renewed))?;
+    let of = shown.app.model.engine.start;
+    shown.tell.send((of, News::List(renewed)))?;
     assert!(
         shown.frame(Vec::new()),
         "the views spoke and no frame was asked for"
@@ -304,7 +306,7 @@ fn enter_in_the_field_of_a_folder_starts_an_engine_for_it() -> TestResult {
     shown.frame(key(Key::Enter));
     assert_eq!(shown.app.model.engine.phase, Phase::Connecting);
     let starts =
-        |wish: &Wish| matches!(wish, Wish::Start(start) if start.root.ends_with("made up"));
+        |wish: &Wish| matches!(wish, Wish::Start(_, start) if start.root.ends_with("made up"));
     assert!(shown.wished().iter().any(starts));
     Ok(())
 }

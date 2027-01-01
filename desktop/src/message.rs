@@ -43,8 +43,8 @@ pub enum Move {
 /// Something that happened.
 #[derive(Debug)]
 pub enum Message {
-    /// The engine's thread told something.
-    News(News),
+    /// The engine's thread told something of the start with this number.
+    News(u64, News),
     /// A frame began.
     FrameBegan,
     /// A frame was drawn and given to the display.

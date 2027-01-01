@@ -10,14 +10,19 @@ use crate::model::{Engine, Phase, Results, Search};
 use crate::process::Usage;
 use crate::query;
 
-/// Takes one piece of news.
+/// Takes one piece of news, with the number of the start it is of.
 pub fn take(
     sought: &Search,
     shown: &mut Results,
     engine: &mut Engine,
-    told: News,
+    (of, told): (u64, News),
     now: Instant,
 ) -> Vec<Effect> {
+    // Another folder was chosen meanwhile, or the engine was started again: what the one
+    // before still said is no news. Only the folders served are of no engine.
+    if of != engine.start && !matches!(told, News::Roots(_)) {
+        return Vec::new();
+    }
     match told {
         News::Engine(which) => {
             let title = format!("Kojast: {}", which.root.display());
@@ -38,7 +43,7 @@ pub fn take(
             let list = shown.list.as_ref();
             shown.is_left = list.is_some_and(|list| !sought.is_answered_by(list));
         }
-        // An engine that was replaced, or that Quit ended, is no news.
+        // The end of an engine that Quit ended is no news.
         News::Ended(_) if engine.phase != Phase::Running => {}
         News::Ended(why) => {
             engine.lost_rows = shown.list.is_some();

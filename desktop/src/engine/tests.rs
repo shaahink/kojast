@@ -54,7 +54,7 @@ fn asked(text: &str, order: Order) -> Asked {
 /// A thread with a worker on it, to send wishes to and take news from.
 struct Window {
     wishes: Sender<Wish>,
-    news: Receiver<News>,
+    news: Receiver<(u64, News)>,
     name: &'static str,
 }
 
@@ -80,6 +80,7 @@ impl Window {
             roots: Box::new(|| vec!["made up".into()]),
             tempo,
             log: Arc::default(),
+            number: 0,
         };
         thread::Builder::new().spawn(move || worker.run())?;
         Ok(Window {
@@ -95,13 +96,18 @@ impl Window {
 
     /// The first piece of news that `pick` takes, passing over the others.
     fn next<T>(&self, mut pick: impl FnMut(News) -> Option<T>) -> Result<T, String> {
+        self.next_of(|_, news| pick(news))
+    }
+
+    /// The same, where `pick` is given the number of the start as well.
+    fn next_of<T>(&self, mut pick: impl FnMut(u64, News) -> Option<T>) -> Result<T, String> {
         let until = Instant::now() + LIMIT;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             let news = self.news.recv_timeout(left);
-            let news =
+            let (of, news) =
                 news.map_err(|e| format!("{}: no such news in {LIMIT:?}: {e}", self.name))?;
-            if let Some(found) = pick(news) {
+            if let Some(found) = pick(of, news) {
                 return Ok(found);
             }
         }
@@ -291,10 +297,13 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
         std::fs::create_dir_all(path.parent().ok_or("no folder")?)?;
         std::fs::write(path, file)?;
     }
-    let wishes = vec![Wish::Start(Start {
-        root: root.clone(),
-        ..start()
-    })];
+    let wishes = vec![Wish::Start(
+        1,
+        Start {
+            root: root.clone(),
+            ..start()
+        },
+    )];
     let window = Window::open("real", FAST, wishes, move |start| {
         let mut connected = serves(&start.root, &service, kojast::Bounds::default())?;
         // As one that this window started: the length of its first scan is measured.
@@ -402,7 +411,7 @@ fn the_searches_are_answered(window: &Window, root: &Path) -> TestResult {
 fn of_several_searches_only_the_newest_is_asked() -> TestResult {
     let (lines, asked_lines) = channel();
     let wishes = vec![
-        Wish::Start(start()),
+        Wish::Start(1, start()),
         Wish::Search(asked("r", Order::USUAL)),
         Wish::Search(asked("re", Order::USUAL)),
         Wish::Search(asked("rep", Order::USUAL)),
@@ -431,11 +440,41 @@ fn of_several_searches_only_the_newest_is_asked() -> TestResult {
     Ok(())
 }
 
+/// All that is told of an engine carries the number that its start was wished for with, and
+/// so does that there was none.
+#[test]
+fn news_carries_the_number_of_the_start_it_is_of() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let mut started = 0;
+    let wishes = vec![
+        Wish::Start(7, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
+    let window = Window::open("numbered", SLOW, wishes, move |_| {
+        started += 1;
+        match started {
+            3 => Err("made up".into()),
+            _ => fake(plain(3), lines.clone()),
+        }
+    })?;
+    // The engine, its status and its list, in this order.
+    let told = |window: &Window| -> Result<Vec<u64>, String> {
+        (0..3).map(|_| window.next_of(|of, _| Some(of))).collect()
+    };
+    assert_eq!(told(&window)?, [7, 7, 7]);
+    window.wish(Wish::Start(8, start()))?;
+    assert_eq!(told(&window)?, [8, 8, 8]);
+    window.wish(Wish::Start(9, start()))?;
+    let none = window.next_of(|of, news| matches!(news, News::NoEngine(_)).then_some(of))?;
+    assert_eq!(none, 9);
+    Ok(())
+}
+
 #[test]
 fn an_engine_that_ends_is_said_and_another_can_be_started() -> TestResult {
     let (lines, _asked_lines) = channel();
     let mut started = 0;
-    let window = Window::open("ended", FAST, vec![Wish::Start(start())], move |_| {
+    let window = Window::open("ended", FAST, vec![Wish::Start(1, start())], move |_| {
         started += 1;
         let mut answered = 0;
         // The first engine ends at its third question; the second goes on.
@@ -459,7 +498,7 @@ fn an_engine_that_ends_is_said_and_another_can_be_started() -> TestResult {
     thread::sleep(Duration::from_millis(100));
     assert!(matches!(window.news.try_recv(), Err(TryRecvError::Empty)));
 
-    window.wish(Wish::Start(start()))?;
+    window.wish(Wish::Start(1, start()))?;
     window.next(|news| matches!(news, News::Engine(_)).then_some(()))?;
     window.status()?;
     window.status()?;
@@ -471,7 +510,7 @@ fn an_engine_that_ends_is_said_and_another_can_be_started() -> TestResult {
 fn a_search_the_engine_refuses_is_told_with_its_reason() -> TestResult {
     let (lines, _asked_lines) = channel();
     let wishes = vec![
-        Wish::Start(start()),
+        Wish::Start(1, start()),
         Wish::Search(asked("slow", Order::USUAL)),
     ];
     let window = Window::open("refused", SLOW, wishes, move |_| {
@@ -502,7 +541,10 @@ fn a_search_the_engine_refuses_is_told_with_its_reason() -> TestResult {
 #[test]
 fn more_rows_are_the_same_question_with_ten_times_the_limit() -> TestResult {
     let (lines, _asked_lines) = channel();
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
     let window = Window::open("more", SLOW, wishes, move |_| {
         // As an engine that sends at most some thousand rows at once.
         let reply = |line: &str| {
@@ -553,7 +595,10 @@ fn more_rows_are_the_same_question_with_ten_times_the_limit() -> TestResult {
 #[test]
 fn after_more_rows_without_an_answer_the_list_is_asked_for_as_it_was() -> TestResult {
     let (lines, asked_lines) = channel();
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
     let window = Window::open("more unanswered", SLOW, wishes, move |_| {
         let reply = |line: &str| {
             let (limit, total) = (limit_of(line), 50_000);
@@ -589,7 +634,7 @@ fn an_order_of_the_windows_own_is_given_only_over_every_match() -> TestResult {
         by: By::Modified,
         descending: false,
     };
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("some", oldest))];
+    let wishes = vec![Wish::Start(1, start()), Wish::Search(asked("some", oldest))];
     let window = Window::open("own order", SLOW, wishes, move |_| {
         // 5,000 match "some" and 3,000,000 match "many".
         let reply = |line: &str| {
@@ -632,7 +677,10 @@ fn an_order_of_the_windows_own_is_given_only_over_every_match() -> TestResult {
 #[test]
 fn a_list_after_the_window_was_put_away_has_the_first_page_only() -> TestResult {
     let (lines, _asked_lines) = channel();
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
     let window = Window::open("put away", SLOW, wishes, move |_| {
         fake(plain(5000), lines.clone())
     })?;
@@ -645,9 +693,12 @@ fn a_list_after_the_window_was_put_away_has_the_first_page_only() -> TestResult 
     Ok(())
 }
 
+/// The window's ends of its two channels to the thread.
+type Ends = (Sender<Wish>, Receiver<(u64, News)>);
+
 /// The two ends of a thread that talks to an engine with `total` names, whose every status
 /// says that the index has changed. Lists are renewed as the window is seen, and at once.
-pub(crate) fn of_a_busy_index(total: usize) -> std::io::Result<(Sender<Wish>, Receiver<News>)> {
+pub(crate) fn of_a_busy_index(total: usize) -> std::io::Result<Ends> {
     const TEMPO: Tempo = Tempo {
         status_every: |_, _| Duration::from_millis(5),
         renews: |change, _, _, seen| change != Change::None && seen != Attention::Hidden,
@@ -670,7 +721,10 @@ pub(crate) fn of_a_busy_index(total: usize) -> std::io::Result<(Sender<Wish>, Re
 #[test]
 fn the_list_is_made_again_when_the_status_shows_a_change() -> TestResult {
     let (lines, _asked_lines) = channel();
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
     let window = Window::open("renewed", FAST, wishes, move |_| {
         // Each status says that one more event was applied.
         let mut events = 0;
@@ -719,7 +773,10 @@ fn a_list_of_the_first_scan_is_renewed_when_the_scan_is_over() -> TestResult {
         status_every: |_, _| Duration::from_millis(20),
         renews: pace::renews,
     };
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("", Order::USUAL)),
+    ];
     let window = Window::open("scan over", tempo, wishes, move |_| {
         fake(engine, lines.clone())
     })?;
@@ -744,7 +801,10 @@ fn a_list_of_the_first_scan_is_renewed_when_the_scan_is_over() -> TestResult {
 #[test]
 fn a_busy_answer_is_asked_again_and_then_said() -> TestResult {
     let (lines, asked_lines) = channel();
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("e", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("e", Order::USUAL)),
+    ];
     // Busy for the first six searches, and not after them.
     let mut searches = 0;
     let reply = move |line: &str| {
@@ -801,7 +861,10 @@ fn held_up(name: &'static str) -> Result<HeldUp, Box<dyn std::error::Error>> {
         Some(r#"{"error":"other large answers came first","code":"busy"}"#.into())
     };
     let mut reply = Some(reply);
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
     let window = Window::open(name, SLOW, wishes, move |_| {
         fake(reply.take().ok_or("started twice")?, lines.clone())
     })?;
@@ -866,7 +929,10 @@ fn more_rows_wished_beside_a_new_search_are_not_asked_for() -> TestResult {
 #[test]
 fn a_list_is_renewed_after_a_renewal_that_was_refused() -> TestResult {
     let (lines, _asked_lines) = channel();
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
     let window = Window::open("refused once", FAST, wishes, move |_| {
         let (mut events, mut searches) = (0, 0);
         let reply = move |line: &str| {
@@ -892,7 +958,7 @@ fn a_list_is_renewed_after_a_renewal_that_was_refused() -> TestResult {
 fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestResult {
     let (lines, asked_lines) = channel();
     let wishes = vec![
-        Wish::Start(start()),
+        Wish::Start(1, start()),
         Wish::Search(asked("ext:rs", Order::USUAL)),
     ];
     let window = Window::open("later", SLOW, wishes, move |_| {
@@ -1038,7 +1104,10 @@ fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResul
         };
         assert_eq!(link::served_roots(&places), Vec::<PathBuf>::new());
 
-        let wishes = vec![Wish::Start(start()), Wish::Search(asked("a", Order::USUAL))];
+        let wishes = vec![
+            Wish::Start(1, start()),
+            Wish::Search(asked("a", Order::USUAL)),
+        ];
         let mut connected = Some(serves(&root, &service, kojast::Bounds::default())?);
         let connect = move |_: &Start| connected.take().ok_or("started twice".into());
         let window = Window::open("shared", FAST, wishes, connect)?;
@@ -1078,7 +1147,7 @@ fn an_answer_over_the_engines_bound_is_told_as_too_large() -> TestResult {
         ..kojast::Bounds::default()
     };
     let wishes = vec![
-        Wish::Start(Start { root, ..start() }),
+        Wish::Start(1, Start { root, ..start() }),
         Wish::Search(asked("report", Order::USUAL)),
     ];
     let window = Window::open("too large", FAST, wishes, move |start| {
@@ -1211,7 +1280,10 @@ fn refused_after_f(
         Some(status_line(events))
     };
     let mut reply = Some(reply);
-    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
     let window = Window::open(name, tempo, wishes, move |_| {
         fake(reply.take().ok_or("started twice")?, lines.clone())
     })?;

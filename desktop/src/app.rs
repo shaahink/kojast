@@ -45,7 +45,7 @@ pub struct App {
     model: Model,
     ctx: egui::Context,
     wishes: Sender<Wish>,
-    news: Receiver<News>,
+    news: Receiver<(u64, News)>,
     stopper: Stopper,
     log: Arc<TimingLog>,
     worker: Option<JoinHandle<()>>,
@@ -54,7 +54,7 @@ pub struct App {
     /// The rest of the desktop: the settings' file and the icon beside the clock.
     outside: Outside,
     /// The news that arrived before this frame began.
-    arrived: Vec<News>,
+    arrived: Vec<(u64, News)>,
     /// When this frame began: the moment of everything that happens in it.
     frame_began: Instant,
     /// When the frame before this one was let go on.
@@ -275,8 +275,8 @@ impl App {
         for said in written.unwrap_or_default() {
             self.say(said);
         }
-        for news in std::mem::take(&mut self.arrived) {
-            self.send(Message::News(news));
+        for (of, news) in std::mem::take(&mut self.arrived) {
+            self.send(Message::News(of, news));
         }
         for what in self.outside.told() {
             self.send(Message::Tray(what));

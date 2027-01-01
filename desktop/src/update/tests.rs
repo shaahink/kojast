@@ -38,7 +38,7 @@ fn model() -> Model {
     let search = Search::new("kojast".into(), Connect::Auto, "made up".into());
     let mut model = Model::new(search, None);
     model.search.started = Some(start("made up"));
-    model.engine.phase = Phase::Running;
+    (model.engine.phase, model.engine.start) = (Phase::Running, 1);
     model
 }
 
@@ -47,7 +47,7 @@ fn with_rows(rows: usize) -> Result<Model, String> {
     let mut model = model();
     let effects = update(
         &mut model,
-        Message::News(News::List(list_of("", rows, rows)?)),
+        Message::News(1, News::List(list_of("", rows, rows)?)),
         Instant::now(),
     );
     assert_eq!(effects, []);
@@ -86,7 +86,7 @@ fn an_engine_that_answers_gives_the_window_its_title() {
     };
     let effects = update(
         &mut model,
-        Message::News(News::Engine(which.clone())),
+        Message::News(1, News::Engine(which.clone())),
         Instant::now(),
     );
     assert_eq!(effects, [Effect::Title("Kojast: made up".into())]);
@@ -109,7 +109,7 @@ fn what_the_processes_did_is_worked_out_between_two_statuses() -> TestResult {
     let mut first = seen_of(usage(1))?;
     first.at = now;
     assert_eq!(
-        update(&mut model, Message::News(News::Status(first)), now),
+        update(&mut model, Message::News(1, News::Status(first)), now),
         []
     );
     assert_eq!(model.results.unanswered, None);
@@ -119,7 +119,7 @@ fn what_the_processes_did_is_worked_out_between_two_statuses() -> TestResult {
     second.at = now + Duration::from_secs(10);
     second.window = Some(usage(2));
     assert_eq!(
-        update(&mut model, Message::News(News::Status(second)), now),
+        update(&mut model, Message::News(1, News::Status(second)), now),
         []
     );
     let ten = Duration::from_secs(10);
@@ -150,7 +150,11 @@ fn a_list_that_a_key_asked_for_is_read_from_its_top() -> TestResult {
     let (serial, key_at) = (list.serial, list.asked.at);
     model.results.waiting.since = Some(key_at);
     assert_eq!(
-        update(&mut model, Message::News(News::List(list)), Instant::now()),
+        update(
+            &mut model,
+            Message::News(1, News::List(list)),
+            Instant::now()
+        ),
         []
     );
     let shown = &model.results;
@@ -182,7 +186,7 @@ fn a_renewed_list_keeps_the_picked_row_by_its_path() -> TestResult {
     };
     let mut renewed = list_in(backwards, "", 5, 5)?;
     renewed.cause = Cause::Renewed;
-    let renewed = Message::News(News::List(renewed));
+    let renewed = Message::News(1, News::List(renewed));
     assert_eq!(update(&mut model, renewed, now), []);
     assert_eq!(model.results.picked, Some(1));
     assert!(!model.results.scroll.to_top);
@@ -193,7 +197,7 @@ fn a_renewed_list_keeps_the_picked_row_by_its_path() -> TestResult {
     // A list that has lost the row has no row picked.
     let mut shorter = list_of("", 3, 3)?;
     shorter.cause = Cause::Again;
-    let shorter = Message::News(News::List(shorter));
+    let shorter = Message::News(1, News::List(shorter));
     assert_eq!(update(&mut model, shorter, now), []);
     assert_eq!(model.results.picked, None);
     Ok(())
@@ -214,7 +218,7 @@ fn a_refused_search_keeps_the_rows_and_the_picked_row() -> TestResult {
         refusal: refusal.clone(),
     };
     assert_eq!(
-        update(&mut model, Message::News(refused), Instant::now()),
+        update(&mut model, Message::News(1, refused), Instant::now()),
         []
     );
     let shown = &model.results;
@@ -226,7 +230,7 @@ fn a_refused_search_keeps_the_rows_and_the_picked_row() -> TestResult {
     // Only an answer takes their place, and with it the refusal is gone.
     let answer = News::List(list_of("rep:", 1, 1)?);
     assert_eq!(
-        update(&mut model, Message::News(answer), Instant::now()),
+        update(&mut model, Message::News(1, answer), Instant::now()),
         []
     );
     assert_eq!(model.results.refused, None);
@@ -243,14 +247,14 @@ fn what_the_engine_did_not_do_is_kept_for_its_line() -> TestResult {
     model.results.waiting.since = Some(Instant::now());
     let no_more = News::NoMore("The engine does not send 2,000 rows at once".into());
     assert_eq!(
-        update(&mut model, Message::News(no_more), Instant::now()),
+        update(&mut model, Message::News(1, no_more), Instant::now()),
         []
     );
     assert!(model.results.no_more.is_some() && model.results.waiting.since.is_some());
 
     let unanswered = News::Unanswered("No answer from the engine".into());
     assert_eq!(
-        update(&mut model, Message::News(unanswered), Instant::now()),
+        update(&mut model, Message::News(1, unanswered), Instant::now()),
         []
     );
     assert_eq!(
@@ -278,13 +282,13 @@ fn an_engine_that_ended_leaves_no_rows_and_no_state() -> TestResult {
     assert_eq!(
         update(
             &mut model,
-            Message::News(News::Status(seen_of(usage)?)),
+            Message::News(1, News::Status(seen_of(usage)?)),
             now
         ),
         []
     );
     let ended = News::Ended("The engine ended: its output ended.".into());
-    assert_eq!(update(&mut model, Message::News(ended), now), []);
+    assert_eq!(update(&mut model, Message::News(1, ended), now), []);
     let (engine, shown) = (&model.engine, &model.results);
     assert_eq!(
         engine.phase,
@@ -304,7 +308,7 @@ fn a_list_is_on_the_screen_one_frame_after_the_frame_that_drew_it() -> TestResul
     let list = list_of("", 2, 2)?;
     let (serial, key_at) = (list.serial, list.asked.at);
     assert_eq!(
-        update(&mut model, Message::News(News::List(list)), key_at),
+        update(&mut model, Message::News(1, News::List(list)), key_at),
         []
     );
     // A frame with nothing new to time asks for nothing.
@@ -389,7 +393,7 @@ fn a_start_ends_the_engine_before_and_asks_for_the_folder_and_its_list() -> Test
     let wished = start("another folder");
     let expected = [
         Effect::StopEngine,
-        Effect::Ask(Wish::Start(wished.clone())),
+        Effect::Ask(Wish::Start(2, wished.clone())),
         search("rep", View::All, Order::USUAL, now),
     ];
     assert_eq!(effects, expected);
@@ -439,7 +443,7 @@ fn a_column_chosen_twice_turns_its_order() -> TestResult {
     // Until its list is there the rows are still by path, so the same click asks nothing new.
     assert_eq!(update(&mut model, Message::ColumnChosen(By::Size), now), []);
     let list = News::List(list_in(largest_first, "", 3, 3)?);
-    assert_eq!(update(&mut model, Message::News(list), now), []);
+    assert_eq!(update(&mut model, Message::News(1, list), now), []);
 
     let smallest_first = Order {
         by: By::Size,
@@ -546,7 +550,7 @@ fn more_rows_are_wished_once_for_a_list() -> TestResult {
     let now = Instant::now();
     let mut model = model();
     let list = News::List(list_of("", FIRST_ROWS, 5000)?);
-    assert_eq!(update(&mut model, Message::News(list), now), []);
+    assert_eq!(update(&mut model, Message::News(1, list), now), []);
     // Far from the end of what is loaded, nothing is asked.
     assert_eq!(update(&mut model, Message::RowsInView(Some(10)), now), []);
     assert_eq!(update(&mut model, Message::RowsInView(None), now), []);
@@ -678,7 +682,7 @@ fn a_folder_is_made_whole_where_it_is_taken() -> TestResult {
         ..start("")
     };
     assert!(
-        taken.contains(&Effect::Ask(Wish::Start(whole))),
+        taken.contains(&Effect::Ask(Wish::Start(1, whole))),
         "{taken:?}"
     );
     update(&mut model, Message::Ending, now);
@@ -784,10 +788,10 @@ fn a_list_that_was_on_its_way_when_the_window_was_put_away_is_cut() -> TestResul
     update(&mut model, Message::PutAway, now);
     let list = || list_of("", 5 * FIRST_ROWS, 5 * FIRST_ROWS);
     let held = |model: &Model| model.results.list.as_ref().map(|list| list.listing.len());
-    update(&mut model, Message::News(News::List(list()?)), now);
+    update(&mut model, Message::News(1, News::List(list()?)), now);
     assert_eq!(held(&model), Some(FIRST_ROWS));
     update(&mut model, Message::Tray(Told::Show), now);
-    update(&mut model, Message::News(News::List(list()?)), now);
+    update(&mut model, Message::News(1, News::List(list()?)), now);
     assert_eq!(held(&model), Some(5 * FIRST_ROWS));
     Ok(())
 }
@@ -859,7 +863,7 @@ fn a_window_that_is_only_made_small_lets_go_of_nothing() -> TestResult {
     assert_eq!(model.results.picked, Some(FIRST_ROWS));
     // Nor of one that comes while it is small.
     let more = list_of("", 6 * FIRST_ROWS, 6 * FIRST_ROWS)?;
-    update(&mut model, Message::News(News::List(more)), now);
+    update(&mut model, Message::News(1, News::List(more)), now);
     let held = model.results.list.as_ref().map(|list| list.listing.len());
     assert_eq!(held, Some(6 * FIRST_ROWS));
     Ok(())
@@ -925,7 +929,7 @@ fn an_engine_that_ended_while_hidden_is_started_again() {
     update(&mut model, Message::Attention(Attention::Background), now);
     update(
         &mut model,
-        Message::News(News::Ended("made up".into())),
+        Message::News(1, News::Ended("made up".into())),
         now,
     );
     // The icon says so.
@@ -1011,7 +1015,7 @@ fn a_script_has_its_pictures_its_fixed_word_and_its_end() {
 fn status(lost: u64, state: State, at: Instant) -> Result<Message, String> {
     let mut seen = seen_after_losses(lost, state)?;
     seen.at = at;
-    Ok(Message::News(News::Status(seen)))
+    Ok(Message::News(1, News::Status(seen)))
 }
 
 #[test]
@@ -1024,12 +1028,12 @@ fn a_list_of_an_earlier_text_does_not_end_the_waiting() -> TestResult {
 
     // The answer to the first of the two comes while the second is asked.
     let earlier = News::List(list_of("re", 3, 3)?);
-    assert_eq!(update(&mut model, Message::News(earlier), now), []);
+    assert_eq!(update(&mut model, Message::News(1, earlier), now), []);
     assert!(model.results.list.is_some());
     assert_eq!(model.results.waiting.since, Some(now));
 
     let answer = News::List(list_of("rep", 1, 1)?);
-    assert_eq!(update(&mut model, Message::News(answer), now), []);
+    assert_eq!(update(&mut model, Message::News(1, answer), now), []);
     assert_eq!(model.results.waiting.since, None);
     Ok(())
 }
@@ -1039,11 +1043,11 @@ fn a_list_takes_away_the_line_of_a_question_without_an_answer() -> TestResult {
     let now = Instant::now();
     let mut model = with_rows(3)?;
     let unanswered = News::Unanswered("No answer from the engine".into());
-    assert_eq!(update(&mut model, Message::News(unanswered), now), []);
+    assert_eq!(update(&mut model, Message::News(1, unanswered), now), []);
     assert!(model.results.unanswered.is_some());
 
     let renewed = News::List(list_of("", 3, 3)?);
-    assert_eq!(update(&mut model, Message::News(renewed), now), []);
+    assert_eq!(update(&mut model, Message::News(1, renewed), now), []);
     assert_eq!(model.results.unanswered, None);
     Ok(())
 }
@@ -1077,7 +1081,7 @@ fn more_rows_are_wished_forty_rows_before_the_last_one_loaded() -> TestResult {
     let now = Instant::now();
     let mut model = model();
     let list = News::List(list_of("", FIRST_ROWS, 5000)?);
-    assert_eq!(update(&mut model, Message::News(list), now), []);
+    assert_eq!(update(&mut model, Message::News(1, list), now), []);
     let in_view = |before_the_end: usize| Message::RowsInView(Some(FIRST_ROWS - before_the_end));
     assert_eq!(update(&mut model, in_view(41), now), []);
     assert_eq!(model.results.more_wished, None);
@@ -1100,7 +1104,7 @@ fn with_an_engine_that_was_heard() -> Result<Model, String> {
         version: None,
         protocol: None,
     };
-    update(&mut model, Message::News(News::Engine(which)), now);
+    update(&mut model, Message::News(1, News::Engine(which)), now);
     update(&mut model, status(2, State::Live, now)?, now);
     let behind = status(3, State::Behind, now + Duration::from_secs(1))?;
     update(&mut model, behind, now);
@@ -1150,9 +1154,9 @@ fn a_start_after_an_engine_that_refused_and_ended_has_no_refusal() -> TestResult
         text: "rep:".into(),
         refusal,
     };
-    assert_eq!(update(&mut model, Message::News(refused), now), []);
+    assert_eq!(update(&mut model, Message::News(1, refused), now), []);
     let ended = News::Ended("The engine ended: its output ended.".into());
-    assert_eq!(update(&mut model, Message::News(ended), now), []);
+    assert_eq!(update(&mut model, Message::News(1, ended), now), []);
     assert!(model.results.refused.is_some());
 
     assert_eq!(update(&mut model, Message::Start, now).len(), 3);
@@ -1196,7 +1200,7 @@ fn what_the_table_drew_is_kept_with_the_number_of_its_list() -> TestResult {
 
     // With no list there is nothing to keep.
     let ended = News::Ended("The engine ended: its output ended.".into());
-    assert_eq!(update(&mut model, Message::News(ended), now), []);
+    assert_eq!(update(&mut model, Message::News(1, ended), now), []);
     assert_eq!(update(&mut model, Message::RowsInView(None), now), []);
     assert_eq!(model.results.in_view, None);
     Ok(())
@@ -1333,7 +1337,7 @@ fn answering(whose: Whose) -> Model {
     };
     update(
         &mut model,
-        Message::News(News::Engine(engine)),
+        Message::News(1, News::Engine(engine)),
         Instant::now(),
     );
     model
@@ -1341,7 +1345,7 @@ fn answering(whose: Whose) -> Model {
 
 /// Whether the effects wish for an engine.
 fn starts(effects: &[Effect]) -> bool {
-    let is_start = |effect: &Effect| matches!(effect, Effect::Ask(Wish::Start(_)));
+    let is_start = |effect: &Effect| matches!(effect, Effect::Ask(Wish::Start(..)));
     effects.iter().any(is_start)
 }
 
@@ -1355,10 +1359,11 @@ const OWN: fn() -> Whose = || Whose::Own {
 fn an_engine_that_ended_is_started_again_after_a_growing_pause() {
     let mut now = Instant::now();
     let mut model = answering(OWN());
-    let ended = || Message::News(News::Ended("made up".into()));
+    let ended = |of| Message::News(of, News::Ended("made up".into()));
     for seconds in [1, 2, 4, 8, 16] {
         model.engine.phase = Phase::Running;
-        assert_eq!(update(&mut model, ended(), now), []);
+        let of = model.engine.start;
+        assert_eq!(update(&mut model, ended(of), now), []);
         assert_eq!(model.engine.phase, Phase::Ended("made up".into()));
         let due = now + Duration::from_secs(seconds);
         assert_eq!(model.changes_at(), Some(due));
@@ -1373,7 +1378,8 @@ fn an_engine_that_ended_is_started_again_after_a_growing_pause() {
     // Long after the last of them it begins again with the shortest pause.
     now += Duration::from_secs(600);
     model.engine.phase = Phase::Running;
-    update(&mut model, ended(), now);
+    let of = model.engine.start;
+    update(&mut model, ended(of), now);
     assert_eq!(model.changes_at(), Some(now + Duration::from_secs(1)));
 }
 
@@ -1384,7 +1390,7 @@ fn after_five_starts_in_ten_minutes_it_stops_and_says_so() {
     let mut model = answering(OWN());
     update(
         &mut model,
-        Message::News(News::Ended("made up".into())),
+        Message::News(1, News::Ended("made up".into())),
         now,
     );
     let mut count = 0;
@@ -1392,7 +1398,8 @@ fn after_five_starts_in_ten_minutes_it_stops_and_says_so() {
         now = due;
         count += usize::from(starts(&update(&mut model, Message::FrameBegan, now)));
         let none = News::NoEngine("its last words".into());
-        update(&mut model, Message::News(none), now);
+        let of = model.engine.start;
+        update(&mut model, Message::News(of, none), now);
     }
     assert_eq!(count, 5);
     assert!(model.engine.restarts.are_over());
@@ -1410,7 +1417,7 @@ fn an_engine_that_never_answered_is_not_started_again_by_itself() {
     let mut model = model();
     update(
         &mut model,
-        Message::News(News::NoEngine("made up".into())),
+        Message::News(1, News::NoEngine("made up".into())),
         now,
     );
     assert_eq!(model.engine.phase, Phase::Ended("made up".into()));
@@ -1420,7 +1427,7 @@ fn an_engine_that_never_answered_is_not_started_again_by_itself() {
     model.search.connect = Connect::Running;
     update(
         &mut model,
-        Message::News(News::Ended("made up".into())),
+        Message::News(1, News::Ended("made up".into())),
         now,
     );
     assert_eq!(model.changes_at(), None);
@@ -1435,7 +1442,7 @@ fn the_end_of_an_engine_that_was_replaced_is_no_news() {
     assert!(starts(&effects));
     update(
         &mut model,
-        Message::News(News::Ended("made up".into())),
+        Message::News(1, News::Ended("made up".into())),
         now,
     );
     assert_eq!(model.engine.phase, Phase::Connecting);
@@ -1451,7 +1458,7 @@ fn quit_ends_the_engine_this_window_started() {
     // Its end is not a reason to start it again.
     update(
         &mut model,
-        Message::News(News::Ended("made up".into())),
+        Message::News(1, News::Ended("made up".into())),
         now,
     );
     assert_eq!(model.changes_at(), None);
@@ -1481,7 +1488,10 @@ fn quit_leaves_an_engine_kojast_did_not_start() {
 fn the_folders_that_engines_serve_are_kept_for_the_first_page() {
     let mut model = model();
     let roots = News::Roots(vec!["made up".into()]);
-    assert_eq!(update(&mut model, Message::News(roots), Instant::now()), []);
+    assert_eq!(
+        update(&mut model, Message::News(1, roots), Instant::now()),
+        []
+    );
     assert_eq!(
         model.engine.served,
         ["made up"].map(std::path::PathBuf::from)
@@ -1495,7 +1505,7 @@ fn with_rows_that_stay(next: &str, code: Option<Code>) -> Result<Model, String> 
     let mut model = model();
     update(&mut model, Message::TextChanged("rep".into()), now);
     let rows = News::List(list_of("rep", FIRST_ROWS, 1000)?);
-    update(&mut model, Message::News(rows), now);
+    update(&mut model, Message::News(1, rows), now);
     update(&mut model, Message::TextChanged(next.into()), now);
     let refused = News::Refused {
         text: next.into(),
@@ -1504,7 +1514,7 @@ fn with_rows_that_stay(next: &str, code: Option<Code>) -> Result<Model, String> 
             code,
         },
     };
-    update(&mut model, Message::News(refused), now);
+    update(&mut model, Message::News(1, refused), now);
     Ok(model)
 }
 
@@ -1531,10 +1541,162 @@ fn an_answer_after_a_refusal_is_scrolled_as_before() -> TestResult {
     update(&mut model, Message::TextChanged("rep".into()), now);
     let mut answer = list_of("rep", FIRST_ROWS, 1000)?;
     answer.serial = 2;
-    update(&mut model, Message::News(News::List(answer)), now);
+    update(&mut model, Message::News(1, News::List(answer)), now);
     assert_eq!(
         update(&mut model, Message::RowsInView(Some(190)), now),
         [Effect::Ask(Wish::More)]
     );
     Ok(())
+}
+
+/// A window with rows of the folder `made up`, in which another folder was just begun.
+fn with_another_folder_begun(now: Instant) -> Result<Model, String> {
+    let mut model = with_rows(3)?;
+    let named = Message::RootChanged("another folder".into());
+    assert_eq!(update(&mut model, named, now), []);
+    assert_eq!(update(&mut model, Message::Start, now).len(), 3);
+    Ok(model)
+}
+
+/// News of the start before, which comes after another folder was begun, changes nothing:
+/// there is no engine and no row yet, and the list is waited for as before.
+fn is_dropped(news: News) -> TestResult {
+    let now = Instant::now();
+    let mut model = with_another_folder_begun(now)?;
+    assert_eq!(update(&mut model, Message::News(1, news), now), []);
+    let (engine, shown) = (&model.engine, &model.results);
+    assert_eq!((&engine.phase, &engine.which), (&Phase::Connecting, &None));
+    assert!(engine.seen.is_none() && engine.health.before.is_none());
+    assert!(shown.list.is_none(), "rows of the folder before");
+    assert_eq!((&shown.refused, &shown.unanswered), (&None, &None));
+    assert_eq!(shown.no_more, None);
+    assert_eq!(shown.waiting.since, Some(now));
+    assert_eq!(model.changes_at(), None);
+    Ok(())
+}
+
+/// The engine for the folder `root`, which somebody else started.
+fn served(root: &str) -> link::Engine {
+    link::Engine {
+        root: root.into(),
+        whose: Whose::Served,
+        note: None,
+        version: None,
+        protocol: None,
+    }
+}
+
+#[test]
+fn a_list_of_the_folder_before_is_dropped() -> TestResult {
+    is_dropped(News::List(list_of("", 3, 3)?))
+}
+
+#[test]
+fn a_status_of_the_folder_before_is_dropped() -> TestResult {
+    is_dropped(News::Status(seen_after_losses(2, State::Live)?))
+}
+
+#[test]
+fn a_refusal_of_the_folder_before_is_dropped() -> TestResult {
+    is_dropped(News::Refused {
+        text: String::new(),
+        refusal: Refusal {
+            why: "made up".into(),
+            code: None,
+        },
+    })
+}
+
+#[test]
+fn that_the_folder_before_has_no_more_rows_is_dropped() -> TestResult {
+    is_dropped(News::NoMore("made up".into()))
+}
+
+#[test]
+fn a_question_unanswered_in_the_folder_before_is_dropped() -> TestResult {
+    is_dropped(News::Unanswered("made up".into()))
+}
+
+#[test]
+fn that_the_folder_before_had_no_engine_is_dropped() -> TestResult {
+    is_dropped(News::NoEngine("made up".into()))
+}
+
+/// The engine of the folder before was found only after another folder was begun: it gives
+/// the window no title, and its end, which comes after it, plans no start.
+#[test]
+fn an_engine_of_the_folder_before_and_its_end_are_dropped() -> TestResult {
+    is_dropped(News::Engine(served("made up")))?;
+    is_dropped(News::Ended("made up".into()))?;
+
+    let now = Instant::now();
+    let mut model = with_another_folder_begun(now)?;
+    for news in [
+        News::Engine(served("made up")),
+        News::Ended("made up".into()),
+    ] {
+        update(&mut model, Message::News(1, news), now);
+    }
+    assert_eq!(model.engine.phase, Phase::Connecting);
+    assert_eq!(model.changes_at(), None);
+    Ok(())
+}
+
+/// The news of the start that holds is taken, also after news of the one before it.
+#[test]
+fn news_of_the_folder_begun_last_is_taken() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_another_folder_begun(now)?;
+    update(
+        &mut model,
+        Message::News(1, News::List(list_of("", 3, 3)?)),
+        now,
+    );
+    let engine = Message::News(2, News::Engine(served("another folder")));
+    let title = Effect::Title("Kojast: another folder".into());
+    assert_eq!(update(&mut model, engine, now), [title]);
+    let status = News::Status(seen_after_losses(0, State::Live)?);
+    assert_eq!(update(&mut model, Message::News(2, status), now), []);
+    let list = News::List(list_of("", 2, 2)?);
+    assert_eq!(update(&mut model, Message::News(2, list), now), []);
+    let list = model.results.list.as_ref();
+    assert_eq!(list.map(|list| list.listing.len()), Some(2));
+    assert_eq!(model.results.waiting.since, None);
+    assert!(model.engine.seen.is_some());
+
+    let ended = News::Ended("made up".into());
+    assert_eq!(update(&mut model, Message::News(2, ended), now), []);
+    assert_eq!(model.engine.phase, Phase::Ended("made up".into()));
+    Ok(())
+}
+
+/// Which folders are served is asked of the system and not of an engine: it holds whichever
+/// start it was told at.
+#[test]
+fn the_folders_served_are_taken_from_any_start() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_another_folder_begun(now)?;
+    let roots = News::Roots(vec!["made up".into()]);
+    assert_eq!(update(&mut model, Message::News(1, roots), now), []);
+    assert_eq!(model.engine.served, [PathBuf::from("made up")]);
+    Ok(())
+}
+
+/// A start of the same folder again, by hand or by itself, has a number of its own too.
+#[test]
+fn every_start_has_another_number() {
+    let now = Instant::now();
+    let number = |effects: Vec<Effect>| {
+        effects.iter().find_map(|effect| match effect {
+            Effect::Ask(Wish::Start(number, _)) => Some(*number),
+            _ => None,
+        })
+    };
+    let mut model = model();
+    let by_hand = update(&mut model, Message::EngineAgain, now);
+    assert_eq!(number(by_hand), Some(2));
+    model.engine.restarts.due = Some(now);
+    let by_itself = update(&mut model, Message::FrameBegan, now);
+    assert_eq!(number(by_itself), Some(3));
+    assert_eq!(model.engine.start, 3);
 }
