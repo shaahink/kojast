@@ -1591,6 +1591,48 @@ mod tests {
         Ok(())
     }
 
+    /// Asking all files of a big folder takes seconds, and more names go meanwhile. If those had
+    /// them asked again, the index would be behind for as long as names go.
+    #[test]
+    fn names_that_go_while_the_files_are_asked_have_them_not_asked_again() -> TestResult {
+        const FILES: usize = 20;
+        let mut held = Held::new()?;
+        let root = held.root.clone();
+        fs::write(root.join("a long name"), "")?;
+        let at = |name: &str, n| root.join(format!("{name}{n:04}.JPG"));
+        for n in 0..FILES {
+            fs::write(at("IMG_", n), "")?;
+        }
+        held.catch_up()?;
+        for n in 0..FILES {
+            fs::rename(at("IMG_", n), at("SEA_", n))?;
+        }
+        held.catch_up()?;
+        held.feed.led_to.clear();
+        held.feed.asked.take();
+        drop(begin_to_strip(&root.join("a long name"))?);
+        held.apply(&record(0, FILE_ACTION_REMOVED, "ALONGN~1"))?;
+        let mut rounds = 0;
+        for n in 0..FILES {
+            held.list()?;
+            let events = held.feed.look_again()?;
+            rounds += usize::from(held.feed.asked.take() > 0);
+            for event in events {
+                held.live.apply(event, |path| look_for(&root.join(path)))?;
+            }
+            // Before the folder is listed again.
+            fs::remove_file(at("SEA_", n))?;
+            let name = format!("SEA_{n:04}.JPG");
+            held.is_slow = true;
+            held.apply(&record(0, FILE_ACTION_REMOVED, &name))?;
+        }
+        held.settle()?;
+        rounds += usize::from(held.feed.asked.take() > 0);
+        assert!(held.wrong()?.is_empty());
+        assert_eq!(rounds, 1, "times that all were asked");
+        Ok(())
+    }
+
     #[test]
     fn no_more_short_names_are_remembered_than_the_most() -> TestResult {
         let temp = Temp::new()?;
