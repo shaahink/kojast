@@ -120,6 +120,7 @@ impl Answer<'_> {
             view: self.view,
             hidden: self.hidden,
             results: self.results.rows().collect(),
+            read: None,
         };
         reply.to_text(sort, hints)
     }

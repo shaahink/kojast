@@ -26,7 +26,7 @@ use crate::ask::{Asked, NotAnswered, ask, engine_file, exchange, greet, reach, r
 use crate::protocol::{PROTOCOL, hello};
 use crate::questions::Questions;
 use crate::snapshot::{Latest, Snapshot};
-use crate::watch_and_serve;
+use crate::{Client, Code, Question, Why, watch_and_serve};
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -720,6 +720,37 @@ impl StandIn {
         })
     }
 
+    /// Says the first of `lines` to the client that comes, and each other one when the client
+    /// has sent a line. Then it only waits until the client has gone, however it goes, and
+    /// gives what it sent before the last of the lines.
+    fn held(mut self, lines: Vec<Vec<u8>>) -> JoinHandle<Result<String, String>> {
+        thread::spawn(move || {
+            let mut hold = || -> std::io::Result<String> {
+                let mut stream = self.place.listeners[0].accept()?;
+                let (mut said, mut room) = (Vec::new(), [0; 100]);
+                for (n, line) in lines.iter().enumerate() {
+                    while n > 0 && !said.ends_with(b"\n") {
+                        let length = stream.read(&mut room, soon())?;
+                        said.extend(&room[..length]);
+                        if length == 0 {
+                            break;
+                        }
+                    }
+                    let mut left = &line[..];
+                    while !left.is_empty() {
+                        left = &left[stream.write(left, soon())?..];
+                    }
+                }
+                while matches!(stream.read(&mut room, soon()), Ok(1..)) {}
+                Ok(String::from_utf8_lossy(&said).into_owned())
+            };
+            let said = hold().map_err(|e| e.to_string());
+            drop(self.place);
+            fs::remove_dir_all(&self.folder).map_err(|e| e.to_string())?;
+            said
+        })
+    }
+
     /// What a client gets that takes `expected` for its own user.
     fn asked_by(&self, expected: system::User) -> JoinHandle<Result<Vec<u8>, NotAnswered>> {
         let (folder, root) = (self.folder.join("run/kojast"), self.folder.join("root"));
@@ -940,6 +971,143 @@ fn an_answer_that_is_cut_off_is_an_error() -> Result<(), String> {
                 return Err(format!("{refused:?}").into());
             };
             assert!(why.contains("ended"), "{why}");
+        }
+        Ok(())
+    })
+}
+
+impl StandIn {
+    /// A client of the library for this stand-in, which gives up after so long.
+    fn client(&self, give_up: Duration) -> Client {
+        Client::new(self.folder.join("run/kojast"), give_up).root(self.folder.join("root"))
+    }
+}
+
+/// W39. The stand-in says its first line, takes the question, sends a part of an answer and
+/// then nothing more, with the connection open: as an engine that is still making rows. The
+/// client's time runs out. It says so, gives out nothing of what had come, and leaves: the
+/// stand-in, which waits for nothing else, sees it go.
+#[test]
+fn a_deadline_that_passes_while_the_engine_still_writes_is_an_error_and_no_answer()
+-> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let slow = StandIn::new(&me)?;
+        let client = slow.client(Duration::from_millis(300));
+        let part = br#"{"status":"complete","state":"live","total":2,"results":[{"path":"a""#;
+        let lines = vec![slow.hello(PROTOCOL)?, part.to_vec()];
+        let said = slow.held(lines);
+        let begin = Instant::now();
+        let refused = client.search(&Question::new("a")).map(drop);
+        let unanswered = refused.err().ok_or("a part was taken for an answer")?;
+        assert!(
+            matches!(unanswered.why(), Why::TimedOut(_)),
+            "{unanswered:?}"
+        );
+        assert!(begin.elapsed() < LIMIT / 2, "{:?}", begin.elapsed());
+        assert!(joined(said)??.starts_with(r#"{"limit":100,"#));
+        Ok(())
+    })
+}
+
+/// W39. An engine that never says its first line, one that says half of it, and one that
+/// never answers.
+#[test]
+fn a_silent_engine_costs_a_client_its_deadline_and_no_more() -> Result<(), String> {
+    limited(|| {
+        for case in 0..3 {
+            let me = system::this_user()?;
+            let silent = StandIn::new(&me)?;
+            let client = silent.client(Duration::from_millis(300));
+            let lines = match case {
+                0 => Vec::new(),
+                1 => vec![b"{\"watching\":".to_vec()],
+                _ => vec![silent.hello(PROTOCOL)?],
+            };
+            let said = silent.held(lines);
+            let refused = client.status(0).map(drop);
+            let unanswered = refused.err().ok_or("it was answered")?;
+            assert!(
+                matches!(unanswered.why(), Why::TimedOut(_)),
+                "case {case}: {unanswered:?}"
+            );
+            joined(said)??;
+        }
+        Ok(())
+    })
+}
+
+/// W39. The first rule at the client: an answer is whole only with the end of its line. The
+/// same answer is cut in five places, also where only the end is missing, and the engine is
+/// gone after it: each is an error, and the whole one is read.
+#[test]
+fn a_client_takes_no_cut_answer_for_a_whole_one() -> Result<(), String> {
+    limited(|| {
+        let names: Vec<_> = (0..2000)
+            .map(|n| format!("{n}{}", "n".repeat(230)))
+            .collect();
+        let engine = Engine::start(patient(), &names)?;
+        let every_row = Question::new("n").limit(0);
+        let real = Client::new(engine.service_folder(), LIMIT).root(engine.root());
+        let whole = real.search(&every_row)?.line().to_vec();
+        assert!(whole.len() > 2 * (256 << 10), "{}", whole.len());
+        let me = system::this_user()?;
+        let piece = 256 << 10;
+        for length in [1, piece, 2 * piece, whole.len() - 1, whole.len()] {
+            let dying = StandIn::new(&me)?;
+            let client = dying.client(LIMIT);
+            let lines = vec![dying.hello(PROTOCOL)?, whole[..length].to_vec()];
+            let said = dying.talk(lines, true);
+            let answered = client.search(&every_row);
+            match answered {
+                Ok(answered) => {
+                    assert_eq!(length, whole.len());
+                    assert_eq!(answered.line(), whole);
+                    assert_eq!(answered.read()?.rows().len(), 2001);
+                }
+                Err(unanswered) => {
+                    assert!(length < whole.len(), "{unanswered:?}");
+                    let Why::Failed(why) = unanswered.why() else {
+                        return Err(format!("{unanswered:?}").into());
+                    };
+                    assert!(why.contains("too early"), "{why}");
+                }
+            }
+            joined(said)??;
+        }
+        Ok(())
+    })
+}
+
+/// W39. A code is for programs, and one that this program does not know is as none
+/// (`docs/versions.md`): the error is still an error, with its words.
+#[test]
+fn an_error_is_read_with_its_code_and_one_not_known_is_none() -> Result<(), String> {
+    limited(|| {
+        for (line, code) in [
+            (r#"{"error":"words","code":"busy"}"#, Some(Code::Busy)),
+            (
+                r#"{"code":"too_large","error":"words"}"#,
+                Some(Code::TooLarge),
+            ),
+            (r#"{"error":"words","code":"of_later"}"#, None),
+            (r#"{"error":"words","code":7}"#, None),
+            (r#"{"error":"words"}"#, None),
+            // An answer in all else: the field alone makes it an error.
+            (r#"{"total":0,"results":[],"error":"words"}"#, None),
+        ] {
+            let me = system::this_user()?;
+            let refusing = StandIn::new(&me)?;
+            let client = refusing.client(LIMIT);
+            let lines = vec![refusing.hello(PROTOCOL)?, format!("{line}\n").into_bytes()];
+            let said = refusing.talk(lines, false);
+            let refused = client.status(3).map(drop);
+            let unanswered = refused.err().ok_or("it was answered")?;
+            let Why::Refused(refused) = unanswered.why() else {
+                return Err(format!("{line}: {unanswered:?}").into());
+            };
+            assert_eq!((refused.words(), refused.code()), ("words", code), "{line}");
+            assert_eq!(joined(said)??, "{\"problems\":3,\"status\":true}\n");
         }
         Ok(())
     })

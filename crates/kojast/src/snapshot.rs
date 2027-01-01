@@ -90,8 +90,11 @@ impl Snapshot {
             events: self.events,
             lost: self.lost,
             entries: self.index.len(),
-            version: VERSION,
-            protocol: PROTOCOL,
+            version: Some(VERSION.into()),
+            protocol: Some(PROTOCOL),
+            process: None,
+            scan_began: None,
+            scan_ms: None,
         }
     }
 }

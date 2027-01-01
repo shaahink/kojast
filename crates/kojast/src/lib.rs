@@ -9,6 +9,7 @@
 mod answer;
 mod ask;
 mod channel;
+mod client;
 mod console;
 #[cfg(feature = "counts")]
 mod counts;
@@ -36,13 +37,14 @@ mod watch;
 
 pub use answer::{Hints, OUTPUT_BUFFER, request, search, status, status_text};
 pub use ask::{Asked, NotAnswered, ask};
+pub use client::{Answered, Client, Question, Refused, Unanswered, Why};
 pub use error::Error;
 pub use kojast_core::{
     Entry, Hits, Index, Kind, Misfit, Problem, Query, Row, Sort, TooManyWords, View,
 };
 pub use protocol::{
-    Answer, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, PROTOCOL, Problems, Reason, Reply,
-    State, Status, Taken, Trust, error_in,
+    Answer, Code, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, HowRead, PROTOCOL,
+    Problems, Reason, Reply, Report, State, Status, Taken, Trust, error_in,
 };
 pub use serve::{Bounds, Service, service_folder};
 pub use store::{SavedIndex, load, save};
