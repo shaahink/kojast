@@ -3,20 +3,21 @@
 Written by the builder of the chunk, and kept current with each commit. Nothing here is green
 unless a hosted run is named beside it.
 
-## For whoever goes on (written 2027-01-01, after the repairs of the reader's first look)
+## For whoever goes on (written 2027-01-01, after the repairs of the reader's first look and the ruling on them)
 
 **Where the chunk stands.** On `task/dk-c3`, over `phase-4` at `9477fb1`, in the draft pull
-request 150: W39 (`70becbc`) and two repairs of what its second reader found, `67eb5eb` and
-`383fa0e` ("W39-fix" below). **DK-E6 is pushed only after the reader's second look.** A finding
+request 150: W39 (`70becbc`) and three repairs of what its second reader found, `67eb5eb`,
+`383fa0e` and `1da8876`, which narrows the one before it by the orchestrator's ruling ("W39-fix"
+below). **DK-E6 is pushed only after the reader's second look.** A finding
 is repaired in a new commit, `DK-C3: W39-fix, ...`; a pushed commit is never rewritten.
 `task/dk-c3-wip` is an older copy of W39 in pieces and is of no use any more.
 
 | What | State |
 |---|---|
 | W39: `kojast search` and `kojast status` through the client | Done, `70becbc` |
-| The reader's first look: `broken`, by one finding, and five smaller ones | All six repaired, each with a test seen red: "W39-fix" below |
+| The reader's first look: `broken`, by one finding, and five smaller ones | All six repaired, each with a test seen red: "W39-fix" below. The repair of the one finding is narrowed since (`1da8876`), and **on Windows it does not reach a root that a person types** |
 | The reader's second look | **Not yet.** The orchestrator starts it |
-| The lines against the 600 expected for W39 | Counted again after the repairs: `tracker/phase-4/notes/DK-C3.md`. Under the stop line of 1,200 by 28 |
+| The lines against the 600 expected for W39 | Counted again after each repair: `tracker/phase-4/notes/DK-C3.md`. 1,165 now. The stop line for repairs that a reader asked for is 1,300 (the orchestrator); past it, stop at green and say so |
 | DK-E6, DK-E2a | Not begun |
 
 **Next, in order:** (1) what the second look finds, each in a commit `DK-C3: W39-fix, ...`, test
@@ -202,39 +203,53 @@ line: `tests/client.rs` has a cfg), `README.md` (one line names `kojast status`)
 ## W39-fix
 
 The second reader read W39 at `e51560e` and said `broken`, by its finding 1; its comment is on
-pull request 150. Two commits repair it: `67eb5eb` (points 2 to 6) and `383fa0e` (point 1).
-Every test below was seen red on Windows, locally, with the line it guards taken out or
-turned by hand; the lines are as in `383fa0e`.
+pull request 150. Two commits repair it: `67eb5eb` (points 2 to 6) and `383fa0e` (point 1). A
+third, `1da8876`, narrows the repair of point 1 by the orchestrator's ruling on it: only the root
+as it is on the disk is found by its text. Every test below was seen red on Windows, locally,
+with the line it guards taken out or turned by hand; the lines are as in `1da8876`.
 
 | # | What was found | Repaired by | The test | The line it guards |
 |---|---|---|---|---|
-| 1 | A question resolved its root on the disk before any deadline held: 21 s for a share that does not answer, with a deadline of 0 or of 1 s (the reader, Windows) | `383fa0e`: a root that an engine names in its file, as written or as on the disk, is found by its text and the disk is not asked (`named`, `client/reach.rs`). What is left is said, not bounded: see below | `a_root_that_an_engine_names_is_found_without_asking_the_disk_about_it`. **Red first on the hosted machines:** run 53103601471 of `8719284` on the red branch, by hand, red in this test and in no other, on both systems | `client/reach.rs:335`, the look by the text before the root is resolved |
-| 1 | The same, where two engines name the root | `383fa0e` | `a_root_that_two_engines_name_is_asked_of_the_disk_after_all` | `client/reach.rs:310`: two that name it are none |
-| 2 | The look at the clock between two reads had no test | `67eb5eb` | `a_client_whose_time_has_passed_reads_no_more_though_more_is_there` | `client/reach.rs:135` |
-| 2 | The same before each write | `67eb5eb` | `a_client_whose_time_has_passed_sends_nothing` | `client/reach.rs:154` |
+| 1 | A question resolved its root on the disk before any deadline held: 21 s for a share that does not answer, with a deadline of 0 or of 1 s (the reader, Windows) | `383fa0e`, narrowed by `1da8876`: a root written as it is on the disk, which is how an engine's file names it, is found by its text and the disk is not asked (`named`, `client/reach.rs`). What is left is said, not bounded: see below | `a_root_that_an_engine_names_is_found_without_asking_the_disk_about_it`. **Red first on the hosted machines:** run 53103601471 of `8719284` on the red branch, by hand, red in this test and in no other, on both systems (the test then named the root both ways; since `1da8876` as it is on the disk alone) | `client/reach.rs:327`, the look by the text before the root is resolved |
+| 1 | The ruling on that repair: the root as the engine's user wrote it is not to be found by its text | `1da8876` | `a_root_as_it_was_written_for_an_engine_is_asked_of_the_disk`. Red before the change, with the match against `watching` still in: "somebody is held up", at the test's limit of 60 s | `client/reach.rs:301`: only the file that has the name for the client's own words is looked at |
+| 1 | The same, where that file is another root's (two roots with the same hash) | `1da8876` | `a_root_whose_file_is_another_roots_is_asked_of_the_disk` | `client/reach.rs:303`: `if engine.resolved == written` |
+| 2 | The look at the clock between two reads had no test | `67eb5eb` | `a_client_whose_time_has_passed_reads_no_more_though_more_is_there` | `client/reach.rs:136` |
+| 2 | The same before each write | `67eb5eb` | `a_client_whose_time_has_passed_sends_nothing` | `client/reach.rs:155` |
 | 3 | The test that no thread is started did not look where the waiting is done | `67eb5eb`: it reads `client.rs`, `ask.rs`, `channel.rs`, every file under `client/` and `serve/` by listing them (not `serve/tests.rs`), and `folder_on_disk` of `walk.rs`; a code line may name a thread only as `use std::thread;` or `thread::sleep(` | `nothing_of_the_client_starts_a_thread` | Red with a thread started in `Client::read` of `serve/windows.rs`. It checks itself against `use crate::threads as t;` |
 | 4 | `kojast status` without an engine advised `--saved`, which it refuses | `67eb5eb` | `status_prints_the_state_the_entries_and_the_version` | `main.rs:138` |
-| 5 | A ninth client was told other things on the two systems | `67eb5eb`: a first line that is not whole in time adds "perhaps it has too many clients" | `a_silent_engine_costs_a_client_its_deadline_and_no_more`, and on Linux `a_client_too_many_waits_and_gives_up_by_itself` | `client/reach.rs:427` |
+| 5 | A ninth client was told other things on the two systems | `67eb5eb`: a first line that is not whole in time adds "perhaps it has too many clients" | `a_silent_engine_costs_a_client_its_deadline_and_no_more`, and on Linux `a_client_too_many_waits_and_gives_up_by_itself` | `client/reach.rs:418` |
 | 6 | `docs/architecture.md` said that `ask` uses `channel` | `67eb5eb` | | |
 
-**What is left of finding 1, and is said and not repaired** (the orchestrator's ruling; the
-decision row is in `tracker/phase-4/notes/DK-C3.md`). A root that no engine names as written
-has to be resolved, on the thread that asks, and the system takes its own time for that. To
-give up earlier needs a thread, and none is started. `docs/architecture.md` section 7, the
-heads of `client.rs` and `client/reach.rs`, `Client::new`, `ask` and `claim` say so. `claim`
-gets the repair for nothing when the other engine's file already names the root; its code is
-not changed.
+**What is left of finding 1, and is said and not repaired** (the orchestrator's rulings; the
+decision row, K-DK-C3-5, is in `tracker/phase-4/notes/DK-C3.md`). A root that is not written as
+it is on the disk has to be resolved, on the thread that asks, and the system takes its own
+time for that. To give up earlier needs a thread, and none is started. `docs/architecture.md`
+section 7, the heads of `client.rs` and `client/reach.rs`, `Client::new`, `ask` and `claim` say
+so. `claim` asks for the root as it is on the disk, so it gets the repair for nothing when the
+other engine's file already names the root; its code is not changed.
 
-**An engine is taken at its word, and that is a price.** A root found by its text is not asked
-about on the disk, so the client no longer sees for itself that the path leads today where it
-led when the engine started: a link that was turned since, or a folder renamed away and
-another put in its place. Before the repair the client's own resolving caught the turned link
-(the other folder has another file). Now it is the engine's to see: on Linux it compares the
-root by its path with the folder it had at the start (`docs/architecture.md`, section 5); what
-it does not see yet is issues 44 and 115 (W30b-4). Only two engines that name the same text
-make the client resolve after all. Matching by the root on the disk alone, and not by the root
-as written, would keep more of the old check and lose the case the ruling names: the root as
-the person typed it.
+**Why only the root on the disk** (the ruling on `383fa0e`, which found also the root as it was
+written for the engine). An engine answers for the folder it resolved and says so when that
+folder goes (W30b, W30b-3). Of a link in the words it was given it promises nothing: with a link
+turned since its start, a client that went by those words got the old folder's rows for a path
+that now names another folder, under `complete` and `live`, where before W39 it got "no engine".
+So such words are resolved on the disk again, as before W39. What the words of the root on the
+disk still rest on: that the engine notices another folder put at its root's path, which on
+Windows it does not yet (issue 115, W30b-4; X-DK-C3-4).
+
+**Who the text helps, and who not.** It helps a program that names the root as the engine's
+first line gave it (`Hello::resolved`), `claim`, and on Linux a person who writes the full path
+of a folder with no link in it. **On Windows it does not help a person who types a root:** there
+the root on the disk is in the `\\?\` form (`folder_on_disk`; code), which nobody types, so
+`kojast status --root` for a share that does not answer is resolved first and waits the
+system's time as before `383fa0e` (the reader's 21 s; not measured again). To take `C:\x` for
+`\\?\C:\x` would compare words only and is not in the ruling: not done, and
+put to the orchestrator (X-DK-C3-5).
+
+**How the file is found now.** The name of an engine's file is made of its root on the disk,
+so `named` looks at the one file that has the name for the client's own words, and lists no
+folder. Two engines cannot name the same root on the disk, since only one holds a file: the
+test of `383fa0e` for two that name one root is gone with the line it guarded.
 
 **Why the tests of point 2 use no engine that drips.** The reader proposed one. That its next
 byte is always there before the client looks cannot be had without a clock: on Linux a read of
@@ -260,6 +275,9 @@ and `a_client_too_many_waits_and_gives_up_by_itself`.
 | Hosted, the pull request's runs of `383fa0e` | Quick gate 53105261871; the window's check 53105261794 | Green, both systems |
 | Windows, locally, on each of the two commits | Format, the linter over the workspace, `serve::` and `client::` of the library 20 times in a row (36 tests, then 38), `tests/serve.rs`, `tests/client.rs`, the rules and the citations of `xtask` once | Green, 20 of 20 both times |
 | Linux, in the container, on `383fa0e` | `serve::` and `client::` of the library 20 times in a row | Green, 20 of 20 (38 tests) |
+| Hosted, the pull request's runs of `1da8876` | Quick gate 53108046651; the window's check 53108046639 | Green, both systems |
+| Windows, locally, on `1da8876` | Format, the linter, `serve::` and `client::` of the library (39 tests), `tests/serve.rs`, `tests/client.rs`, the rules and the citations of `xtask` once; the 39 tests 20 times in a row on the same code before one comment line was added, which the rule `what_is_dropped_says_why` asked for (red once, locally, before any push) | Green, 20 of 20 |
+| Linux, in the container, on `1da8876` | `serve::` and `client::` of the library 20 times in a row | Green, 20 of 20 (39 tests) |
 | Not run | The integration tests 20 times on the repaired code (`tests-20`): the repairs change one assertion of `tests/serve.rs` and no test of a connection there. The faults by hand were made on Windows only | |
 
 ## DK-E6
