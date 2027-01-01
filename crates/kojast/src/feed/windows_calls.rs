@@ -22,12 +22,16 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::mpsc::Sender;
 
-use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR};
+use windows_sys::Win32::Foundation::{
+    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, ERROR_NOT_SUPPORTED,
+    ERROR_NOTIFY_ENUM_DIR,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_ATTRIBUTES,
-    FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-    FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, GetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED,
+    FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE,
+    FileCaseSensitiveInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
     GetFinalPathNameByHandleW, ReadDirectoryChangesW, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
@@ -155,6 +159,41 @@ pub fn id_of(file: &File) -> io::Result<u64> {
     match accepted {
         0 => Err(io::Error::last_os_error()),
         _ => Ok(u64::from(about.nFileIndexHigh) << 32 | u64::from(about.nFileIndexLow)),
+    }
+}
+
+/// As in the headers of Windows.
+const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 1;
+
+/// Whether names in `folder` that differ only in case are two names. A file system that does not
+/// know the question has none such.
+pub fn heeds_case(folder: &File) -> io::Result<bool> {
+    let mut about = FILE_CASE_SENSITIVE_INFO::default();
+    let size = u32::try_from(size_of_val(&about)).map_err(io::Error::other)?;
+    // SAFETY: `folder` is open until this returns, and `about` is a local that outlives the call,
+    // of the type that this question is answered with and of the size that is given.
+    let accepted = unsafe {
+        GetFileInformationByHandleEx(
+            folder.as_raw_handle(),
+            FileCaseSensitiveInfo,
+            (&raw mut about).cast(),
+            size,
+        )
+    };
+    if accepted != 0 {
+        return Ok(about.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0);
+    }
+    let error = io::Error::last_os_error();
+    let unknown = [
+        ERROR_INVALID_PARAMETER,
+        ERROR_NOT_SUPPORTED,
+        ERROR_INVALID_FUNCTION,
+    ];
+    // Dropped: nothing. These constants fit.
+    let is_unknown = |code: u32| error.raw_os_error() == i32::try_from(code).ok();
+    match unknown.into_iter().any(is_unknown) {
+        true => Ok(false),
+        false => Err(error),
     }
 }
 

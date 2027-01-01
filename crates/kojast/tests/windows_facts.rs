@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use calls::{Changes, begin_to_strip, id_of, open_to_ask, path_of};
+use calls::{Changes, begin_to_strip, heeds_case, id_of, open_to_ask, path_of};
 use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -1230,6 +1230,8 @@ fn a_folder_that_heeds_case_is_reported_in_capitals_too() -> TestResult {
     for folder in ["d", "D"] {
         fs::create_dir(cs.join(folder))?;
     }
+    assert!(heeds_case(&open_to_ask(&cs)?)?);
+    assert!(!heeds_case(&open_to_ask(&probe.root)?)?);
     let short = cs.join("d").join("ALONGN~1");
     fs::write(cs.join("d").join("a long name"), "x")?;
     fs::remove_file(&short)?;
