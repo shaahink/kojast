@@ -1,11 +1,11 @@
 ```
 task:     DK-C3b-2
 status:   done
-gated:    1377cde   red: 65916f0, hosted run 53185974677, red on both systems in no_struct_has_over_twelve_fields (the other two reds of that run are turned green by DK-C3b-1)
-gate:     hosted full gate, run 53190438425: windows GREEN, linux GREEN; before it the window's check, run 53189790433, green in `window, linux`, `window, windows` and `every commit`
+gated:    deab9ff (1377cde moved onto 73517f8 without a change of code)   red: 65916f0, hosted run 53185974677, red on both systems in no_struct_has_over_twelve_fields (the other two reds of that run are turned green by DK-C3b-1)
+gate:     hosted full gate, run 53195359715: windows GREEN, linux GREEN; before it the window's check, run 53195349350, green in `window, linux`, `window, windows` and `every commit`; on 1377cde the full gate, run 53190438425, and the window's check, run 53189790433, green on both systems
 lines:    product none; window +266 -611 with its README, of it `engine/answers.rs` -368; tests +101 -346
 closes:   none
-differs:  it is the second half of DK27 and lands after DK-C3b-1 (pull request 210), on which it is built | a state, a status or a reason that the library does not know is no longer shown by its word: the library refuses the whole answer | the smaller points of issue 201 and issue 202 are a task of their own
+differs:  it is the second half of DK27, built on DK-C3b-1 (pull request 210) and moved by hand onto `phase-4` when that had landed | a state, a status or a reason that the library does not know is no longer shown by its word: the library refuses the whole answer | the smaller points of issue 201 and issue 202 are a task of their own
 ```
 
 **What was done.** The library's client reads the answers too, so `engine/answers.rs` and its tests are gone, and the window holds `Report`, `Reply`, `Trust<Taken>` and the library's states, statuses and reasons. Nothing under `desktop/src` reads a line of the engine. The rows stay in the `Reply` they came with (`Rows` in `listing.rs`), so up to 100,000 rows are not copied. The two exceptions of B5 and B7 are gone from `tests/rules.rs`. Checks: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` in `desktop/`, and `desktop.yml`.
