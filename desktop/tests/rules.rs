@@ -1,21 +1,24 @@
 //! The rules of the window's code that a test can read from its files: those of
 //! `tracker/desktop/plan.md`, sections 4 and 5. Each rule is shown to see its fault, on a
-//! made-up text, beside what it finds in the files.
+//! made-up text, beside what it finds in the files. Rule 2 is a lint, and rule 11 is the test
+//! of the recorded pictures in `src/view/tests.rs`; what says which check keeps which rule
+//! is `README.md`, "How the code is arranged".
 
 use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// Every Rust file below `desktop/src`, with its text.
-fn sources() -> std::io::Result<Vec<(PathBuf, String)>> {
+/// Every file below `folder` whose name ends in one of `endings`, with its text.
+fn files(folder: &Path, endings: &[&str]) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut found = Vec::new();
-    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder)? {
             let path = entry?.path();
+            let ending = path.extension().and_then(|ending| ending.to_str());
             if path.is_dir() {
                 folders.push(path);
-            } else if path.extension().is_some_and(|ending| ending == "rs") {
+            } else if ending.is_some_and(|ending| endings.contains(&ending)) {
                 let text = std::fs::read_to_string(&path)?;
                 found.push((path, text));
             }
@@ -23,6 +26,61 @@ fn sources() -> std::io::Result<Vec<(PathBuf, String)>> {
     }
     found.sort();
     Ok(found)
+}
+
+/// Every Rust file below `desktop/src`, with its text.
+fn sources() -> std::io::Result<Vec<(PathBuf, String)>> {
+    files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &["rs"])
+}
+
+/// A source text without the module of tests that it holds itself, if it holds one: from
+/// its `#[cfg(test)]` to the `}` at the beginning of a line that closes it. What stands
+/// after such a module is code like what stands before it.
+fn outside_tests(text: &str) -> String {
+    let Some((before, tests)) = text.split_once("#[cfg(test)]\nmod tests {") else {
+        return text.to_string();
+    };
+    let after = tests.split_once("\n}\n").map_or("", |(_, after)| after);
+    format!("{before}{after}")
+}
+
+/// The code of the window outside its tests: every file below `src` that is no `tests.rs`,
+/// by its path below `src` with `/` between its parts, and its text without its own tests.
+fn code() -> std::io::Result<Vec<(String, String)>> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    for (path, text) in sources()? {
+        let below = path.strip_prefix(&source).unwrap_or(&path);
+        let name = below.to_string_lossy().replace('\\', "/");
+        if !name.ends_with("tests.rs") {
+            found.push((name, outside_tests(&text)));
+        }
+    }
+    Ok(found)
+}
+
+/// Whether `line` names `what`: the text, and not as a part of a longer name.
+fn names(line: &str, what: &str) -> bool {
+    let is_of_a_name = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let joins = |one: Option<char>, other: Option<char>| {
+        one.is_some_and(is_of_a_name) && other.is_some_and(is_of_a_name)
+    };
+    line.match_indices(what).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + what.len()..].chars().next();
+        !joins(before, what.chars().next()) && !joins(what.chars().next_back(), after)
+    })
+}
+
+/// A line with the paths taken from its names: `&mut crate::model::Model` is `&mut Model`.
+fn without_paths(line: &str) -> String {
+    let is_of_a_name = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let mut pieces: Vec<&str> = line.split("::").collect();
+    let last = pieces.pop().unwrap_or_default();
+    let heads = pieces
+        .iter()
+        .map(|piece| piece.trim_end_matches(is_of_a_name));
+    heads.chain([last]).collect()
 }
 
 /// Whether `text` begins with the name `PROTOCOL` and nothing more of a name after it.
@@ -244,38 +302,421 @@ impl One<'_> {
     Ok(())
 }
 
-/// The update hands each message on to a function that takes the parts of the model it
-/// changes by name (section 4): only `update.rs` itself has the whole model in its hand.
-/// So what a function can change is read from its first line.
-#[test]
-fn no_function_under_update_takes_the_whole_model() -> TestResult {
-    let takes_it = |line: &str| line.contains("&mut Model") || line.contains(": Model");
-    let mut wrong = Vec::new();
-    let mut seen = 0;
-    let update = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join("update");
-    for (path, text) in &sources()? {
-        // The tests make a model by hand and give it to the update.
-        let is_tests = path.file_name().is_some_and(|name| name == "tests.rs");
-        if !path.starts_with(&update) || is_tests {
-            continue;
-        }
-        seen += 1;
-        for line in text.lines().filter(|line| takes_it(line)) {
-            wrong.push(format!("{}: {}", path.display(), line.trim()));
+/// Whether the file `name` is at one of `places`: the beginning of its path below `src`, or
+/// its name in whatever folder.
+fn is_at(name: &str, places: &[&str]) -> bool {
+    let is_there = |place: &&str| name.starts_with(place) || name.ends_with(&format!("/{place}"));
+    places.iter().any(is_there)
+}
+
+/// A rule on what the files of one kind may name.
+struct Apart {
+    /// The rule, as a failure says it, with its number in `tracker/desktop/plan.md`.
+    rule: &'static str,
+    /// The files it holds for; none for all of them.
+    of: &'static [&'static str],
+    /// What no line of them names, with or without a path before it.
+    no: &'static [&'static str],
+    /// The files that may: the named exceptions. One that names it no more must go.
+    but: &'static [&'static str],
+    /// A made-up fault: a file, and a line that breaks the rule there.
+    fault: (&'static str, &'static str),
+}
+
+impl Apart {
+    /// The lines of `text` that name what the rule is about, comments apart.
+    fn found_in<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        let named = |line: &&str| {
+            let short = without_paths(line);
+            let is_named = |what: &&str| names(line, what) || names(&short, what);
+            !line.trim_start().starts_with("//") && self.no.iter().any(is_named)
+        };
+        text.lines().filter(named).collect()
+    }
+
+    /// The lines of the file `name` that break the rule.
+    fn broken_by<'a>(&self, name: &str, text: &'a str) -> Vec<&'a str> {
+        let holds = (self.of.is_empty() || is_at(name, self.of)) && !is_at(name, self.but);
+        if holds {
+            self.found_in(text)
+        } else {
+            Vec::new()
         }
     }
-    assert!(seen >= 4, "only {seen} files below update/ were found");
+}
+
+/// Rules 4, 6, 7 and 9 of section 4, and B1 and B5 to B7 of section 5. The exceptions of
+/// section 5 are the `but` of B5, B6 and B7, each with the task that takes it away.
+const APART: [Apart; 11] = [
+    Apart {
+        rule: "4: the model and the update know no toolkit, file, process, network, channel or clock",
+        of: &["model", "update", "message.rs"],
+        no: &[
+            "egui",
+            "std::fs",
+            "fs::",
+            "File",
+            "std::process",
+            "Command",
+            "std::net",
+            "net::",
+            "thread::",
+            "mpsc",
+            "Instant::now",
+            "SystemTime",
+        ],
+        but: &[],
+        fault: (
+            "update/results.rs",
+            "    let now = std::time::Instant::now();",
+        ),
+    },
+    Apart {
+        rule: "4: no function under update/ has the whole model",
+        of: &["update/"],
+        no: &["Model"],
+        but: &[],
+        fault: (
+            "update/screen.rs",
+            "pub fn escape(model: &mut crate::model::Model) {",
+        ),
+    },
+    Apart {
+        rule: "4: a view changes no model and asks no engine",
+        of: &["view"],
+        no: &["&mut Model", "Wish"],
+        but: &[],
+        fault: (
+            "view/top.rs",
+            "pub fn show(model: &mut model::Model, ui: &mut Ui) {",
+        ),
+    },
+    Apart {
+        rule: "4: only app.rs implements egui_cpu::App",
+        of: &[],
+        no: &["App for"],
+        but: &["app.rs"],
+        fault: ("view.rs", "impl egui_cpu::App for Second {"),
+    },
+    Apart {
+        rule: "4: a channel's end is the shell's and the engine's thread's",
+        of: &[],
+        no: &["mpsc"],
+        but: &["app.rs", "engine.rs", "engine/"],
+        fault: ("view/list.rs", "    wishes: std::sync::mpsc::Sender<Wish>,"),
+    },
+    Apart {
+        rule: "6: no key is read outside keys.rs",
+        of: &[],
+        no: &[
+            "Key::",
+            "Event::Key",
+            "Event::Copy",
+            "key_pressed",
+            "key_down",
+            "consume_key",
+        ],
+        // A script presses keys; it reads none.
+        but: &["keys.rs", "script/"],
+        fault: (
+            "view/pages.rs",
+            "if ui.input(|i| i.key_pressed(egui::Key::Enter)) {",
+        ),
+    },
+    Apart {
+        rule: "7: the update reads what the engine can do from its answer, never from a version",
+        of: &["update"],
+        no: &["version", "PROTOCOL"],
+        but: &[],
+        fault: (
+            "update/news.rs",
+            "    if engine.version.as_deref() == Some(\"0.3.0\") {",
+        ),
+    },
+    Apart {
+        rule: "9: unsafe only in files named windows_calls.rs",
+        of: &[],
+        no: &["unsafe", "unsafe_code"],
+        but: &["windows_calls.rs"],
+        fault: (
+            "process.rs",
+            "    let this = unsafe { GetCurrentProcess() };",
+        ),
+    },
+    Apart {
+        rule: "B1: the window uses the kojast library and nothing behind it",
+        of: &[],
+        no: &["kojast_core", "crates/"],
+        but: &[],
+        fault: ("engine/fetch.rs", "use kojast_core::Index;"),
+    },
+    Apart {
+        rule: "B5, B6: the window writes no line of the protocol and takes no question apart",
+        of: &[],
+        no: &[
+            "r#\"{",
+            "kojast::request",
+            "fn words",
+            "fn hints",
+            "fn arranged",
+        ],
+        // The status line is written by hand and the search line is the library's, until
+        // the typed client (DK27). The text is taken apart in `query.rs` until the engine
+        // says how it read it (DK25). The orders the engine lacks are given in `listing.rs`
+        // and asked for in `engine/fetch.rs` until the engine has them (DK26).
+        but: &[
+            "engine/status.rs",
+            "query.rs",
+            "listing.rs",
+            "engine/fetch.rs",
+        ],
+        fault: ("view/top.rs", "fn words(text: &str) -> Vec<String> {"),
+    },
+    Apart {
+        rule: "B7: one file reads the lines of the engine",
+        of: &[],
+        no: &["Deserialize", "serde_json"],
+        // Until the typed client of the library (DK27).
+        but: &["engine/answers.rs"],
+        fault: (
+            "engine/fetch.rs",
+            "    let found: Found = serde_json::from_slice(&line)?;",
+        ),
+    },
+];
+
+/// The four kinds of code are kept apart, and the window from the engine (section 4, rules
+/// 4, 6, 7 and 9; section 5, B1 and B5 to B7). Each rule is shown its made-up fault, in a
+/// file it holds for; every place it names is a file of the window; and every exception
+/// still names what it is let off for, so that the list of exceptions only shrinks.
+#[test]
+fn the_kinds_of_code_are_kept_apart() -> TestResult {
+    let code = code()?;
+    assert!(code.len() > 40, "only {} files were found", code.len());
+    let mut wrong = Vec::new();
+    for rule in &APART {
+        for (name, text) in &code {
+            let broken = rule.broken_by(name, text);
+            wrong.extend(
+                broken
+                    .iter()
+                    .map(|line| format!("{}: {name}: {}", rule.rule, line.trim())),
+            );
+        }
+        let (file, line) = rule.fault;
+        assert_eq!(rule.broken_by(file, line), [line], "{}", rule.rule);
+        let comment = format!("// {line}");
+        assert!(rule.broken_by(file, &comment).is_empty(), "{}", rule.rule);
+        for place in rule.of.iter().chain(rule.but) {
+            let is_there = |(name, _): &(String, String)| is_at(name, &[place]);
+            assert!(code.iter().any(is_there), "{}: no file {place}", rule.rule);
+        }
+        for place in rule.but {
+            assert!(rule.broken_by(place, line).is_empty(), "{}", rule.rule);
+            let needs_it = |(name, text): &(String, String)| {
+                is_at(name, &[place]) && !rule.found_in(text).is_empty()
+            };
+            let why = format!("{}: {place} is no exception any more", rule.rule);
+            assert!(code.iter().any(needs_it), "{why}");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// Rule 1 of section 4: a file has at most 400 lines outside its tests, and a file of over
+/// 250 lines in all holds no tests: they stand beside it, in `tests.rs`.
+#[test]
+fn no_file_is_long_and_a_long_one_has_its_tests_beside_it() -> TestResult {
+    let is_too_long = |text: &str| {
+        let outside = outside_tests(text);
+        let holds_tests = outside.len() < text.len();
+        outside.lines().count() > 400 || (holds_tests && text.lines().count() > 250)
+    };
+    let mut wrong = Vec::new();
+    for (path, text) in &sources()? {
+        let is_tests = path.file_name().is_some_and(|name| name == "tests.rs");
+        if !is_tests && is_too_long(text) {
+            wrong.push(path.display().to_string());
+        }
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 
-    assert!(takes_it(
-        "pub fn escape(model: &mut Model, now: Instant) -> Vec<Effect> {"
+    let lines = |count: usize| "fn one() {}\n".repeat(count);
+    let with_tests = |count: usize| format!("{}#[cfg(test)]\nmod tests {{\n}}\n", lines(count));
+    assert!(is_too_long(&lines(401)) && !is_too_long(&lines(400)));
+    assert!(is_too_long(&with_tests(248)) && !is_too_long(&with_tests(247)));
+    // What follows a module of tests is counted, and read by the other rules.
+    let after = format!("{}{}", with_tests(1), lines(400));
+    assert!(is_too_long(&after) && outside_tests(&after) == lines(401));
+    assert!(!is_too_long(&format!(
+        "{}#[cfg(test)]\nmod tests;\n",
+        lines(398)
+    )));
+    Ok(())
+}
+
+/// The messages in the source text of `message.rs` that `tests` does not name.
+fn untested<'a>(messages: &'a str, tests: &str) -> Vec<&'a str> {
+    let of_the_enum = messages.split("pub enum Message {\n").nth(1);
+    let of_the_enum = of_the_enum.and_then(|rest| rest.split("\n}").next());
+    let variants = of_the_enum.unwrap_or_default().lines().filter_map(|line| {
+        let name = line.strip_prefix("    ")?.split(['(', ',', ' ']).next()?;
+        name.starts_with(char::is_uppercase).then_some(name)
+    });
+    let is_untested = |name: &&str| !names(tests, &format!("Message::{name}"));
+    variants.filter(is_untested).collect()
+}
+
+/// Rule 5 of section 4: every message has a test of `update`, which opens no window.
+#[test]
+fn every_message_is_named_in_a_test_of_the_update() -> TestResult {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let messages = std::fs::read_to_string(source.join("message.rs"))?;
+    let tests = std::fs::read_to_string(source.join("update/tests.rs"))?;
+    assert!(
+        messages.matches("\n    /// ").count() > 20,
+        "the messages were not found"
+    );
+    assert_eq!(untested(&messages, &tests), Vec::<&str>::new());
+
+    let made_up = "pub enum Message {\n    /// One.\n    One,\n    Two(u8),\n    Twofold,\n}\n";
+    let tests = "update(&mut model, Message::One, now); Message::Twofold";
+    assert_eq!(untested(made_up, tests), ["Two"]);
+    Ok(())
+}
+
+/// The fields of a source text that hold many of something: a `Vec`, a map, a set or a
+/// queue.
+fn holding_many(text: &str) -> Vec<&str> {
+    let many = ["Vec<", "VecDeque<", "Map<", "Set<"];
+    let fields = text.lines().filter_map(|line| {
+        let (name, kind) = line.trim().strip_prefix("pub ")?.split_once(": ")?;
+        many.iter()
+            .any(|kind_of| kind.contains(kind_of))
+            .then_some(name)
+    });
+    fields.collect()
+}
+
+/// Rule 8 of section 4: whatever the model holds of which there can be many has a stated
+/// most, in the table at the top of `model.rs`. Every field of a part of the model that
+/// holds many has a row there; every row names a field that a part has; and a constant that
+/// a row names is one of the code.
+#[test]
+fn what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds() -> TestResult {
+    let code = code()?;
+    let text_of = |file: String| {
+        let found = code.iter().find(|(name, _)| *name == file);
+        found
+            .map(|(_, text)| text.as_str())
+            .ok_or(format!("no file {file}"))
+    };
+    let table = text_of("model.rs".into())?;
+    let rows = table
+        .lines()
+        .filter(|line| line.starts_with("//! | ") && line.contains("| `"));
+    let rows: Vec<Vec<&str>> = rows
+        .map(|row| row.split('|').map(str::trim).collect())
+        .collect();
+    assert!(
+        rows.len() >= 6,
+        "the table of bounds has {} rows",
+        rows.len()
+    );
+    let mut stated = Vec::new();
+    for row in &rows {
+        let (part, field) = row[2].trim_matches('`').split_once('.').ok_or("no part")?;
+        let holds = text_of(format!("model/{part}.rs"))?.contains(&format!("pub {field}: "));
+        assert!(holds, "model/{part}.rs has no field {field}");
+        stated.push(format!("{part}.{field}"));
+        for named in row[4].split('`').filter(|named| named.contains("::")) {
+            let (file, constant) = named.split_once("::").ok_or("no constant")?;
+            let declares = text_of(format!("{file}.rs"))?.contains(&format!("const {constant}:"));
+            assert!(declares, "{file}.rs has no constant {constant}");
+        }
+    }
+    for (name, text) in code.iter().filter(|(name, _)| name.starts_with("model/")) {
+        let part = name.trim_start_matches("model/").trim_end_matches(".rs");
+        for field in holding_many(text) {
+            let row = format!("{part}.{field}");
+            assert!(
+                stated.contains(&row),
+                "{row} holds many and has no row in model.rs"
+            );
+        }
+    }
+
+    let made_up = "pub struct Kept {\n    pub names: Vec<String>,\n    pub one: Option<String>,\n    \
+                   pub by_name: BTreeMap<String, u8>,\n}\n";
+    assert_eq!(holding_many(made_up), ["names", "by_name"]);
+    Ok(())
+}
+
+/// The names of the crates that a manifest depends on, and of those it takes by a path.
+fn dependencies(manifest: &str) -> (Vec<&str>, Vec<&str>) {
+    let (mut all, mut by_path, mut is_inside) = (Vec::new(), Vec::new(), false);
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            is_inside = line.ends_with("dependencies]");
+        } else if let (true, Some((name, value))) = (is_inside, line.split_once(" = ")) {
+            all.push(name);
+            by_path.extend(value.contains("path =").then_some(name));
+        }
+    }
+    (all, by_path)
+}
+
+/// What the manifests say. The lint of rule 2 is denied, with its threshold. Every crate
+/// has its row in the README's table (rule 10). The window takes one crate by its path, the
+/// library (B1). And the product does not know the window (B2): it is no member of the
+/// product's workspace, and nothing under `crates/` names it.
+#[test]
+fn the_manifests_keep_the_window_and_the_product_apart() -> TestResult {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = std::fs::read_to_string(folder.join("Cargo.toml"))?;
+    assert!(manifest.contains("\ntoo_many_lines = \"deny\"\n"));
+    let lint = std::fs::read_to_string(folder.join("clippy.toml"))?;
+    assert!(lint.contains("\ntoo-many-lines-threshold = 60\n"));
+
+    let (crates, by_path) = dependencies(&manifest);
+    assert!(crates.len() > 8, "{crates:?}");
+    assert_eq!(by_path, ["kojast"]);
+    let readme = std::fs::read_to_string(folder.join("README.md"))?;
+    let table = readme
+        .split("\n## The crates")
+        .nth(1)
+        .ok_or("no table of crates")?;
+    let has_no_row = |name: &&&str| !table.contains(&format!("`{name}`"));
+    assert_eq!(crates.iter().filter(has_no_row).count(), 0, "{crates:?}");
+
+    let product = folder.parent().ok_or("the window is in no repository")?;
+    let mut knowing = Vec::new();
+    let mut read = vec![(
+        product.join("Cargo.toml"),
+        std::fs::read_to_string(product.join("Cargo.toml"))?,
+    )];
+    read.extend(files(&product.join("crates"), &["rs", "toml"])?);
+    assert!(
+        read.len() > 20,
+        "only {} files of the product were found",
+        read.len()
+    );
+    for (path, text) in &read {
+        let lines = text.lines().filter(|line| names(line, "desktop"));
+        knowing.extend(lines.map(|line| format!("{}: {}", path.display(), line.trim())));
+    }
+    assert!(knowing.is_empty(), "{}", knowing.join("\n"));
+
+    let made_up = "[package]\nname = \"made-up\"\n[dependencies]\n# A comment.\n\
+                   egui = \"0.38\"\nkojast_core = { path = \"../crates/kojast-core\" }\n[profile.release]\nlto = \"thin\"\n";
+    assert_eq!(
+        dependencies(made_up),
+        (vec!["egui", "kojast_core"], vec!["kojast_core"])
+    );
+    assert!(names(
+        "members = [\"crates/kojast\", \"desktop\", \"xtask\"]",
+        "desktop"
     ));
-    assert!(takes_it("    model: Model,"));
-    assert!(!takes_it(
-        "pub fn escape(sought: &mut Search, open: &mut Screen) {"
-    ));
-    assert!(!takes_it("use crate::model::{Results, Screen};"));
     Ok(())
 }

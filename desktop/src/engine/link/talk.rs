@@ -37,3 +37,20 @@ impl Talk {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An engine that ended in the middle of an answer has given none: a line counts only
+    /// with its end, however much of it came.
+    #[test]
+    fn a_line_without_its_end_is_no_answer() {
+        let output = &b"{\"total\":1}\n{\"total\":2"[..];
+        let mut talk = Talk::over(std::io::sink(), output);
+        assert_eq!(talk.line(), Ok(b"{\"total\":1}\n".to_vec()));
+        let cut = "its output ended in the middle of a line";
+        assert_eq!(talk.line(), Err(cut.to_string()));
+        assert_eq!(talk.line(), Err("its output ended".to_string()));
+    }
+}

@@ -2,7 +2,7 @@
 
 A native window to search the names below one folder as you type. It is a client of the engine (`kojast watch`): it holds no index and decides no match. It shows what the engine answers, and says so where it does something itself. Laid out by egui, drawn on the processor by `egui_cpu`: no web view, no browser, no local server, no graphics driver in the process.
 
-It is a workspace of its own, outside the product's workspace and its gate, with the product's lints. Its tests: `cargo test` in this folder. On hosted machines `.github/workflows/desktop.yml` runs format, lints and tests on Linux and on Windows for every pull request that changes this folder or `crates/`, and again for each of its commits.
+It is a workspace of its own, outside the product's workspace and its gate, with the product's lints and one more, a function of at most 60 lines. Its tests: `cargo test` in this folder. On hosted machines `.github/workflows/desktop.yml` runs format, lints and tests on Linux and on Windows for every pull request that changes this folder or `crates/`, and again for each of its commits.
 
 ## Build and start
 
@@ -105,6 +105,44 @@ Each is something the window wanted and the engine does not offer in protocol 1.
 | The count of what a scan will find | A share done for the first scan | Entries so far and entries a second; no bar |
 | A typed client in the library, with the first line and exact paths | Not to read the protocol twice (task W39) | `src/engine/answers.rs` reads the lines; `kojast::ask` is used for a served engine |
 | Serving a saved index | To open a saved index in the window | No way: the state `saved` never reaches a window |
+
+## How the code is arranged
+
+By the Elm architecture: a model, messages, one update, views (`tracker/desktop/plan.md`, section 4). There are four kinds of code, and no piece is two of them:
+
+| Kind | Where, under `src/` | Is | May not |
+|---|---|---|---|
+| The model | `model.rs`, `model/` | Plain data in four parts: `Search`, `Results`, `Engine`, `Screen` | Hold a channel, a thread, a file or anything of egui |
+| The update | `update.rs`, `update/`, with `message.rs` | `update(&mut Model, Message, now) -> Vec<Effect>`: every decision of the window. A function under `update/` takes the parts it changes by name | Do input or output, read a clock, draw |
+| The views | `view.rs`, `view/` | `fn(&Model, &mut Ui, &mut Vec<Message>)`: they read, draw, and say what the person did | Change the model, ask the engine |
+| The shell and the system | `app.rs`, `engine/`, `platform/`, `process/`, `script/` | The one `egui_cpu::App`, the thread that talks to the engine, and what is asked of the system. They turn keys, news and frames into messages and carry out effects | Decide anything |
+
+In a frame (`App::frame`) the news and the keys go to the update as messages, `view::draw` draws the model, and what the views said goes to the update, which asks for one more frame. The table of modules is at the top of `src/main.rs`. How a message, an effect, a key and a picture are added: `tracker/desktop/notes/chunk-1.md`, "How to add".
+
+**The rules, each with what fails when it is broken.** `tests/rules.rs` reads the files, and shows each of its rules a made-up fault.
+
+| Rule | Fails |
+|---|---|
+| A file has at most 400 lines outside its tests; one of over 250 lines has its tests beside it, in `tests.rs` | `no_file_is_long_and_a_long_one_has_its_tests_beside_it` |
+| A function has at most 60 lines | the lint `clippy::too_many_lines`, with `clippy.toml` |
+| No struct has over 12 fields | `no_struct_has_over_twelve_fields` |
+| The four kinds are kept apart; no key is read outside `keys.rs`; the update decides nothing by a version number; `unsafe` only in files named `windows_calls.rs` | `the_kinds_of_code_are_kept_apart` |
+| Every message has a test of `update` | `every_message_is_named_in_a_test_of_the_update` |
+| Whatever the model holds many of has a row in the table of bounds at the top of `model.rs` | `what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds` |
+| A crate has its row in the table below; the one crate taken by its path is `kojast`; the product does not know the window | `the_manifests_keep_the_window_and_the_product_apart` |
+| The window has no protocol number of its own, writes no line of the protocol, takes no question apart, and reads the engine's lines in one file | `the_window_has_no_protocol_number_of_its_own`, `the_kinds_of_code_are_kept_apart` |
+| The search line is the library's | `a_question_is_the_line_of_version_1` (`src/query/tests.rs`) |
+| A mark is a place where a word of the search stands in the name; a list holds the rows the engine sent | `every_place_of_every_word_is_marked_once` (`src/query/tests.rs`), `rows_as_sent_keep_their_order` (`src/listing/tests.rs`) |
+| A designed state has a recorded picture | `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) |
+
+**The named exceptions,** each with the task of the plan that takes it away. They are in `tests/rules.rs`, which is red when one is needed no more:
+
+| Exception | Until |
+|---|---|
+| `engine/answers.rs` reads the engine's lines, and its struct `FoundFields` has the 17 fields of an answer | DK27, the typed client of the library |
+| `engine/status.rs` writes the line that asks for the status by hand; `query.rs` has the search line made by `kojast::request` | DK27 |
+| `query.rs` takes the text apart as the engine does, and knows what the engine does not do with it | DK25, when the engine says how it read a text |
+| `listing.rs` gives the orders the engine lacks, and `engine/fetch.rs` asks for every match to do so | DK26, when the engine has those orders |
 
 ## The crates, each with its reason
 

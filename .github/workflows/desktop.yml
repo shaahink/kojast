@@ -6,8 +6,8 @@
 # stops the window compiling is seen in the pull request that makes it.
 # - `window, linux` and `window, windows`: the pull request as merged into its base. Format,
 #   lints and tests of the window, and the engine built in release for the tests that start one.
-#   On Windows also the pictures of six states, for as long as chunk 1 of the window's plan
-#   is built.
+#   No window is opened: the pictures of the six designed states are drawn without one, by a
+#   test (`desktop/README.md`, "The recorded pictures").
 # - `every commit`: the same three commands on each commit of the pull request, oldest first.
 #   The first that fails is named and ends the job. A commit titled `<task>, red: ...` that
 #   is not the head is let off its tests, named in a warning and counted apart.
@@ -74,66 +74,6 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: desktop
         run: cargo test --locked
-      # For chunk 1 of the window's plan only (its task DK5 takes this step out): six states
-      # of the window are played in a real window as the window was and as it is now, and
-      # the pictures of the two must be the same pixel by pixel. Both are played against the
-      # engine built above. On Windows only.
-      #
-      # "As it was" is the pull request's base, if the base can play the six states. While
-      # it cannot, it is the end of the task that made the script: the newest commit of the
-      # pull request whose title begins `DK-C1: DK1b`. No commit is named by its id, which a
-      # rebase changes.
-      - name: The six pictures, as they were and now
-        if: ${{ !cancelled() && matrix.system == 'windows' }}
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          KOJAST_PICTURES: ${{ runner.temp }}/pictures/now
-          KOJAST_PICTURES_BEFORE: ${{ runner.temp }}/pictures/before
-        run: |
-          set -eu
-          git fetch --quiet --depth 200 origin "$BASE" "$HEAD"
-          if git cat-file -e "$BASE:desktop/scripts/six-states.script" 2>/dev/null; then
-            before=$BASE
-          else
-            before=$(git log --format=%H --grep='^DK-C1: DK1b' "$BASE..$HEAD" | head -n 1)
-          fi
-          if [[ -z $before ]]; then
-            echo "::error::no commit was found to compare the pictures with"
-            exit 1
-          fi
-          printf 'as it was: %s %s\n' "$before" "$(git log -1 --format=%s "$before")"
-          git worktree add --quiet --detach "$RUNNER_TEMP/as-before" "$before"
-          (cd "$RUNNER_TEMP/as-before/desktop" &&
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" KOJAST_PICTURES="$KOJAST_PICTURES_BEFORE" \
-              cargo test --locked --test same_pictures -- --ignored played)
-          cd desktop
-          cargo test --locked --test same_pictures -- --ignored played
-          cargo test --locked --test same_pictures -- --ignored are_the_same
-      # For the notes of DK4, and taken out by DK5 with the step above: how long a list took
-      # from its key to the screen, as the window was and as it is now. The script is played
-      # five times on each side, by this commit's own player of it, which names a file for
-      # the timings; the figures are of two debug builds on this machine and of nothing else.
-      - name: Key to screen, as it was and now
-        if: ${{ !cancelled() && matrix.system == 'windows' }}
-        run: |
-          set -eu
-          timings=$RUNNER_TEMP/timings
-          mkdir -p "$timings"
-          cp desktop/tests/same_pictures.rs "$RUNNER_TEMP/as-before/desktop/tests/same_pictures.rs"
-          for side in before now; do
-            folder=desktop
-            if [[ $side == before ]]; then folder=$RUNNER_TEMP/as-before/desktop; fi
-            for play in 1 2 3 4 5; do
-              (cd "$folder" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" \
-                KOJAST_PICTURES="$timings/$side" KOJAST_TIMING_LOG="$timings/$side-$play.log" \
-                cargo test --locked --test same_pictures -- --ignored played)
-            done
-            shown=$(cat "$timings/$side"-*.log | awk -F'\t' '$2 == "shown" { print $4 }' | sort -n)
-            count=$(echo "$shown" | wc -l)
-            median=$(echo "$shown" | sed -n "$(((count + 1) / 2))p")
-            echo "key to screen, $side: $count lists, median $median microseconds; each:" $shown
-          done
 
   commits:
     name: every commit

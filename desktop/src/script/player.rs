@@ -152,123 +152,135 @@ impl Player {
             return (None, Next::Frame);
         }
         for _ in 0..=self.steps.len() {
-            if let Some(until) = self.waits_until {
-                let now = Instant::now();
-                if now < until {
-                    return (None, Next::After(until - now));
-                }
-                self.waits_until = None;
-            }
-            if self.waits_for_scan {
-                if is_scanning {
-                    return (None, Next::News);
-                }
-                self.waits_for_scan = false;
-            }
-            if self.waits_for_answer || !self.typing.is_empty() {
-                if !is_settled {
-                    return (None, Next::News);
-                }
-                self.waits_for_answer = false;
-                if let Some(letter) = self.typing.pop_front() {
-                    events.push(Event::Text(letter.to_string()));
-                    return (None, Next::Frame);
-                }
+            if let Some(next) = self.waits(is_settled, is_scanning, events) {
+                return (None, next);
             }
             let Some(step) = self.steps.get(self.at).cloned() else {
                 return (None, Next::Over);
             };
             self.at += 1;
-            let asked = match step {
-                Step::Type(text) => {
-                    self.typing = text.chars().collect();
-                    continue;
-                }
-                Step::Burst(text) => {
-                    events.push(Event::Text(text));
-                    return (None, Next::Frame);
-                }
-                Step::Key(pressed) => {
-                    let (key, modifiers) = key_of(pressed);
-                    for pressed in [true, false] {
-                        events.push(Event::Key {
-                            key,
-                            physical_key: None,
-                            pressed,
-                            repeat: false,
-                            modifiers,
-                        });
-                    }
-                    return (None, Next::Frame);
-                }
-                Step::Click { at, is_right } => {
-                    let pos = egui::pos2(at.0, at.1);
-                    let button = match is_right {
-                        true => egui::PointerButton::Secondary,
-                        false => egui::PointerButton::Primary,
-                    };
-                    events.push(Event::PointerMoved(pos));
-                    for pressed in [true, false] {
-                        events.push(Event::PointerButton {
-                            pos,
-                            button,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        });
-                    }
-                    return (None, Next::Frame);
-                }
-                Step::Wheel { at, lines } => {
-                    events.push(Event::PointerMoved(egui::pos2(at.0, at.1)));
-                    events.push(Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Line,
-                        delta: egui::vec2(0.0, lines),
-                        phase: egui::TouchPhase::Move,
-                        source: egui::MouseWheelSource::Wheel,
-                        modifiers: Modifiers::NONE,
-                    });
-                    return (None, Next::Frame);
-                }
-                Step::Scanned => {
-                    self.waits_for_scan = true;
-                    continue;
-                }
-                Step::Answer => {
-                    self.waits_for_answer = true;
-                    continue;
-                }
+            match step {
+                Step::Type(text) => self.typing = text.chars().collect(),
+                Step::Scanned => self.waits_for_scan = true,
+                Step::Answer => self.waits_for_answer = true,
                 Step::Wait(ms) => {
                     self.waits_until = Some(Instant::now() + Duration::from_millis(ms));
-                    continue;
                 }
                 Step::Repeat(seconds) => {
                     if self.began.elapsed() < Duration::from_secs(seconds) {
                         self.at = 0;
                     }
-                    continue;
                 }
-                Step::Clear => Message::TextChanged(String::new()),
-                Step::View(true) => Message::ViewChosen(View::Tidy),
-                Step::View(false) => Message::ViewChosen(View::All),
-                Step::Order(column) => Message::ColumnChosen(match column {
-                    Column::Path => By::Path,
-                    Column::Name => By::Name,
-                    Column::Size => By::Size,
-                    Column::Modified => By::Modified,
-                }),
-                Step::More => Message::MoreWished,
-                Step::Index => Message::PanelToggled,
-                Step::Shot(file) => {
-                    self.waits_for_picture = true;
-                    Message::PictureWished(file.into())
+                step => {
+                    self.waits_for_picture = matches!(step, Step::Shot(_));
+                    events.extend(hands_of(&step));
+                    return (asked_by(step), Next::Frame);
                 }
-                Step::Steady => Message::Steady,
-                Step::Quit => Message::Quit,
-            };
-            return (Some(asked), Next::Frame);
+            }
         }
         (None, Next::Frame)
     }
+
+    /// What the script waits for before its next step, if anything: a time, the end of the
+    /// first scan, or an answer. A text is typed letter by letter, each when the answer to
+    /// the one before is there.
+    fn waits(
+        &mut self,
+        is_settled: bool,
+        is_scanning: bool,
+        events: &mut Vec<Event>,
+    ) -> Option<Next> {
+        if let Some(until) = self.waits_until {
+            let now = Instant::now();
+            if now < until {
+                return Some(Next::After(until - now));
+            }
+            self.waits_until = None;
+        }
+        if self.waits_for_scan {
+            if is_scanning {
+                return Some(Next::News);
+            }
+            self.waits_for_scan = false;
+        }
+        if self.waits_for_answer || !self.typing.is_empty() {
+            if !is_settled {
+                return Some(Next::News);
+            }
+            self.waits_for_answer = false;
+            if let Some(letter) = self.typing.pop_front() {
+                events.push(Event::Text(letter.to_string()));
+                return Some(Next::Frame);
+            }
+        }
+        None
+    }
+}
+
+/// The keys, the clicks and the turns of the wheel of a step that is one of the hands.
+fn hands_of(step: &Step) -> Vec<Event> {
+    let button = |pos, button, pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    match step {
+        Step::Burst(text) => vec![Event::Text(text.clone())],
+        Step::Key(pressed) => {
+            let (key, modifiers) = key_of(*pressed);
+            let event = |pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            vec![event(true), event(false)]
+        }
+        Step::Click { at, is_right } => {
+            let pos = egui::pos2(at.0, at.1);
+            let which = match is_right {
+                true => egui::PointerButton::Secondary,
+                false => egui::PointerButton::Primary,
+            };
+            let moved = Event::PointerMoved(pos);
+            vec![moved, button(pos, which, true), button(pos, which, false)]
+        }
+        Step::Wheel { at, lines } => {
+            let turned = Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, *lines),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            };
+            vec![Event::PointerMoved(egui::pos2(at.0, at.1)), turned]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What a step asks of the window, as a message: none for a step of the hands, and none
+/// for one that the player waits for itself.
+fn asked_by(step: Step) -> Option<Message> {
+    Some(match step {
+        Step::Clear => Message::TextChanged(String::new()),
+        Step::View(true) => Message::ViewChosen(View::Tidy),
+        Step::View(false) => Message::ViewChosen(View::All),
+        Step::Order(column) => Message::ColumnChosen(match column {
+            Column::Path => By::Path,
+            Column::Name => By::Name,
+            Column::Size => By::Size,
+            Column::Modified => By::Modified,
+        }),
+        Step::More => Message::MoreWished,
+        Step::Index => Message::PanelToggled,
+        Step::Shot(file) => Message::PictureWished(file.into()),
+        Step::Steady => Message::Steady,
+        Step::Quit => Message::Quit,
+        _ => return None,
+    })
 }
 
 /// Whether the answer to what is in the search box is on the screen and nothing is on its

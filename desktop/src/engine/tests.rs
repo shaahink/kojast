@@ -305,7 +305,11 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     );
     assert!(seen.scanned.is_some());
     assert!(seen.window.is_some_and(|usage| usage.resident > 0));
+    the_searches_are_answered(&window, &root)
+}
 
+/// The second half of the test above: four searches of the real engine's tree.
+fn the_searches_are_answered(window: &Window, root: &Path) -> TestResult {
     let names = |list: &List| -> Vec<String> {
         let rows = (0..list.listing.len()).filter_map(|at| list.listing.row(at));
         rows.map(|row| crate::format::parts(&row.path).0).collect()
@@ -318,7 +322,7 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     })?;
     assert_eq!(names(&list), ["Beta Report.txt", "gamma report.rs"]);
     assert_eq!((list.total, list.hidden, list.order), (2, 0, Order::USUAL));
-    assert_eq!(list.source.root, std::path::absolute(&root)?);
+    assert_eq!(list.source.root, std::path::absolute(root)?);
     assert_eq!(list.source.trust.state, State::Live);
 
     // A phrase.

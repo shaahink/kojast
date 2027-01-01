@@ -67,20 +67,10 @@ fn drawn(ctx: &egui::Context, model: &Model) -> (String, Vec<Message>) {
     (texts.join("\n"), messages)
 }
 
-/// The step `steady` of a script: what a run measures and what names the machine is one
-/// word, in the bars, the list and the panel, and the rest is drawn as it is.
-#[test]
-fn steady_draws_a_fixed_word_for_what_changes() -> TestResult {
-    let ctx = egui::Context::default();
+/// A window with the panel open and a row picked, whose engine, status and list name the
+/// machine and carry the figures `usage` and `took`.
+fn with_figures(usage: Usage, took: [Duration; 4]) -> Result<Model, String> {
     let mut model = model();
-    let usage = Usage {
-        private: 31 << 20,
-        resident: 47 << 20,
-        peak_private: Some(59 << 20),
-        peak_resident: None,
-        busy: Duration::from_millis(1234),
-    };
-    let took = [5311, 6421, 7531, 8641].map(Duration::from_millis);
     let engine = Engine {
         root: "made-up-root".into(),
         whose: Whose::Own {
@@ -98,6 +88,23 @@ fn steady_draws_a_fixed_word_for_what_changes() -> TestResult {
     told(&mut model, News::List(list));
     model.results.figures.shown_after(took[3]);
     (model.screen.is_panel_open, model.results.picked) = (true, Some(0));
+    Ok(model)
+}
+
+/// The step `steady` of a script: what a run measures and what names the machine is one
+/// word, in the bars, the list and the panel, and the rest is drawn as it is.
+#[test]
+fn steady_draws_a_fixed_word_for_what_changes() -> TestResult {
+    let ctx = egui::Context::default();
+    let usage = Usage {
+        private: 31 << 20,
+        resident: 47 << 20,
+        peak_private: Some(59 << 20),
+        peak_resident: None,
+        busy: Duration::from_millis(1234),
+    };
+    let took = [5311, 6421, 7531, 8641].map(Duration::from_millis);
+    let mut model = with_figures(usage, took)?;
     // A note stays for a time, so whether a picture has it differs from run to run.
     let note = Some(("a made-up note".to_string(), Instant::now()));
 
