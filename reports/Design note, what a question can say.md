@@ -1,10 +1,10 @@
 # Design note: what a question can say
 
-N1 of phase four (`tracker/phase-4/plan.md`, section 9). 2027-01-01, on `phase-4` at `d5b3433`. **A proposal: nothing of it is built,** and no search form is built before the owner has read it (R16). One reviewer has read it; what they found is taken in. It is written from E1's figures (`spikes/query/README.md`); what has no figure is marked **draft, not measured**. Figures are medians in milliseconds for the first 100 rows, `C:\Code` / whole drive (655,755 and 2,750,501 entries). Gate S's limit is 10 / 20, and 25 on the whole drive where all matches are ordered.
+N1 of phase four (`tracker/phase-4/plan.md`, section 9). 2027-01-01, on `phase-4` at `d5b3433`. **Nothing of it is built yet. The owner read its essentials on 2027-01-01, and it is to be built as written:** R16 is met. A reviewer has read it twice; what they found is taken in. It is written from E1's figures (`spikes/query/README.md`); what has no figure is marked **draft, not measured**. Figures are medians in milliseconds for the first 100 rows, `C:\Code` / whole drive (655,755 and 2,750,501 entries). Gate S's limit is 10 / 20, and 25 on the whole drive where all matches are ordered.
 
-**Decided by the owner on 2027-01-01:** a sign or word of Everything's that Kojast has not built is an error that names it, for the window and the command line alike; a name that holds such a sign is found in quotes.
+**The essentials, as the owner took them:** one text, one parser in the engine, and the answer says how it was read. A whole folder from the top; `ext:`, `*.ending`, `file:` and `folder:`, `size:`, `dm:` spans, `sort:`. All else is refused by name, for the window and the command line alike, and a name that holds such a sign is found in quotes. The protocol's number rises to 2, once.
 
-**In short.** What is typed is the question: one text, read by one parser in the engine, so that every client means the same by it. The answer says how the text was read. What is not built is refused by name. The protocol's number rises to 2, once. Four groups of forms are built: below a folder; endings and kinds; orders by name and time; size and time of change. Each was measured under its limit and adds no byte to an entry [measured, X-EX1-1].
+**In short.** One text, so that every client means the same by it. Four groups of forms are built: below a folder; endings and kinds; orders by name and time; size and time of change. Each was measured under its limit and adds no byte to an entry [measured, X-EX1-1].
 
 ## 1. On the wire
 
@@ -23,7 +23,7 @@ N1 of phase four (`tracker/phase-4/plan.md`, section 9). 2027-01-01, on `phase-4
 - `sort`, `descending`: the order that was applied. `sort:` in the text beats the request's fields, so a client shows the order from `read`, not the one it asked for.
 - A part the text did not name is left out. `kojast search` prints `read` for people and passes it on with `--json`.
 
-**An error** gets two new words of `code`. `unsupported`: the text holds something this engine has not built; the words name it and say that quotes make it plain letters. `not_in_index`: the folder named is not a folder of this index (section 2).
+**An error** gets two new words of `code`. `unsupported`: the text holds something this engine has not built; the words name it and say that quotes make it plain letters. `not_in_index`: the folder named is not a folder of this index (section 2). It carries the index's state and whether it is whole: during the first scan, or below a folder that was refused, the folder may exist and not be listed yet, and asking again can help.
 
 **Why one text and not a field for each form:** with fields, each client parses what is typed, and parsers drift apart. *Rejected:* fields only; both.
 
@@ -43,8 +43,8 @@ Judged by the owner's test: does it help find a file, or know that there is none
 
 **Three rules of reading, each a red test first:**
 
-1. **A folder.** A term that begins as a full path (`c:\`, `\\server\share\`, `/`) names a folder, with or without a closing separator: `c:\code *.cs` and `c:\code\ *.cs` ask the same. It is compared, case ignored, with the root as it was given and as the system resolves it (`watching` and `resolved` in the engine's first line), and with no other spelling. A path through a link, a short name or a mapped letter, a folder outside the root, a file, and a folder that is not there all get the error `not_in_index`: "the index of ROOT has no folder X". It never says "missing", which the engine does not know.
-2. **A word and a colon.** An unquoted term of letters and a colon that is not built is refused with `unsupported` and named, whether Everything knows the word or not. A drive (`c:`, `c:\dir`) is the one exception. So no list of Everything's hundreds of functions is kept, and none is searched as letters by accident.
+1. **A folder.** A term that begins as a full path (`c:\`, `\\server\share\`, `/`) names a folder, with or without a closing separator: `c:\code *.cs` and `c:\code\ *.cs` ask the same. Quotes around it keep its spaces and it is still a folder: the one case where quotes do not make plain letters. It is compared, case ignored, with the root as it was given and as the system resolves it (`watching` and `resolved` in the engine's first line), and with no other spelling. A path through a link, a short name or a mapped letter, a folder outside the root, a file, and a folder that is not there all get the error `not_in_index`: "the index of ROOT has no folder X". It never says "missing", which the engine does not know.
+2. **A word and a colon.** An unquoted term that begins with a letter, goes on with letters, digits or hyphens and then has a colon (`regex:`, `date-modified:`, `sha256:`), and is not built, is refused with `unsupported` and named, whether Everything knows the word or not. A drive (`c:`, `c:\dir`) is the one exception. So no list of Everything's hundreds of functions is kept, and none is searched as letters by accident.
 3. **A sign.** `|`, `!`, `<`, `>`, `*` and `?` outside quotes are refused, but for `*.ending`. So is a term with a separator that is no full path (`src\main`): a word of the path.
 
 **Draft, not measured.** Each is built the way its measured neighbour was found fast, and measured in the round of optimising.
@@ -57,7 +57,7 @@ Judged by the owner's test: does it help find a file, or know that there is none
 | `audio:` `zip:` `doc:` `exe:` `image:` `video:`, tables of some twenty endings | two endings cost 9.30 the plain way; twenty were not tried |
 | An order for more than the first 100 rows | E1 timed 100. Every match in order by name is 165 / 804 (F23) |
 
-**Not taken, and refused:** "or", "not", groups, a word of the path, several folders at once (F13, F24, F25: they wait for EX2). `*` and `?` elsewhere (F27, EX3). `case:`, `ww:`, `wfn:`, `startwith:`, `len:`, `depth:`, `empty:` (F30 to F35: held, not measured). `regex:` (the owner's word, O4). `dc:`, `da:`, `attrib:` (F38, F39: bytes more for each entry). `dupe:`, `content:`, properties (F41, F42, F47).
+**Not taken, and refused:** "or", "not", groups, a word of the path, several folders at once (F13, F24, F25: their experiment is scheduled for when the forms have landed, and "not" is built first). `*` and `?` elsewhere (F27, EX3). `case:`, `ww:`, `wfn:`, `startwith:`, `len:`, `depth:`, `empty:` (F30 to F35: held, not measured). `regex:` (the owner's word, O4). `dc:`, `da:`, `attrib:` (F38, F39: bytes more for each entry). `dupe:`, `content:`, properties (F41, F42, F47).
 
 **What "refused" changes.** Today `*`, `|`, `!` and `ext:` are looked for as those letters, and a name can hold them. After this note `"!important"` in quotes finds the letters. *Why:* "no name holds *.cs" is true and misleads; and when "not" is built later, `!a` turns from an error into an answer, never from one answer into another.
 
@@ -73,10 +73,10 @@ Judged by the owner's test: does it help find a file, or know that there is none
 
 The later forms raise nothing **as long as no release lies between them:** after a release, a new field or a new word of `sort` in a request raises the number again (`docs/versions.md`). No client learns from a version what an engine can do: it reads the answer.
 
-## 4. Not decided
+## 4. Left open by the figures
 
-1. **What `complete` means below a folder.** Proposed: the answer keeps the trust of the whole index. It can say `partial` for a problem elsewhere; it never says `complete` wrongly.
-2. **Whose day "today" is.** One distance from UTC for all dates is an hour off across a change of the clocks. Proposed instead: the day of the engine's machine, by the system's rule for the date in question. The asker is the same user on the same machine, so the window and `kojast search` mean the same. Windows has the call in a crate the engine has [claimed; a fact test first]. On Linux it means reading the zone's file, which is not sized: until it is, named days are refused there, by name. Spans counted back from now need no zone.
+1. **What `complete` means below a folder.** Built so: the answer keeps the trust of the whole index. It can say `partial` for a problem elsewhere; it never says `complete` wrongly.
+2. **Whose day "today" is: accepted by the owner as proposed.** One distance from UTC for all dates is an hour off across a change of the clocks. Instead: the day of the engine's machine, by the system's rule for the date in question, read at each question, since an engine runs for weeks. A day begins at its first instant where midnight is skipped. The asker is the same user on the same machine, so the window and `kojast search` mean the same. Windows has the call in a crate the engine has [claimed; a fact test first]. On Linux it means reading the zone's file, which is not sized: until it is, named days are refused there, by name. Spans counted back from now need no zone.
 3. **Orders beyond the first 100 rows.** They are answered exactly and promise no time until they are measured at 1,000, 10,000 and 100,000 rows. Rows from a place onward stay dropped (F23): more rows are the same question with a larger limit.
 4. **Left as they are:** a second, structured form of the request, until a program asks for one; and `e` also finds `é` (K105, E6), which changes what `words` are.
 
