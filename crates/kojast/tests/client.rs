@@ -23,8 +23,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use denied::Denied;
 use kojast::{
-    Bounds, Client, Code, Kind, PROTOCOL, Question, Service, Sort, State, Status, View, Why,
-    watch_and_serve,
+    Bounds, Client, Code, Kind, NotAnswered, PROTOCOL, Question, Service, Sort, State, Status,
+    View, Why, ask, watch_and_serve,
 };
 use serde_json::Value;
 
@@ -492,6 +492,67 @@ fn a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built() -> Result
                 Some(Code::Unsupported),
                 "{text}: {refused:?}"
             );
+        }
+        Ok(())
+    })
+}
+
+/// W39-3. What a program writes that wants no deadline. Where no engine is, it is told so.
+#[test]
+fn a_client_may_have_the_longest_deadline_there_is() {
+    let refused = Client::new("no such folder", Duration::MAX).status(0);
+    let why = refused.map(drop).map_err(|e| format!("{:?}", e.why()));
+    assert!(
+        why.as_ref().is_err_and(|why| why.contains("NoEngine")),
+        "{why:?}"
+    );
+}
+
+/// W39-3. The same for the older form.
+#[test]
+fn the_older_ask_may_have_the_longest_deadline_there_is() {
+    let asked = ask(Path::new("no such folder"), None, "status", Duration::MAX);
+    assert!(
+        matches!(asked.answer, Err(NotAnswered::NoEngine { .. })),
+        "{asked:?}"
+    );
+}
+
+/// W39-3. The far deadline goes on into the system's own waits, and those take it.
+#[test]
+fn an_engine_answers_a_client_with_the_longest_deadline() -> Result<(), String> {
+    limited(|| {
+        let home = Home::new()?;
+        let root = home.root("root", &names(3, "file"))?;
+        let _engine = Engine::serve(&home, &root, Bounds::default())?;
+        for client in [
+            Client::new(home.engines(), Duration::MAX),
+            Client::new(home.engines(), Duration::MAX).root(&root),
+        ] {
+            assert_eq!(client.search(&Question::new("file"))?.read()?.total(), 3);
+        }
+        let asked = ask(&home.engines(), Some(&root), "status", Duration::MAX);
+        assert!(asked.answer.is_ok(), "{asked:?}");
+        Ok(())
+    })
+}
+
+/// W39-3. This machine has no such share, which Windows says at once and calls "not found",
+/// as it does for a machine that does not answer. That no engine runs is not known then.
+#[cfg(windows)]
+#[test]
+fn a_folder_of_engines_that_cannot_be_reached_is_not_one_without_engines() -> Result<(), String> {
+    limited(|| {
+        let home = Home::new()?;
+        let root = home.root("root", &[])?;
+        let client = Client::new(r"\\localhost\kojast-no-such-share\engines", LIMIT);
+        for client in [client.clone(), client.root(&root)] {
+            let refused = client.status(0).map(drop);
+            let unanswered = refused.err().ok_or("it was answered")?;
+            let Why::Failed(why) = unanswered.why() else {
+                return Err(format!("{unanswered:?}").into());
+            };
+            assert!(why.contains("cannot reach"), "{why}");
         }
         Ok(())
     })
