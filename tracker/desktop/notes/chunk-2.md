@@ -4,11 +4,12 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first, then `chunk
 
 ## For the next agent: where it stands
 
-Draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`. DK6 to DK12 are built. The second reader said broken twice (`347d16b`, `12f6d81`). **All of its second list, A to J, is repaired and on `task/dk-c2`; what is left is K, the long run, its third look and the landing.** The letters are the run's; tests and guarded lines are in "The repairs after the second look" below.
+Draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`. DK6 to DK12 are built. The second reader said broken twice (`347d16b`, `12f6d81`), and **holds at its third look** (`c865dca`). **All of its second list, A to J, is repaired and on `task/dk-c2`; what is left is K: the long run that counts is red by its limit of 1 MB, and what follows from that is the run's to say, before the landing.** The letters are the run's; tests and guarded lines are in "The repairs after the second look" below.
 
-- **K, the long run that counts, has not ended:** 53133018039 on `3ffe702`, started at 11:37 UTC. **A push to `task/dk-c2` before its end cancels it**; notes that wait go to `task/dk-c2-wip`. What it asks for and the run before it: "The long run" below. When it has ended: its figures into that section, commit, push; then the full gate **on that very commit**, since `land.ps1` lets only `tracker/phase-4/notes/DK-C2.md` change after the gated one; then that file and `land.ps1 -DryRun`.
-- **The full gate cannot cancel the long run** (read): a `ci.yml` started by hand is in the group `ci-workflow_dispatch-...-full-gate-...`, the long run in `desktop-refs/pull/156/merge`. It was not started beside it only because it would be of the wrong commit.
-- **The reader's third look,** at `12f6d81..c865dca`, was under way when this was written.
+- **K, the long run that counts, is red:** 53133018039 on `3ffe702`, 2,874 rounds in two hours, and the window moved by 1.14 MB after minute 10, where 1 MB is the limit. Nothing was changed to make it green. Figures: "The long run" below. **A later push shows green checks, since the job `soak` is then skipped: the red is of `3ffe702` and stands.**
+- **What would name the cause,** by the third look: the height of the toolkit's picture of all glyphs (`fonts.font_image_resolution()`) written each minute beside the memory. That changes the program, so it was not done here.
+- **The gate goes on the last commit that changes this file,** since `land.ps1` lets only `tracker/phase-4/notes/DK-C2.md` change after the gated one. A full gate started by hand cannot cancel a long run (read): the groups are `ci-workflow_dispatch-...-full-gate-...` and `desktop-refs/pull/156/merge`.
+- **Left by the third look, for the first commits of chunk 5** (by the run): `--quit` with `--new-instance` or `--script`, or where no settings folder is found, opens a window and ends nothing (`main.rs:97`, read); in the one frame in which the zoom changes the place is kept wrong, and the next frame puts it right (ran); under X11 a window that stays in front and gets no event grows by about 160 bytes a round, inside winit (ran).
 - **Hosted:** the first run of everything after `347d16b` was on `fb9daf9`, and nothing was red: `desktop.yml` 53128602404 (`window` on both systems, and every commit) and `ci.yml` 53128602377. What came after changes tests, words and one comment, and is green on `c865dca`: 53130643663 and 53130643675.
 - **D took a second line:** Windows says where a hidden window is, so the place the system gave a `--background` window would have been kept over the real one while it waits to go back. `settings::placed` keeps nothing while `presence.goes_to` is set. That nothing flashes at sign-in needs a hand: no machine sees it.
 - **G:** the size had the fault of the corner and is kept without the zoom too. On Windows `back_to` asks for the real screens, so its tests use places near 0, 0.
@@ -182,7 +183,28 @@ All of them come to the window as `Message::Tray(Told)`, through `app/outside.rs
 
 [measured, hosted Windows, 12 minutes, run 53111657469] The first scan of the whole of `C:\` took about 9 minutes, then 92 rounds of about 2.6 s. The window's private memory was 8.6 to 8.9 MB during the scan and 9.81 to 9.84 MB from minute 10; the engine's 144.6 MB. The job was red for its count of rounds only, which is meant for two hours.
 
-[measured, hosted Windows, two hours, run 53113823257, on `347d16b` as merged into `phase-4`: the head that still had finding 1 of the first look] 2,874 rounds, and the window ended with 0. **Red: the window did not stay within 1 MB.** From minute 10 its private memory was between 9.71 and 10.78 MB, and it rose in steps: 9.90 at minute 10, 10.23 from minute 40 to 80, 10.61 at 90 and 100, 10.75 at 110, 10.71 at the end. The engine: 142.33 to 142.79 MB, level from minute 6. Handles: 225 throughout. Whether the steps are the rows that came back to a hidden window (finding 1) is not known: the run on the repaired head will say.
+[measured, hosted Windows, two hours, run 53113823257, on `347d16b` as merged into `phase-4`: the head that still had finding 1 of the first look] 2,874 rounds, and the window ended with 0. **Red: the window did not stay within 1 MB.** From minute 10 its private memory was between 9.71 and 10.78 MB, and it rose in steps: 9.90 at minute 10, 10.23 from minute 40 to 80, 10.61 at 90 and 100, 10.75 at 110, 10.71 at the end. The engine: 142.33 to 142.79 MB, level from minute 6. Handles: 225 throughout. The steps are not the rows that came back to a hidden window (finding 1): the run on the repaired head has them too.
+
+[measured, hosted Windows, two hours, run 53133018039, on `3ffe702` as merged into `phase-4`, every finding of the first two looks repaired] 2,874 rounds in 120.0 minutes, and the window ended with 0. The script's verdict: **`red: the window did not stay within 1 MB`.** The first scan was over by about minute 8. From minute 10 on the window's private memory was between 9.69 and 10.83 MB, 1.14 MB apart; the engine's between 144.96 and 145.22 MB; 225 handles at every reading. Private memory in MB, both runs; "lowest, middle, highest" are of the ten readings from that minute on (nine in the last):
+
+| Minute | `347d16b`, window | lowest, middle, highest | engine | `3ffe702`, window | lowest, middle, highest | engine |
+|---|---|---|---|---|---|---|
+| 10 | 9.90 | 9.71, 9.91, 9.96 | 142.36 | 9.77 | 9.69, 9.86, 9.94 | 144.99 |
+| 20 | 9.98 | 9.88, 10.06, 10.13 | 142.33 | 10.04 | 9.94, 10.04, 10.23 | 144.96 |
+| 30 | 10.13 | 9.97, 10.22, 10.23 | 142.33 | 10.19 | 9.96, 10.19, 10.24 | 144.96 |
+| 40 | 10.23 | 9.89, 10.23, 10.23 | 142.37 | 9.95 | 9.92, 10.38, 10.50 | 144.96 |
+| 50 | 10.11 | 9.89, 10.22, 10.23 | 142.37 | 10.50 | 10.25, 10.50, 10.50 | 144.96 |
+| 60 | 10.23 | 9.91, 10.22, 10.23 | 142.37 | 10.50 | 10.10, 10.50, 10.50 | 144.96 |
+| 70 | 10.22 | 10.16, 10.21, 10.23 | 142.37 | 10.07 | 10.07, 10.50, 10.50 | 144.96 |
+| 80 | 10.23 | 10.23, 10.23, 10.61 | 142.37 | 10.51 | 10.19, 10.50, 10.52 | 144.96 |
+| 90 | 10.61 | 10.22, 10.62, 10.63 | 142.37 | 10.66 | 10.32, 10.66, 10.67 | 144.96 |
+| 100 | 10.61 | 10.55, 10.72, 10.75 | 142.37 | 10.68 | 9.70, 10.80, 10.83 | 144.96 |
+| 110 | 10.75 | 10.38, 10.74, 10.78 | 142.77 | 10.80 | 10.75, 10.80, 10.81 | 144.96 |
+| 119, the last | 10.71 | | 142.77 | 10.78 | | 145.22 |
+
+**What the figures show.** It is the same growth in both runs, so no repair in between touched it. It comes in steps of 0.1 to 0.4 MB with level stretches between them, the longest from minute 49 to 88, some 950 rounds; a loss by the round would not stand still so long. The level was still at its highest in the last quarter of an hour, so two hours do not show where it ends.
+
+**What they do not show: the cause.** The third look's candidate is the picture of all glyphs, which doubles in height when full (64 to 128 rows cost 1 MB on Windows, by reading). Two things in the figures speak against it as the whole of the growth, without ruling it out: no step is near 1 MB or 0.5 MB, and at minute 102 the window was back at 9.70 MB for one reading, which a picture that is kept would not allow unless it was emptied just then. The reader found no growth by the round in the code that both systems share (1,500 rounds on Linux, counted).
 
 ## For the owner's hand: the first day
 
