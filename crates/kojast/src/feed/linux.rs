@@ -358,7 +358,11 @@ impl Feed {
     }
 
     /// An empty batch is no record: the reader says with it that the table of mounts has changed.
-    pub fn next_events(&mut self, batch: &mut &[u8]) -> io::Result<Vec<Event>> {
+    pub fn next_events(
+        &mut self,
+        batch: &mut &[u8],
+        _: &dyn Fn(&Path) -> bool,
+    ) -> io::Result<Vec<Event>> {
         if batch.is_empty() {
             return self.look_at_table();
         }
@@ -791,7 +795,7 @@ mod tests {
         let mut batch = batch.as_slice();
         let mut events = Vec::new();
         while !batch.is_empty() {
-            events.extend(feed.next_events(&mut batch)?);
+            events.extend(feed.next_events(&mut batch, &|_| false)?);
         }
         Ok(events)
     }
@@ -950,7 +954,7 @@ mod tests {
                 let batch = reader.next()?;
                 let mut batch = batch.as_slice();
                 while !batch.is_empty() {
-                    for event in feed.next_events(&mut batch)? {
+                    for event in feed.next_events(&mut batch, &|_| false)? {
                         if matches!(&event, Event::Name(path, _) if *path == last) {
                             events.extend(feed.look_again()?);
                             return Ok(events);
@@ -993,7 +997,11 @@ mod tests {
         ];
         for (nth, (table, expected)) in steps.into_iter().enumerate() {
             mounts.are(table)?;
-            assert_eq!(feed.next_events(&mut &[][..])?, expected, "{nth}");
+            assert_eq!(
+                feed.next_events(&mut &[][..], &|_| false)?,
+                expected,
+                "{nth}"
+            );
         }
         Ok(())
     }
@@ -1006,7 +1014,11 @@ mod tests {
             mounts.are(&[])?;
             let (mut feed, _reader, _) = mounts.open_silent()?;
             mounts.are(&[(30, "/", on)])?;
-            assert_eq!(feed.next_events(&mut &[][..])?, [unsure("")], "{on:?}");
+            assert_eq!(
+                feed.next_events(&mut &[][..], &|_| false)?,
+                [unsure("")],
+                "{on:?}"
+            );
         }
         Ok(())
     }
@@ -1025,7 +1037,7 @@ mod tests {
         feed.watch(Path::new(""))?;
         std::fs::rename(&mounts.root, &away)?;
         mounts.are(&[(30, "/f", &away.join("f"))])?;
-        assert_eq!(feed.next_events(&mut &[][..])?, [unsure("")]);
+        assert_eq!(feed.next_events(&mut &[][..], &|_| false)?, [unsure("")]);
         assert!(feed.watch(Path::new("")).is_err(), "still away");
         std::fs::rename(&away, &mounts.root)?;
         mounts.are(&[(30, "/f", &file)])?;
@@ -1035,7 +1047,7 @@ mod tests {
         let events = mounts.events(&mut feed, &mut reader, "")?;
         let edited = Event::Name("f".into(), Change::Edited);
         assert!(events.contains(&edited), "{events:?}");
-        assert_eq!(feed.next_events(&mut &[][..])?, []);
+        assert_eq!(feed.next_events(&mut &[][..], &|_| false)?, []);
         Ok(())
     }
 
@@ -1055,14 +1067,14 @@ mod tests {
             feed.watch(Path::new(""))?;
             if !is_first {
                 mounts.are(mounted)?;
-                assert_eq!(feed.next_events(&mut &[][..])?, [unsure("f")]);
+                assert_eq!(feed.next_events(&mut &[][..], &|_| false)?, [unsure("f")]);
             }
             std::fs::write(&other, "no longer four")?;
             let events = mounts.events(&mut feed, &mut reader, "")?;
             assert!(events.contains(&edited), "{is_first}: {events:?}");
             // It is an ordinary file again.
             mounts.are(&[])?;
-            assert_eq!(feed.next_events(&mut &[][..])?, [unsure("f")]);
+            assert_eq!(feed.next_events(&mut &[][..], &|_| false)?, [unsure("f")]);
             std::fs::write(&other, "again")?;
             let events = mounts.events(&mut feed, &mut reader, "")?;
             assert_eq!(events, [], "{is_first}");
@@ -1113,11 +1125,11 @@ mod tests {
         // Whoever names the folder hears of it when that changes.
         let of_folder = Event::Name("d".into(), Change::Touched);
         mounts.are(&[])?;
-        let events = feed.next_events(&mut &[][..])?;
+        let events = feed.next_events(&mut &[][..], &|_| false)?;
         assert_eq!(events, [unsure("d/f"), of_folder.clone()]);
         feed.watch(Path::new("d"))?;
         mounts.are(&[(31, "/f", &file)])?;
-        let events = feed.next_events(&mut &[][..])?;
+        let events = feed.next_events(&mut &[][..], &|_| false)?;
         assert_eq!(events, [unsure("d/f"), of_folder]);
         assert!(feed.watch(Path::new("d")).is_err());
         Ok(())
@@ -1325,7 +1337,7 @@ mod tests {
         let batch = reader.next()?;
         let mut batch = batch.as_slice();
         while !batch.is_empty() {
-            feed.next_events(&mut batch)?;
+            feed.next_events(&mut batch, &|_| false)?;
         }
         assert!(feed.look_again().is_err());
         mounts.are(&[])?;
@@ -1373,7 +1385,7 @@ mod tests {
         for number in [ReadFlags::QUEUE_OVERFLOW.bits(), 0, 0] {
             loss.extend(number.to_ne_bytes());
         }
-        let events = feed.next_events(&mut loss.as_slice())?;
+        let events = feed.next_events(&mut loss.as_slice(), &|_| false)?;
         assert_eq!(events, [Event::Lost]);
         assert_eq!(feed.look_again()?, [unsure("d/f"), unsure("e/f")]);
         feed.watch(Path::new(""))?;
@@ -1402,7 +1414,7 @@ mod tests {
         feed.watch(Path::new("beside"))?;
         std::fs::rename(&d, mounts.temp.0.join("away"))?;
         std::fs::create_dir(&d)?;
-        assert_eq!(feed.next_events(&mut &[][..])?, []);
+        assert_eq!(feed.next_events(&mut &[][..], &|_| false)?, []);
         let events = mounts.events(&mut feed, &mut reader, "beside")?;
         assert_eq!(events, [unsure("d")]);
         Ok(())
@@ -1445,7 +1457,7 @@ mod tests {
         std::fs::write(&d, "")?;
         std::fs::hard_link(&d, &other)?;
         mounts.are(&[(30, "/f", &d)])?;
-        assert_eq!(feed.next_events(&mut &[][..])?, [unsure("d")]);
+        assert_eq!(feed.next_events(&mut &[][..], &|_| false)?, [unsure("d")]);
         feed.forget(Path::new("d"))?;
         assert!(is_followed(
             &mounts,
@@ -1489,10 +1501,13 @@ mod tests {
             "21 1 8:1 / /a\\04 rw - ext4 /dev/a rw\n",
         ] {
             mounts.table_is(table.as_bytes())?;
-            assert!(feed.next_events(&mut &[][..]).is_err(), "{table:?}");
+            assert!(
+                feed.next_events(&mut &[][..], &|_| false).is_err(),
+                "{table:?}"
+            );
         }
         mounts.are(&[])?;
-        assert_eq!(feed.next_events(&mut &[][..])?, []);
+        assert_eq!(feed.next_events(&mut &[][..], &|_| false)?, []);
 
         // A stream whose other end is closed. There is an event too, or a wait could be for ever.
         let (wakes, other) = std::os::unix::net::UnixStream::pair()?;
@@ -1527,7 +1542,7 @@ mod tests {
         // the reading fails.
         for table in [&b"cut short"[..], b"21 1 8:1 / / rw - ext4 /dev/a rw\n"] {
             mounts.table_is(table)?;
-            let read = feed.next_events(&mut &[][..]);
+            let read = feed.next_events(&mut &[][..], &|_| false);
             assert_eq!(read.is_ok(), table.ends_with(b"\n"));
             // If it were not said, this would come and not a wait without end.
             std::fs::write(mounts.root.join("b"), "")?;

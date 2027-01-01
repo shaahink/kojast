@@ -542,7 +542,7 @@ mod tests {
             let batch = batches.recv_timeout(LIMIT)??;
             let mut batch = batch.as_slice();
             loop {
-                for event in feed.next_events(&mut batch)? {
+                for event in feed.next_events(&mut batch, &|_| false)? {
                     live.apply(event, |path| look(&temp.0.join(path)))?;
                     asked.extend(follow(&mut live, &mut feed, &listers)?);
                 }

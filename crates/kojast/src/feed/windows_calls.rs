@@ -22,13 +22,13 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::mpsc::Sender;
 
-use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
+use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED,
-    FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_ATTRIBUTES,
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_ATTRIBUTES,
     FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-    FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, GetFinalPathNameByHandleW,
-    ReadDirectoryChangesW, VOLUME_NAME_DOS,
+    FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, GetFileInformationByHandle,
+    GetFinalPathNameByHandleW, ReadDirectoryChangesW, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 
@@ -123,8 +123,11 @@ impl Changes {
             let error = io::Error::last_os_error();
             // A failure can mean that the wait failed and not the read, which may then
             // still write. So this memory is never freed. It happens once per folder:
-            // the caller gives up.
-            std::mem::forget(request);
+            // the caller gives up. Not so after this one, which only a read ends with.
+            // Dropped: nothing. This constant fits.
+            if error.raw_os_error() != i32::try_from(ERROR_NOTIFY_ENUM_DIR).ok() {
+                std::mem::forget(request);
+            }
             return Err(error);
         }
         let bytes = request.buffer.iter().flat_map(|part| part.to_ne_bytes());
@@ -141,6 +144,18 @@ pub fn open_to_ask(path: &Path) -> io::Result<File> {
         .access_mode(0)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
+}
+
+/// What tells `file` from any other on its drive, whatever its names are.
+pub fn id_of(file: &File) -> io::Result<u64> {
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` is open until this returns, and `about` is a local that outlives the call,
+    // of the type that the call writes.
+    let accepted = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut about) };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(u64::from(about.nFileIndexHigh) << 32 | u64::from(about.nFileIndexLow)),
+    }
 }
 
 /// The full path that `file` has now, in the `\\?\` form and spelled as on the disk.
@@ -166,5 +181,25 @@ pub fn path_of(file: &File) -> io::Result<PathBuf> {
             }
             _ => buffer.resize(length + 1, 0),
         }
+    }
+}
+
+/// Takes the short name of `path` away, and has not done with that until what this returns is
+/// closed. `fsutil` does the same and closes at once. Only tests need it.
+#[cfg(test)]
+pub fn begin_to_strip(path: &Path) -> io::Result<File> {
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, SetFileShortNameW};
+    let file = OpenOptions::new()
+        .access_mode(GENERIC_WRITE | DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let none = [0_u16];
+    // SAFETY: `file` is open until this returns. `none` is a text that ends with a zero, and a
+    // local that outlives the call, which only reads it.
+    let accepted = unsafe { SetFileShortNameW(file.as_raw_handle(), none.as_ptr()) };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(file),
     }
 }

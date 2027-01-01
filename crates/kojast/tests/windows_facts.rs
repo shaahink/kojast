@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use calls::{Changes, open_to_ask, path_of};
+use calls::{Changes, begin_to_strip, id_of, open_to_ask, path_of};
 use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -331,7 +331,8 @@ fn a_move_to_another_folder_is_removed_and_added() -> TestResult {
 }
 
 /// A name is reported as the program that made the change spelled it, if that was the
-/// short one, and this holds for every folder on the way too. Any case of it.
+/// short one, and this holds for every folder on the way too. In capitals, whatever case the
+/// program used.
 #[test]
 fn a_change_through_a_short_name_is_reported_under_the_short_name() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| {
@@ -350,6 +351,11 @@ fn a_change_through_a_short_name_is_reported_under_the_short_name() -> TestResul
     fs::remove_file(probe.at(r"ALONGF~1\ALONGF~1.TEX"))?;
     let seen = probe.all()?;
     assert!(has(&seen, Added, r"ALONGF~1\new"));
+    assert!(
+        !seen
+            .iter()
+            .any(|(_, name)| name.to_string_lossy().contains("alongf"))
+    );
     assert!(has(&seen, Modified, r"ALONGF~1\ALONGF~1.TEX"));
     assert!(has(&seen, Removed, r"ALONGF~1\ALONGF~1.TEX"));
     assert!(
@@ -1039,8 +1045,9 @@ fn set_short_name(path: &Path, short: &str) -> TestResult {
     }
 }
 
-/// R15 of phase three. It need not look like one the system makes, so `feed/windows.rs` does
-/// not know it for one. Setting or stripping it is a record of its own, under the short names.
+/// R15 of phase three. It need not look like one the system makes. Setting or stripping it is
+/// a record of its own, under the short names. That is how `feed/windows.rs` knows it: a new
+/// name in capitals after the old short one, or after none.
 #[test]
 fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| {
@@ -1057,8 +1064,8 @@ fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestR
         assert!(has(&seen, NewName, short), "{seen:?}");
     }
     // Changes made through it come under it, as with the others.
-    fs::write(probe.at("OTHER.TXT"), "xyz")?;
-    fs::write(probe.at(r"FOLDER\b\new"), "xyz")?;
+    fs::write(probe.at("other.txt"), "xyz")?;
+    fs::write(probe.at(r"Folder\b\new"), "xyz")?;
     let seen = probe.all()?;
     assert!(has(&seen, Modified, "OTHER.TXT"), "{seen:?}");
     assert!(has(&seen, Added, r"FOLDER\b\new"), "{seen:?}");
@@ -1069,6 +1076,86 @@ fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestR
     let seen = probe.all()?;
     assert!(has(&seen, Removed, "FOLDER"), "{seen:?}");
     assert!(fs::exists(probe.at("a long folder name"))?);
+
+    set_short_name(&probe.at("a long folder name"), "small.d")?;
+    assert_eq!(probe.all()?, [(NewName, "SMALL.D".into())]);
+    Ok(())
+}
+
+/// From the record that it went until whoever took it away closes the file, the folder says of
+/// the file what was so when it got its name. The file itself knows better, and nothing is
+/// reported when the folder does too.
+#[test]
+fn a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    for short in ["ALONGN~1", "OTHER"] {
+        let long = probe.at("a long name");
+        fs::write(&long, "")?;
+        if short == "OTHER" {
+            set_short_name(&long, short)?;
+        }
+        fs::write(&long, "12345")?;
+        probe.all()?;
+        let listed = || -> io::Result<Option<u64>> {
+            let mut items = fs::read_dir(long.parent().unwrap_or(&long))?;
+            let item = items.find(|item| item.as_ref().is_ok_and(|it| it.path() == long));
+            item.map(|item| Ok(item?.metadata()?.len())).transpose()
+        };
+        assert_eq!(listed()?, Some(5));
+        let stripping = begin_to_strip(&long)?;
+        assert_eq!(probe.all()?, [(Removed, short.into())]);
+        assert_eq!(listed()?, Some(0), "{short}");
+        assert_eq!(fs::symlink_metadata(&long)?.len(), 5);
+        assert_eq!(listed()?, Some(0), "{short}, after it was asked");
+        drop(stripping);
+        assert_eq!(listed()?, Some(5), "{short}, when it was closed");
+        assert_eq!(probe.all()?, []);
+        fs::remove_file(&long)?;
+        probe.all()?;
+    }
+    Ok(())
+}
+
+/// So whether a name still leads to the same file can be told, also when the next one that was
+/// made has the same names.
+#[test]
+fn a_file_has_one_id_under_all_its_names_and_the_next_file_another() -> TestResult {
+    let probe = Probe::started(ROOM, |root| fs::write(root.join("a long name"), "x"))?;
+    let long = probe.at("a long name");
+    set_short_name(&long, "OTHER")?;
+    let id = |name| id_of(&open_to_ask(&probe.at(name))?);
+    let first = id("a long name")?;
+    assert_eq!(id("OTHER")?, first);
+    fs::rename(&long, probe.at("moved"))?;
+    assert_eq!(id("moved")?, first);
+    fs::remove_file(probe.at("moved"))?;
+    fs::write(&long, "x")?;
+    assert_ne!(id("a long name")?, first);
+    Ok(())
+}
+
+/// So a name that was set by hand once can be that of a file nobody set it for, and a record
+/// under it is never of a change made after it was taken away.
+#[test]
+fn a_short_name_passes_to_the_next_file_and_leaves_an_open_one() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| fs::write(root.join("a long name"), "x"))?;
+    let long = probe.at("a long name");
+    set_short_name(&long, "OTHER")?;
+    fs::remove_file(&long)?;
+    fs::write(&long, "x")?;
+    assert_eq!(path_of(&open_to_ask(&probe.at("OTHER"))?)?, long);
+    let seen = probe.all()?;
+    let times = seen.iter().filter(|(_, name)| name == "OTHER").count();
+    assert_eq!(times, 1, "{seen:?}");
+
+    let mut open = OpenOptions::new().write(true).open(probe.at("OTHER"))?;
+    set_short_name(&long, "")?;
+    assert!(has(&probe.all()?, Removed, "OTHER"));
+    open.write_all(b"12345")?;
+    drop(open);
+    let seen = probe.all()?;
+    assert!(has(&seen, Modified, "a long name"), "{seen:?}");
+    assert!(!seen.iter().any(|(_, name)| name == "OTHER"), "{seen:?}");
     Ok(())
 }
 

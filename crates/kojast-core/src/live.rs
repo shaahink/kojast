@@ -341,6 +341,15 @@ impl Live {
         self.waiting
     }
 
+    /// Whether there is an entry at `path` that every event until now was applied to: its folder
+    /// was listed since it was opened, as it is anew after a loss, and no look at it has failed.
+    pub fn is_settled(&self, path: &Path) -> bool {
+        let folder = path.parent().and_then(|folder| self.open.get(folder));
+        folder.is_some_and(|open| !open.is_new)
+            && !self.failed.contains_key(path)
+            && self.index.get(path).is_some()
+    }
+
     /// Applies the next event of the feed. `look` reads one path from the disk; it
     /// is called now, after the event was received (rule 1). An error means that the index
     /// cannot be true any more.

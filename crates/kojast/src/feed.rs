@@ -13,7 +13,8 @@
 //!   paths relative to the root. It is called just before those events are applied,
 //!   because what a record means can depend on the events before it. It is called for
 //!   an empty batch too: on Windows that is how the system says that changes were lost,
-//!   on Linux how the reader says that something was mounted or unmounted.
+//!   on Linux how the reader says that something was mounted or unmounted. It is given what
+//!   `Live::is_settled` says.
 //! - `Feed::look_again` gives the events that no record brings. It is called when no listing is
 //!   awaited, before a state is shown that would say so.
 //! - `Feed::hold` opens the root for a moment, if it is still the same folder, to look or watch
