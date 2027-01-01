@@ -91,6 +91,18 @@ An entry on Windows takes 90 bytes and the must is 80, so whatever adds bytes st
 | F45 | Keep the entries of a drive that is unplugged | Offline volumes are kept | No: the engine ends when its root goes | needs another structure | none | `README.md`, "What it cannot do yet" | With F26 |
 | F46 | A first listing from the file system's own table | Yes, with rights or its service | No: folders are listed one by one | needs another structure, and administrator rights | none for Kojast | `docs/lessons.md` | An optional helper; the owner leans to no service |
 
+### Asked for, and not planned (issue 168)
+
+Asked for in `tracker/week-2.md` and `tracker/phase-3/plan.md`, "Next phase". What each costs was not measured. A view hides when the question is asked and counts what it hides; nothing is left out of the index.
+
+| Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
+|---|---|---|---|---|---|---|---|
+| F48 | See "my files" first, with everything one switch away | not known | No: the default view is `all`, and the only other is `tidy` (F10) | not planned: K30 keeps `all` as the default | none | issue 168; K30 | A rule for dot-names, package caches and temp folders; for hidden and system files on Windows more held for each entry (F39) |
+| F49 | Leave out what `.gitignore` and the `.ignore` files of `fd` and `ripgrep` name | not known | No: they are not read | not planned: K30, which also leaves out the crate `ignore` | none | issue 168; K30 | The files would have to be read and their rules followed |
+| F50 | Search "this project" | not known | No | not planned; half of it is F12 | none | issue 168; K252 for F12 | Finding the project's folder: knowing where repositories are |
+| F51 | Be told of a move as one event | not known | No: a name that goes and a name that comes | not planned; no decision names it | none | issue 168; `tracker/phase-3/plan.md`, "Next phase" | not known |
+| F52 | Ask, and wait until the index has caught up | not known | No: a file made a moment ago can be missing under `complete`, and who needs its own change asks again | not planned: K54 left it for a later phase | none | issue 168; K54 | not known |
+
 ### Outside this ledger
 
 | Id | What | State |

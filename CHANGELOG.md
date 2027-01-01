@@ -59,7 +59,7 @@ Protocol 1, saved file format 1.
 
 ### Known
 
-Faults that a user can meet on this branch today. A number with # is the issue's on GitHub; one with X is a row of `tracker/phase-4/findings.md`.
+Faults and limits that a user can meet on this branch today. A number with # is the issue's on GitHub; one with X is a row of `tracker/phase-4/findings.md`.
 
 - On Linux, the first `status` after events were lost can say `live` once, before the engine has read of the loss (X133).
 - On Linux, if another folder has the path of the indexed one for a moment, and something changes in the real one meanwhile, the index can keep wrong entries or miss some, and folders can stay unwatched, while answers say `complete` and `live` (#115). <!-- L-W30b-3-3 -->
@@ -74,8 +74,15 @@ Faults that a user can meet on this branch today. A number with # is the issue's
 - On Windows, a change made through a short name that was set by hand is still missed if the name was set before Kojast started, outside the watched folder, or among changes that the system lost; the answer then says `complete` (#141). <!-- L-W45-4 -->
 - On Windows, a file can still keep an old size, and the answer then says `complete`, if its short name was taken away and the program that did it kept the file open for longer (#142, #144), or if the name went to another file in between (#143). <!-- L-W45-7 -->
 - On Windows, a file that a program saves through a short path (with a name such as `ALONGN~1` in it), by deleting or renaming the old one and making it anew, can be missing from the index for good, and the answer still says `complete` and `live` (#128). <!-- L-W45-8 -->
-- On Windows, a name such as `a\b` that appears beside a folder `a` while Kojast runs is not named, and the answer says `complete` until the folder that holds both is listed again. <!-- L-W45-2-2 -->
-- On Windows, while many folders a second are made, used and removed in a folder with tens of thousands of files, answers stay `behind` and the engine uses most of one processor core. <!-- L-W45-2-3 -->
+- On Windows, a name such as `a\b` that appears beside a folder `a` while Kojast runs is not named, and the answer says `complete` until the folder that holds both is listed again (#154). <!-- L-W45-2-2 -->
+- On Windows, while many folders a second are made, used and removed in a folder with tens of thousands of files, answers stay `behind` and the engine uses most of one processor core (#153). <!-- L-W45-2-3 -->
+- A file made a moment ago can be missing from an answer that says `complete`, until the system has reported it: `complete` means that all the system has reported is in the index (#164).
+- On Windows, a program that renames a folder at the moment Kojast looks inside it can get "Access is denied". A second try works (#54).
+- On Linux, Kojast takes one watch for each folder and sets itself no limit. The system's limit counts for all programs of one user together, so editors and build tools may find none left (#164). Not tried.
+- On Linux, the names in a folder that can be listed but not entered are not found by a search. They are named under the failed entries, and the answer is `partial` (#164).
+- Two engines can serve one folder, or `kojast search` may not find the engine that runs, if two shells name different folders in `XDG_RUNTIME_DIR` or `LOCALAPPDATA`, if the system removes that folder when you sign out, or if one folder is mounted in two places (#164). Not tried.
+- If a part of the engine that lists folders fails, a program that asks sees only "the engine ended the connection too early". The engine's own output names the folder and the cause (#164). No case is known.
+- Drives with exFAT or FAT, Linux folders that are set to ignore case, and Windows without long paths were never tried (#164).
 
 ## 0.1.0, 2026-12-31
 
