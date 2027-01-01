@@ -7,15 +7,18 @@ use std::path::PathBuf;
 /// What a window started without a console cannot print, so it shows it.
 pub const USAGE: &str = "\
 usage: kojast-desktop [DIR | --root DIR] [--engine FILE] [--connect auto|own|running]
-                      [--script FILE] [--timing-log FILE]
+                      [--settings FILE] [--script FILE] [--timing-log FILE]
 
-DIR          the folder to search; without it the window asks for one
+DIR          the folder to search; without it the one of the last time, and the first
+             time the window asks for one
 --engine     the kojast program to start; without it the one beside this program,
              else the one on the PATH
 --connect    auto: use the engine that already serves DIR (kojast watch --serve),
                    and start one if none does; this is the default
              own: always start an engine of this window's own, which ends with it
              running: only use an engine that already serves DIR
+--settings   where what is chosen is kept; without it the user's own settings.json,
+             and nowhere with --script
 --script     plays key presses from FILE, to measure the window (see its README)
 --timing-log writes one line for each question asked to a new FILE: times, counts
              and the text that was searched for";
@@ -39,8 +42,10 @@ pub struct Args {
     pub root: Option<PathBuf>,
     /// The engine's program.
     pub engine: Option<PathBuf>,
-    /// Which engine to use.
-    pub connect: Connect,
+    /// Which engine to use, if it is said.
+    pub connect: Option<Connect>,
+    /// Where the settings are kept.
+    pub settings: Option<PathBuf>,
     /// Key presses to play.
     pub script: Option<PathBuf>,
     /// Where to write what each question took.
@@ -93,15 +98,16 @@ fn read(words: impl IntoIterator<Item = OsString>, args: &mut Args) -> Result<()
                 }
             }
             "--engine" => args.engine = Some(value()?.into()),
+            "--settings" => args.settings = Some(value()?.into()),
             "--script" => args.script = Some(value()?.into()),
             "--timing-log" => args.timing_log = Some(value()?.into()),
             "--connect" => {
-                args.connect = match value()?.to_str() {
+                args.connect = Some(match value()?.to_str() {
                     Some("auto") => Connect::Auto,
                     Some("own") => Connect::Own,
                     Some("running") => Connect::Running,
                     _ => return Err("--connect takes auto, own or running".into()),
-                };
+                });
             }
             _ => return Err(format!("unknown option {option}")),
         }
@@ -135,7 +141,7 @@ mod tests {
     #[test]
     fn no_words_ask_for_nothing_in_particular() {
         assert_eq!(parsed(&[]), Ok(Args::default()));
-        assert_eq!(Args::default().connect, Connect::Auto);
+        assert_eq!(Args::default().connect, None);
     }
 
     #[test]
@@ -147,6 +153,8 @@ mod tests {
             "bin/kojast",
             "--connect",
             "own",
+            "--settings",
+            "kept.json",
             "--script",
             "keys.txt",
             "--timing-log",
@@ -155,14 +163,15 @@ mod tests {
         let expected = Args {
             root: Some("made up".into()),
             engine: Some("bin/kojast".into()),
-            connect: Connect::Own,
+            connect: Some(Connect::Own),
+            settings: Some("kept.json".into()),
             script: Some("keys.txt".into()),
             timing_log: Some("times.log".into()),
         };
         assert_eq!(args, Ok(expected));
         let connect = |word| parsed(&["--connect", word]).map(|args| args.connect);
-        assert_eq!(connect("auto"), Ok(Connect::Auto));
-        assert_eq!(connect("running"), Ok(Connect::Running));
+        assert_eq!(connect("auto"), Ok(Some(Connect::Auto)));
+        assert_eq!(connect("running"), Ok(Some(Connect::Running)));
     }
 
     #[test]

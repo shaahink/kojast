@@ -20,6 +20,7 @@ use crate::model::{Model, NOTE_STAYS, Phase, Scroll, Search};
 use crate::pace::Attention;
 use crate::process::Usage;
 use crate::query::FIRST_ROWS;
+use crate::settings::Place;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -859,4 +860,59 @@ fn what_the_table_drew_is_kept_with_the_number_of_its_list() -> TestResult {
     assert_eq!(update(&mut model, Message::RowsInView(None), now), []);
     assert_eq!(model.results.in_view, None);
     Ok(())
+}
+
+/// What is chosen goes to the file after the frame that shows it: once a second at most,
+/// however often it changes, and at the end whatever the time.
+#[test]
+fn what_is_chosen_is_kept_once_a_second_and_at_the_end() {
+    let now = Instant::now();
+    let mut model = model();
+    // A window without a file keeps nothing: that of a script, or one beside a broken file.
+    assert_eq!(update(&mut model, Message::FrameDrawn, now), []);
+    model.settings.has_file = true;
+    model.search.root_text = "half a na".into();
+
+    let kept = |effects: Vec<Effect>| match effects.as_slice() {
+        [Effect::Keep(kept)] => Some((kept.root.clone(), kept.is_tidy, kept.name_share)),
+        _ => None,
+    };
+    let first = kept(update(&mut model, Message::FrameDrawn, now));
+    assert_eq!(first, Some(("made up".to_string(), false, 0.5)));
+    assert_eq!(update(&mut model, Message::FrameDrawn, now), []);
+    assert_eq!(model.changes_at(), None);
+
+    update(&mut model, Message::NameShare(0.25), now);
+    let soon = now + Duration::from_millis(999);
+    assert_eq!(update(&mut model, Message::FrameDrawn, soon), []);
+    let later = now + Duration::from_secs(1);
+    assert_eq!(model.changes_at(), Some(later));
+    let second = kept(update(&mut model, Message::FrameDrawn, later));
+    assert_eq!(second, Some(("made up".to_string(), false, 0.25)));
+
+    update(&mut model, Message::ViewToggled, later);
+    let last = kept(update(&mut model, Message::Ending, later));
+    assert_eq!(last, Some(("made up".to_string(), true, 0.25)));
+    assert_eq!(update(&mut model, Message::Ending, later), []);
+}
+
+#[test]
+fn where_the_window_is_is_kept_and_a_file_that_cannot_be_written_is_said() {
+    let now = Instant::now();
+    let mut model = model();
+    model.settings.has_file = true;
+    let place = Place {
+        at: Some((10.0, 20.0)),
+        size: (900.0, 500.0),
+        scale: 1.0,
+        is_maximized: false,
+    };
+    assert_eq!(update(&mut model, Message::Placed(place), now), []);
+    let effects = update(&mut model, Message::FrameDrawn, now);
+    assert!(matches!(effects.as_slice(), [Effect::Keep(kept)] if kept.place == Some(place)));
+
+    let why = Message::NotKept("made up".into());
+    assert_eq!(update(&mut model, why, now), []);
+    let said = model.settings.wrong.unwrap_or_default();
+    assert_eq!(said, "The settings could not be written: made up.");
 }

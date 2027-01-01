@@ -13,6 +13,9 @@ use crate::engine::tests::list_of;
 use crate::engine::{Cause, PROBLEMS_NAMED};
 use crate::model::{NOTE_STAYS, Phase, Scroll};
 
+use crate::listing::By;
+use crate::settings::tests::Folder;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A window that no system shows, and the thread's ends of its two channels.
@@ -31,8 +34,13 @@ struct Shown {
 }
 
 fn shown() -> Shown {
+    shown_with(Opened::default())
+}
+
+/// The same with these settings.
+fn shown_with(settings: Opened) -> Shown {
     let ctx = egui::Context::default();
-    let mut app = App::new(&ctx, Args::default(), None);
+    let mut app = App::new(&ctx, Args::default(), None, settings);
     let (tell, news) = channel();
     let (wishes, wished) = channel();
     (app.news, app.wishes) = (news, wishes);
@@ -307,6 +315,40 @@ fn a_note_has_the_frame_that_ends_it() -> TestResult {
     shown.app.model.screen.note = Some(("Copied".into(), long_ago));
     shown.settle()?;
     assert!(shown.next > Duration::from_secs(60), "{:?}", shown.next);
+    Ok(())
+}
+
+/// What was chosen is there at the next start. Both windows have a file of the test's own,
+/// and neither starts an engine: what the window wishes for reaches nobody.
+#[test]
+fn a_second_start_shows_the_window_as_it_was_left() -> TestResult {
+    let folder = Folder::new("second-start")?;
+    let file = folder.0.join("settings.json");
+    let args = || Args {
+        settings: Some(file.clone()),
+        ..Args::default()
+    };
+    let mut first = shown_with(settings::of(&args()));
+    first.with_rows()?;
+    first.app.send(Message::ViewToggled);
+    first.app.send(Message::ColumnChosen(By::Size));
+    first.app.send(Message::NameShare(0.25));
+    first.app.send(Message::PanelToggled);
+    // Written by the frame that shows it, and what came after it at the end.
+    first.frame(Vec::new());
+    let written = settings::of(&args()).kept;
+    assert!(written.is_tidy && written.is_panel_open);
+    first.app.send(Message::NameShare(0.375));
+    egui_cpu::App::on_exit(&mut first.app, &first.ctx);
+
+    let second = shown_with(settings::of(&args()));
+    let (was, is) = (&first.app.model, &second.app.model);
+    let chosen = |search: &Search| (search.view, search.order, search.connect);
+    assert_eq!(chosen(&is.search), chosen(&was.search));
+    assert_eq!(is.search.root_text, "made up");
+    assert_eq!(is.screen.name_share, 0.375);
+    assert!(is.screen.is_panel_open);
+    assert_eq!(is.engine.phase, Phase::Connecting);
     Ok(())
 }
 

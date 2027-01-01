@@ -1,0 +1,71 @@
+//! What is kept from one start to the next: gathered from the other parts after each frame,
+//! and written when it has changed, at most once a second and at the end.
+
+use std::time::{Duration, Instant};
+
+use kojast::View;
+
+use crate::message::Effect;
+use crate::model::{Screen, Search, Settings};
+use crate::settings::Place;
+
+/// How long the file is left alone after it was written.
+const AT_MOST_EVERY: Duration = Duration::from_secs(1);
+
+/// Takes what is chosen from the parts that hold it.
+fn gather(settings: &mut Settings, sought: &Search, open: &Screen) {
+    let kept = &mut settings.kept;
+    // Not what stands in the field for the folder, which may be half a name.
+    if let Some(start) = &sought.started {
+        kept.root = start.root.to_string_lossy().into_owned();
+    }
+    (kept.connect, kept.order) = (sought.connect, sought.order);
+    kept.is_tidy = sought.view == View::Tidy;
+    (kept.name_share, kept.is_panel_open) = (open.name_share, open.is_panel_open);
+}
+
+/// Has the file written if it lacks something.
+fn keep(settings: &mut Settings) -> Vec<Effect> {
+    if !settings.is_due() {
+        return Vec::new();
+    }
+    settings.written = settings.kept.clone();
+    vec![Effect::Keep(Box::new(settings.kept.clone()))]
+}
+
+/// A frame was drawn: what it changed is kept, a second after the last time at the earliest.
+/// `Model::changes_at` has the frame in which that is over.
+pub fn frame_drawn(
+    settings: &mut Settings,
+    sought: &Search,
+    open: &Screen,
+    now: Instant,
+) -> Vec<Effect> {
+    gather(settings, sought, open);
+    if settings.not_before.is_some_and(|at| now < at) {
+        return Vec::new();
+    }
+    let effects = keep(settings);
+    if !effects.is_empty() {
+        settings.not_before = Some(now + AT_MOST_EVERY);
+    }
+    effects
+}
+
+/// The window ends: what is not in the file yet is written now.
+pub fn ending(settings: &mut Settings, sought: &Search, open: &Screen) -> Vec<Effect> {
+    gather(settings, sought, open);
+    keep(settings)
+}
+
+/// The window is at another place, or has another size.
+pub fn placed(settings: &mut Settings, place: Place) -> Vec<Effect> {
+    settings.kept.place = Some(place);
+    Vec::new()
+}
+
+/// The file could not be written. It is tried again when something else is chosen.
+pub fn not_kept(settings: &mut Settings, why: &str) -> Vec<Effect> {
+    settings.wrong = Some(format!("The settings could not be written: {why}."));
+    Vec::new()
+}

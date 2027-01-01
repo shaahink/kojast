@@ -8,10 +8,11 @@
 //! is drawn when a key or the pointer did something, when news arrived, or when something
 //! on the screen is due to change; else the window sleeps.
 
+mod place;
 #[cfg(test)]
 mod tests;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
@@ -29,6 +30,7 @@ use crate::model::{Model, Search};
 use crate::pace::{self, Attention};
 use crate::platform::open;
 use crate::script::player::Player;
+use crate::settings::{self, Opened};
 use crate::update::update;
 use crate::view;
 
@@ -44,6 +46,8 @@ pub struct App {
     worker: Option<JoinHandle<()>>,
     /// The script that the command line names, if it names one.
     script: Option<Player>,
+    /// Where the settings are written, if anywhere.
+    settings_file: Option<PathBuf>,
     /// The news that arrived before this frame began.
     arrived: Vec<News>,
     /// When this frame began: the moment of everything that happens in it.
@@ -54,9 +58,9 @@ pub struct App {
 
 impl App {
     /// Opens the window and starts the thread that talks to the engine. If the command
-    /// line names a folder, an engine is found or started for it at once.
+    /// line names a folder, or the settings do, an engine is found or started for it at once.
     /// `wrong` says what was wrong with the command line, if anything was.
-    pub fn new(ctx: &egui::Context, args: Args, wrong: Option<String>) -> Self {
+    pub fn new(ctx: &egui::Context, args: Args, wrong: Option<String>, settings: Opened) -> Self {
         view::look::set(ctx);
         let mut message = wrong;
         let log = TimingLog::at(args.timing_log.as_deref());
@@ -80,14 +84,16 @@ impl App {
                 None
             }
         };
-        let names_root = args.root.is_some();
         let root = args.root.map(|root| root.to_string_lossy().into_owned());
+        let root = root.unwrap_or_else(|| settings.kept.root.clone());
+        let connect = args.connect.unwrap_or(settings.kept.connect);
         let program = args.engine.unwrap_or_else(link::beside_this_program);
-        let search = Search::new(program, args.connect, root.unwrap_or_default());
-        let starts = names_root && message.is_none();
+        let starts = !root.is_empty() && message.is_none();
+        let search = Search::new(program, connect, root);
+        let (opens_panel, file) = (settings.kept.is_panel_open, settings.file.clone());
         let now = Instant::now();
         let mut app = App {
-            model: Model::new(search, message),
+            model: Model::restored(search, message, settings),
             ctx: ctx.clone(),
             wishes: thread.wishes,
             news: thread.news,
@@ -95,10 +101,14 @@ impl App {
             log,
             worker,
             script,
+            settings_file: file,
             arrived: Vec::new(),
             frame_began: now,
             last_frame: now,
         };
+        if opens_panel {
+            app.send(Message::PanelToggled);
+        }
         if starts {
             app.send(Message::Start);
         }
@@ -139,6 +149,13 @@ impl App {
             Effect::Picture(file) => {
                 if let Some(script) = &self.script {
                     script.take_picture(&self.ctx, file);
+                }
+            }
+            Effect::Keep(kept) => {
+                let file = self.settings_file.as_deref();
+                let written = file.map(|file| settings::write(file, &kept)).transpose();
+                if let Err(e) = written {
+                    self.send(Message::NotKept(e.to_string()));
                 }
             }
             Effect::Redraw => self.ctx.request_repaint(),
@@ -184,8 +201,12 @@ impl App {
         for news in std::mem::take(&mut self.arrived) {
             self.send(Message::News(news));
         }
-        let viewport = ui.input(|input| (input.viewport().visible(), input.viewport().focused));
-        self.send(Message::Attention(Attention::of(viewport.0, viewport.1)));
+        let viewport = ui.input(|input| input.viewport().clone());
+        let attention = Attention::of(viewport.visible(), viewport.focused);
+        self.send(Message::Attention(attention));
+        if let Some(place) = place::of(&viewport, self.model.settings.kept.place) {
+            self.send(Message::Placed(place));
+        }
         self.send(Message::FrameBegan);
         if let Some(asked) = self.script.as_mut().and_then(Player::asked) {
             self.send(asked);
@@ -227,11 +248,12 @@ impl App {
             let waited = since.elapsed().as_millis() as u64;
             ctx.request_repaint_after(Duration::from_millis(1000 - waited % 1000));
         }
-        let now = Instant::now();
-        if let Some(at) = self.model.changes_at().filter(|at| *at > now) {
-            ctx.request_repaint_after(at - now);
-        }
         self.send(Message::FrameDrawn);
+        // What was due when the frame began has been done in it.
+        let next = self.model.changes_at().filter(|at| *at > self.frame_began);
+        if let Some(at) = next {
+            ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+        }
         if let Some(script) = &mut self.script {
             script.play(&self.model, &ctx);
         }
@@ -244,6 +266,7 @@ impl egui_cpu::App for App {
     }
 
     fn on_exit(&mut self, _ctx: &egui::Context) {
+        self.send(Message::Ending);
         // The thread ends when the wishes end.
         let (wishes, _) = channel();
         drop(std::mem::replace(&mut self.wishes, wishes));

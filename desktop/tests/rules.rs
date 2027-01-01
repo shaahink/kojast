@@ -374,11 +374,13 @@ const APART: [Apart; 14] = [
             "mut Results",
             "mut Engine",
             "mut Screen",
+            "mut Settings",
             "Model as",
             "Search as",
             "Results as",
             "Engine as",
             "Screen as",
+            "Settings as",
             "Wish",
         ],
         but: &[],
@@ -500,8 +502,9 @@ const APART: [Apart; 14] = [
         rule: "B7: one file reads the lines of the engine",
         of: &[],
         no: &["Deserialize", "serde_json"],
-        // Until the typed client of the library (DK27).
-        but: &["engine/answers.rs"],
+        // `answers.rs` until the typed client of the library (DK27). `settings.rs` reads a file
+        // of the window's own, and no line of the engine.
+        but: &["engine/answers.rs", "settings.rs"],
         fault: (
             "engine/fetch.rs",
             "    let found: Found = serde_json::from_slice(&line)?;",

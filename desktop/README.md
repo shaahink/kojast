@@ -22,7 +22,7 @@ target\release\kojast-desktop.exe C:\            Windows, the whole drive
 target/release/kojast-desktop /srv/projects      Linux
 ```
 
-Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash and the quote for part of the name. Without a folder the window asks for one. `--help` shows the options in the window, since a program without a console has nowhere to print.
+Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash and the quote for part of the name. Without a folder the window takes the one of the last time, and the first time it asks for one. `--help` shows the options in the window, since a program without a console has nowhere to print.
 
 | Option | Does |
 |---|---|
@@ -30,8 +30,11 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 | `--connect own` | Always starts its own engine |
 | `--connect running` | Only uses an engine that already serves the folder |
 | `--engine FILE` | The engine's program; without it the one beside the window, else the one on the `PATH` |
+| `--settings FILE` | Where what is chosen is kept, in place of the user's own file (below) |
 | `--script FILE` | Plays key presses, clicks and pictures from a file, to measure or check the window the same way twice; the steps are listed at the top of `src/script.rs`. A script has no step that opens a file, except `key Enter` |
 | `--timing-log FILE` | Writes one line for each list and for each time one reached the screen |
+
+**What is kept.** The folder, which engine is used, the view, the order, the width of the name, the window's size and place, and whether the panel is open are there at the next start. They are in one JSON file, `%APPDATA%\Kojast\settings.json` on Windows and `$XDG_CONFIG_HOME/kojast/settings.json` on Linux (`~/.config` if that is not set), written at most once a second and at the end, through a file beside it and a rename. A field that is missing has its usual value, and one that the window does not know is passed over. A file that cannot be understood is left as it is: the window says so in a line, has the usual settings and keeps nothing. With `--script` nothing is read or kept, unless `--settings` names a file.
 
 **Pictures of six states.** `scripts/no-folder.script` and `scripts/six-states.script` take six pictures of the window: without a folder, with a list, with no match, with the index panel, with the help, and in the tidy view. They are played on a tree of made-up names that `tests/same_pictures.rs` makes. The step `steady` draws what differs from run to run as one fixed word (what something took, memory, processor time, the number of a process, the versions, the paths of the machine) and times in UTC, and it keeps the pointer of the system out of the window, so that the pictures of two runs are the same pixel by pixel; the same file compares two folders of them. Neither is part of a usual `cargo test`, since the first opens a window: how to run them is at the top of that file.
 
@@ -112,7 +115,7 @@ By the Elm architecture: a model, messages, one update, views (`tracker/desktop/
 
 | Kind | Where, under `src/` | Is | May not |
 |---|---|---|---|
-| The model | `model.rs`, `model/` | Plain data in four parts: `Search`, `Results`, `Engine`, `Screen` | Hold a channel, a thread, a file or anything of egui |
+| The model | `model.rs`, `model/` | Plain data in five parts: `Search`, `Results`, `Engine`, `Screen`, `Settings` | Hold a channel, a thread, a file or anything of egui |
 | The update | `update.rs`, `update/`, with `message.rs` | `update(&mut Model, Message, now) -> Vec<Effect>`: every decision of the window. A function under `update/` takes the parts it changes by name | Do input or output, read a clock, draw |
 | The views | `view.rs`, `view/` | `fn(&Model, &mut Ui, &mut Vec<Message>)`: they read, draw, and say what the person did | Change the model, ask the engine |
 | The shell and the system | `app.rs`, `engine/`, `platform/`, `process/`, `script/` | The one `egui_cpu::App`, the thread that talks to the engine, and what is asked of the system. They turn keys, news and frames into messages and carry out effects | Decide anything |
@@ -153,7 +156,7 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | `egui_extras` | The table that lays out only the rows in view |
 | `egui_system_font_provider` | A font of the system for a name in a script the built-in fonts lack; the fonts are listed when the first such name is shown |
 | `kojast` | The client's side of a served engine, and the types of a row |
-| `serde`, `serde_json` | The engine's lines are JSON |
+| `serde`, `serde_json` | The engine's lines and the settings are JSON |
 | `chrono` | The local time of "modified" |
 | `png` | The pictures a script takes |
 | `windows-sys` | Windows only: memory and processor time of a process by its handle |

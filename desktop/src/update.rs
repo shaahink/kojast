@@ -10,6 +10,7 @@ mod news;
 mod results;
 mod screen;
 mod search;
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -25,11 +26,16 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         results: shown,
         engine,
         screen: open,
+        settings: kept,
     } = model;
     match message {
         Message::News(told) => news::take(sought, shown, engine, told),
         Message::FrameBegan => results::frame_began(shown, now),
-        Message::FrameDrawn => results::frame_drawn(shown),
+        Message::FrameDrawn => {
+            let mut effects = results::frame_drawn(shown);
+            effects.extend(settings::frame_drawn(kept, sought, open, now));
+            effects
+        }
         Message::Attention(seen) => screen::attention(open, seen),
         Message::TextChanged(text) => search::text_changed(sought, shown, text, now),
         Message::RootChanged(text) => search::root_changed(sought, text),
@@ -52,6 +58,9 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::HelpClosed => screen::help_closed(open),
         Message::AllProblemsWished => screen::all_problems_wished(engine),
         Message::Said(text) => screen::said(open, text, now),
+        Message::Placed(place) => settings::placed(kept, place),
+        Message::NotKept(why) => settings::not_kept(kept, &why),
+        Message::Ending => settings::ending(kept, sought, open),
         Message::PictureWished(file) => vec![Effect::Picture(file)],
         Message::Steady => screen::steady(open),
         Message::Quit => vec![Effect::Close],

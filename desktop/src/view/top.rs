@@ -23,6 +23,11 @@ pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
             search_box(model, ui, out);
         });
     });
+    if let Some(why) = &model.settings.wrong {
+        let text = RichText::new(format::plain(why)).color(look::tone(ui, Tone::Warn));
+        ui.add(Label::new(text).truncate())
+            .on_hover_text(why.as_str());
+    }
     if !model.engine.phase.has_engine() {
         return;
     }

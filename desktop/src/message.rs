@@ -11,6 +11,7 @@ use kojast::View;
 use crate::engine::{News, Wish};
 use crate::listing::By;
 use crate::pace::Attention;
+use crate::settings::{Kept, Place};
 
 /// What can be done with a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +93,12 @@ pub enum Message {
     AllProblemsWished,
     /// Something was done outside, and this is to be said of it.
     Said(String),
+    /// The window is at another place on the screen, or has another size.
+    Placed(Place),
+    /// The settings could not be written, and why.
+    NotKept(String),
+    /// The window ends after this.
+    Ending,
     /// A script asks for a picture in this file.
     PictureWished(PathBuf),
     /// A script asks for what differs from run to run to be drawn as a fixed word.
@@ -101,7 +108,7 @@ pub enum Message {
 }
 
 /// What the shell does for the update.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Effect {
     /// Tell the engine's thread a wish.
     Ask(Wish),
@@ -119,6 +126,8 @@ pub enum Effect {
     Close,
     /// Write what the window draws to this file.
     Picture(PathBuf),
+    /// Write these settings to their file.
+    Keep(Box<Kept>),
     /// Draw another frame at once, though nothing has happened.
     Redraw,
     /// Write this line to the file of timings, if there is one.

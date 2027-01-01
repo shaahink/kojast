@@ -1,4 +1,4 @@
-//! The model: everything the window holds that decides what it draws. Plain data in four
+//! The model: everything the window holds that decides what it draws. Plain data in five
 //! parts, which the update changes and the views read. It holds no channel, no thread, no
 //! file and nothing of the toolkit's drawing.
 //!
@@ -15,17 +15,21 @@
 
 use std::time::{Duration, Instant};
 
+use crate::settings::Opened;
+
 pub mod engine;
 pub mod results;
 pub mod screen;
 pub mod search;
+pub mod settings;
 
 pub use engine::{Engine, Health, Phase};
 pub use results::{Results, Scroll};
 pub use screen::{NOTE_STAYS, Screen};
 pub use search::Search;
+pub use settings::Settings;
 
-/// The whole of it: the four parts and nothing else.
+/// The whole of it: the five parts and nothing else.
 pub struct Model {
     /// What is typed and chosen.
     pub search: Search,
@@ -35,6 +39,8 @@ pub struct Model {
     pub engine: Engine,
     /// What is open on the screen.
     pub screen: Screen,
+    /// What is kept from one start to the next.
+    pub settings: Settings,
 }
 
 impl Model {
@@ -49,15 +55,35 @@ impl Model {
                 message,
                 ..Screen::default()
             },
+            settings: Settings::default(),
         }
     }
 
-    /// When something on the screen is next due to change though nothing happens: a note has
-    /// stayed its time. The shell asks for a frame then, at the end of each frame: egui
+    /// The same with what was chosen the last time. The panel is opened by its message, as
+    /// the engine's thread is to be told of it.
+    pub fn restored(mut search: Search, message: Option<String>, opened: Opened) -> Self {
+        let kept = &opened.kept;
+        search.order = kept.order;
+        if kept.is_tidy {
+            search.view = kojast::View::Tidy;
+        }
+        let share = kept.name_share;
+        let mut model = Model::new(search, message);
+        if (0.1..=0.9).contains(&share) {
+            model.screen.name_share = share;
+        }
+        model.settings = Settings::new(opened);
+        model
+    }
+
+    /// When something is next due though nothing happens: a note has stayed its time, or the
+    /// settings may be written again. The shell asks for a frame then, at the end of each frame: egui
     /// forgets a frame asked for later when one is asked for at once, as after every key.
     pub fn changes_at(&self) -> Option<Instant> {
         let note = self.screen.note.as_ref();
         // A little after its time, so that the frame is not too early to leave it out.
-        note.map(|(_, said)| *said + NOTE_STAYS + Duration::from_millis(50))
+        let note = note.map(|(_, said)| *said + NOTE_STAYS + Duration::from_millis(50));
+        let keeps = self.settings.not_before.filter(|_| self.settings.is_due());
+        note.into_iter().chain(keeps).min()
     }
 }
