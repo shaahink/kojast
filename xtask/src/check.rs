@@ -371,11 +371,44 @@ fn in_scans(wanted: usize, raced: &[usize]) -> String {
     }
 }
 
+/// What all attempts of a step came to.
+struct Ran {
+    exits: Vec<Exit>,
+    /// The changes that fell into a first scan, a figure for each attempt.
+    raced: Vec<usize>,
+    passed: bool,
+}
+
+/// Runs a step, and again while [`goes_again`] says so. `attempt` runs these programs and gives
+/// their exit codes and how many changes fell into a first scan.
+fn attempts(step: &Step, mut attempt: impl FnMut(&[Run]) -> (Vec<Exit>, usize)) -> Ran {
+    let (mut all, mut raced, mut runs) = (Vec::new(), Vec::new(), step.runs.clone());
+    loop {
+        let (exits, changes) = attempt(&runs);
+        let clean = passed(step.wanted, &exits);
+        all.extend(exits);
+        raced.push(changes);
+        if !goes_again(step.raced, clean, &raced) {
+            break;
+        }
+        runs = runs.into_iter().map(Run::with_twice_the_folders).collect();
+        let figures = in_scans(step.raced, &raced);
+        println!("\n== {}: AGAIN, {figures}", step.name);
+    }
+    // Every attempt must be right, and the last one alone must have the number.
+    let enough = raced.last().is_some_and(|raced| *raced >= step.raced);
+    Ran {
+        passed: passed(step.wanted, &all) && enough,
+        exits: all,
+        raced,
+    }
+}
+
 /// What the last line of the gate says of steps that were run again, or nothing.
-fn said_of(repeats: usize) -> String {
-    match repeats {
+fn said_of(ran: &[Ran]) -> String {
+    match ran.iter().map(|ran| ran.raced.len() - 1).sum::<usize>() {
         0 => String::new(),
-        _ => format!(", and the step churn was REPEATED, {repeats} times"),
+        repeats => format!(", and the step churn was REPEATED, {repeats} times"),
     }
 }
 
@@ -389,51 +422,35 @@ fn written_since(output: &Path, start: u64) -> Result<String> {
 }
 
 fn run_steps(quick: bool, output: &Path) -> bool {
-    let (mut summary, mut steps_passed, mut times) = (Vec::new(), Vec::new(), Vec::new());
-    let mut repeats = 0;
+    let (mut summary, mut all, mut times) = (Vec::new(), Vec::new(), Vec::new());
     for step in steps(quick) {
         let start = Instant::now();
         // One build for a step and each set of features, however many seeds it has.
         let mut built = Built::new();
-        let (mut all, mut raced, mut runs) = (Vec::new(), Vec::new(), step.runs.clone());
-        let clean = loop {
+        let ran = attempts(&step, |runs| {
             let from = fs::metadata(output).map(|file| file.len());
             let from = from.map_err(Box::<dyn std::error::Error>::from);
-            let runs_now = runs.iter();
-            let exits: Vec<Exit> = runs_now
-                .map(|run| run_one(step.name, *run, &mut built))
-                .collect();
+            let runs = runs.iter();
+            let exits = runs.map(|run| run_one(step.name, *run, &mut built));
+            let exits = exits.collect();
             // An error counts as no change, and that is red where one is wanted.
             let text = from.and_then(|from| written_since(output, from));
-            raced.push(text.map_or(0, |text| raced_in(&text)));
-            let clean = passed(step.wanted, &exits);
-            all.extend(exits);
-            if !goes_again(step.raced, clean, &raced) {
-                break clean;
-            }
-            runs = runs.into_iter().map(Run::with_twice_the_folders).collect();
-            println!(
-                "\n== {}: AGAIN, {}",
-                step.name,
-                in_scans(step.raced, &raced)
-            );
-        };
-        let passed = clean && raced.last().is_some_and(|raced| *raced >= step.raced);
-        repeats += raced.len() - 1;
+            (exits, text.map_or(0, |text| raced_in(&text)))
+        });
         let seconds = (start.elapsed().as_secs_f64() * 10.0).round() / 10.0;
-        let mut time = json!({ "name": step.name, "seconds": seconds, "passed": passed });
-        let found = |exit| all.iter().filter(|code| **code == Some(exit)).count();
+        let mut time = json!({ "name": step.name, "seconds": seconds, "passed": ran.passed });
+        let found = |exit| ran.exits.iter().filter(|code| **code == Some(exit)).count();
         let wanted = match step.wanted {
             Wanted::Clean if step.raced > 0 => {
-                time["raced"] = json!(raced); // One figure for each attempt.
-                format!("  ({})", in_scans(step.raced, &raced))
+                time["raced"] = json!(ran.raced);
+                format!("  ({})", in_scans(step.raced, &ran.raced))
             }
             Wanted::Clean => String::new(),
             Wanted::EventsMissed => {
                 format!(
                     "  (found by {} of {}, wanted: 1 or more)",
                     found(1),
-                    all.len()
+                    ran.exits.len()
                 )
             }
             Wanted::FaultFound { at_least, exit } => {
@@ -441,17 +458,19 @@ fn run_steps(quick: bool, output: &Path) -> bool {
             }
         };
         times.push(time);
-        let codes: Vec<String> = all.into_iter().map(said).collect();
+        let codes: Vec<String> = ran.exits.iter().copied().map(said).collect();
         summary.push(format!(
             "  {:<17} {}  {:>6.1} s  exit {}{wanted}",
             step.name,
-            if passed { "passed" } else { "FAILED" },
+            if ran.passed { "passed" } else { "FAILED" },
             seconds,
             codes.join(" "),
         ));
-        steps_passed.push(passed);
+        all.push(ran);
     }
+    let steps_passed: Vec<bool> = all.iter().map(|ran| ran.passed).collect();
     let green = is_green(&steps_passed);
+    let repeated = said_of(&all);
     if let Err(e) = keep_times(output, quick, green, &times) {
         eprintln!("xtask: the step times are not kept: {e}");
     }
@@ -459,19 +478,15 @@ fn run_steps(quick: bool, output: &Path) -> bool {
         skipped(&String::from_utf8_lossy(&output)).to_string()
     });
     println!(
-        "\n{} gate on {}:\n{}\nthe gate is {}, {skipped} tests said SKIPPED{}",
+        "\n{} gate on {}:\n{}\nthe gate is {}, {skipped} tests said SKIPPED{repeated}",
         if quick { "quick" } else { "full" },
         std::env::consts::OS,
         summary.join("\n"),
         if green { "GREEN" } else { "RED" },
-        said_of(repeats),
     );
-    if repeats > 0 && std::env::var_os("GITHUB_ACTIONS").is_some() {
+    if !repeated.is_empty() && std::env::var_os("GITHUB_ACTIONS").is_some() {
         // GitHub shows such a line on the page of the run, also when all is green.
-        println!(
-            "::warning title=A step was repeated::the gate{}",
-            said_of(repeats)
-        );
+        println!("::warning title=A step was repeated::the gate{repeated}");
     }
     green
 }
@@ -714,15 +729,64 @@ mod tests {
             assert!(!goes_again(5, clean, raced), "{clean} {raced:?}");
         }
         assert!(!goes_again(0, true, &[0]), "no other step wants any");
-        let larger = steps(true)[4].runs[0].with_twice_the_folders();
-        assert!(matches!(
-            larger,
-            Run::Churn {
-                seed: 2,
-                tree: 2,
-                ..
-            }
-        ));
+    }
+
+    /// Runs the step with these attempts, each the exit code of its last run, the others being 0,
+    /// and its changes. Gives what came of it and the size of the tree in each attempt.
+    fn scripted(step: &Step, script: &[(Exit, usize)]) -> (Ran, Vec<usize>) {
+        let mut trees = Vec::new();
+        let ran = attempts(step, |runs| {
+            let (last, changes) = script[trees.len()];
+            trees.push(match runs[0] {
+                Run::Churn { tree, .. } => tree,
+                _ => 1,
+            });
+            let mut exits = vec![Some(0); runs.len()];
+            exits[runs.len() - 1] = last;
+            (exits, changes)
+        });
+        (ran, trees)
+    }
+
+    /// Each row: the attempts there would be, whether the step passes, how many of them ran.
+    #[test]
+    fn a_step_passes_only_if_every_attempt_is_right_and_one_alone_has_the_number() {
+        let (right, wrong, unquiet) = (Some(0), Some(1), Some(NEVER_QUIET.into()));
+        let of_quick = [
+            (&[(right, 5)][..], true, 1),
+            (&[(right, 2), (right, 4), (right, 5)], true, 3),
+            (&[(right, 2), (right, 2), (right, 2)], false, 3),
+            (&[(right, 4), (right, 4), (right, 4)], false, 3),
+            // What is wrong stays so, though the next attempt would be right.
+            (&[(wrong, 2), (right, 100)], false, 1),
+            (&[(unquiet, 2), (right, 100)], false, 1),
+            (&[(None, 2), (right, 100)], false, 1),
+            (&[(wrong, 100), (right, 100)], false, 1),
+            (&[(right, 2), (wrong, 2), (right, 100)], false, 2),
+            (&[(right, 2), (right, 2), (wrong, 100)], false, 3),
+        ];
+        let of_full = [
+            (&[(right, 44), (right, 45)][..], true, 2),
+            (&[(right, 44), (right, 44), (right, 44)], false, 3),
+            (&[(wrong, 44), (right, 830)], false, 1),
+        ];
+        let check = |step: &Step, script: &[(Exit, usize)], passed, count: usize| {
+            let (ran, trees) = scripted(step, script);
+            assert_eq!((ran.passed, trees.len()), (passed, count), "{script:?}");
+            assert_eq!(trees, [1, 2, 4][..count], "{script:?}");
+            let figures: Vec<usize> = script[..count].iter().map(|(_, n)| *n).collect();
+            assert_eq!(ran.raced, figures);
+            assert_eq!(ran.exits.len(), count * step.runs.len());
+        };
+        for (script, passed, count) in of_quick {
+            check(&steps(true)[4], script, passed, count);
+        }
+        for (script, passed, count) in of_full {
+            check(&steps(false)[5], script, passed, count);
+        }
+        // No other step wants any change in a first scan.
+        assert!(scripted(&steps(true)[3], &[(right, 0)]).0.passed);
+        assert!(!scripted(&steps(true)[3], &[(wrong, 0)]).0.passed);
     }
 
     #[test]
@@ -733,8 +797,11 @@ mod tests {
         let never = in_scans(5, &[2, 1, 3]);
         assert!(never.starts_with("NOT TESTED: in 3 attempts"), "{never}");
         assert!(never.contains(": 2, then 1, then 3, "), "{never}");
-        assert_eq!(said_of(0), "");
-        assert!(said_of(2).contains("REPEATED, 2 times"));
+        let step = &steps(true)[4];
+        let once = || scripted(step, &[(Some(0), 52)]).0;
+        assert_eq!(said_of(&[once(), once()]), "");
+        let thrice = scripted(step, &[(Some(0), 2); 3]).0;
+        assert!(said_of(&[once(), thrice]).contains("REPEATED, 2 times"));
     }
 
     #[test]
