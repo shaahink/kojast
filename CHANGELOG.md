@@ -34,6 +34,7 @@ Protocol 2, saved file format 1.
 - The desktop window says what the engine's refusal means by its code, keeps the list while a search is refused, and shows the versions of both programs. <!-- L-DK-C1-1 -->
 - A question that gives up at its deadline leaves no thread behind, also through the older `ask`; it is told as "no answer from the engine", with what was waited for. <!-- L-DK-C3-3 -->
 - Protocol 2. A search text is read by one parser in the engine, and the answer says how, in its new field `read` (`kojast search` prints `read as: ...` after the rows). A sign outside quotes (`|`, `!`, `<`, `>`, `*`, `?`), a word with a colon (`ext:rs`), a full path and a part of a path are refused by name with the code `unsupported` until each is built, and no longer looked for as letters; in double quotes they are letters still. `kojast search --json` and `kojast status --json` pass an error of the engine on as a line of JSON with its `code`. <!-- L-DK-C3-4 -->
+- The engine that the desktop window starts with `--connect own`, or for a script without `--settings`, serves like any other, so `kojast search` can ask it. The window ends it when it closes. <!-- L-DK-C3b-1-1 -->
 
 ### Fixed
 
@@ -64,6 +65,9 @@ Protocol 2, saved file format 1.
 - In the desktop window, scrolling the rows that stay after a refused search no longer asks for the refused text, and the line above them says what is earlier: the text, the view or the order. <!-- L-DK-F1-1 -->
 - The window's help says that signs such as `*` are refused outside quotes and are plain letters in them. <!-- L-DK-F1-2 -->
 - On Windows, a file that a program saves through a short path (with a name such as `ALONGN~1` in it), by deleting or renaming the old one and making it anew, is no longer missing from the index (#128), but for folders that are set to heed case (#158). <!-- L-W45-4-1 -->
+- `kojast search` and `kojast status` say "no engine is running" only when that is known. While the only engine is still starting they wait for it, up to their 30 seconds, and then say so (#181); beside an engine of another version, or a file that cannot be read, they say that, with exit code 1 and no longer 3. <!-- L-W39-3-1 -->
+- In the library, `Client` and `ask` take a deadline of any length; `Duration::MAX` was a panic (#182). <!-- L-W39-3-2 -->
+- On Windows, if the folder in which engines are found is on a share that cannot be reached, that is said, and no longer "no engine is running" (#172). <!-- L-W39-3-3 -->
 
 ### Known
 
@@ -80,7 +84,7 @@ Faults and limits that a user can meet on this branch today. A number with # is 
 - On Linux, if what is mounted on a folder is unmounted and another folder of the same name is mounted there while the engine is busy, before it has read the table of mounts once, the change can be missed and the answer still says `complete` (#122). <!-- L-W30m-5 -->
 - On Linux, a device, a pipe or a socket that is mounted over a file, as containers do with `/dev/null`, is found with its kind, but its time of change is as it was last listed, and the answer still says `complete` and `live`. Its size is never given, as for every device (#132). <!-- L-W30m-3-1 -->
 - On Windows, a change made through a short name that was set by hand is still missed if the name was set before Kojast started, outside the watched folder, or among changes that the system lost; the answer then says `complete` (#141). <!-- L-W45-4 -->
-- On Windows, a file can still keep an old size, and the answer then says `complete`, if its short name was taken away and the program that did it kept the file open for longer (#142, #144), or if the name went to another file in between (#143). <!-- L-W45-7 -->
+- On Windows, a file can still keep an old size, and the answer then says `complete`, if its short name was taken away and the program that did it kept the file open for longer (#142, #144), if the name went to another file in between (#143), or if a program deletes a file in a folder above and keeps it open meanwhile (#206). <!-- L-W45-7 -->
 - On Windows, a file that a program saves through a short path can still be missing or keep an old size in rarer cases, and the answer then says `complete`: in a folder that is set to heed case (#158), if the program goes on writing through the handle with which it made and renamed the file (#157), if the disk fails for a moment when its folder is looked up (#170), or if files of one folder lose their short names at about the same time (#204). <!-- L-W45-8 -->
 - On Windows, a name such as `a\b` that appears beside a folder `a` while Kojast runs is not named, and the answer says `complete` until the folder that holds both is listed again (#154). <!-- L-W45-2-2 -->
 - On Windows, while many folders a second are made, used and removed in a folder with tens of thousands of files, answers stay `behind` and the engine uses most of one processor core (#153). <!-- L-W45-2-3 -->
@@ -91,6 +95,8 @@ Faults and limits that a user can meet on this branch today. A number with # is 
 - Two engines can serve one folder, or `kojast search` may not find the engine that runs, if two shells name different folders in `XDG_RUNTIME_DIR` or `LOCALAPPDATA`, if the system removes that folder when you sign out, or if one folder is mounted in two places (#164). Not tried.
 - If a part of the engine that lists folders fails, a program that asks sees only "the engine ended the connection too early". The engine's own output names the folder and the cause (#164). No case is known.
 - Drives with exFAT or FAT, Linux folders that are set to ignore case, and Windows without long paths were never tried (#164).
+- A window that is ended from outside leaves such an engine running. `--quit` ends it, and an ordinary later window uses it; but a later start with `--connect own` on the same folder has no engine until then (#218). After a script without `--settings` it has to be ended by hand (#211). <!-- L-DK-C3b-1-2 -->
+- The desktop window has no engine where an engine cannot serve: without a folder of the user's own for it, or on Windows with an administrator's rights. The page says why. <!-- L-DK-C3b-1-3 -->
 
 ## 0.1.0, 2026-12-31
 
