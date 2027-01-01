@@ -48,7 +48,9 @@ pub fn write_whole(file: &Path, text: &str) -> io::Result<()> {
         let why = format!("it is a link, and what it leads to is not to be had: {e}");
         io::Error::new(e.kind(), why)
     })?;
-    let file = led_to.as_deref().unwrap_or(file);
+    if let Some(target) = &led_to {
+        return std::fs::write(target, text);
+    }
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -56,12 +58,15 @@ pub fn write_whole(file: &Path, text: &str) -> io::Result<()> {
     beside.push(format!(".{}.new", std::process::id()));
     let written = empty_like(file, Path::new(&beside)).and_then(|mut new| {
         new.write_all(text.as_bytes())?;
+        #[cfg(unix)]
+        if let Ok(old) = std::fs::metadata(file) {
+            new.set_permissions(old.permissions())?;
+        }
         new.sync_all()
     });
     let moved = written.and_then(|()| std::fs::rename(&beside, file));
     if moved.is_err() {
         // Dropped: the error that it cannot be removed either. The first one is told.
-        drop(std::fs::remove_file(&beside));
     }
     moved
 }
@@ -69,14 +74,8 @@ pub fn write_whole(file: &Path, text: &str) -> io::Result<()> {
 /// Makes the file `beside`, with the rights of `file` on Linux, if there is one. It is given
 /// them while it is empty: nobody reads the text who could not read the old one.
 fn empty_like(file: &Path, beside: &Path) -> io::Result<File> {
-    let new = File::create(beside)?;
-    #[cfg(unix)]
-    if let Ok(old) = std::fs::metadata(file) {
-        new.set_permissions(old.permissions())?;
-    }
-    #[cfg(not(unix))]
     let _ = file;
-    Ok(new)
+    File::create(beside)
 }
 
 #[cfg(test)]

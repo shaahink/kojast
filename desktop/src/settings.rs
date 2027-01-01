@@ -231,17 +231,18 @@ fn put(value: &Value, text: &str) -> serde_json::Result<Standing> {
 pub fn write(file: &Path, kept: &Kept, before: &Kept) -> io::Result<()> {
     let fields = |kept| serde_json::from_str::<Map<_, _>>(&serde_json::to_string(kept)?);
     let (text, before) = match std::fs::read_to_string(file) {
-        Err(e) if e.kind() == ErrorKind::NotFound => ("{}".into(), Map::new()),
-        held => (held?, fields(before)?),
+        Err(e) if e.kind() == ErrorKind::NotFound => ("{}".into(), fields(before)?),
+        Err(_) => ("{}".into(), Map::new()),
+        Ok(held) => (held, fields(before)?),
     };
-    let (_, text) = understood(&text).map_err(|e| {
+    serde_json::from_str::<Texts>(&text).map_err(|e| {
         io::Error::other(format!(
             "the file is not understood and stays as it is: {e}"
         ))
     })?;
     let mut changed = fields(kept)?;
     changed.retain(|name, value| before.get(name) != Some(value));
-    let now = put(&Value::Object(changed), text)?;
+    let now = put(&Value::Object(changed), &text)?;
     folders::write_whole(file, &serde_json::to_string_pretty(&now)?)
 }
 
