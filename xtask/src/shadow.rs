@@ -75,10 +75,12 @@ fn say(watcher: &mut Watcher, when: &str) -> Result<Value> {
 }
 
 /// Texts that match much, little and nothing, one with a quoted space, and some in the case
-/// that a name does not have, with letters that are not ASCII too.
+/// that a name does not have, with letters that are not ASCII too. The last has a sign in
+/// quotes, which is looked for as a letter: refused, it would be an error line and no answer.
 #[rustfmt::skip]
-const TEXTS: [&str; 11] = [
+const TEXTS: [&str; 12] = [
     "", "e", "1", "d 1", ".js", "zqxjkvbw", "\"a b\"", "READ me", "\u{e4}", "\u{c4}RGER", "\u{424}",
+    "\"!\" e",
 ];
 
 /// The number of different questions for one seed.

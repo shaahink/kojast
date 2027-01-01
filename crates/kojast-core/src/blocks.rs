@@ -25,7 +25,7 @@ mod check;
 #[cfg(test)]
 pub(crate) mod fault;
 #[cfg(test)]
-mod random;
+pub(crate) mod random;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -502,7 +502,9 @@ impl Blocks {
         }
         match self.blocks_mut().get_mut(block) {
             // In place and with room to grow, as many come one after the other.
-            Some(block) if at == block.len() && has_room(block) => {
+            Some(block)
+                if at == block.len() && has_room(block) && !crate::fault::BLOCKS_DROP_NEW =>
+            {
                 Arc::make_mut(block).push(depth, &name, entry);
                 self.count(1);
             }
@@ -539,6 +541,7 @@ impl Blocks {
     /// Removes the entries from one place to another.
     fn take_out(&mut self, from: Place, to: Place) {
         if from < to {
+            crate::fault::blocks_remove(|| self.list[from.0].name(from.1).collect());
             let run = Vec::new();
             self.swap(&[], 0, &[Swap { from, to, run }]);
         }
@@ -562,6 +565,11 @@ impl Blocks {
         for swap in swaps {
             self.copy(&mut builder, done, swap.from);
             for (name, entry) in &swap.run {
+                // The one place of this fault: `insert` leaves its shorter way when it is on.
+                let is_new_file = self.changes.is_some() && entry.kind != Kind::Folder;
+                if is_new_file && crate::fault::blocks_drop(name.exact) {
+                    continue;
+                }
                 builder.push(folder, depth, name, *entry);
             }
             new += swap.run.len();

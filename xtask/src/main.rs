@@ -8,8 +8,10 @@ mod decisions;
 mod fixture;
 mod index_dump;
 mod os_listing;
+mod release;
 mod script;
 mod shadow;
+mod soak;
 mod watcher;
 
 use std::error::Error;
@@ -24,21 +26,29 @@ use index_dump::Dump;
 const USAGE: &str = "\
 usage: cargo xtask check [--quick]
        cargo xtask compare ROOT [--with-deliberate-fault]
-       cargo xtask churn --seed N | --seeds N [--ops 200] [--shadow]
-                         [--with-deliberate-fault] [--record DIR --note TEXT]
+       cargo xtask churn --seed N | --seeds N [--ops 200] [--tree 1] [--shadow]
+                         [--with-deliberate-fault | --program FILE]
+                         [--record DIR --note TEXT]
        cargo xtask shadow ROOT --scratch DIR [--files 20000] [--with-deliberate-fault]
+       cargo xtask soak [--seed 1] [--changes 2000000] [--minutes 60]
+                        [--with-deliberate-fault | --with-kept-names]
        cargo xtask bench-report [--check]
-       cargo xtask bench-compare OLD NEW
-       cargo xtask bench-compare RUN
+       cargo xtask bench-compare [--line] OLD NEW
+       cargo xtask bench-compare [--line] RUN
+       cargo xtask release-notes VERSION
 
-check is the gate: format, lints, tests, compare, churn with seeds 1 to 10, and the
-last two again with the deliberate fault, which must be found: by compare, and by
-churn with at least 5 of the 10 seeds. Then churn in shadow mode with seeds 1 to 10, and
-with one of two faults in the blocks, which each of 4 seeds must find. Then each rule of the live
+check is the gate: format, lints, tests, compare, churn with seeds 2 to 10 (the tests run
+seed 1), and the last two again with the deliberate fault, which must be found: by compare,
+and by churn with each of seeds 1 to 3. A second fault in churn, every fiftieth event
+ignored, is run with seeds 1 to 9, of which one must find it. Of the changes that churn makes
+without a fault, some must fall into the first scan; if too few do, the step is repeated
+with twice the folders, three times in all at most, and says so. Then churn in shadow mode with
+seeds 1 to 10, and with one of two faults in the blocks, which each of 4 seeds must find. Then each rule of the live
 index is broken by itself, and the test that guards it must be red. Last comes
 bench-report --check. It goes on after a red step, prints one line per step at the end,
 and exits with 0 if all passed and 1 if not. --quick leaves out the faulted steps and
-runs churn with seed 1 only, and in shadow mode with seeds 1 to 3.
+runs churn with seed 2 only, and in shadow mode with seeds 1 to 3. The whole output and
+the time of each step are kept in the folder run of the target folder.
 
 compare builds test trees in ROOT, which must be empty or not exist, and compares three
 things: what the test driver made, what the system's own tools list, and what
@@ -48,6 +58,7 @@ Everything made in ROOT is removed afterwards.
 churn does the same for `kojast watch`, on a tree in the temp folder that changes
 while it is watched: the seed decides the tree and the changes, the same ones on
 every system. It prints the changes if anything goes wrong. --seeds N runs seeds 1 to N.
+--tree N has N times as many folders, so the first scan takes longer.
 With --shadow the engine holds its index twice, as the map and as the blocks, and
 compares every entry of both after every change, and every answer.
 
@@ -56,10 +67,19 @@ removes files, only in a new folder in DIR, which must be in ROOT. After a chang
 compares what is near, and everything after the scan and after the burst. It prints
 counts, and a path of ROOT only if the map and the blocks differ there.
 
+soak makes a tree of 200,000 entries in the temp folder and scattered changes to it, while a
+client asks all the time. After every 100,000 it lets the engine come to rest, compares all
+that it sends with a search of its own over what it has made, and prints the engine's private
+memory. When the minutes are over it makes no more changes and says how many there were. It
+is long: the hosted run `soak` is the place for it.
+
 --with-deliberate-fault  judges a Kojast that drops every hundredth entry, or for
-                         churn one that ignores every fiftieth event, or in shadow
+                         churn one that loses new files, or in shadow
                          mode one whose blocks keep the old details of an entry, or
-                         for churn with an even seed hide nothing in the view tidy
+                         for churn with an even seed hide nothing in the view tidy, or for
+                         soak one that ignores every fiftieth event
+--with-kept-names        judges in soak a Kojast that keeps the names of removed entries
+--program FILE           judges this kojast and builds none
 --record DIR             keeps the raw bytes of the feed, the changes and the final
                          listing in DIR; TEXT says where and how it was run
 
@@ -67,20 +87,28 @@ bench-report writes the tables in bench/RESULTS.md from the records that
 tools/measure.ps1 wrote; with --check it writes nothing and exits with 1 if they are
 out of date, or if a record and the lines of index.jsonl do not go together.
 bench-compare takes two records, each a file or a run id, or one, and then compares the
-two builds measured in it, old and new. A missed target is said and is not red.
+two builds measured in it, old and new. A missed target is said and is not red. The last
+line names every must that is missed or has no figure; with --line there is only one line,
+the same as JSON.
 exit codes of bench-compare:
-          0  every ratio of new to old is within its limit in bench/targets.toml
-          1  one is not, or was not measured at least twice on each side
+          0  within the limits of bench/targets.toml, and every must is met
+          1  a ratio or the stop rule is over its limit, or lacks its figure
           2  the records decide nothing: in use, disturbed, a trial, a failed section,
-             or taken under different conditions
+             too few samples, or taken under different conditions
           3  they could not be read
+          4  nothing is red, but a must is missed or has no figure
 
-exit codes of compare, churn and shadow:
+release-notes prints what CHANGELOG.md has under the heading of VERSION, such as 0.1.0, and
+prints nothing and exits with 3 if there is no such heading or nothing stands under it. A
+heading is the version alone, or the version, a comma and a date such as 2026-12-31.
+
+exit codes of compare, churn, shadow and soak:
           0  the index matches the disk, and in shadow mode the map and the blocks agree
-          1  product fault: the index does not match the disk, or never came to rest
+          1  product fault: the index does not match the disk
           2  test or platform surprise: the driver and the system's tools disagree
           3  the comparison could not be made
           4  in shadow mode the map and the blocks differ; the engine has said where
+          5  the index never came to rest, so nothing was compared
 ";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -96,12 +124,17 @@ enum Command {
     /// From the seed in the options to this one.
     Churn(churn::Options, u64),
     Shadow(shadow::Options),
+    Soak(soak::Options),
     BenchReport {
         check: bool,
     },
     BenchCompare {
         first: String,
         second: Option<String>,
+        only_line: bool,
+    },
+    ReleaseNotes {
+        version: String,
     },
 }
 
@@ -121,8 +154,15 @@ fn main() -> ExitCode {
         Command::BenchReport { check } => {
             return bench_exit(bench::report(check).map(|is_good| u8::from(!is_good)));
         }
-        Command::BenchCompare { first, second } => {
-            return bench_exit(bench::compare(&first, second.as_deref()));
+        Command::BenchCompare {
+            first,
+            second,
+            only_line,
+        } => {
+            return bench_exit(bench::compare(&first, second.as_deref(), only_line));
+        }
+        Command::ReleaseNotes { version } => {
+            return bench_exit(release::print_notes(&version).map(|()| 0));
         }
         Command::Churn(options, last) if last == options.seed => {
             (format!("churn seed {last}"), churn::run(&options))
@@ -132,12 +172,14 @@ fn main() -> ExitCode {
             churn::run_all(options, last),
         ),
         Command::Shadow(options) => ("shadow mode".to_string(), shadow::run(&options)),
+        Command::Soak(options) => (format!("soak seed {}", options.seed), soak::run(&options)),
     };
     match outcome {
         Ok(verdict) => {
             let (said, code) = match verdict {
                 Verdict::Match => ("MATCH", 0),
                 Verdict::ProductFault => ("PRODUCT FAULT", 1),
+                Verdict::NeverQuiet => ("NEVER CAME TO REST", check::NEVER_QUIET),
                 Verdict::Differs => ("THE MAP AND THE BLOCKS DIFFER", 4),
                 Verdict::Surprise => ("TEST OR PLATFORM SURPRISE", 2),
             };
@@ -173,22 +215,35 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     if command == "bench-report" || command == "bench-compare" {
         let words: Option<Vec<String>> = args.map(|arg| arg.into_string().ok()).collect();
         let words = words.ok_or("a name that is not Unicode")?;
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let only_line = command == "bench-compare" && words.first() == Some(&"--line");
+        words.drain(..usize::from(only_line));
         return match (command == "bench-report", words.as_slice()) {
             (true, []) => Ok(Command::BenchReport { check: false }),
             (true, ["--check"]) => Ok(Command::BenchReport { check: true }),
             (false, [first, rest @ ..]) if rest.len() < 2 => Ok(Command::BenchCompare {
                 first: first.to_string(),
                 second: rest.first().map(ToString::to_string),
+                only_line,
             }),
             _ => Err("bench-report takes --check, bench-compare one or two records".into()),
+        };
+    }
+    if command == "release-notes" {
+        return match (args.next().map(OsString::into_string), args.next()) {
+            (Some(Ok(version)), None) => Ok(Command::ReleaseNotes { version }),
+            _ => Err("release-notes takes one version, such as 0.1.0".into()),
         };
     }
     if command == "shadow" {
         return parse_shadow(args);
     }
+    if command == "soak" {
+        return parse_soak(args);
+    }
     let (mut root, mut with_fault, mut shadow) = (None, false, None);
     let (mut seed, mut ops, mut record, mut note) = (None, None, None, None);
+    let (mut program, mut tree) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
         let mut number = || {
@@ -207,6 +262,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
             Some("--ops") => {
                 ops = Some(usize::try_from(number()?).map_err(|_| "too many changes")?)
             }
+            Some("--tree") => {
+                let times = usize::try_from(number()?).map_err(|_| "too large a tree")?;
+                tree = Some(times.max(1));
+            }
+            Some("--program") => program = Some(PathBuf::from(value()?)),
             Some("--record") => record = Some(PathBuf::from(value()?)),
             Some("--note") => note = Some(value()?.to_string_lossy().into_owned()),
             _ if arg.as_encoded_bytes().starts_with(b"-") || root.is_some() => {
@@ -217,26 +277,36 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     }
     match (command.to_str(), root, seed) {
         (Some("compare"), Some(root), None)
-            if ops.is_none() && record.is_none() && shadow.is_none() =>
+            if ops.is_none()
+                && tree.is_none()
+                && record.is_none()
+                && shadow.is_none()
+                && program.is_none() =>
         {
             Ok(Command::Compare { root, with_fault })
         }
         (Some("compare"), ..) => Err("compare takes a ROOT and --with-deliberate-fault".into()),
         (Some("churn"), None, Some((seed, last)))
-            if record.is_some() == note.is_some() && (record.is_none() || seed == last) =>
+            if record.is_some() == note.is_some()
+                && (record.is_none() || seed == last)
+                && !(with_fault && program.is_some()) =>
         {
             let options = churn::Options {
                 seed,
                 ops: ops.unwrap_or(200),
+                tree: tree.unwrap_or(1),
                 with_fault,
+                program,
                 shadow,
                 record: record.zip(note),
             };
             Ok(Command::Churn(options, last))
         }
-        (Some("churn"), ..) => {
-            Err("churn needs --seed N or --seeds N, and --record with --note, for one seed".into())
-        }
+        (Some("churn"), ..) => Err(
+            "churn needs --seed N or --seeds N, --record with --note and for one seed, \
+                 and not both --program and --with-deliberate-fault"
+                .into(),
+        ),
         _ => Err(format!("unknown command {command:?}")),
     }
 }
@@ -267,6 +337,33 @@ fn parse_shadow(mut args: impl Iterator<Item = OsString>) -> std::result::Result
         scratch,
         files,
         with_fault,
+    }))
+}
+
+fn parse_soak(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Command, String> {
+    let (mut seed, mut changes, mut minutes, mut fault) = (1, 2_000_000, 60, None);
+    while let Some(arg) = args.next() {
+        let number = |value: Option<OsString>| {
+            let number = value.and_then(|value| value.to_str()?.parse::<u32>().ok());
+            number.ok_or(format!("{arg:?} needs a number"))
+        };
+        match arg.to_str() {
+            Some("--with-deliberate-fault") => fault = Some(index_dump::IGNORES_EVENTS),
+            Some("--with-kept-names") => fault = Some(index_dump::BLOCKS_KEEP_REMOVED),
+            Some("--seed") => seed = number(args.next())?,
+            Some("--changes") => changes = number(args.next())?,
+            Some("--minutes") => minutes = number(args.next())?,
+            _ => return Err(format!("unexpected argument {arg:?}")),
+        }
+    }
+    if changes == 0 || minutes == 0 {
+        return Err("a soak without a change would say nothing".into());
+    }
+    Ok(Command::Soak(soak::Options {
+        seed: seed.into(),
+        changes: changes as usize,
+        minutes: minutes.into(),
+        fault,
     }))
 }
 

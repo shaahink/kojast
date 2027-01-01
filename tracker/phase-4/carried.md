@@ -70,7 +70,7 @@ As listed on 2026-12-30: 33 bugs, numbers 34 to 66, and issue 70.
 | 51 the work behind a refused answer | W26d1 |
 | 52 Linux, the engines' folder | W42b, later in the list |
 | 53, 59, 60, 61, 64 the pipe and its client | W42a, later in the list |
-| 54 a rename refused while Kojast looks | No task; into "Known" at a mark |
+| 54 a rename refused while Kojast looks | No task; in "Known" since fold 12 |
 | 55 saving and reading at once, 56 a saved index from another system | No task; N2 names both for the new file |
 | 57 the root unnamed while it is tried again | W30b |
 | 58 a name that stays failed | W30d, if inside its size |
@@ -81,7 +81,7 @@ As listed on 2026-12-30: 33 bugs, numbers 34 to 66, and issue 70.
 
 ## 3. The three lists that are not issues
 
-Drawn up with the issues on 2026-12-30, from the same sources.
+Drawn up with the issues on 2026-12-30, from the same sources. Their text is in `three-lists.md`, beside this file.
 
 **(a) Targets missed.**
 
@@ -104,9 +104,9 @@ Drawn up with the issues on 2026-12-30, from the same sources.
 | 1 "churn, faulted" red by chance (X55); 3, 4, 5 tests red under load (X45, X65) | T3. Until it lands, the exception in the plan's section 10 |
 | 2 the burst figure that wobbles (X20) | Judged at each mark with six bursts of 20,000; if one build against itself is not within a fifth, the row decides nothing and says so |
 | 6 `a_bad_file_costs_only_its_own_engine` (X12) | W42b, later in the list |
-| 7 churn hardly sees a fault in two rules (X32); 10 two questions never asked in shadow mode | Not in this run |
-| 8 packing in several steps hardly met; 11 depths checked once | W40s compares the rows through two million changes; the rest with the full soak |
-| 9 what the random check no longer sees (X53) | Not in this run; with the full soak |
+| 7 churn hardly sees a fault in two rules (X32); 10 two questions never asked in shadow mode | #163 |
+| 8 packing in several steps hardly met; 11 depths checked once | W40s compares the rows through two million changes; the rest with the full soak, #166 |
+| 9 what the random check no longer sees (X53) | #163; it does not need the soak |
 | 12 faulted rules switched on in `kojast` checked as text (X48); 17 the full gate runs by itself only from `main` (X9) | T4 |
 | 13 `bench-compare` says "within the limits" with musts missed (X41) | T5, later in the list; until then the table is read |
 | 14 the ignored test of the short name | W45 |
@@ -119,19 +119,21 @@ Drawn up with the issues on 2026-12-30, from the same sources.
 
 | Point | Where it goes |
 |---|---|
-| 1 a file made a moment ago and `complete` | Into "Known" at a mark; waiting until caught up is not in this run |
-| 2, 4, 5, 9 | Accepted and written down already |
+| 1 a file made a moment ago and `complete` | In "Known" since fold 12 (#164); waiting until caught up is not in this run, #168 |
+| 2, 5 | Accepted and written down already |
+| 4, 9 | Accepted; in "Known" since fold 12 (#164) |
 | 3 `é` | E6, last in the list |
 | 6 a program started by an administrator from Git Bash | W42a's reader |
-| 7 a write through a memory map on Windows | W45, if inside its size |
-| 8 other drives and file systems | Not in this run |
-| 10 a lister that panics closes the connection without a reason | W30b's reader |
+| 7 a write through a memory map on Windows | W45 landed without it; #165 |
+| 8 other drives and file systems | Not in this run; in "Known" since fold 12 (#164) |
+| 10 a lister that panics closes the connection without a reason | W30b landed, and its notes do not name the point; in "Known" since fold 12 (#164) |
 | 11 a folder deleted under a name like a short one | W45's notes; no repair |
 | 12, 13 the listers' queue | W28b, last in the list |
-| 14 `kojast index` calls a passing error a refusal | W30a, if inside its size |
-| 15, 16 | Recorded in `tracker/phase-4/findings.md` by the opening; no task |
+| 14 `kojast index` calls a passing error a refusal | done by W30a |
+| 15 a folder swapped for a link while `kojast index` walks | #162 |
+| 16 a folder above the indexed one that cannot be renamed, Windows | #164, where one try is asked for |
 | 17 two points of the security review that are in no findings file | W42a's reader |
-| 18 the check of depths during packing | With the full soak |
+| 18 the check of depths during packing | With the full soak, #166 |
 
 ## 4. What the desktop window asked of the engine
 
@@ -140,8 +142,8 @@ From `desktop/README.md`, "What the window needs from the engine and does not ha
 | Wanted | Where it goes |
 |---|---|
 | The engine's own time for an answer | Not in this run: diagnostics |
-| The length and the start of the first scan in `status` | Not in this run: diagnostics |
-| The engine's process id or memory in `status` | Not in this run: diagnostics. Its version comes with V1 |
+| The length and the start of the first scan in `status` | Done by DK-E6 (`41aed0c`) |
+| The engine's process id or memory in `status` | The process: done by DK-E6 (`41aed0c`). The memory: not in this run. Its version came with V1-2 |
 | An offset or a continuation for a search | N1 |
 | Orders by name and by time, and both directions | E1, N1 |
 | Matching the path, wildcards, "or" and "not" | E2, N1; wildcards E3, later in the list. Regular expressions: issue 70 |
@@ -150,5 +152,5 @@ From `desktop/README.md`, "What the window needs from the engine and does not ha
 | The words of a query, or the matched ranges of a name | N1 |
 | A kind of refusal that a program can read | W26d1 (the code for "too large") |
 | The count of what a scan will find | Not in this run: diagnostics. The engine does not know it; N2 says what a start from a saved index could say |
-| A typed client in the library, with the first line and exact paths | W39, later in the list |
+| A typed client in the library, with the first line and exact paths | Done by W39 (`41aed0c`) |
 | Serving a saved index | N2 |

@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::answers::State;
+use kojast::State;
 
 /// How long the first scan took: no less than one and no more than the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl Scanned {
     }
 }
 
-/// Follows the answers of an engine from its first line on, to tell how long its first
+/// Follows the answers of an engine from its first one on, to tell how long its first
 /// scan took.
 #[derive(Clone, Copy, Debug)]
 pub struct ScanClock {

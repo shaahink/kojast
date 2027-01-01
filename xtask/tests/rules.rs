@@ -17,6 +17,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// The files with `unsafe` in them. A new one is a decision.
 const WITH_UNSAFE: &[&str] = &[
+    "crates/kojast/src/counts.rs",
     "crates/kojast/src/feed/windows_calls.rs",
     "crates/kojast/src/serve/windows_calls.rs",
 ];
@@ -31,16 +32,16 @@ const WITH_CFG: &[&str] = &[
     "crates/kojast/src/feed.rs", "crates/kojast/src/lister.rs",
     "crates/kojast/src/main.rs", "crates/kojast/src/serve.rs",
     "crates/kojast/src/serve/tests.rs", "crates/kojast/src/store.rs",
-    "crates/kojast/tests/acceptance.rs",
+    "crates/kojast/tests/acceptance.rs", "crates/kojast/tests/client.rs",
     "crates/kojast/tests/denied/mod.rs",
     "crates/kojast/tests/disk_facts.rs", "crates/kojast/tests/inotify_facts.rs",
-    "crates/kojast/tests/map_facts.rs",
+    "crates/kojast/tests/map_facts.rs", "crates/kojast/tests/mount_facts.rs",
     "crates/kojast/tests/serve.rs", "crates/kojast/tests/serve_facts.rs",
     "crates/kojast/src/engine.rs",
     "crates/kojast/tests/watch.rs", "crates/kojast/tests/windows_facts.rs",
     "xtask/src/churn.rs", "xtask/src/decisions.rs", "xtask/src/fixture.rs",
     "xtask/src/index_dump.rs", "xtask/src/main.rs", "xtask/src/os_listing.rs",
-    "xtask/src/watcher.rs", "xtask/tests/listing_facts.rs",
+    "xtask/tests/listing_facts.rs",
 ];
 
 /// Folders whose files are not in the repository.

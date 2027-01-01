@@ -7,7 +7,7 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 ## 2026-12-29, from the owner, as they came to mind
 
 - **Security audit.**
-  Exists: the rules on privilege and on pipes that only one user can open (`reports/Design proposal 2026-12-28.md` sections 3 and 4); three `unsafe` blocks waiting for the owner's review (`TRACKER.md`, "For the owner"); W16 adds the first pipe and socket. No audit has been done.
+  Exists: the rules on privilege and on pipes that only one user can open (`reports/Design proposal 2026-12-28.md` sections 3 and 4); three `unsafe` blocks waiting for the owner's review (`tracker/phase-3.md`, "For the owner"); W16 adds the first pipe and socket. No audit has been done.
 - **AI-agent friendly.**
   Exists: agents are named as first-class users (`reports/Design proposal 2026-12-28.md` section 1 and 9; `reports/Research before the build, 2026-12.md` section 5c); answers that say whether they are complete, are cut to a limit and give the total (W11, W12). Not done: the trial with a real agent (experiment 5), scopes, the MCP server.
 - **Seamless install on all platforms.**
@@ -23,7 +23,7 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 - **Multi tab?**
   Exists: nothing. A question for the interface.
 - **Insights from the data: file and folder sizes, cleaning options and the like.**
-  Exists: largest files by size order; the owner's requirement that folder totals come first after the skeleton (`TRACKER.md`, "Owner's requirements to carry forward"); the `tidy` view already counts what build and package folders hold (W19), which is most of a "what can I clean" answer.
+  Exists: largest files by size order; the owner's requirement that folder totals come first after the skeleton (`tracker/week-2.md`, "Owner's requirements to carry forward"); the `tidy` view already counts what build and package folders hold (W19), which is most of a "what can I clean" answer.
 - **A tool mindset, with scoping.**
   Exists: scope as a rule of the protocol (`reports/Design proposal 2026-12-28.md` section 9); the views of W19. Not built: limiting a client to named roots, "this project" as a scope.
 - **Consistency and modularity.**
@@ -44,7 +44,7 @@ Each entry keeps the owner's words, then what already exists on it, so nobody st
 ## 2026-12-29, evening, from the owner
 
 - **Connect to other sub systems and resources like VPS, Docker, VM etc.**
-  Exists: one engine serves one root on one machine to its own user; remote access and several roots in one engine are left out of W16 on purpose (`reports/Design note, asking the running engine.md`, section 9), and there is no network port (`reports/Design proposal 2026-12-28.md` section 3). The Linux engine already runs inside a container for the tests. Known traps: file-change events do not arrive reliably for folders mounted from Windows into a container (`TRACKER.md`, "Running on both systems"), and nothing yet marks a network or other mounted folder inside a root as one whose changes may go unseen. Not thought about yet: an engine on the other side (a server over SSH, inside a container or a virtual machine, WSL) that is asked from here with the same one-line protocol; container volumes and virtual disks that are not mounted; one search across several such engines, with each answer saying where it came from and how far it can be trusted.
+  Exists: one engine serves one root on one machine to its own user; remote access and several roots in one engine are left out of W16 on purpose (`reports/Design note, asking the running engine.md`, section 9), and there is no network port (`reports/Design proposal 2026-12-28.md` section 3). The Linux engine already runs inside a container for the tests. Known traps: file-change events do not arrive reliably for folders mounted from Windows into a container (`tracker/week-2.md`, "Running on both systems"), and nothing yet marks a network or other mounted folder inside a root as one whose changes may go unseen. Not thought about yet: an engine on the other side (a server over SSH, inside a container or a virtual machine, WSL) that is asked from here with the same one-line protocol; container volumes and virtual disks that are not mounted; one search across several such engines, with each answer saying where it came from and how far it can be trusted.
 
 ## From the run of 2026-12-29
 

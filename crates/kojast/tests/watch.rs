@@ -323,15 +323,11 @@ mod on_a_real_tree {
         }
     }
 
-    /// X29 of phase three, a known wrong answer, kept here until it is repaired: a change
-    /// made through a short name that was set by hand is missed, and the answer says
-    /// `complete` and `live`. When this test is red the answer is right, and the test is
-    /// to be turned round. The records are as in
+    /// X29 of phase three, repaired by W45. The records are as in
     /// `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`.
     #[cfg(windows)]
     #[test]
-    #[ignore = "X29: pins a wrong answer that is known and not repaired yet"]
-    fn a_change_through_a_short_name_set_by_hand_is_missed() -> TestResult {
+    fn a_change_through_a_short_name_set_by_hand_is_followed() -> TestResult {
         let folder = new_folder()?;
         let root = folder.join("root");
         fs::write(root.join("written long name.text"), "x")?;
@@ -361,9 +357,9 @@ mod on_a_real_tree {
         let entries = answer["results"].as_array().ok_or("no results")?;
         let find = |path: &str| entries.iter().find(|entry| entry["path"] == path);
         let written = find("written long name.text").ok_or("not found")?;
-        assert_eq!(written["size"], 1, "it has five bytes");
-        assert!(find("deleted long name.text").is_some(), "it is gone");
-        assert!(find(r"a long folder name\new").is_none(), "it is there");
+        assert_eq!(written["size"], 5);
+        assert!(find("deleted long name.text").is_none(), "it is gone");
+        assert!(find(r"a long folder name\new").is_some(), "it is there");
         Ok(())
     }
 
@@ -544,8 +540,54 @@ mod on_a_real_tree {
         Ok(())
     }
 
-    /// The bytes of version 1 of the protocol. The fields are named in the order in which
-    /// the type of the request has them.
+    /// DK-E2a. What a text holds that is not built is an error with the code `unsupported`,
+    /// byte for byte, on the engine's own input as for a client; the same letters in quotes
+    /// are looked for, and the answer names them.
+    #[test]
+    fn what_is_not_built_is_an_error_with_its_code_and_in_quotes_it_is_letters() -> TestResult {
+        let mut watch = Watch::start()?;
+        let in_quotes = "in quotes it is looked for as letters";
+        for (line, error) in [
+            ("search a|b", format!("| (or) is not built; {in_quotes}")),
+            (
+                r#"{"search":"file ext:rs"}"#,
+                format!("ext: (an ending) is not built; {in_quotes}"),
+            ),
+            (
+                "search regex:x",
+                format!("regex: is not built; {in_quotes}"),
+            ),
+            (
+                "search *.rs",
+                format!("*.rs (names that end so) is not built; {in_quotes}"),
+            ),
+            (
+                "search src/main",
+                format!("src/main (a part of a path) is not built; {in_quotes}"),
+            ),
+            (
+                "search /srv/dir file",
+                "below a folder is not built: /srv/dir".to_string(),
+            ),
+            (
+                r#"search "/srv/my dir" file"#,
+                "below a folder is not built: /srv/my dir".to_string(),
+            ),
+        ] {
+            let expected = format!(r#"{{"error":"{error}","code":"unsupported"}}"#);
+            assert_eq!(watch.ask(line)?, expected, "{line}");
+        }
+        // It goes on.
+        let answer = watch.ask(r#"search "a|b" FILE"#)?;
+        let answer: serde_json::Value = serde_json::from_str(&answer)?;
+        let words = serde_json::json!(["file", "a|b"]);
+        assert_eq!(answer["read"]["words"], words, "{answer}");
+        assert_eq!(answer["total"], 0, "{answer}");
+        Ok(())
+    }
+
+    /// The bytes of version 1 of the protocol, which version 2 keeps. The fields are named
+    /// in the order in which the type of the request has them.
     #[test]
     fn each_error_is_byte_for_byte_that_of_version_1() -> TestResult {
         let mut watch = Watch::start()?;

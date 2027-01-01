@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::mem::MaybeUninit;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use denied::Denied;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
+use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -313,6 +314,37 @@ fn a_folder_whose_parent_was_moved_says_nothing() -> TestResult {
     Ok(())
 }
 
+/// So "not found" below a root that is held says nothing about what is above it.
+#[test]
+fn a_folder_that_is_held_is_read_and_watched_wherever_it_is() -> TestResult {
+    let probe = Probe::new()?;
+    probe.folder("above")?;
+    let folder = probe.folder("above/d")?;
+    probe.folder("above/d/sub")?;
+    fs::write(folder.join("f"), "x")?;
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let held = rustix::fs::open(&folder, flags, Mode::empty())?;
+    let way = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd()));
+    let own = probe.watch(&way.join(""))?;
+    let look = || -> TestResult {
+        assert_eq!(fs::read_dir(way.join(""))?.count(), 2);
+        assert_eq!(fs::symlink_metadata(way.join("f"))?.len(), 1);
+        assert!(!fs::exists(way.join("none"))?);
+        // The same numbers as before, so these are the same folders.
+        assert_eq!(probe.watch(&way.join(""))?, own);
+        Ok(())
+    };
+    look()?;
+    let sub = probe.watch(&way.join("sub"))?;
+    fs::rename(probe.at("above"), probe.at("moved"))?;
+    look()?;
+    assert_eq!(probe.watch(&way.join("sub"))?, sub);
+    let denied = Denied::listing(probe.at("moved"))?;
+    look()?;
+    drop(denied);
+    Ok(())
+}
+
 #[test]
 fn a_change_of_access_is_reported_by_the_parent_and_by_the_folder() -> TestResult {
     let probe = Probe::new()?;
@@ -337,6 +369,55 @@ fn a_folder_that_cannot_be_read_or_is_a_link_cannot_be_watched() -> TestResult {
     assert_eq!(probe.watch(&probe.at("gone")), Err(Errno::NOENT));
     let _denied = Denied::listing(&folder)?;
     assert_eq!(probe.watch(&folder), Err(Errno::ACCESS));
+    Ok(())
+}
+
+/// What inotify(7) says of `/proc`, `/sys` and network file systems, shown on the one that every
+/// Linux has: it reports what a program does to a file by its name, and not what comes about in
+/// another way.
+#[test]
+fn a_program_that_starts_brings_no_event_about_its_folder_in_proc() -> TestResult {
+    let probe = Probe::new()?;
+    probe.watch(Path::new("/proc"))?;
+    let mut child = std::process::Command::new("sleep").arg("60").spawn()?;
+    let folder = Path::new("/proc").join(child.id().to_string());
+    let (is_there, seen) = (folder.is_dir(), probe.short());
+    child.kill()?;
+    child.wait()?;
+    assert!(is_there, "{folder:?}");
+    assert_eq!(seen?, []);
+    assert!(!folder.exists());
+    assert_eq!(probe.short()?, [], "when it has ended");
+    Ok(())
+}
+
+/// inotify(7) says that this one cannot be watched either. It can.
+#[test]
+fn a_new_terminal_is_reported_in_dev_pts() -> TestResult {
+    let probe = Probe::new()?;
+    let watch = probe.watch(Path::new("/dev/pts"))?;
+    let _terminal = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/ptmx")?;
+    let seen = probe.short()?;
+    let is_new =
+        |(wd, mask, _): &(i32, ReadFlags, String)| *wd == watch && mask.contains(ReadFlags::CREATE);
+    assert!(seen.iter().any(is_new), "{seen:?}");
+    Ok(())
+}
+
+/// The numbers are those of statfs(2). All that lies on one file system has the same.
+#[test]
+fn a_folder_says_on_what_kind_of_file_system_it_lies() -> TestResult {
+    let kind = |path: &Path| rustix::fs::statfs(path).map(|about| about.f_type);
+    assert_eq!(kind(Path::new("/proc"))?, 0x9FA0);
+    assert_eq!(kind(Path::new("/proc/self"))?, 0x9FA0);
+    assert_eq!(kind(Path::new("/sys"))?, 0x6265_6572);
+    let probe = Probe::new()?;
+    let folder = probe.folder("d")?;
+    assert_eq!(kind(&folder)?, kind(&probe.root)?);
+    assert!(![0x9FA0, 0x6265_6572].contains(&kind(&folder)?));
     Ok(())
 }
 
@@ -408,6 +489,20 @@ fn equal_events_in_a_row_are_joined_until_they_are_read() -> TestResult {
         file.write_all(b"x")?;
         file.write_all(b"x")?;
         assert_eq!(probe.short()?, modified);
+    }
+    Ok(())
+}
+
+/// Any program can write to it at any moment, so there can be more than was made here.
+#[test]
+fn each_write_to_a_device_is_reported_to_a_watch_of_it() -> TestResult {
+    let probe = Probe::new()?;
+    let null = Path::new("/dev/null");
+    let wd = inotify::add_watch(&probe.fd, null, MASK.difference(WatchFlags::ONLYDIR))?;
+    let mut device = OpenOptions::new().write(true).open(null)?;
+    for _ in 0..3 {
+        device.write_all(b"x")?;
+        assert!(probe.short()?.contains(&row(wd, ReadFlags::MODIFY, "")));
     }
     Ok(())
 }

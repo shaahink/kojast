@@ -20,7 +20,10 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use calls::{Changes, open_to_ask, path_of};
+use calls::{
+    Changes, begin_to_strip, delete_by, heeds_case, id_of, no_case_if_unknown, open_to_ask,
+    path_of, rename_by, strip_by, to_rename_by,
+};
 use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -331,7 +334,8 @@ fn a_move_to_another_folder_is_removed_and_added() -> TestResult {
 }
 
 /// A name is reported as the program that made the change spelled it, if that was the
-/// short one, and this holds for every folder on the way too. Any case of it.
+/// short one, and this holds for every folder on the way too. In capitals, whatever case the
+/// program used.
 #[test]
 fn a_change_through_a_short_name_is_reported_under_the_short_name() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| {
@@ -350,6 +354,11 @@ fn a_change_through_a_short_name_is_reported_under_the_short_name() -> TestResul
     fs::remove_file(probe.at(r"ALONGF~1\ALONGF~1.TEX"))?;
     let seen = probe.all()?;
     assert!(has(&seen, Added, r"ALONGF~1\new"));
+    assert!(
+        !seen
+            .iter()
+            .any(|(_, name)| name.to_string_lossy().contains("alongf"))
+    );
     assert!(has(&seen, Modified, r"ALONGF~1\ALONGF~1.TEX"));
     assert!(has(&seen, Removed, r"ALONGF~1\ALONGF~1.TEX"));
     assert!(
@@ -451,6 +460,15 @@ fn a_change_of_access_is_a_modified_folder_but_not_for_the_root() -> TestResult 
     );
     assert_eq!(removed.len(), 1);
     Ok(())
+}
+
+/// A fact about Rust. 53: the server does not answer. 67: it has no such share.
+#[test]
+fn a_share_that_cannot_be_reached_has_the_kind_of_a_name_that_is_not_there() {
+    for code in [2, 3, 53, 67] {
+        let error = std::io::Error::from_raw_os_error(code);
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
 }
 
 #[test]
@@ -1030,8 +1048,9 @@ fn set_short_name(path: &Path, short: &str) -> TestResult {
     }
 }
 
-/// R15 of phase three. It need not look like one the system makes, so `feed/windows.rs` does
-/// not know it for one. Setting or stripping it is a record of its own, under the short names.
+/// R15 of phase three. It need not look like one the system makes. Setting or stripping it is
+/// a record of its own, under the short names. That is how `feed/windows.rs` knows it: a new
+/// name in capitals after the old short one, or after none.
 #[test]
 fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestResult {
     let mut probe = Probe::started(ROOM, |root| {
@@ -1048,8 +1067,8 @@ fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestR
         assert!(has(&seen, NewName, short), "{seen:?}");
     }
     // Changes made through it come under it, as with the others.
-    fs::write(probe.at("OTHER.TXT"), "xyz")?;
-    fs::write(probe.at(r"FOLDER\b\new"), "xyz")?;
+    fs::write(probe.at("other.txt"), "xyz")?;
+    fs::write(probe.at(r"Folder\b\new"), "xyz")?;
     let seen = probe.all()?;
     assert!(has(&seen, Modified, "OTHER.TXT"), "{seen:?}");
     assert!(has(&seen, Added, r"FOLDER\b\new"), "{seen:?}");
@@ -1060,6 +1079,238 @@ fn a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set() -> TestR
     let seen = probe.all()?;
     assert!(has(&seen, Removed, "FOLDER"), "{seen:?}");
     assert!(fs::exists(probe.at("a long folder name"))?);
+
+    set_short_name(&probe.at("a long folder name"), "small.d")?;
+    assert_eq!(probe.all()?, [(NewName, "SMALL.D".into())]);
+    Ok(())
+}
+
+/// From the record that it went until whoever took it away closes the file, the folder says of
+/// the file what was so when it got its name. The file itself knows better, and nothing is
+/// reported when the folder does too.
+#[test]
+fn a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away() -> TestResult {
+    let mut probe = Probe::started(ROOM, |_| Ok(()))?;
+    for short in ["ALONGN~1", "OTHER"] {
+        let long = probe.at("a long name");
+        fs::write(&long, "")?;
+        if short == "OTHER" {
+            set_short_name(&long, short)?;
+        }
+        fs::write(&long, "12345")?;
+        probe.all()?;
+        let listed = || -> io::Result<Option<u64>> {
+            let mut items = fs::read_dir(long.parent().unwrap_or(&long))?;
+            let item = items.find(|item| item.as_ref().is_ok_and(|it| it.path() == long));
+            item.map(|item| Ok(item?.metadata()?.len())).transpose()
+        };
+        assert_eq!(listed()?, Some(5));
+        let stripping = begin_to_strip(&long)?;
+        assert_eq!(probe.all()?, [(Removed, short.into())]);
+        assert_eq!(listed()?, Some(0), "{short}");
+        assert_eq!(fs::symlink_metadata(&long)?.len(), 5);
+        assert_eq!(listed()?, Some(0), "{short}, after it was asked");
+        drop(stripping);
+        assert_eq!(listed()?, Some(5), "{short}, when it was closed");
+        assert_eq!(probe.all()?, []);
+        fs::remove_file(&long)?;
+        probe.all()?;
+    }
+    Ok(())
+}
+
+/// So whether a name still leads to the same file can be told, also when the next one that was
+/// made has the same names.
+#[test]
+fn a_file_has_one_id_under_all_its_names_and_the_next_file_another() -> TestResult {
+    let probe = Probe::started(ROOM, |root| fs::write(root.join("a long name"), "x"))?;
+    let long = probe.at("a long name");
+    set_short_name(&long, "OTHER")?;
+    let id = |name| id_of(&open_to_ask(&probe.at(name))?);
+    let first = id("a long name")?;
+    assert_eq!(id("OTHER")?, first);
+    fs::rename(&long, probe.at("moved"))?;
+    assert_eq!(id("moved")?, first);
+    fs::remove_file(probe.at("moved"))?;
+    fs::write(&long, "x")?;
+    assert_ne!(id("a long name")?, first);
+    Ok(())
+}
+
+/// So a name that was set by hand once can be that of a file nobody set it for, and a record
+/// under it is never of a change made after it was taken away.
+#[test]
+fn a_short_name_passes_to_the_next_file_and_leaves_an_open_one() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| fs::write(root.join("a long name"), "x"))?;
+    let long = probe.at("a long name");
+    set_short_name(&long, "OTHER")?;
+    fs::remove_file(&long)?;
+    fs::write(&long, "x")?;
+    assert_eq!(path_of(&open_to_ask(&probe.at("OTHER"))?)?, long);
+    let seen = probe.all()?;
+    let times = seen.iter().filter(|(_, name)| name == "OTHER").count();
+    assert_eq!(times, 1, "{seen:?}");
+
+    let mut open = OpenOptions::new().write(true).open(probe.at("OTHER"))?;
+    set_short_name(&long, "")?;
+    assert!(has(&probe.all()?, Removed, "OTHER"));
+    open.write_all(b"12345")?;
+    drop(open);
+    let seen = probe.all()?;
+    assert!(has(&seen, Modified, "a long name"), "{seen:?}");
+    assert!(!seen.iter().any(|(_, name)| name == "OTHER"), "{seen:?}");
+    Ok(())
+}
+
+/// Takes the file `a long name` in `folder` away by its short name and makes it anew by that.
+/// Gives what was reported, once the new file has got the long name: the system forgets it after
+/// some seconds, or when many other files go meanwhile, and then this is done again.
+fn make_anew(
+    probe: &mut Probe,
+    folder: &Path,
+    take_away: impl Fn(&Path) -> io::Result<()>,
+) -> Result<Vec<Seen>, Box<dyn Error>> {
+    let short = folder.join("ALONGN~1");
+    let long = path_of(&open_to_ask(folder)?)?.join("a long name");
+    for _ in 0..50 {
+        probe.all()?;
+        take_away(&short)?;
+        fs::write(&short, "xy")?;
+        if path_of(&open_to_ask(&short)?)? == long {
+            return probe.all();
+        }
+        fs::remove_file(&short)?;
+        fs::write(&long, "x")?;
+    }
+    Err("the system never gave the old name back".into())
+}
+
+/// Within some seconds the system gives a file that is made under the short name of one that went
+/// the long name of that one too. What is done by the handle that made it is then reported with
+/// every folder above it in capitals, and what is done by any other handle as always. Not so for a
+/// name that is short by itself, for a folder that is made anew, or for a file that is moved there.
+#[test]
+fn a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capitals() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| {
+        let folder = root.join("a long folder").join("In");
+        fs::create_dir_all(folder.join("some long folder"))?;
+        fs::write(folder.join("readme.txt"), "x")?;
+        fs::write(folder.join("a long name"), "x")
+    })?;
+    let backup = probe.at("backup");
+    for (by, said) in [
+        (r"a long folder\In", r"A LONG FOLDER\IN"),
+        (r"ALONGF~1\In", r"ALONGF~1\IN"),
+    ] {
+        for is_moved in [false, true] {
+            let folder = probe.at(by);
+            let seen = make_anew(&mut probe, &folder, |short| match is_moved {
+                true => fs::rename(short, &backup),
+                false => fs::remove_file(short),
+            })?;
+            let name = format!(r"{said}\ALONGN~1");
+            assert!(has(&seen, Added, &name), "{seen:?}");
+            assert!(has(&seen, Modified, &name), "{seen:?}");
+            fs::write(folder.join("ALONGN~1"), "xyz")?;
+            let seen = probe.all()?;
+            assert!(has(&seen, Modified, format!(r"{by}\ALONGN~1")), "{seen:?}");
+            assert!(!has(&seen, Modified, &name), "{seen:?}");
+        }
+    }
+
+    let at = probe.at(r"a long folder\In");
+    fs::remove_file(at.join("readme.txt"))?;
+    fs::write(at.join("README.TXT"), "x")?;
+    fs::remove_dir(at.join("SOMELO~1"))?;
+    fs::create_dir(at.join("SOMELO~1"))?;
+    fs::remove_file(at.join("ALONGN~1"))?;
+    fs::write(at.join("new"), "x")?;
+    fs::rename(at.join("new"), at.join("ALONGN~1"))?;
+    let seen = probe.all()?;
+    for (did, name) in [
+        (Added, "README.TXT"),
+        (Added, "SOMELO~1"),
+        (NewName, "ALONGN~1"),
+    ] {
+        assert!(
+            has(&seen, did, format!(r"a long folder\In\{name}")),
+            "{seen:?}"
+        );
+    }
+    Ok(())
+}
+
+/// When the handle that made such a file deletes or renames it, the one record that the name went
+/// is in capitals too, and has the short name. The new name, and that the handle takes the short
+/// name away, are reported with the folders as they are.
+#[test]
+fn a_file_made_anew_that_its_own_handle_deletes_is_reported_in_capitals_alone() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("d")))?;
+    let d = path_of(&open_to_ask(&probe.at("d"))?)?;
+    let (short, long) = (d.join("ALONGN~1"), d.join("a long name"));
+    for (goes, expected) in [
+        ("deleted", &[(Removed, r"D\ALONGN~1")][..]),
+        ("renamed", &[(OldName, r"D\ALONGN~1"), (NewName, r"d\new")]),
+        ("stripped", &[(Removed, r"d\ALONGN~1")]),
+    ] {
+        let mut is_seen = false;
+        // Else the system has forgotten the old name.
+        for _ in 0..50 {
+            fs::write(&long, "x")?;
+            fs::remove_file(&short)?;
+            let made = to_rename_by().create_new(true).open(&short)?;
+            is_seen = path_of(&open_to_ask(&short)?)? == long;
+            probe.all()?;
+            match goes {
+                "deleted" => delete_by(&made)?,
+                "renamed" => rename_by(&made, &d.join("new"))?,
+                _ => strip_by(&made)?,
+            }
+            drop(made);
+            let seen = probe.all()?;
+            for name in ["new", "a long name", "ALONGN~1"] {
+                if d.join(name).exists() {
+                    fs::remove_file(d.join(name))?;
+                }
+            }
+            probe.all()?;
+            if is_seen {
+                let is_below =
+                    |(did, name): &&Seen| *did != Modified && name.to_string_lossy().contains('\\');
+                let below = Vec::from_iter(seen.iter().filter(is_below).cloned());
+                let expected = expected.iter().map(|(did, name)| (*did, name.into()));
+                assert_eq!(below, Vec::from_iter(expected), "{goes}");
+                break;
+            }
+        }
+        assert!(is_seen, "{goes}: the system never gave the old name back");
+    }
+    Ok(())
+}
+
+/// Where a folder heeds case, `d` and `D` in it are two, and the record does not say which.
+#[test]
+fn a_folder_that_heeds_case_is_reported_in_capitals_too() -> TestResult {
+    let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("cs")))?;
+    let cs = probe.at("cs");
+    run(
+        "fsutil",
+        &["file", "setCaseSensitiveInfo", plain(&cs)?, "enable"],
+    )?;
+    for folder in ["d", "D"] {
+        fs::create_dir(cs.join(folder))?;
+    }
+    assert!(heeds_case(&open_to_ask(&cs)?)?);
+    assert!(!heeds_case(&open_to_ask(&probe.root)?)?);
+    // Who does not know the question has no such folder; any other error is no answer.
+    for (code, is_no) in [(1, true), (50, true), (87, true), (5, false), (1117, false)] {
+        let answer = no_case_if_unknown(io::Error::from_raw_os_error(code));
+        assert_eq!(answer.is_ok_and(|heeds| !heeds), is_no, "{code}");
+    }
+    fs::write(cs.join("d").join("a long name"), "x")?;
+    let seen = make_anew(&mut probe, &cs.join("d"), |short| fs::remove_file(short))?;
+    assert!(!fs::exists(cs.join("D").join("a long name"))?);
+    assert!(has(&seen, Added, r"CS\D\ALONGN~1"), "{seen:?}");
     Ok(())
 }
 

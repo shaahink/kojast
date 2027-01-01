@@ -7,7 +7,8 @@
 //! in its own folder since its own point (rule 4 of `live.rs`).
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kojast_core::live::Listing;
+use kojast_core::live::{Listing, Look};
 
 use crate::Error;
 use crate::threads::start;
@@ -58,7 +59,8 @@ impl Listers {
         Self::start_with(count, root, list, hand_over)
     }
 
-    /// The same, with `list` to list the folder at a path.
+    /// The same, with `list` to list the folder at a path. What it gives need not be names that
+    /// this system can hold.
     pub(crate) fn start_with(
         count: usize,
         root: &Path,
@@ -79,7 +81,10 @@ impl Listers {
                 while let Some((folder, point)) = next() {
                     let path = root.join(&folder);
                     // Nothing it could leave half done is used again: this thread ends.
-                    let listing = catch_unwind(AssertUnwindSafe(|| list(&path)));
+                    let listing = catch_unwind(AssertUnwindSafe(|| match list(&path) {
+                        Listing::Names(names) => Listing::Names(with_stand_ins(names)),
+                        listing => listing,
+                    }));
                     let listing = listing.map_err(|why| panicked(&path, why.as_ref()));
                     let ends = listing.is_err();
                     if fill.send(()).is_err() || !hand_over(folder, point, listing) || ends {
@@ -152,6 +157,70 @@ fn room() -> (SyncSender<()>, Receiver<()>) {
     sync_channel(ROOM)
 }
 
+/// The names of a listing, but in place of each that is not one name here a name that is, with
+/// the reason why nothing under it is indexed. A disk that another system wrote can hold such
+/// a name. Joined to a path it would lead to another place, on Windows even out of the root.
+///
+/// To be called before anything is joined. No two names get the same stand-in, and none gets
+/// the name of something else in the folder.
+pub fn with_stand_ins(names: Vec<(OsString, Look)>) -> Vec<(OsString, Look)> {
+    if names.iter().all(|(name, _)| is_one_name(name)) {
+        return names;
+    }
+    let right = names.iter().filter(|(name, _)| is_one_name(name));
+    let mut taken = BTreeSet::from_iter(right.map(|(name, _)| name.clone()));
+    let mut given = BTreeMap::new();
+    let one_name = |(name, look): (OsString, Look)| {
+        if is_one_name(&name) {
+            return (name, look);
+        }
+        let look = match look {
+            Look::Nothing => Look::Nothing,
+            _ => Look::Unreadable(format!(
+                "the disk gives the name {name:?}, which cannot be one name on this system"
+            )),
+        };
+        let stand_in = given.entry(name).or_insert_with_key(|name| {
+            let mut stand_in = stand_in(name);
+            while !taken.insert(stand_in.clone()) {
+                stand_in.push("?");
+            }
+            stand_in
+        });
+        (stand_in.clone(), look)
+    };
+    names.into_iter().map(one_name).collect()
+}
+
+/// `name` with a `?` and its number in place of each character that no name can hold here. On
+/// Windows no program can make a file with a `?` in its name, so no event is about this one.
+fn stand_in(name: &OsStr) -> OsString {
+    let mut stand_in = String::new();
+    for letter in name.to_string_lossy().chars() {
+        match is_barred(letter) {
+            true => stand_in += &format!("?{:02X}", u32::from(letter)),
+            false => stand_in.push(letter),
+        }
+    }
+    if !is_one_name(OsStr::new(&stand_in)) {
+        stand_in.push('?'); // It is empty, `.` or `..`.
+    }
+    stand_in.into()
+}
+
+/// Whether `name` can be joined to the path of a folder and is then one name in it, which the
+/// system reads as what the listing gave.
+fn is_one_name(name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    // All that is barred is ASCII, and no part of another letter is.
+    !matches!(name, b"" | b"." | b"..") && !name.iter().any(|byte| is_barred(char::from(*byte)))
+}
+
+/// On Windows a colon ends the name of a drive, or of a file whose stream comes after it.
+fn is_barred(letter: char) -> bool {
+    letter == '\0' || std::path::is_separator(letter) || cfg!(windows) && letter == ':'
+}
+
 /// The names in one folder. All or nothing, as in `walk.rs`.
 ///
 /// On Windows size, time and kind come with the listing, and no file is opened. For a
@@ -192,14 +261,13 @@ fn not_listed(error: &io::Error) -> Listing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use kojast_core::live::{Change, Event, Live, Look, Work};
+    use kojast_core::live::{Change, Event, Live, Work};
 
     use crate::denied::Denied;
     use crate::walk::{look, not_seen};
-    use crate::{Index, Kind, Row};
+    use crate::{Entry, Index, Kind, Row};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Handed = (PathBuf, u64, Result<Listing, Error>);
@@ -382,6 +450,52 @@ mod tests {
         Ok(asked)
     }
 
+    /// With a made-up listing of `/`, so that nothing of the machine is walked. The rest is as
+    /// the engine does it: watched first, named if that says why not, and listed all the same.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_on_a_file_system_that_does_not_report_every_change_is_named() -> TestResult {
+        let folder = Look::Entry(Entry::new(Kind::Folder, None, 0));
+        let list = move |path: &Path| match path == Path::new("/") {
+            true => Listing::Names(["proc", "tmp"].map(|n| (n.into(), folder.clone())).to_vec()),
+            false => Listing::Names(vec![("in it".into(), folder.clone())]),
+        };
+        let (send, handed) = channel();
+        let root = Path::new("/");
+        let listers = Listers::start_with(1, root, list, move |folder, point, listing| {
+            send.send((folder, point, listing)).is_ok()
+        })?;
+        let (mut feed, _reader, _) = crate::feed::Feed::open(root)?;
+        let mut live = Live::new();
+        loop {
+            while let Some(work) = live.next_work() {
+                let Work::List(folder, point) = work else {
+                    return Err(format!("{work:?}").into());
+                };
+                if folder.ends_with("in it") {
+                    continue; // There is no such folder, and what is in it is not the matter.
+                }
+                if let Err(why) = feed.watch(&folder) {
+                    live.not_watched(&folder, why.to_string());
+                }
+                listers.ask(folder, point)?;
+            }
+            if live.waiting() == 2 && live.index().len() == 4 {
+                break; // Only the two that are passed over.
+            }
+            let (folder, point, listing) = handed.recv_timeout(LIMIT)?;
+            listers.taken()?;
+            live.listed(&folder, point, listing?)?;
+        }
+        let named: Vec<_> = live.unwatched.iter().collect();
+        let [(path, why)] = named.as_slice() else {
+            return Err(format!("named: {named:?}").into());
+        };
+        assert_eq!(path.as_path(), Path::new("proc"));
+        assert!(why.starts_with("on another file system (proc)"), "{why}");
+        Ok(())
+    }
+
     /// C3 of phase three. On Linux both times of the root are set; Windows says nothing of
     /// that, and there a name like a short one is made in the root and deleted.
     #[cfg(any(target_os = "linux", windows))]
@@ -424,7 +538,7 @@ mod tests {
             let batch = batches.recv_timeout(LIMIT)??;
             let mut batch = batch.as_slice();
             loop {
-                for event in feed.next_events(&mut batch)? {
+                for event in feed.next_events(&mut batch, &|_| false)? {
                     live.apply(event, |path| look(&temp.0.join(path)))?;
                     asked.extend(follow(&mut live, &mut feed, &listers)?);
                 }
@@ -518,6 +632,80 @@ mod tests {
             assert_eq!(more, 0, "more than {ROOM} finished, {taken} taken");
         }
         Ok(())
+    }
+
+    /// What is let through is one name below its folder, whatever is in it.
+    #[test]
+    fn a_name_that_is_let_through_stays_in_its_folder() -> TestResult {
+        let folder = Path::new("in");
+        let every = (0..=0x7F).map(char::from).flat_map(|letter| {
+            let around = [("", ""), ("a", ""), ("", "a"), ("a", "b"), ("ab", "c")];
+            around.map(|(before, after)| format!("{before}{letter}{after}"))
+        });
+        let odd = [
+            "",
+            "..",
+            "...",
+            "x.",
+            "x ",
+            ".. ",
+            ". ",
+            "CON",
+            "nul.txt",
+            "//",
+            r"\\",
+            r"\\?\",
+            "a:",
+            "file:stream",
+            "a::$DATA",
+            "\u{e9}:",
+            "\u{f03a}",
+            "\u{2215}",
+            "a/",
+            "/..",
+        ];
+        for name in every.chain(odd.map(String::from)) {
+            let look = Look::Unreadable("no".into());
+            let given = with_stand_ins(vec![(name.clone().into(), look)]);
+            let [(given, _)] = given.as_slice() else {
+                return Err(format!("{name:?}: {given:?}").into());
+            };
+            let path = folder.join(given);
+            assert_eq!(path.parent(), Some(folder), "{name:?}");
+            assert_eq!(path.file_name(), Some(given.as_os_str()), "{name:?}");
+            let is_barred = name.contains(['/', '\0'])
+                || ["", ".", ".."].contains(&name.as_str())
+                || cfg!(windows) && name.contains([':', '\\']);
+            assert_eq!(given.to_str() != Some(&name), is_barred, "{name:?}");
+        }
+        Ok(())
+    }
+
+    /// Two odd names, one of them there twice, beside a name that looks like a stand-in.
+    #[test]
+    fn a_stand_in_takes_no_other_name() {
+        let entry = Look::Entry(Entry::new(Kind::File, None, 0));
+        let names = ["a/b", "a?2Fb", "a/b", "a\0b"].map(|name| (name.into(), entry.clone()));
+        let given = with_stand_ins(names.to_vec());
+        let is_entry = |look: &Look| matches!(look, Look::Entry(_));
+        let given = Vec::from_iter(
+            given
+                .iter()
+                .map(|(name, look)| (name.to_str(), is_entry(look))),
+        );
+        let expected = [
+            ("a?2Fb?", false),
+            ("a?2Fb", true),
+            ("a?2Fb?", false),
+            ("a?00b", false),
+        ];
+        assert_eq!(
+            given,
+            expected.map(|(name, is_entry)| (Some(name), is_entry))
+        );
+        // One that has gone since is no failure.
+        let given = with_stand_ins(vec![("a/b".into(), Look::Nothing)]);
+        assert_eq!(given, [("a?2Fb".into(), Look::Nothing)]);
     }
 
     /// `a_folder_that_may_not_be_listed_says_permission_denied`.

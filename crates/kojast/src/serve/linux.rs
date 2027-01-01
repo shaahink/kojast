@@ -1,4 +1,4 @@
-//! What `serve.rs` and `ask.rs` need from Linux: a folder of the user's own, a file that
+//! What `serve.rs` and `client/reach.rs` need from Linux: a folder of the user's own, a file that
 //! one engine locks, and a socket beside it that only this user can open.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
@@ -13,11 +13,12 @@ use std::time::Instant;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{FlockOperation, flock};
 use rustix::net::sockopt::socket_peercred;
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
 
 pub use rustix::process::Uid as User;
 
-/// The client's end. Reading and writing wait as long as it takes, see `ask.rs`.
-pub type Client = UnixStream;
+/// The client's end: as the engine's end, a socket that never waits by itself.
+pub type Client = Stream;
 
 /// Only for this user. The sticky bit keeps the file from being cleared away after some
 /// hours, says the XDG base directory specification.
@@ -124,7 +125,7 @@ pub struct Listener {
     user: User,
 }
 
-/// A client at its place.
+/// One end of a connection: a client at its place, or the client's own end.
 pub struct Stream(UnixStream);
 
 /// Makes `places` for clients, at a socket beside `file`, which the caller must hold:
@@ -166,7 +167,7 @@ impl Listener {
     pub fn accept(&mut self) -> io::Result<Stream> {
         loop {
             let (stream, _) = self.socket.accept()?;
-            if server_of(&stream)? == self.user {
+            if other_end_of(&stream)? == self.user {
                 stream.set_nonblocking(true)?;
                 return Ok(Stream(stream));
             }
@@ -175,6 +176,12 @@ impl Listener {
 }
 
 impl Stream {
+    /// A second handle of the same end.
+    #[cfg(test)]
+    pub fn try_clone(&self) -> io::Result<Self> {
+        self.0.try_clone().map(Stream)
+    }
+
     /// As `Read::read`, but not beyond `until`.
     pub fn read(&mut self, room: &mut [u8], until: Instant) -> io::Result<usize> {
         self.until(PollFlags::IN, until, |stream| stream.read(room))
@@ -212,13 +219,29 @@ impl Stream {
     }
 }
 
-/// Connects to the engine that holds `file`. An error of the kind `NotFound` or
-/// `ConnectionRefused` means that it may work later. Nothing is sent.
+/// Connects to the engine that holds `file`. An error of the kind `NotFound`,
+/// `ConnectionRefused` or `ResourceBusy` means that it may work later. Nothing is sent, and
+/// nothing is waited for: the standard library's connect waits, for as long as it takes,
+/// while more clients are in the engine's queue than it holds
+/// (`a_socket_that_never_waits_is_told_at_once_that_the_queue_is_full`).
 pub fn open(file: &Path, _pipe: Option<&str>) -> io::Result<Client> {
-    UnixStream::connect(socket_beside(file))
+    let address = SocketAddrUnix::new(socket_beside(file))?;
+    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+    let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    match connect(&socket, &address) {
+        Err(rustix::io::Errno::AGAIN) => Err(ErrorKind::ResourceBusy.into()),
+        connected => {
+            connected?;
+            Ok(Stream(socket.into()))
+        }
+    }
 }
 
 /// The user at the other end (`both_ends_of_a_socket_can_be_asked_for_their_user`).
 pub fn server_of(client: &Client) -> io::Result<User> {
-    Ok(socket_peercred(client)?.uid)
+    other_end_of(&client.0)
+}
+
+fn other_end_of(stream: &UnixStream) -> io::Result<User> {
+    Ok(socket_peercred(stream)?.uid)
 }

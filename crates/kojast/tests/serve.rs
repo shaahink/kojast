@@ -75,6 +75,15 @@ impl Home {
         Ok(command.output()?)
     }
 
+    fn status(&self, root: Option<&Path>, more: &[&str]) -> Fallible<Output> {
+        let mut command = self.command();
+        command.arg("status").args(more);
+        if let Some(root) = root {
+            command.arg("--root").arg(root);
+        }
+        Ok(command.output()?)
+    }
+
     /// An engine that serves, given an input that stays open.
     fn serve(&self, root: &Path) -> Fallible<Engine> {
         Engine::start(self, root, Stdio::piped())
@@ -265,7 +274,8 @@ fn another_process_gets_the_answer_that_standard_input_gives() -> TestResult {
     }
     let output = home.search("FILE", None, &[])?;
     let file = std::path::absolute(root.join("first file"))?;
-    let line = format!("{}\n1 match\nstatus: ", file.display());
+    // Since DK-E2a the text says how the question was read, after the rows.
+    let line = format!("{}\nread as: \"file\"\n1 match\nstatus: ", file.display());
     assert_said(&output, 0, &[&line]);
     Ok(())
 }
@@ -323,14 +333,21 @@ fn an_answer_too_large_says_how_else_to_get_it_as_in_version_1() -> TestResult {
     let mut engine = home.serve(&root)?;
     engine.assert_serves();
     engine.settle(&root)?;
-    let expected = "kojast: the engine could not answer: the answer would be larger than \
-                    33554432 bytes; ask for less, with limit and problems, or for all of it \
-                    from a saved index, which has no such bound: kojast index --root DIR, \
-                    then kojast search QUERY --saved\n";
-    for more in [&["--limit", "0"][..], &["--limit", "0", "--json"]] {
+    let words = "the answer would be larger than 33554432 bytes; ask for less, with limit and \
+                 problems, or for all of it from a saved index, which has no such bound: kojast \
+                 index --root DIR, then kojast search QUERY --saved";
+    let expected = format!("kojast: the engine could not answer: {words}\n");
+    // Since DK-E2a `--json` passes the error on as the engine wrote it, with its code, before
+    // the words for people.
+    let passed_on = format!(r#"{{"error":"{words}","code":"too_large"}}"#);
+    for (more, before) in [
+        (&["--limit", "0"][..], String::new()),
+        (&["--limit", "0", "--json"], format!("{passed_on}\n")),
+    ] {
         let output = home.search("", Some(&root), more)?;
         assert_said(&output, 1, &[]);
-        assert_eq!(String::from_utf8(output.stderr)?, expected);
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert_eq!(String::from_utf8(output.stderr)?, before + &expected);
     }
     Ok(())
 }
@@ -503,6 +520,58 @@ fn an_engine_that_serves_outlives_its_input() -> TestResult {
     Ok(())
 }
 
+/// W39-3. The user's folder is on a share that this machine does not have. To start an engine,
+/// which exit code 3 advises, would be wrong: one may be running.
+#[cfg(windows)]
+#[test]
+fn a_user_folder_that_cannot_be_reached_is_told_and_not_as_no_engine() -> TestResult {
+    let home = Home::new()?;
+    for command in [&["status"][..], &["search", "file"]] {
+        let output = home
+            .command()
+            .env(PLACE, r"\\localhost\kojast-no-such-share")
+            .args(command)
+            .output()?;
+        assert_said(&output, 1, &["cannot reach", "is not known"]);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!said.contains("--serve"), "{said}");
+    }
+    Ok(())
+}
+
+/// As an engine holds its file; what it says is that of 0.1.0.
+fn held_by_an_older_engine(path: &Path) -> Fallible<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1); // Only to read.
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
+    file.write_all(br#"{"protocol":1,"watching":"a","resolved":"a","pipe":null}"#)?;
+    Ok(file)
+}
+
+/// W39-3. After an update an engine of the version before still runs. It is to be restarted,
+/// and that is all that is said: not also that no engine runs and that one is to be started.
+#[test]
+fn an_engine_of_another_version_is_told_and_not_as_no_engine() -> TestResult {
+    let home = Home::new()?;
+    let run = home.path("run/kojast");
+    fs::create_dir(&run)?;
+    #[cfg(unix)]
+    set_mode(&run, 0o700)?;
+    let held = held_by_an_older_engine(&run.join("1.engine"))?;
+    for output in [home.status(None, &[])?, home.search("file", None, &[])?] {
+        assert_said(&output, 1, &["speaks version 1 ", "restart that engine"]);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!said.contains("no engine is running"), "{said}");
+        assert_eq!(said.matches("kojast: ").count(), 1, "{said}");
+    }
+    drop(held);
+    Ok(())
+}
+
 #[test]
 fn the_first_line_says_the_root_both_ways_and_the_version() -> TestResult {
     let home = Home::new()?;
@@ -515,7 +584,262 @@ fn the_first_line_says_the_root_both_ways_and_the_version() -> TestResult {
         hello["resolved"],
         json!(fs::canonicalize(home.path("one"))?)
     );
-    assert_eq!(hello["protocol"], 1);
+    assert_eq!(hello["protocol"], 2);
+    Ok(())
+}
+
+/// W39. What a program asks over the channel, a person asks with `kojast status`: the same
+/// answer, for people or as the engine's own line.
+#[test]
+fn status_prints_the_state_the_entries_and_the_version() -> TestResult {
+    let home = Home::new()?;
+    let (one, two) = (home.path("one"), home.path("two"));
+    let none = home.status(None, &[])?;
+    assert_said(&none, 3, &["no engine is running", "--serve"]);
+    // What it advises, it takes: a saved index has no status to ask for.
+    let advice = String::from_utf8_lossy(&none.stderr).into_owned();
+    assert!(!advice.contains("--saved"), "{advice}");
+    let searched = home.search("file", None, &[])?;
+    assert_said(
+        &searched,
+        3,
+        &["no engine is running", "--serve", "--saved"],
+    );
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    let other = home.status(Some(&two), &[])?;
+    assert_said(&other, 3, &["no engine", &quoted(&one)?]);
+    let advice = String::from_utf8_lossy(&other.stderr).into_owned();
+    assert!(!advice.contains("--saved"), "{advice}");
+
+    // A folder, a file and the marker.
+    let version = concat!("kojast ", env!("CARGO_PKG_VERSION"));
+    let shown = std::path::absolute(&one)?.display().to_string();
+    let start = Instant::now();
+    loop {
+        let output = home.status(Some(&one), &[])?;
+        assert_said(&output, 0, &["state: ", "3 entries", version, &shown]);
+        let text = String::from_utf8(output.stdout)?;
+        if text.contains("state: live, 3 entries\nstatus: complete\n") {
+            break;
+        }
+        assert!(start.elapsed() < TO_SETTLE, "{text}");
+    }
+    // As JSON it is the line that the engine gives on its own output.
+    let start = Instant::now();
+    loop {
+        let output = home.status(None, &["--json"])?;
+        assert_said(&output, 0, &[]);
+        let theirs: Value = serde_json::from_slice(&output.stdout)?;
+        let own = engine.tell("status")?;
+        assert_eq!(own["entries"], 3, "{own}");
+        assert_eq!(own["version"], env!("CARGO_PKG_VERSION"));
+        if theirs == own && own["state"] == "live" {
+            break;
+        }
+        assert!(start.elapsed() < TO_SETTLE, "{theirs}\n{own}");
+    }
+    let all = home.status(None, &["--json", "--problems", "0"])?;
+    assert_said(&all, 0, &[r#""refused_folders":{"count":0,"first":[]}"#]);
+    // What only a search takes is refused, and a second engine makes it say which.
+    assert_said(&home.status(None, &["--limit", "3"])?, 2, &["--limit"]);
+    assert_said(&home.status(None, &["--saved"])?, 2, &["--saved"]);
+    let mut second = home.serve(&two)?;
+    second.assert_serves();
+    let which = home.status(None, &[])?;
+    assert_said(&which, 2, &["--root", &quoted(&one)?, &quoted(&two)?]);
+    Ok(())
+}
+
+fn unix_now() -> Fallible<i64> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    Ok(i64::try_from(now.as_secs())?)
+}
+
+/// DK-E6. The process is the one this test started.
+#[test]
+fn status_names_the_engines_process_and_the_times_of_its_scan() -> TestResult {
+    let home = Home::new()?;
+    let one = home.path("one");
+    let before = unix_now()?;
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    let process = engine.child.id();
+    let output = home.status(Some(&one), &["--json"])?;
+    assert_said(&output, 0, &[]);
+    let theirs: Value = serde_json::from_slice(&output.stdout)?;
+    for status in [&theirs, &engine.tell("status")?] {
+        assert_eq!(status["process"], process, "{status}");
+        let began = status["scan_began"].as_i64().ok_or("no scan_began")?;
+        assert!((before..=unix_now()?).contains(&began), "{status}");
+        let took = status["scan_ms"].as_u64().ok_or("no scan_ms")?;
+        assert!(took < 60_000, "{status}");
+    }
+    let output = home.status(Some(&one), &[])?;
+    let named = format!("process {process}");
+    assert_said(&output, 0, &[&named, "first scan: began ", ", took "]);
+    Ok(())
+}
+
+/// What the engine says to a search on its own input, as JSON.
+fn told(engine: &mut Engine, text: &str) -> Fallible<Value> {
+    engine.tell(&json!({ "search": text }).to_string())
+}
+
+/// DK-E2a. Each of these was looked for as its letters before. Now the engine says that it is
+/// not built, names it, and says how to look for the letters: by the code for a program, and
+/// in words for a person, with `--json` too.
+#[test]
+fn a_sign_that_is_not_built_is_refused_and_named() -> TestResult {
+    let home = Home::new()?;
+    let one = home.path("one");
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    for (text, named) in [
+        ("a|b", "|"),
+        ("!a", "!"),
+        ("regex:x", "regex:"),
+        ("ext:rs", "ext:"),
+        ("date-modified:x", "date-modified:"),
+        ("sha256:x", "sha256:"),
+        // Not a word of Everything's either.
+        ("nosuchword:x", "nosuchword:"),
+        ("file first|second", "|"),
+    ] {
+        let answer = told(&mut engine, text)?;
+        assert_eq!(answer["code"], "unsupported", "{text}: {answer}");
+        let words = answer["error"].as_str().ok_or("no words")?;
+        for part in [named, "not built", "quotes"] {
+            assert!(words.contains(part), "{text}: {part:?} is not in: {words}");
+        }
+        assert!(answer.get("results").is_none(), "{text}: {answer}");
+        for more in [&[][..], &["--json"]] {
+            let output = home.search(text, Some(&one), more)?;
+            assert_said(&output, 1, &["the engine could not answer", words]);
+            assert!(output.stdout.is_empty(), "{text}: {output:?}");
+        }
+    }
+    // The short form of a line is read the same way.
+    let answer = engine.tell("search a|b")?;
+    assert_eq!(answer["code"], "unsupported", "{answer}");
+    Ok(())
+}
+
+/// K-DK-C3-6. With `--json` an error of the engine is passed on as the engine wrote it, so a
+/// program reads its code; without it there are the words alone.
+#[test]
+fn with_json_an_error_of_the_engine_is_passed_on_with_its_code() -> TestResult {
+    let home = Home::new()?;
+    let one = home.path("one");
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    let own = engine.tell_raw("search a|b")?;
+    let output = home.search("a|b", Some(&one), &["--json"])?;
+    assert_said(&output, 1, &[]);
+    let said = String::from_utf8(output.stderr)?;
+    let (first, rest) = said.split_once('\n').ok_or("no line")?;
+    assert_eq!(first, own.trim_end(), "{said}");
+    let passed_on: Value = serde_json::from_str(first)?;
+    assert_eq!(passed_on["code"], "unsupported", "{said}");
+    let in_words = "kojast: the engine could not answer: ";
+    assert!(rest.starts_with(in_words), "{said}");
+    let output = home.search("a|b", Some(&one), &[])?;
+    assert_said(&output, 1, &[]);
+    let said = String::from_utf8(output.stderr)?;
+    assert!(
+        said.starts_with(in_words) && !said.contains("\"code\""),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// DK-E2a. Quotes make plain letters, so a name that holds a sign is found. Windows allows
+/// only the first of these in a name; the others are looked for there and not found.
+#[test]
+fn the_same_sign_in_quotes_is_searched_as_letters() -> TestResult {
+    let home = Home::new()?;
+    let one = home.path("one");
+    let mut names = vec!["!important.txt"];
+    if cfg!(unix) {
+        names.extend(["a|b", "ext:rs", "what?", "regex:x"]);
+    }
+    for name in &names {
+        fs::write(one.join(name), "")?;
+    }
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    for letters in ["!important", "a|b", "ext:rs", "what?", "regex:x", "*.txt"] {
+        let text = format!("\"{letters}\"");
+        let answer = told(&mut engine, &text)?;
+        assert!(answer.get("error").is_none(), "{text}: {answer}");
+        let expected = names.iter().filter(|name| name.contains(letters)).count();
+        assert_eq!(answer["total"], expected, "{text}: {answer}");
+        assert_eq!(
+            answer["read"]["words"],
+            json!([letters]),
+            "{text}: {answer}"
+        );
+        let output = home.search(&text, Some(&one), &["--json"])?;
+        assert_said(&output, 0, &[]);
+        let theirs: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(theirs["total"], expected, "{text}: {theirs}");
+    }
+    Ok(())
+}
+
+/// DK-E2a. Every word of the text is named, in lower case, also one that stands within another
+/// and is not looked for by itself: a client marks names by this list and takes no text apart.
+#[test]
+fn an_answer_says_how_it_was_read() -> TestResult {
+    let home = Home::new()?;
+    let one = home.path("one");
+    fs::write(one.join("Readme.md"), "")?;
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    let words = |answer: &Value| -> Fallible<Vec<String>> {
+        let words = answer["read"]["words"].as_array();
+        let words = words.ok_or_else(|| format!("no words: {answer}"))?;
+        let mut words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        words.sort();
+        Ok(words)
+    };
+    let own = told(&mut engine, "E  ReadMe")?;
+    assert_eq!(own["total"], 1, "{own}");
+    assert_eq!(words(&own)?, [r#""e""#, r#""readme""#]);
+    let output = home.search("E  ReadMe", Some(&one), &["--json"])?;
+    assert_said(&output, 0, &[]);
+    assert_eq!(words(&serde_json::from_slice(&output.stdout)?)?.len(), 2);
+    // For people, after the rows.
+    let output = home.search("E  ReadMe", Some(&one), &[])?;
+    assert_said(
+        &output,
+        0,
+        &["Readme.md", "read as: ", r#""readme""#, r#""e""#],
+    );
+    // A text that names nothing says so by naming nothing.
+    let all = told(&mut engine, "")?;
+    assert_eq!(all["read"], json!({}), "{all}");
+    Ok(())
+}
+
+/// DK-E2a. The number rises once, with the first text that changes its meaning.
+#[test]
+fn the_first_line_says_protocol_2() -> TestResult {
+    let home = Home::new()?;
+    let one = home.path("one");
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    let hello: Value = serde_json::from_str(&engine.hello)?;
+    assert_eq!(hello["protocol"], 2, "{hello}");
+    assert_eq!(engine.tell("status")?["protocol"], 2);
+    let version = home.command().arg("--version").output()?;
+    assert_said(&version, 0, &["(protocol 2)"]);
     Ok(())
 }
 

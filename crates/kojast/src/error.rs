@@ -6,7 +6,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use kojast_core::{Misfit, Stopped, TooManyWords};
+use kojast_core::{Misfit, Stopped, Unread};
 
 /// Why an operation as a whole failed.
 #[derive(Debug)]
@@ -33,8 +33,8 @@ pub enum Error {
     Unsupported(&'static str),
     /// This root cannot be served to other programs, and this is why.
     Service(String),
-    /// The query cannot be searched for.
-    Query(TooManyWords),
+    /// The text of the query is not searched for.
+    Query(Unread),
     /// The search of an index in a file was not finished.
     Search(Stopped),
     /// Something was listed that the index has no place for, so it can no longer be right.

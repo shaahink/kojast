@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 /// What a search leaves out of its rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum View {
     /// Nothing.
     All,

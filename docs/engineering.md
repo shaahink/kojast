@@ -30,7 +30,7 @@ Its steps are in `docs/verification.md`. The tests named here are in `xtask/test
 | Rule | Check |
 |---|---|
 | Formatting is `rustfmt` defaults | Step "format": `cargo fmt --check` |
-| No warnings in `kojast`, `kojast-core` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings`, and once more with the feature `shadow-mode` |
+| No warnings in `kojast`, `kojast-core` and `xtask` | Step "lints": `cargo clippy --all-targets -- -D warnings`, and once more with the features `shadow-mode` and `counts` |
 | No `unwrap`, `expect`, `panic!`, `todo!` or `dbg!` outside tests | Step "lints": `clippy::unwrap_used` and its like, denied in `Cargo.toml` |
 | Every `unsafe` block has a `// SAFETY:` comment | Step "lints": `clippy::undocumented_unsafe_blocks` |
 | Public items have a comment | Step "lints": `missing_docs` |
@@ -56,9 +56,9 @@ Not checked yet:
 - An error dropped in another way, as with `drop(name)` of a result that has a name.
 - That the documents are true: section 4, by review.
 - Anything in `spikes/`, apart from paths and the licences of `spikes/layout`, which is in the workspace.
-- `desktop/`, the window: a workspace of its own with the same lints, which the gate does not build. Only the rule on paths below a home folder walks its files. Its checks are run by hand in that folder: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- `desktop/`, the window: a workspace of its own with the same lints and one more (a function has at most 60 lines), which the gate does not build. Only the rule on paths below a home folder walks its files. Its checks are `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` in that folder; `.github/workflows/desktop.yml` runs them on hosted Linux and Windows for every pull request that changes `desktop/` or `crates/`, and for each of its commits. The rules of its own code, and that it uses the engine only through the `kojast` library, are read from its files by `desktop/tests/rules.rs` (`desktop/README.md`, "How the code is arranged").
 
-`cargo xtask check` is the single gate. CI runs its quick form, `--quick`, on Linux and Windows for every pull request: no faulted step and one churn seed. The full one runs every night once `main` has the job (a schedule runs only from `main`), and until then when it is started by hand, `gh workflow run ci.yml --ref BRANCH`; for macOS the code is only compiled there. Anyone, human or agent, runs the gate before saying a task is done.
+`cargo xtask check` is the single gate. CI runs its quick form, `--quick`, on Linux and Windows for every pull request: no faulted step and one churn seed. A pull request of documents alone runs only the text rules and the check of the records. The full gate runs on both systems for every push to `main` and `phase-*`, every night on `main` (a schedule runs only from there), and when it is started by hand, `gh workflow run ci.yml --ref BRANCH`. For macOS the Linux jobs of both gates check that the code compiles; a job on a real Mac runs weekly and by hand (`-f run=macos`). Anyone, human or agent, runs the gate before saying a task is done.
 
 ### By review
 
@@ -141,6 +141,6 @@ Most of the code will be written by agents working through a plan. What that req
 - **Every task states a command that passes or fails.** "Looks right" is not a result.
 - **`cargo xtask check` passes before a task is reported done**, and the report shows the last lines.
 - **Agents start from `TRACKER.md`**, which says what to read for a task, and afterwards add what they learned to `docs/lessons.md` or `docs/platform-facts.md`.
-- **GPL sources are for reading, never copying.** `anything`, `Anything`, `FSearch` and `Kerything` are GPL. In phase three they are not opened at all (`TRACKER.md`). MIT code taken from Cardinal, Lokii or goz keeps its copyright notice in `THIRD_PARTY.md`.
+- **GPL sources are for reading, never copying.** `anything`, `Anything`, `FSearch` and `Kerything` are GPL. Since phase three they are not opened at all (`TRACKER.md`). MIT code taken from Cardinal, Lokii or goz keeps its copyright notice in `THIRD_PARTY.md`.
 - **A task changes one crate where it can.** A change to the live rules, the threads, the protocol or the index gets a second reader (`TRACKER.md`).
 - **Elevated steps are batched into one script** and announced before the prompt appears; `sudo` is disabled on the development machine.

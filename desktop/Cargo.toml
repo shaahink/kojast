@@ -4,7 +4,7 @@
 
 [package]
 name = "kojast-desktop"
-version = "0.0.0"
+version = "0.2.0-dev"
 description = "A native search window over a running Kojast engine"
 edition = "2024"
 license = "MIT"
@@ -24,6 +24,8 @@ panic = "deny"
 dbg_macro = "deny"
 todo = "deny"
 undocumented_unsafe_blocks = "deny"
+# The window's own: a function has at most 60 lines, the threshold of `clippy.toml`.
+too_many_lines = "deny"
 
 # Each with its reason; the list is repeated in `README.md`.
 [dependencies]
@@ -38,20 +40,32 @@ egui_cpu = { version = "0.1", default-features = false, features = ["std", "wini
 egui_system_font_provider = "0.38"
 # The table that lays out only the rows in view.
 egui_extras = { version = "0.38", default-features = false }
-# The client's side of an engine that serves (`ask`), and the types of a row and a problem.
+# The client that asks every engine, and the types of its answers.
 kojast = { path = "../crates/kojast" }
 # Writes the pictures that a script takes of the window.
 png = "0.18"
-# The engine's lines are JSON.
+# The settings and the record of engines are JSON.
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# What the window does not know in the settings stays as its text, to the last digit.
+serde_json = { version = "1", features = ["raw_value"] }
 # The local time of "modified": the system's time zone rules, which the standard library lacks.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-# The memory and processor time of a process, by its handle: `src/process/windows_calls.rs`.
-# On Linux they are read from `/proc`.
+# What the standard library lacks of the system, each in a file named `windows_calls.rs`: the
+# memory of a process, its end, the icon beside the clock, the key from anywhere, the one Kojast, and the start at sign-in.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.release]
 lto = "thin"

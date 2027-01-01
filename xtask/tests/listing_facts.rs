@@ -449,8 +449,11 @@ mod windows {
         Ok(())
     }
 
-    /// Where the listing of the folder is old: a file held open, and one that was
-    /// written through its other name.
+    /// Where the listing of the folder can be old: a file held open, and one that was
+    /// written through its other name. The size there is the old or the new one, as anything
+    /// that opens the file, a scanner of viruses too, puts the listing right. To ask for the
+    /// file by its path does that as well, and it is what ends it here: the listing is right
+    /// after the first time, and twenty rounds are for a loaded machine.
     #[test]
     fn dot_net_gives_the_size_a_file_has_now_when_asked_by_path() -> TestResult {
         let temp = Temp::new()?;
@@ -459,11 +462,19 @@ mod windows {
         fs::write(temp.at("a"), "12345")?;
         let mut open = fs::File::create_new(temp.at("open"))?;
         open.write_all(b"123")?;
-        let script = r#"[IO.DirectoryInfo]::new($R).GetFileSystemInfos().ForEach('Length') -join ' '
-            ('a', 'b', 'open' | % { [IO.FileInfo]::new("$R\$_").Length }) -join ' '"#;
-        assert_eq!(dot_net(&temp.0, script)?, "5 1 0\n5 5 3");
-        drop(open);
-        Ok(())
+        let list = "[IO.DirectoryInfo]::new($R).GetFileSystemInfos().ForEach('Length') -join ' '";
+        let ask = r#"('a', 'b', 'open' | % { [IO.FileInfo]::new("$R\$_").Length }) -join ' '"#;
+        let listed = dot_net(&temp.0, list)?;
+        let known = ["5 1 0", "5 1 3", "5 5 0", "5 5 3"];
+        assert!(known.contains(&&listed[..]), "listed: {listed}");
+        for _ in 0..20 {
+            assert_eq!(dot_net(&temp.0, ask)?, "5 5 3");
+            if dot_net(&temp.0, list)? == "5 5 3" {
+                drop(open);
+                return Ok(());
+            }
+        }
+        Err("the listing stays old, however often the files are asked for".into())
     }
 
     #[test]

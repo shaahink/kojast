@@ -1,5 +1,5 @@
 //! The served engine: lets other programs of the same user ask the engine. This
-//! file has what an engine does for its clients; `ask.rs` is the client's side, and the
+//! file has what an engine does for its clients; `client.rs` is the client's side, and the
 //! system's part of both is in `serve/`.
 //!
 //! **Finding each other.** For each root there is a file in a folder of the user's own,
@@ -10,8 +10,14 @@
 //!
 //! **One connection, one question.** The engine says its first line, the client asks with
 //! one line and gets one. Each of a few threads does this with one client at a time, with
-//! a deadline for each half, and makes the answer itself. So a client that is silent, slow or gone holds up its own place, for some
-//! seconds, and nothing else.
+//! a deadline for each half, and makes the answer itself. So a client that is silent or slow
+//! holds up its own place, for some seconds, and nothing else. One that has left is noticed
+//! only when its answer is sent: a large one is counted before that, in its turn, and
+//! others who want one wait for that as well (`questions.rs`). Eight who wait for their turn
+//! hold all the places, so whoever comes then waits until one of them is answered or refused.
+//!
+//! **A large answer is sent while it is made.** What goes wrong then ends the connection before
+//! the end of the line, and a line without its end is no answer.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -23,9 +29,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::Error;
-use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
 use crate::channel::system;
-use crate::protocol::{PROTOCOL, Refusal, Request};
+use crate::client::Why;
+use crate::client::reach::{EngineFile, engine_file, exchange, read_engine_file};
+use crate::protocol::{PROTOCOL, Refusal, Request, VERSION};
 use crate::questions::Questions;
 use crate::threads::start;
 
@@ -47,7 +54,8 @@ pub struct Bounds {
     pub answer: usize,
     /// For sending the whole question.
     pub to_ask: Duration,
-    /// For reading the whole answer once it is there, and closing the connection.
+    /// For reading the whole answer and closing the connection. It is the time in which we
+    /// wait for the client, and not that in which we make more of the answer.
     pub to_read: Duration,
 }
 
@@ -110,7 +118,10 @@ pub(crate) struct Place {
 /// An error if another engine has the place. One that has it is asked for its status:
 /// an answer proves that it lives, and the question makes it notice if its root is gone.
 /// Then, or if a client was just looking whether the file is held, the place becomes free
-/// soon, so this tries again for a while.
+/// soon, so this tries again for a while. That while ends every wait for the other engine,
+/// and not a question to the disk about the root: the other is asked for `resolved`, the
+/// root as it is on the disk, and the disk is asked about it again if the other's file does
+/// not name it yet (`client/reach.rs`).
 pub(crate) fn claim(
     folder: &Path,
     watching: &Path,
@@ -141,13 +152,23 @@ pub(crate) fn claim(
                  short name"
             )));
         }
-        match ask(folder, Some(resolved), &Request::status().line(), left).answer {
+        let (status, until) = (Request::status().line(), Instant::now() + left);
+        // Whom it has passed over does not matter here: the root is named.
+        let mut passed_over = Vec::new();
+        match exchange(
+            folder,
+            Some(resolved),
+            &status,
+            user,
+            until,
+            &mut passed_over,
+        ) {
             Ok(_) => {
                 let why = format!("an engine already serves {watching:?}");
                 return Err(Error::Service(why));
             }
-            Err(NotAnswered::NoEngine { .. }) => {}
-            Err(NotAnswered::Failed(e)) => why = e,
+            Err(Why::NoEngine { .. }) => {}
+            Err(Why::Failed(e) | Why::TimedOut(e)) => why = e,
             Err(e) => return Err(Error::Service(e.to_string())),
         }
         thread::sleep(Duration::from_millis(20));
@@ -158,6 +179,7 @@ pub(crate) fn claim(
     let (listeners, pipe) = listened.map_err(|e| Error::io("listen beside", &path, e))?;
     let engine = EngineFile {
         protocol: PROTOCOL,
+        version: Some(VERSION.into()),
         watching: watching.into(),
         resolved: resolved.into(),
         pipe,
@@ -242,18 +264,25 @@ fn talk(
     questions: &Questions,
     bounds: &Bounds,
 ) -> io::Result<Engine> {
-    let until = Instant::now() + bounds.to_ask;
-    write_all(&mut stream, hello, until)?;
-    let answer = match read_line(&mut stream, bounds.line, until)? {
+    let (until, mut left) = (Instant::now() + bounds.to_ask, bounds.to_ask);
+    let write = |part: &[u8], until| stream.write(part, until);
+    write_all(hello, &mut left, Instant::now, write)?;
+    let line = read_line(&mut stream, bounds.line, until)?;
+    // One for all pieces.
+    let mut left = bounds.to_read;
+    let mut to = |piece: &[u8]| {
+        let write = |part: &[u8], until| stream.write(part, until);
+        write_all(piece, &mut left, Instant::now, write)
+    };
+    match line {
         Line::None => return Ok(Engine::GoesOn),
-        Line::Wrong(why) => why.line(),
-        Line::Text(line) => match questions.answer(&line, bounds.answer) {
-            Some(answer) => answer,
+        Line::Wrong(why) => to(&why.line())?,
+        Line::Text(line) => match questions.answer_to(&line, bounds.answer, &mut to) {
+            Some(sent) => sent?,
             None => return Ok(Engine::Ends),
         },
-    };
-    let until = Instant::now() + bounds.to_read;
-    write_all(&mut stream, &answer, until)?;
+    }
+    let until = Instant::now() + left;
     // Until it closes: what it has not read yet would be lost
     // (`what_a_client_has_not_read_is_lost_when_it_is_disconnected`), and what it still
     // sends is dropped.
@@ -276,11 +305,21 @@ fn drop_the_rest(
     Ok(())
 }
 
-fn write_all(stream: &mut system::Stream, mut bytes: &[u8], until: Instant) -> io::Result<()> {
+/// Has `write` write all of `bytes`, a part at a time and each until a deadline, and takes the
+/// time it needs from what is `left`. The clock is given, for the tests.
+fn write_all(
+    mut bytes: &[u8],
+    left: &mut Duration,
+    now: impl Fn() -> Instant,
+    mut write: impl FnMut(&[u8], Instant) -> io::Result<usize>,
+) -> io::Result<()> {
     while !bytes.is_empty() {
-        bytes = &bytes[stream.write(bytes, until)?..];
+        let begin = now();
+        let written = write(bytes, begin + *left);
+        *left = left.saturating_sub(now().saturating_duration_since(begin));
+        bytes = &bytes[written?..];
         // A client that takes a little each time never makes a single write late.
-        if !bytes.is_empty() && Instant::now() >= until {
+        if !bytes.is_empty() && left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
     }

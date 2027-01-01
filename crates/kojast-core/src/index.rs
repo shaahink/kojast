@@ -237,6 +237,18 @@ impl Index {
         }
     }
 
+    /// How many blocks there are, and the bytes they hold with their spare room. A map has none.
+    #[cfg(feature = "counts")]
+    pub fn held(&self) -> (usize, usize) {
+        let blocks = match &self.0 {
+            Held::Map(_) => return (0, 0),
+            Held::Blocks(blocks) => blocks,
+            #[cfg(any(test, feature = "shadow-mode"))]
+            Held::Both(both) => both.blocks(),
+        };
+        (blocks.block_count(), blocks.bytes())
+    }
+
     /// An empty index held by the map and by the blocks, which are compared after each change
     /// and for each answer. What it gives is what the map gives.
     #[cfg(any(test, feature = "shadow-mode"))]
@@ -277,6 +289,15 @@ impl Hits<'_> {
         match &self.0 {
             Found::Map(hits) => hits.hidden,
             Found::Blocks(hits) => hits.hidden(),
+        }
+    }
+
+    /// Makes the order of the rows, if the first row would, and asks `stop` meanwhile. The map
+    /// has it from the start.
+    pub fn put_in_order(&self, stop: &dyn Fn() -> bool) -> Result<(), Stopped> {
+        match &self.0 {
+            Found::Map(_) => Ok(()),
+            Found::Blocks(hits) => hits.put_in_order(stop),
         }
     }
 

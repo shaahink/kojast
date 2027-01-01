@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kojast_core::live::Look;
 
+use crate::lister::with_stand_ins;
 use crate::{Entry, Error, Index, Kind, Problem, Row, SavedIndex};
 
 const THREADS: usize = 8;
@@ -31,7 +32,7 @@ impl Found {
     /// What the listing of `folder` says of its names. If it has one twice, the last counts.
     fn of(folder: &Path, names: Vec<(OsString, Look)>) -> Self {
         let mut found = Found::default();
-        for (name, look) in BTreeMap::from_iter(names) {
+        for (name, look) in BTreeMap::from_iter(with_stand_ins(names)) {
             found.add(folder.join(name), look);
         }
         found
@@ -55,7 +56,7 @@ impl Found {
             Look::Entry(entry) => self.entries.push((path, entry)),
             Look::Nothing => {}
             Look::Unreadable(error) | Look::Failed(error) => {
-                self.failed.push(Problem { path, error })
+                self.failed.push(Problem::new(path, error))
             }
         }
     }
@@ -111,17 +112,14 @@ fn in_path_order(mut entries: Vec<(PathBuf, Entry)>) -> Vec<Row> {
         if entry.kind == Kind::Folder {
             open.extend(listings.remove(path));
         }
-        rows.push(Row {
-            path: std::mem::take(path),
-            entry: *entry,
-        });
+        rows.push(Row::new(std::mem::take(path), *entry));
     }
     // A path that was taken above is empty now. No entry has an empty path of its own: each
     // is a folder's path and a name.
     let left = entries
         .into_iter()
         .filter(|(path, _)| !path.as_os_str().is_empty());
-    rows.extend(left.map(|(path, entry)| Row { path, entry }));
+    rows.extend(left.map(|(path, entry)| Row::new(path, entry)));
     rows
 }
 
@@ -189,10 +187,13 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
             match list_folder(root, folder) {
                 Ok(listing) => found.append(listing),
                 Err(e) if is_gone(&e) => found.gone.extend([folder.clone()]),
-                Err(e) => found.refused.push(Problem {
-                    path: folder.clone(),
-                    error: e.to_string(),
-                }),
+                Err(e) => {
+                    let list = match e.kind() {
+                        io::ErrorKind::PermissionDenied => &mut found.refused,
+                        _ => &mut found.failed,
+                    };
+                    list.push(Problem::new(folder.clone(), e.to_string()));
+                }
             }
         }
         found
@@ -216,8 +217,8 @@ fn list_level(root: &Path, folders: &[PathBuf]) -> Result<Found, Error> {
 /// (`hidden_and_system_files_are_listed_like_any_other`). A folder that may not be listed
 /// is an error and not an empty one (`a_folder_that_may_not_be_listed_says_permission_denied`).
 /// All or nothing: if the listing breaks off
-/// halfway the folder counts as refused, and nothing below a refused folder is
-/// an entry (`docs/matches.md`, decision 7).
+/// halfway nothing in the folder is an entry, and it is named with the error, as refused
+/// only if that is a refusal by access (`docs/matches.md`, decision 7).
 fn list_folder(root: &Path, folder: &Path) -> io::Result<Found> {
     let mut names = Vec::new();
     for item in fs::read_dir(root.join(folder))? {
@@ -246,11 +247,11 @@ fn entry_of(meta: &fs::Metadata) -> io::Result<Entry> {
     } else {
         Kind::Other
     };
-    Ok(Entry {
+    Ok(Entry::new(
         kind,
-        size: (kind == Kind::File).then_some(meta.len()),
-        modified: unix_seconds(meta.modified()?).map_err(io::Error::other)?,
-    })
+        (kind == Kind::File).then_some(meta.len()),
+        unix_seconds(meta.modified()?).map_err(io::Error::other)?,
+    ))
 }
 
 /// What is at `path` now.
@@ -277,12 +278,19 @@ pub fn not_seen(error: &io::Error) -> Look {
 }
 
 /// The path is not there, or something on the way to it is no longer a folder
-/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`).
+/// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`). A network share that cannot be
+/// reached now is not gone: see [`is_unreached`].
 pub fn is_gone(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
+    let kind = error.kind();
+    !is_unreached(error) && matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+}
+
+/// A network share that cannot be reached now, though Rust gives it the kind of a name that is
+/// not there (`a_share_that_cannot_be_reached_has_the_kind_of_a_name_that_is_not_there`):
+/// Windows says 53 if the server does not answer, and 67 if it has no such share. Elsewhere
+/// these numbers never have this kind.
+pub fn is_unreached(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound && matches!(error.raw_os_error(), Some(53 | 67))
 }
 
 /// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1. Files
@@ -304,6 +312,8 @@ pub fn unix_seconds(time: SystemTime) -> Result<i64, Error> {
 /// has happened already, so nothing has to happen in time.
 #[cfg(test)]
 mod tests {
+    use std::path::Component;
+
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -313,15 +323,24 @@ mod tests {
         std::env::temp_dir().join(format!("kojast-walk-{name}-{}", std::process::id()))
     }
 
+    /// Neither says anything about the folder.
+    #[test]
+    fn a_network_share_that_cannot_be_reached_is_not_gone() {
+        for code in [53, 67] {
+            let error = io::Error::from_raw_os_error(code);
+            assert!(!is_gone(&error), "{error}");
+        }
+        assert!(
+            is_gone(&io::Error::from_raw_os_error(2)),
+            "not found, on every system"
+        );
+    }
+
     #[test]
     fn a_folder_that_vanished_before_it_was_listed_is_gone() -> TestResult {
         let root = nowhere("folder");
         fs::create_dir(&root)?;
-        let folder = Entry {
-            kind: Kind::Folder,
-            size: None,
-            modified: 0,
-        };
+        let folder = Entry::new(Kind::Folder, None, 0);
         let mut all = Found::default();
         all.entries.push(("kept".into(), folder));
         all.entries.push(("gone".into(), folder));
@@ -339,13 +358,7 @@ mod tests {
     /// the engine.
     #[test]
     fn a_doubled_name_counts_once_and_a_doubled_folder_is_walked_once() {
-        let entry = |kind| {
-            Look::Entry(Entry {
-                kind,
-                size: None,
-                modified: 0,
-            })
-        };
+        let entry = |kind| Look::Entry(Entry::new(kind, None, 0));
         let (file, folder) = (entry(Kind::File), entry(Kind::Folder));
         let of = |looks: &[&Look]| {
             let names = looks.iter().map(|look| ("d".into(), (*look).clone()));
@@ -367,6 +380,41 @@ mod tests {
         assert_eq!((found.entries.len(), found.failed.len()), (1, 0));
     }
 
+    /// As a disk that another system wrote can list them. `kojast index` ended with an error.
+    #[test]
+    fn a_name_that_is_not_one_here_is_failed_and_the_rest_is_indexed() -> TestResult {
+        let entry = |kind| Entry::new(kind, None, 0);
+        let names = [
+            ("a:b", Kind::File),
+            (r"a\b", Kind::File),
+            ("c:x", Kind::Folder),
+            ("a/b", Kind::File),
+            ("..", Kind::Folder),
+            ("kept", Kind::Folder),
+        ];
+        // The system says itself which they are: on Linux the first three are like any other.
+        let is_one = |name: &str| {
+            let mut parts = Path::new(name).components();
+            parts.next() == Some(Component::Normal(name.as_ref())) && parts.next().is_none()
+        };
+        let right = Vec::from_iter(names.iter().filter(|(name, _)| is_one(name)));
+        let failed = names.len() - right.len();
+        assert!(failed >= 2 && right.contains(&&("kept", Kind::Folder)));
+        let folders = right.iter().filter(|(_, kind)| *kind == Kind::Folder);
+        let folders = Vec::from_iter(folders.map(|(name, _)| Path::new("in").join(name)));
+        let names = names.map(|(name, kind)| (OsString::from(name), Look::Entry(entry(kind))));
+        let mut found = Found::of(Path::new("in"), names.to_vec());
+        assert_eq!(found.folders(), folders);
+        assert_eq!(found.failed.len(), failed, "{:?}", found.failed);
+        for problem in &found.failed {
+            assert_eq!(problem.path.parent(), Some(Path::new("in")), "{problem:?}");
+        }
+        found.entries.push(("in".into(), entry(Kind::Folder)));
+        let index = Index::from_rows(in_path_order(found.entries))?;
+        assert_eq!(index.len(), 1 + names.len() - failed);
+        Ok(())
+    }
+
     /// The levels as the threads hand them over: folders in any order, each with its own
     /// entries side by side.
     #[test]
@@ -381,11 +429,7 @@ mod tests {
             ("d/a/y", Kind::File),
             ("b/c/x", Kind::File),
         ];
-        let entry = |kind| Entry {
-            kind,
-            size: None,
-            modified: 0,
-        };
+        let entry = |kind| Entry::new(kind, None, 0);
         let entries = |more: &[(&str, Kind)]| {
             let all = kinds.iter().chain(more);
             Vec::from_iter(all.map(|(path, kind)| (PathBuf::from(path), entry(*kind))))
@@ -411,6 +455,17 @@ mod tests {
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         found.add("shut".into(), seen(Err(denied)));
         assert_eq!(found.failed.len(), 1);
+    }
+
+    /// As for the engine (`only_a_refusal_by_access_is_a_refusal`). No system takes a path with
+    /// a NUL in it, and that is neither a refusal nor a folder that has gone.
+    #[test]
+    fn a_folder_with_an_error_that_is_no_refusal_is_failed() -> TestResult {
+        let found = list_level(&nowhere("error"), &["a\0b".into()])?;
+        assert!(found.refused.is_empty(), "{:?}", found.refused);
+        assert!(found.gone.is_empty(), "{:?}", found.gone);
+        assert_eq!(found.failed.len(), 1);
+        Ok(())
     }
 
     /// Also when it went later: then every folder still to be listed is gone with it, and

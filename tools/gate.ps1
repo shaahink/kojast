@@ -14,6 +14,9 @@ blocks (docs/verification.md, section 2):
 "tree" is one scan and one burst. On Windows of -Root, which must hold this repository, as the
 files of the burst are made below its folder target; on Linux of the corpus. -Quick is for the
 gate only.
+
+It takes a build place by itself (tools/slot.ps1), unless it was started inside one, and ends with 2
+if none was free within the hour.
 #>
 param(
     [ValidateSet('windows', 'linux', 'both')] [string]$System = 'both',
@@ -26,6 +29,13 @@ $ErrorActionPreference = 'Stop'
 # A red exit code is judged below, and must not stop the other system from running.
 $PSNativeCommandUseErrorActionPreference = $false
 $repository = Split-Path $PSScriptRoot
+if (-not $env:KOJAST_SLOT) {
+    $again = foreach ($one in $PSBoundParameters.GetEnumerator()) {
+        if ($one.Value -isnot [switch]) { "-$($one.Key)"; "$($one.Value)" } elseif ($one.Value) { "-$($one.Key)" }
+    }
+    & ([Environment]::ProcessPath) -NoProfile -File "$PSScriptRoot/slot.ps1" -- ([Environment]::ProcessPath) -NoProfile -File $PSCommandPath @again
+    exit $LASTEXITCODE
+}
 $check, $linuxCheck = foreach ($tree in @($Root, "$repository/target/shadow"), @('/watched', '/watched/burst/shadow')) {
     , (@('cargo', 'xtask') + $(switch ($Shadow) {
         'churn' { 'churn', '--shadow', '--seeds', "$Seeds" }

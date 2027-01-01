@@ -1,0 +1,27 @@
+[package]
+name = "query-spike"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Throwaway experiment (E1): search below a folder, with filters and orders. Not product code."
+
+# A workspace of its own: the product must not depend on this, nor its gate build it.
+[workspace]
+
+[[bin]]
+name = "query-spike"
+path = "src/main.rs"
+# The checks are the program's own command `check`; the files copied into `src/blocks` still
+# name the product's test-only faults.
+test = false
+
+[dependencies]
+memchr = "2"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

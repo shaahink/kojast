@@ -1,6 +1,6 @@
 # Kojast tracker, phase two (archive)
 
-**Closed on 2026-12-29 and kept as the record of phase two.** The current list is `TRACKER.md`. The sections "Owner's requirements to carry forward", "Gates" and "For the owner" are carried on there; where the two differ, `TRACKER.md` is right. Where another file says "`TRACKER.md` under W10" to "W20", it means this file.
+**Closed on 2026-12-29 and kept as the record of phase two.** The current list is `TRACKER.md`. The sections "Owner's requirements to carry forward", "Gates" and "For the owner" were carried on in `tracker/phase-3.md`; where the two differ, that file is right. Where another file says "`TRACKER.md` under W10" to "W20", it means this file.
 
 The working list for the current phase. A session starts here, takes the first task that is `todo` and not blocked, and updates this file before it stops.
 

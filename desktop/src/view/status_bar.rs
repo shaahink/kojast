@@ -1,0 +1,134 @@
+//! The bar at the bottom: the state of the index in one line, and at the right the row
+//! that is picked or what was just done.
+
+use egui::{Align, Label, Layout, RichText, Ui};
+use kojast::{State, Status};
+
+use super::look::{self, Tone};
+use crate::engine::{List, Seen};
+use crate::format;
+use crate::message::Message;
+use crate::model::{Model, NOTE_STAYS, Phase};
+use crate::process::Usage;
+use crate::says;
+
+/// The colour of a state.
+pub fn tone_of(state: State, status: Status) -> Tone {
+    match (state, status) {
+        (State::Live, Status::Complete) => Tone::Good,
+        (State::Saved, Status::Complete) => Tone::Quiet,
+        (_, _) => Tone::Warn,
+    }
+}
+
+/// One line about the index; a click on it opens the panel with the rest.
+pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let mut clicked = false;
+        match (&model.engine.phase, &model.engine.seen) {
+            (Phase::Asking, _) => {
+                look::dot(ui, Tone::Quiet);
+                ui.weak("No folder yet");
+            }
+            (Phase::Ended(_), _) => {
+                look::dot(ui, Tone::Bad);
+                ui.colored_label(look::tone(ui, Tone::Bad), "No engine");
+            }
+            (Phase::Connecting, _) | (Phase::Running, None) => {
+                look::dot(ui, Tone::Quiet);
+                ui.weak("Waiting for the engine");
+            }
+            (Phase::Running, Some(seen)) => {
+                clicked |= state(model, seen, ui);
+                clicked |= memory(model, seen, ui);
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let index = ui
+                .selectable_label(model.screen.is_panel_open, "Index")
+                .on_hover_text("Everything about the index and the timings (Ctrl+I)");
+            clicked |= index.clicked();
+            note_or_row(model, ui);
+        });
+        if clicked {
+            out.push(Message::PanelToggled);
+        }
+    });
+}
+
+/// The state of the index as its last status said it. Whether it was clicked.
+fn state(model: &Model, seen: &Seen, ui: &mut Ui) -> bool {
+    let report = &seen.report;
+    let trust = report.trust();
+    let tone = tone_of(trust.state, trust.status);
+    look::dot(ui, tone);
+    let (_, meaning) = says::state(trust.state);
+    let said = says::index(&model.engine).unwrap_or_default();
+    let line =
+        Label::new(RichText::new(said).color(look::tone(ui, tone))).sense(egui::Sense::click());
+    let hover = format!("{meaning}\n\nClick for the index panel (Ctrl+I).");
+    ui.add(line).on_hover_text(hover).clicked()
+}
+
+/// The memory of both processes as the last status read it. Whether it was clicked.
+fn memory(model: &Model, seen: &Seen, ui: &mut Ui) -> bool {
+    let memory = |usage: Option<Usage>| match usage {
+        Some(usage) => model.screen.steady.figure(format::size(usage.private)),
+        None => "?".to_string(),
+    };
+    let text = format!(
+        "engine {} · window {}",
+        memory(seen.engine),
+        memory(seen.window)
+    );
+    let label = Label::new(RichText::new(text).weak()).sense(egui::Sense::click());
+    ui.add(label)
+        .on_hover_text(
+            "Memory that is the process's alone (private bytes), read when the \
+             status was last asked. ? : the engine is not Kojast's own, and \
+             does not say what it uses.",
+        )
+        .clicked()
+}
+
+/// At the right: what was just done, for a while; else the row that is picked, or how
+/// old the list is.
+fn note_or_row(model: &Model, ui: &mut Ui) {
+    // A note stays for a time: whether a picture has it differs from run to run.
+    let stays = |at: &std::time::Instant| !model.screen.steady.0 && at.elapsed() < NOTE_STAYS;
+    let note = model.screen.note.as_ref().filter(|(_, at)| stays(at));
+    match (note, &model.results.list) {
+        (Some((note, _)), _) => {
+            ui.add(Label::new(note.as_str()).truncate());
+        }
+        (None, Some(list)) => {
+            let text = picked_line(model, list);
+            ui.add(Label::new(RichText::new(text).weak()).truncate());
+        }
+        (None, None) => {}
+    }
+}
+
+/// The whole path of the row that is picked, or how old the list is.
+fn picked_line(model: &Model, list: &List) -> String {
+    let steady = model.screen.steady;
+    let picked = model.results.picked.and_then(|at| list.listing.row(at));
+    match picked {
+        Some(row) => {
+            // The root is a path of this machine; what is below it is the row's own.
+            let root = steady.figure(list.source.taken.root.to_string_lossy());
+            let path = std::path::Path::new(&root).join(&row.path);
+            format::plain(&path.to_string_lossy()).into_owned()
+        }
+        None => {
+            let age = list.source.taken.age_seconds + list.made.elapsed().as_secs() as i64;
+            let when = format!(
+                "{} ({})",
+                format::clock(list.source.taken.taken_at, &format::local()),
+                format::ago(age)
+            );
+            format!("index right as of {}", steady.figure(when))
+        }
+    }
+}

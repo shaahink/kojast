@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -46,6 +46,8 @@ pub struct Watcher {
     commands: Option<ChildStdin>,
     answers: Receiver<std::io::Result<String>>,
     markers: usize,
+    /// Our empty lines may still be on their way into the program's output.
+    filler: Option<Filler>,
     /// For an answer, and until it is live or quiet.
     pub limit: Duration,
 }
@@ -77,6 +79,9 @@ pub struct Held {
     lines: Sender<std::io::Result<String>>,
 }
 
+/// Writes the empty lines that fill the pipe.
+type Filler = JoinHandle<std::io::Result<()>>;
+
 impl Held {
     /// Asks two times for the status and lets the scan begin when the first of them is
     /// certain to have been read. It is answered at once, from the state before the scan
@@ -101,20 +106,46 @@ impl Held {
             output,
             lines,
         } = self;
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines() {
-                // The empty ones are ours, see `start_held`.
-                if !line.as_ref().is_ok_and(String::is_empty) && lines.send(line).is_err() {
-                    return;
-                }
-            }
-        });
+        take_lines(output, lines);
         let hello = watcher.answer()?;
         if !hello.starts_with(r#"{"watching":"#) {
             return Err(format!("kojast watch began with {hello:?}").into());
         }
         Ok(watcher)
     }
+}
+
+/// Fills the pipe with empty lines. When this returns, one of them came before anything that is
+/// written from now on, and there is no room before somebody reads on.
+fn fill(output: &mut PipeReader, out: &PipeWriter) -> Result<Filler> {
+    let mut filler = out.try_clone()?;
+    // Ends when all of it is read, or with an error when nobody will read it.
+    let filler = thread::spawn(move || filler.write_all(&vec![b'\n'; FULL]));
+    output.read_exact(&mut [0])?;
+    Ok(filler)
+}
+
+/// Passes on every whole line but the empty ones, which are ours. A last one without its end is
+/// what a program had written when it ended: then the exit code says why
+/// ([`Watcher::why_it_ended`]), and not the half line.
+fn take_lines(output: PipeReader, lines: Sender<std::io::Result<String>>) {
+    thread::spawn(move || {
+        let mut output = BufReader::new(output);
+        loop {
+            let mut line = String::new();
+            let read = output.read_line(&mut line).map(|_| line.strip_suffix('\n'));
+            let line = match read {
+                Ok(None) => return, // The end, with half a line or none.
+                Ok(Some("")) => continue,
+                Ok(Some(line)) => Ok(line.to_string()),
+                Err(e) => Err(e),
+            };
+            let is_error = line.is_err();
+            if lines.send(line).is_err() || is_error {
+                return;
+            }
+        }
+    });
 }
 
 impl Watcher {
@@ -139,13 +170,10 @@ impl Watcher {
     /// Starts watching `root` and holds the first scan until [`Held::ask_first`].
     pub fn start_held(kojast: &Path, root: &Path, record: Option<&Path>) -> Result<Held> {
         let (mut output, out) = std::io::pipe()?;
-        let mut filler = out.try_clone()?;
-        // Ends when all of it is read, or with an error when nobody will read it.
-        thread::spawn(move || filler.write_all(&vec![b'\n'; FULL]));
-        // The first byte is there, so this write came before any of the program. The rest
-        // of it fills the pipe, and there is no room before somebody reads on.
-        output.read_exact(&mut [0])?;
-        Watcher::spawn(&mut watch(kojast, root, record), output, out)
+        let filler = fill(&mut output, &out)?;
+        let mut held = Watcher::spawn(&mut watch(kojast, root, record), output, out)?;
+        held.watcher.filler = Some(filler);
+        Ok(held)
     }
 
     fn spawn(command: &mut Command, output: PipeReader, out: PipeWriter) -> Result<Held> {
@@ -157,6 +185,7 @@ impl Watcher {
             commands,
             answers,
             markers: 0,
+            filler: None,
             limit: LIMIT,
         };
         Ok(Held {
@@ -166,8 +195,19 @@ impl Watcher {
         })
     }
 
-    /// Sends a command without waiting. Answers come in the order of the commands.
+    /// Sends a command without waiting for the answer. Answers come in the order of the commands.
+    ///
+    /// Before the first that is not `status`, the last of our empty lines must be written. Linux
+    /// keeps only a write of up to 4096 bytes in one piece, so in a longer answer written
+    /// meanwhile one of ours could stand, and its first part be taken for a line (X103). The
+    /// first line and what `status` is answered are shorter. To wait earlier would let the first
+    /// scan end before a change is made.
     pub fn send(&mut self, command: &str) -> Result<()> {
+        if command != "status"
+            && let Some(filler) = self.filler.take()
+        {
+            filler.join().map_err(|_| "the filler panicked")??;
+        }
         let commands = self.commands.as_mut().ok_or("kojast was stopped")?;
         let sent = commands.write_all(format!("{command}\n").as_bytes());
         sent.map_err(|e| self.why_it_ended(e.into()))
@@ -218,12 +258,17 @@ impl Watcher {
         read().ok_or_else(|| format!("kojast watch gave the status {text}").into())
     }
 
-    /// The next answer, which must be one to a search and not an error line. How many entries
-    /// match.
+    /// The next answer, which must be one to a search and not an error line, and must say
+    /// how it read the text, with no word that a row's name lacks. How many entries match.
     pub fn found(&mut self) -> Result<u64> {
         let text = self.answer()?;
-        let total = serde_json::from_str::<Value>(&text)?["total"].as_u64();
-        total.ok_or_else(|| format!("kojast watch gave no answer: {text}").into())
+        let answer: Value = serde_json::from_str(&text)?;
+        let total = answer["total"].as_u64();
+        let total = total.ok_or_else(|| format!("kojast watch gave no answer: {text}"))?;
+        match misread(&answer) {
+            Some(wrong) => Err(format!("kojast watch {wrong}: {text}").into()),
+            None => Ok(total),
+        }
     }
 
     pub fn status(&mut self) -> Result<Status> {
@@ -292,7 +337,6 @@ impl Watcher {
         index_dump::parse(self.answer()?.as_bytes())
     }
 
-    #[cfg(all(test, target_os = "linux"))]
     pub fn process_id(&self) -> u32 {
         self.child.id()
     }
@@ -331,5 +375,155 @@ impl Drop for Watcher {
         if let Err(e) = self.child.kill().and_then(|()| self.child.wait()) {
             eprintln!("could not end kojast watch: {e}");
         }
+    }
+}
+
+/// What is wrong with the `read` of an answer to a search: it is missing, or it names a word
+/// that does not stand in the name of a row. A client marks names by these words, so every
+/// search of churn and of shadow mode is held to it. Lower case is made letter by letter, as
+/// the engine does it. A name that is not Unicode is no text in JSON and is passed over.
+fn misread(answer: &Value) -> Option<String> {
+    let lower = |text: &str| -> String { text.chars().flat_map(char::to_lowercase).collect() };
+    if !answer["read"].is_object() {
+        return Some("does not say how it read the text".into());
+    }
+    let words = answer["read"]["words"].as_array()?;
+    for row in answer["results"].as_array()? {
+        let name = row["path"]
+            .as_str()
+            .and_then(|path| Path::new(path).file_name());
+        let Some(name) = name.map(|name| lower(&name.to_string_lossy())) else {
+            continue;
+        };
+        let is_in_it = |word: &&Value| word.as_str().is_some_and(|word| name.contains(word));
+        if let Some(word) = words.iter().find(|word| !is_in_it(word)) {
+            return Some(format!(
+                "names the word {word}, which {} lacks",
+                row["path"]
+            ));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_of_read_that_a_row_lacks_is_seen_and_so_is_no_read() {
+        let answer = |read: Value| {
+            let rows = serde_json::json!([{"path": "d/ReadMe.md"}, {"path": {"bytes": [255]}}]);
+            serde_json::json!({"total": 2, "read": read, "results": rows})
+        };
+        let words = |words: &[&str]| answer(serde_json::json!({ "words": words }));
+        assert_eq!(misread(&words(&["readme", "e", ".md"])), None);
+        assert_eq!(misread(&answer(serde_json::json!({}))), None);
+        for wrong in [words(&["ReadMe"]), words(&["e", "d/"]), words(&["x"])] {
+            assert!(
+                misread(&wrong).is_some_and(|why| why.contains("lacks")),
+                "{wrong}"
+            );
+        }
+        let none = serde_json::json!({"total": 0, "results": []});
+        assert!(misread(&none).is_some_and(|why| why.contains("does not say")));
+    }
+
+    /// The engine ends where it is when it has found a difference. If the half line were passed on,
+    /// it would be reported as one that cannot be read, and the exit code never be looked at.
+    #[test]
+    fn a_line_that_the_program_did_not_finish_is_not_passed_on() -> Result<()> {
+        let (output, mut out) = std::io::pipe()?;
+        let (send, lines) = channel();
+        out.write_all(b"{\"whole\":1}\n\n{\"half\":\"")?;
+        drop(out);
+        take_lines(output, send);
+        let lines: std::io::Result<Vec<String>> = lines.iter().collect();
+        assert_eq!(lines?, [r#"{"whole":1}"#]);
+        Ok(())
+    }
+
+    /// A `Held` whose program is over at once, so that a test can write in its place.
+    fn held(output: PipeReader, filler: Filler) -> Result<Held> {
+        let (lines, answers) = channel();
+        let mut program = Command::new(std::env::current_exe()?);
+        program.arg("--list").stdout(Stdio::null());
+        let watcher = Watcher {
+            child: program.spawn()?,
+            commands: None,
+            answers,
+            markers: 0,
+            filler: Some(filler),
+            limit: LIMIT,
+        };
+        Ok(Held {
+            watcher,
+            output,
+            lines,
+        })
+    }
+
+    /// Every search of churn and of shadow mode goes through `found`, which has to look: a
+    /// churn without a fault says nothing of whether it does.
+    #[test]
+    fn an_answer_whose_read_is_wrong_is_not_taken_for_found() -> Result<()> {
+        let (output, _out) = std::io::pipe()?;
+        let mut held = held(output, thread::spawn(|| Ok(())))?;
+        let mut found = |words: &str| {
+            let rows = r#"[{"path":"d/ReadMe.md"}]"#;
+            let line = format!(r#"{{"total":1,"read":{{"words":["{words}"]}},"results":{rows}}}"#);
+            held.lines.send(Ok(line)).map_err(|e| e.to_string())?;
+            held.watcher.found().map_err(|e| e.to_string())
+        };
+        assert_eq!(found("readme"), Ok(1));
+        let wrong = found("x").err().ok_or("it was found")?;
+        assert!(wrong.contains("names the word \"x\""), "{wrong}");
+        Ok(())
+    }
+
+    /// The program lists its first folder when it has written its first line. Whoever makes the
+    /// changes must go on then, or none of them falls into the first scan.
+    #[test]
+    fn the_first_line_is_waited_for_and_not_the_last_of_the_empty_ones() -> Result<()> {
+        let (output, mut out) = std::io::pipe()?;
+        let (go_on, waits) = channel::<()>();
+        let filler = thread::spawn(move || {
+            let _ = waits.recv(); // Dropped: an error means the same, that it may end.
+            Ok(())
+        });
+        out.write_all(b"\n\n{\"watching\":1}\n")?;
+        let held = held(output, filler)?;
+        let (send, released) = channel();
+        thread::spawn(move || send.send(held.release().map(drop).map_err(|e| e.to_string())));
+        let released = released.recv_timeout(LIMIT);
+        drop(go_on);
+        released.map_err(|_| "it waits for the filler")??;
+        Ok(())
+    }
+
+    /// X103. The answer to a search is long, and must not meet our own empty lines in the pipe.
+    #[test]
+    fn a_long_line_is_not_cut_by_the_empty_ones_that_fill_the_pipe() -> Result<()> {
+        const LONG: usize = 12_000;
+        const COUNT: usize = 100;
+        let (mut output, mut out) = std::io::pipe()?;
+        let filler = fill(&mut output, &out)?;
+        let hello = "{\"watching\":1}\n";
+        let mut first = out.try_clone()?;
+        // It waits for room, as the program does.
+        let first = thread::spawn(move || first.write_all(hello.as_bytes()));
+        let mut watcher = held(output, filler)?.release()?;
+        first.join().map_err(|_| "the writer panicked")??;
+        // Nobody takes it here, but what has to come before it has been done.
+        assert!(watcher.send(r#"{"search":""}"#).is_err());
+        let line = "x".repeat(LONG) + "\n";
+        let program = thread::spawn(move || -> std::io::Result<()> {
+            (0..COUNT).try_for_each(|_| out.write_all(line.as_bytes()))
+        });
+        let lengths: std::io::Result<Vec<usize>> =
+            watcher.answers.iter().map(|line| Ok(line?.len())).collect();
+        program.join().map_err(|_| "the writer panicked")??;
+        assert_eq!(lengths?, [LONG; COUNT]);
+        Ok(())
     }
 }

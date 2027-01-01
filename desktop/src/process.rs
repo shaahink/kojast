@@ -63,6 +63,14 @@ impl Probe {
         Ok(Probe(Of::Child(child.id())))
     }
 
+    /// A process that is not a child, by its number, which its caller has just found to be
+    /// that of the process it means.
+    pub fn by(id: u32) -> io::Result<Self> {
+        #[cfg(windows)]
+        let id = crate::platform::process::windows_calls::to_ask(id)?;
+        Ok(Probe(Of::Child(id)))
+    }
+
     /// What it uses now. An error if the system does not say, as when a child has ended on
     /// Linux, or on a system this is not built for.
     pub fn usage(&self) -> io::Result<Usage> {
@@ -160,17 +168,23 @@ mod tests {
                 .is_some_and(|peak| peak >= own.resident / 2)
         );
 
-        // A program of the system that waits for a line on its input.
+        // A program of the system that says a line and then waits for one on its input.
         let (program, args): (&str, &[&str]) = if cfg!(windows) {
-            ("cmd.exe", &["/d", "/c", "set /p line="])
+            ("cmd.exe", &["/d", "/c", "echo ready& set /p line="])
         } else {
-            ("cat", &[])
+            ("sh", &["-c", "echo ready; read line"])
         };
         let mut child = std::process::Command::new(program)
             .args(args)
             .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()?;
+        // It is asked once it has said its line: a process that is only just started can
+        // still be without memory of its own, and then the system says nothing of it.
+        let mut said = String::new();
+        let output = child.stdout.take().ok_or("the child has no output")?;
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(output), &mut said)?;
+        assert_eq!(said.trim_end(), "ready");
         let probe = Probe::of(&child)?;
         let while_running = probe.usage();
         // Its input ends, and so does it.

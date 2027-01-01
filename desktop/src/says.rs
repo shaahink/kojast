@@ -2,9 +2,13 @@
 //! a list shows of what matches, in which order and by whom, what a state means, and why
 //! an index is partial. Text out of numbers; no input or output.
 
-use crate::answers::{State, Trust};
-use crate::format::count;
+use kojast::{Code, Reason, State, Status, Trust, View};
+
+use crate::engine::link::Whose;
+use crate::engine::{Asked, Refusal};
+use crate::format::{count, plain};
 use crate::listing::Order;
+use crate::model::{Engine, Phase, Search};
 use crate::query::MOST_ROWS;
 
 /// Whether the list on the screen can grow.
@@ -14,6 +18,9 @@ pub enum More {
     AllHeld,
     /// More rows are asked for when the end of the list comes into view.
     AsScrolled,
+    /// They are not asked for: the engine refused the search after these rows, or the next
+    /// of them.
+    Still,
     /// The window holds as many as it ever does.
     WindowFull,
     /// The engine does not send more at once.
@@ -55,6 +62,7 @@ pub fn counts(shown: &Shown) -> String {
         text += match shown.more {
             More::AllHeld => "",
             More::AsScrolled => ", more as you scroll",
+            More::Still => ", and scrolling brings no more",
             More::WindowFull => ", and this window loads no more: narrow the search",
             More::EngineRefuses => ", and the engine sends no more at once",
         };
@@ -98,9 +106,66 @@ pub fn not_arranged(shown: &Shown) -> Option<String> {
     })
 }
 
+/// Whose rows a list holds while the engine has refused what is in the search box: those
+/// of the text before it, which stay until an answer takes their place.
+pub fn earlier(text: &str) -> String {
+    match text.trim() {
+        "" => "Rows of the empty search box, from before".to_string(),
+        text => format!("Rows of the earlier text \"{}\"", plain(text)),
+    }
+}
+
+/// The same of rows that `asked` asked for, by what of it is earlier: the text, or only the
+/// view or the order. `None` if the search box and what is chosen ask for the same.
+pub fn whose(asked: &Asked, sought: &Search) -> Option<String> {
+    if asked.text != sought.text {
+        return Some(earlier(&asked.text));
+    }
+    let view = match asked.view {
+        View::Tidy => "Tidy",
+        _ => "All",
+    };
+    match (asked.view == sought.view, asked.order == sought.order) {
+        (true, true) => None,
+        (true, false) => Some("Rows in the earlier order".into()),
+        (false, true) => Some(format!("Rows of the earlier view, {view}")),
+        (false, false) => Some(format!("Rows of the earlier view, {view}, and order")),
+    }
+}
+
+/// What the hover of a refusal says of the rows below it: whether they are of the search that
+/// was refused, from before, or of another.
+pub fn rows_below(is_same: bool) -> &'static str {
+    match is_same {
+        true => "The rows below are of this search, as it was answered earlier.",
+        false => {
+            "The rows below are still those of the search before it. No more of them are \
+             loaded, and they are not renewed when files change."
+        }
+    }
+}
+
+/// The engine's refusal of the search for `text`, in one line: its own words, and what the
+/// window knows of their kind from the engine's code. `asked` is how many times the
+/// question was asked.
+pub fn refused(text: &str, refusal: &Refusal, asked: usize) -> String {
+    let (text, why) = (plain(text), plain(&refusal.why));
+    match refusal.code {
+        Some(Code::Busy) => format!(
+            "The engine was busy with other large answers and did not answer \"{text}\", \
+             asked {asked} times: {why}."
+        ),
+        Some(Code::TooLarge) => format!(
+            "The engine did not answer \"{text}\": {why}. The answer would have been larger \
+             than an engine sends at once; a longer text matches fewer names."
+        ),
+        _ => format!("The engine did not answer \"{text}\": {why}."),
+    }
+}
+
 /// A state in a word or two, and what it means for an answer.
-pub fn state(state: &State) -> (String, &'static str) {
-    let (word, meaning) = match state {
+pub fn state(state: State) -> (&'static str, &'static str) {
+    match state {
         State::Scanning => (
             "First scan",
             "The engine is reading the folders for the first time: not everything is in \
@@ -125,220 +190,96 @@ pub fn state(state: &State) -> (String, &'static str) {
             "The index was loaded from a file and is followed by nobody: it is as the disk \
              was when the file was made.",
         ),
-        State::Other(word) => {
-            return (
-                word.clone(),
-                "This window does not know this state; the engine is newer than it.",
-            );
-        }
-    };
-    (word.to_string(), meaning)
+        _ => (
+            "Unknown",
+            "This window does not know this state; the engine is newer than it.",
+        ),
+    }
+}
+
+/// Whether anything may be missing, in a word.
+pub fn status(status: Status) -> &'static str {
+    match status {
+        Status::Complete => "complete",
+        _ => "partial",
+    }
 }
 
 /// One of the engine's reasons for `partial`, as a sentence with its count.
-pub fn reason(word: &str, trust: &Trust) -> String {
-    let some = |number: u64, one: &str, many: &str| match number {
+pub fn reason<T>(reason: Reason, trust: &Trust<T>) -> String {
+    let some = |number: usize, one: &str, many: &str| match number {
         1 => format!("1 {one}"),
-        number => format!("{} {many}", count(number)),
+        number => format!("{} {many}", count(number as u64)),
     };
     let waiting = || match trust.pending {
         Some(1) => "1 folder or batch of events waits".to_string(),
-        Some(pending) => format!("{} folders and batches of events wait", count(pending)),
+        Some(pending) => format!(
+            "{} folders and batches of events wait",
+            count(pending as u64)
+        ),
         None => "nothing is known of what waits".to_string(),
     };
-    let unwatched = trust.unwatched.as_ref().map_or(0, |list| list.count) as u64;
-    match word {
-        "scanning" => format!(
+    let unwatched = trust.unwatched_folders.as_ref();
+    let unwatched = unwatched.map_or(0, |list| list.count);
+    match reason {
+        Reason::Scanning => format!(
             "The first scan is not over, so names are still missing: {}.",
             waiting()
         ),
-        "behind" => format!("The index is behind the disk: {}.", waiting()),
-        "degraded" => format!(
+        Reason::Behind => format!("The index is behind the disk: {}.", waiting()),
+        Reason::Degraded => format!(
             "{} cannot be watched; changes in them are not seen.",
             some(unwatched, "folder", "folders")
         ),
-        "denied" => format!(
+        Reason::Denied => format!(
             "{} may not be listed; what is in them is not in the index.",
-            some(trust.refused.count as u64, "folder", "folders")
+            some(trust.refused_folders.count, "folder", "folders")
         ),
-        "failed" => format!(
+        Reason::Failed => format!(
             "{} could not be read.",
-            some(trust.failed.count as u64, "entry", "entries")
+            some(trust.failed_entries.count, "entry", "entries")
         ),
-        other => format!("{other} (a reason this window does not know)."),
+        other => format!("{other:?} (a reason this window does not know)."),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::answers::Completeness;
-    use crate::listing::By;
-    use kojast::Problems;
+mod tests;
 
-    fn shown(text: &str, total: u64, held: usize, hidden: u64, more: More) -> Shown<'_> {
-        Shown {
-            text,
-            total,
-            held,
-            hidden,
-            order: Order::USUAL,
-            chosen: Order::USUAL,
-            more,
+/// The state of the index in a few words, as its last status said it: `engine` has one.
+pub fn index(engine: &Engine) -> Option<String> {
+    let report = &engine.seen.as_ref()?.report;
+    let trust = report.trust();
+    let mut said = vec![state(trust.state).0.to_string()];
+    said.push(status(trust.status).into());
+    said.push(format!("{} entries", count(report.entries() as u64)));
+    if let (State::Scanning, Some(rate)) = (trust.state, engine.health.rate) {
+        said.push(format!("{} a second", count(rate)));
+    }
+    if let Some(pending) = trust.pending.filter(|pending| *pending > 0) {
+        said.push(format!("{} waiting", count(pending as u64)));
+    }
+    if report.lost() > 0 {
+        said.push(format!("{} losses of events", count(report.lost())));
+    }
+    Some(said.join(" · "))
+}
+
+/// The line of the icon beside the clock: the state of the index, and whether Quit would
+/// leave the engine.
+pub fn in_a_line(engine: &Engine) -> String {
+    let state = match (&engine.phase, index(engine)) {
+        (Phase::Asking, _) => "No folder yet".into(),
+        (Phase::Ended(_), _) if engine.restarts.due.is_some() => {
+            "The engine ended and is started again".into()
         }
-    }
-
-    #[test]
-    fn a_list_says_how_many_match_and_how_many_of_them_it_holds() {
-        for (shown, text) in [
-            (shown("report", 1, 1, 0, More::AllHeld), "1 name matches"),
-            (shown("report", 12, 12, 0, More::AllHeld), "12 names match"),
-            (shown("zq", 0, 0, 0, More::AllHeld), "No name matches"),
-            (
-                shown("e", 3412, 200, 0, More::AsScrolled),
-                "3,412 names match · the first 200 are loaded, more as you scroll",
-            ),
-            (
-                shown("e", 3_000_000, 100_000, 0, More::WindowFull),
-                "3,000,000 names match · the first 100,000 are loaded, and this window loads \
-                 no more: narrow the search",
-            ),
-            (
-                shown("e", 50_000, 2000, 0, More::EngineRefuses),
-                "50,000 names match · the first 2,000 are loaded, and the engine sends no \
-                 more at once",
-            ),
-        ] {
-            assert_eq!(counts(&shown), text);
-        }
-    }
-
-    /// Without a text everything is listed, and nothing "matches".
-    #[test]
-    fn an_empty_search_lists_entries() {
-        assert_eq!(
-            counts(&shown("", 2_771_034, 200, 0, More::AsScrolled)),
-            "2,771,034 entries · the first 200 are loaded, more as you scroll"
-        );
-        assert_eq!(counts(&shown("  ", 1, 1, 0, More::AllHeld)), "1 entry");
-        assert_eq!(counts(&shown("", 0, 0, 0, More::AllHeld)), "No entries");
-    }
-
-    #[test]
-    fn what_the_view_hides_is_counted_beside_what_is_shown() {
-        assert_eq!(
-            counts(&shown("e", 3412, 200, 120, More::AsScrolled)),
-            "3,412 names match · the first 200 are loaded, more as you scroll · 120 more are \
-             hidden by the tidy view"
-        );
-        assert_eq!(
-            counts(&shown("e", 0, 0, 5, More::AllHeld)),
-            "No name matches · 5 are hidden by the tidy view"
-        );
-        assert_eq!(
-            counts(&shown("e", 2, 2, 1, More::AllHeld)),
-            "2 names match · 1 more is hidden by the tidy view"
-        );
-    }
-
-    #[test]
-    fn an_order_says_who_gave_it() {
-        let by = |by, descending| Order { by, descending };
-        let with = |order: Order, chosen: Order, total, held| Shown {
-            order,
-            chosen,
-            ..shown("e", total, held, 0, More::AllHeld)
-        };
-        let usual = Order::USUAL;
-        assert_eq!(order(&with(usual, usual, 3412, 200)), "by path");
-        let largest = by(By::Size, true);
-        assert_eq!(order(&with(largest, largest, 3412, 200)), "largest first");
-        let newest = by(By::Modified, true);
-        assert_eq!(
-            order(&with(newest, newest, 3412, 3412)),
-            "newest first, arranged by this window over all 3,412"
-        );
-        // The order chosen could not be given: the line stays short, and a line of its
-        // own says why.
-        let short = with(usual, newest, 812_344, 200);
-        assert_eq!(order(&short), "by path");
-        assert_eq!(
-            not_arranged(&short).as_deref(),
-            Some(
-                "Not newest first: 812,344 match, and this window arranges at most 100,000 \
-                 by itself. The engine orders by path and by size only, so the list is by \
-                 path."
-            )
-        );
-        assert_eq!(not_arranged(&with(newest, newest, 3412, 3412)), None);
-        assert_eq!(not_arranged(&with(usual, usual, 812_344, 200)), None);
-    }
-
-    #[test]
-    fn each_state_has_its_word_and_its_meaning() {
-        for (state_of, title, part) in [
-            (
-                State::Scanning,
-                "First scan",
-                "not everything is in the index yet",
-            ),
-            (State::Behind, "Catching up", "wait to be applied"),
-            (State::Degraded, "Degraded", "cannot be watched"),
-            (
-                State::Live,
-                "Live",
-                "Every change the system has reported is in the index",
-            ),
-            (State::Saved, "Saved", "followed by nobody"),
-            (
-                State::Other("asleep".into()),
-                "asleep",
-                "does not know this state",
-            ),
-        ] {
-            let (word, meaning) = state(&state_of);
-            assert_eq!(word, title);
-            assert!(meaning.contains(part), "{meaning}");
-        }
-    }
-
-    #[test]
-    fn each_reason_is_a_sentence_with_its_count() {
-        let problems = |count| Problems {
-            count,
-            first: Vec::new(),
-        };
-        let trust = Trust {
-            completeness: Completeness::Partial,
-            state: State::Scanning,
-            reasons: Vec::new(),
-            pending: Some(1208),
-            unwatched: Some(problems(3)),
-            refused: problems(105),
-            failed: problems(1),
-        };
-        for (word, text) in [
-            (
-                "scanning",
-                "The first scan is not over, so names are still missing: 1,208 folders and \
-                 batches of events wait.",
-            ),
-            (
-                "behind",
-                "The index is behind the disk: 1,208 folders and batches of events wait.",
-            ),
-            (
-                "degraded",
-                "3 folders cannot be watched; changes in them are not seen.",
-            ),
-            (
-                "denied",
-                "105 folders may not be listed; what is in them is not in the index.",
-            ),
-            ("failed", "1 entry could not be read."),
-            ("tired", "tired (a reason this window does not know)."),
-        ] {
-            assert_eq!(reason(word, &trust), text);
-        }
+        (Phase::Ended(_), _) => "No engine".into(),
+        (Phase::Running, Some(index)) => index,
+        (Phase::Connecting | Phase::Running, _) => "Waiting for the engine".into(),
+    };
+    let whose = engine.which.as_ref().map(|engine| &engine.whose);
+    match whose {
+        Some(Whose::Served) => format!("Kojast: {state} · Quit leaves this engine running"),
+        _ => format!("Kojast: {state}"),
     }
 }

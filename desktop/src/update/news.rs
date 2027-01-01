@@ -1,0 +1,123 @@
+//! What the news of the engine's thread does to the model.
+
+use std::time::Instant;
+
+use crate::args::Connect;
+use crate::engine::{Cause, List, News, Seen};
+use crate::health;
+use crate::message::Effect;
+use crate::model::{Engine, Phase, Results, Search};
+use crate::process::Usage;
+use crate::query;
+
+/// Takes one piece of news, with the number of the start it is of.
+pub fn take(
+    sought: &Search,
+    shown: &mut Results,
+    engine: &mut Engine,
+    (of, told): (u64, News),
+    now: Instant,
+) -> Vec<Effect> {
+    // Another folder was chosen meanwhile, or the engine was started again: what the one
+    // before still said is no news. Only the folders served are of no engine.
+    if of != engine.start && !matches!(told, News::Roots(_)) {
+        return Vec::new();
+    }
+    match told {
+        News::Engine(which) => {
+            let title = format!("Kojast: {}", which.root.display());
+            (engine.which, engine.phase) = (Some(which), Phase::Running);
+            return vec![Effect::Title(title)];
+        }
+        News::Status(seen) => status(shown, engine, seen),
+        News::List(list) => self::list(sought, shown, list),
+        News::Refused { text, refusal } => {
+            // The rows of the earlier text stay, and the row that is picked: only an
+            // answer takes their place.
+            shown.waiting.since = None;
+            shown.refused = Some((text, refusal));
+        }
+        News::NoMore(why) => shown.no_more = Some(why),
+        News::Unanswered(why) => {
+            (shown.unanswered, shown.waiting.since) = (Some(why), None);
+            let list = shown.list.as_ref();
+            shown.is_left = list.is_some_and(|list| !sought.is_answered_by(list));
+        }
+        // The end of an engine that Quit ended is no news.
+        News::Ended(_) if engine.phase != Phase::Running => {}
+        News::Ended(why) => {
+            engine.lost_rows = shown.list.is_some();
+            no_engine(shown, engine, why);
+            if sought.connect != Connect::Running {
+                engine.restarts.plan(now);
+            }
+        }
+        News::NoEngine(why) => {
+            no_engine(shown, engine, why);
+            // One that was started again by itself is tried again; any other is named wrong.
+            if !engine.restarts.starts.is_empty() {
+                engine.restarts.plan(now);
+            }
+        }
+        News::Roots(roots) => engine.served = roots,
+    }
+    Vec::new()
+}
+
+/// There is no engine, and this is why. What a dead engine said is shown nowhere: neither
+/// rows nor a state.
+fn no_engine(shown: &mut Results, engine: &mut Engine, why: String) {
+    (engine.phase, shown.waiting.since) = (Phase::Ended(why), None);
+    (engine.which, engine.seen) = (None, None);
+    (shown.list, shown.picked) = (None, None);
+}
+
+/// An answer to `status`: what is worked out from it and the one before.
+fn status(shown: &mut Results, engine: &mut Engine, seen: Box<Seen>) {
+    let report = &seen.report;
+    let entries = report.entries() as u64;
+    let health = &mut engine.health;
+    if let Some(before) = health.before {
+        health.rate = health::rate(before, (entries, seen.at));
+    }
+    health.before = Some((entries, seen.at));
+    health
+        .losses
+        .saw(report.lost(), &report.trust().state, seen.at);
+    if let Some(before) = &engine.seen {
+        let between = seen.at.saturating_duration_since(before.at);
+        let share = |now: Option<Usage>, then: Option<Usage>| {
+            Some((now?.busy.checked_sub(then?.busy)?, between))
+        };
+        health.engine_share = share(seen.engine, before.engine);
+        health.window_share = share(seen.window, before.window);
+    }
+    shown.unanswered = None;
+    engine.seen = Some(seen);
+}
+
+/// A list. The row that was picked stays picked if the new list still has it, unless a
+/// key asked for the list: then it is a new list, read from its top.
+fn list(sought: &Search, shown: &mut Results, list: Box<List>) {
+    let path = shown
+        .picked
+        .and_then(|at| shown.list.as_ref()?.listing.row(at));
+    let path = path.map(|row| row.path.clone());
+    match list.cause {
+        Cause::Key => {
+            (shown.picked, shown.scroll.to_top) = (None, true);
+            (shown.no_more, shown.more_wished) = (None, None);
+            shown.figures.add(list.timing);
+            shown.waiting.first_drawn = Some((list.serial, list.asked.at));
+        }
+        Cause::More | Cause::Again | Cause::Renewed => {
+            shown.picked = path.and_then(|path| list.listing.place_of(&path));
+        }
+    }
+    if sought.is_answered_by(&list) {
+        shown.waiting.since = None;
+    }
+    shown.words = query::words(&list.asked.text);
+    (shown.refused, shown.unanswered, shown.is_left) = (None, None, false);
+    shown.list = Some(list);
+}

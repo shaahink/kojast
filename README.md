@@ -39,6 +39,7 @@ kojast search report --limit 20           at most 20 rows; without it 100, and 0
 kojast search report --sort size          the largest first
 kojast search report --view tidy          without .git, node_modules, build output, caches
 kojast search report --json               for programs
+kojast status                             how the engine's index stands, and which program it is
 ```
 
 With more than one engine running, `--root DIR` says which to ask. If none runs, the exit code is 3.
@@ -73,7 +74,7 @@ It can do what the engine can, and says where the engine cannot: the list under 
 - Search below one folder of a root, or several roots at once.
 - Start quickly: an engine scans the whole folder at each start, and an index saved by `kojast index` is not kept up to date.
 - Keep the entries of a drive that is unplugged: the engine ends when its root goes away.
-- See every change: the few that the systems do not report, such as a drive mounted over a watched folder on Linux, are listed in `CHANGELOG.md` under "Known".
+- See every change: the few that the systems do not report, such as a write through a shared memory map on Linux while the map is open, are listed in `CHANGELOG.md` under "Known".
 - Run on macOS beyond `index` and `search --saved`.
 - Install: there is no package. The command line, the library and the desktop window are built from source.
 
@@ -91,7 +92,9 @@ It can do what the engine can, and says where the engine cannot: the list under 
 | [docs/platform-facts.md](docs/platform-facts.md) | What Linux, Windows and their tools really do, each fact with its test |
 | [docs/lessons.md](docs/lessons.md) | What was learned, each lesson with its source |
 | [reports/](reports/README.md) | The research, the reviews and the earlier design |
+| [tracker/found-not-built.md](tracker/found-not-built.md) | What is found and measured, and not yet built |
 | [CHANGELOG.md](CHANGELOG.md) | What changed for a user |
+| [docs/versions.md](docs/versions.md) | What the version and the protocol's number mean, and how a release is made; `kojast --version` prints both |
 | [SECURITY.md](SECURITY.md) | Who can connect to an engine, and how to report a problem |
 
 ## Licence

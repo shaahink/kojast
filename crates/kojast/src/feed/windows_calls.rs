@@ -22,13 +22,17 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::mpsc::Sender;
 
-use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
+use windows_sys::Win32::Foundation::{
+    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, ERROR_NOT_SUPPORTED,
+    ERROR_NOTIFY_ENUM_DIR,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED,
-    FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_ATTRIBUTES,
-    FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-    FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, GetFinalPathNameByHandleW,
-    ReadDirectoryChangesW, VOLUME_NAME_DOS,
+    BY_HANDLE_FILE_INFORMATION, FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED,
+    FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE,
+    FileCaseSensitiveInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    GetFinalPathNameByHandleW, ReadDirectoryChangesW, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 
@@ -123,8 +127,11 @@ impl Changes {
             let error = io::Error::last_os_error();
             // A failure can mean that the wait failed and not the read, which may then
             // still write. So this memory is never freed. It happens once per folder:
-            // the caller gives up.
-            std::mem::forget(request);
+            // the caller gives up. Not so after this one, which only a read ends with.
+            // Dropped: nothing. This constant fits.
+            if error.raw_os_error() != i32::try_from(ERROR_NOTIFY_ENUM_DIR).ok() {
+                std::mem::forget(request);
+            }
             return Err(error);
         }
         let bytes = request.buffer.iter().flat_map(|part| part.to_ne_bytes());
@@ -141,6 +148,57 @@ pub fn open_to_ask(path: &Path) -> io::Result<File> {
         .access_mode(0)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
+}
+
+/// What tells `file` from any other on its drive, whatever its names are.
+pub fn id_of(file: &File) -> io::Result<u64> {
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` is open until this returns, and `about` is a local that outlives the call,
+    // of the type that the call writes.
+    let accepted = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut about) };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(u64::from(about.nFileIndexHigh) << 32 | u64::from(about.nFileIndexLow)),
+    }
+}
+
+/// As in the headers of Windows.
+const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 1;
+
+/// Whether names in `folder` that differ only in case are two names. A file system that does not
+/// know the question has none such.
+pub fn heeds_case(folder: &File) -> io::Result<bool> {
+    let mut about = FILE_CASE_SENSITIVE_INFO::default();
+    let size = u32::try_from(size_of_val(&about)).map_err(io::Error::other)?;
+    // SAFETY: `folder` is open until this returns, and `about` is a local that outlives the call,
+    // of the type that this question is answered with and of the size that is given.
+    let accepted = unsafe {
+        GetFileInformationByHandleEx(
+            folder.as_raw_handle(),
+            FileCaseSensitiveInfo,
+            (&raw mut about).cast(),
+            size,
+        )
+    };
+    if accepted != 0 {
+        return Ok(about.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0);
+    }
+    no_case_if_unknown(io::Error::last_os_error())
+}
+
+/// What an error of that question means. By itself, as no handle at hand gives any.
+pub fn no_case_if_unknown(error: io::Error) -> io::Result<bool> {
+    let unknown = [
+        ERROR_INVALID_PARAMETER,
+        ERROR_NOT_SUPPORTED,
+        ERROR_INVALID_FUNCTION,
+    ];
+    // Dropped: nothing. These constants fit.
+    let is_unknown = |code: u32| error.raw_os_error() == i32::try_from(code).ok();
+    match unknown.into_iter().any(is_unknown) {
+        true => Ok(false),
+        false => Err(error),
+    }
 }
 
 /// The full path that `file` has now, in the `\\?\` form and spelled as on the disk.
@@ -166,5 +224,93 @@ pub fn path_of(file: &File) -> io::Result<PathBuf> {
             }
             _ => buffer.resize(length + 1, 0),
         }
+    }
+}
+
+/// Takes the short name of `path` away, and has not done with that until what this returns is
+/// closed. `fsutil` does the same and closes at once. Only tests need it.
+#[cfg(test)]
+pub fn begin_to_strip(path: &Path) -> io::Result<File> {
+    let file = to_rename_by().open(path)?;
+    strip_by(&file)?;
+    Ok(file)
+}
+
+/// How a file is opened for the two below.
+#[cfg(test)]
+pub fn to_rename_by() -> OpenOptions {
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .access_mode(GENERIC_WRITE | DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    options
+}
+
+/// Takes the short name of `file` away.
+#[cfg(test)]
+pub fn strip_by(file: &File) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::SetFileShortNameW;
+    let none = [0_u16];
+    // SAFETY: `file` is open until this returns. `none` is a text that ends with a zero, and a
+    // local that outlives the call, which only reads it.
+    let accepted = unsafe { SetFileShortNameW(file.as_raw_handle(), none.as_ptr()) };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// Renames `file` to the full path `to`, as no function of the standard library does by a handle.
+#[cfg(test)]
+pub fn rename_by(file: &File, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::FileRenameInfo;
+    /// `FILE_RENAME_INFO` with room for a name.
+    #[repr(C)]
+    struct Rename {
+        replace: u32,
+        folder: *mut std::ffi::c_void,
+        length: u32,
+        name: [u16; 512],
+    }
+    let mut rename = Rename {
+        replace: 0,
+        folder: ptr::null_mut(),
+        length: 0,
+        name: [0; 512],
+    };
+    let units: Vec<u16> = to.as_os_str().encode_wide().collect();
+    let room = rename.name.get_mut(..units.len());
+    room.ok_or_else(|| io::Error::other("too long a name"))?
+        .copy_from_slice(&units);
+    rename.length = u32::try_from(2 * units.len()).map_err(io::Error::other)?;
+    set_by(file, FileRenameInfo, &rename)
+}
+
+/// Deletes `file`, which goes when it is closed.
+#[cfg(test)]
+pub fn delete_by(file: &File) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo};
+    let mut delete = FILE_DISPOSITION_INFO::default();
+    delete.DeleteFile = !delete.DeleteFile;
+    set_by(file, FileDispositionInfo, &delete)
+}
+
+/// `to` is what the system takes for `what`.
+#[cfg(test)]
+fn set_by<T>(file: &File, what: i32, to: &T) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::SetFileInformationByHandle;
+    let size = u32::try_from(size_of_val(to)).map_err(io::Error::other)?;
+    // SAFETY: `file` is open until this returns, and `to` outlives the call, which only reads it
+    // and no more of it than `size`.
+    let accepted = unsafe {
+        SetFileInformationByHandle(file.as_raw_handle(), what, ptr::from_ref(to).cast(), size)
+    };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
     }
 }

@@ -8,6 +8,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
@@ -25,7 +26,7 @@ use crate::protocol::{PROTOCOL, hello};
 use crate::questions::Questions;
 use crate::serve::{self, Complaints, Service};
 use crate::snapshot::{Latest, Snapshot};
-use crate::threads::start;
+use crate::threads::{panic_text, start};
 use crate::walk::folder_on_disk;
 use crate::{Error, unix_seconds};
 
@@ -33,11 +34,14 @@ use crate::{Error, unix_seconds};
 ///
 /// First writes a line that begins with `{"watching": ROOT` to `out`, when no change can
 /// be missed any more and before the first folder is listed. It also has the root as the
-/// system resolves it, and the version of the protocol. Then answers each line of `commands` with
-/// one line of JSON: `status`, or `search QUERY` with an answer of the same form as
+/// system resolves it, the version of the protocol and that of the program. Then answers each
+/// line of `commands` with one line of JSON: `status`, or `search QUERY` with an answer of the same form as
 /// the JSON of `kojast search` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
-/// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`.
+/// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`. The answer to `status`
+/// ends with the engine's `version` and `protocol`, as in the first line. The answer to a search
+/// also says in `read`, before its rows, how the text was read: `{"words":[...]}` names every
+/// word of it ([`HowRead`](crate::HowRead)), and `{}` is a text that names nothing.
 ///
 /// `search` sends at most [`DEFAULT_LIMIT`](crate::DEFAULT_LIMIT) rows. `{"search":"QUERY","limit":N}` is the
 /// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`
@@ -45,7 +49,19 @@ use crate::{Error, unix_seconds};
 /// `"problems":N` is how many paths each of the last three lists may name, 0 for all, else
 /// [`DEFAULT_PROBLEMS`](crate::DEFAULT_PROBLEMS); `{"status":true,"problems":N}` is `status` with such a number.
 /// A line that is not understood is answered with `{"error": WHY}`, and so is a search with
-/// more than 64 words, or one that took 5 seconds and was stopped.
+/// more than 64 words, one whose text holds something that is not built, or one that was stopped
+/// because it took 5 seconds before the first byte of its answer. Rows are sent as they are
+/// made, so **a line without its end is no answer**: something failed, or a client took over
+/// 10 seconds to read. WHY is for people, and its words can change. Three errors also have a field `code`, for programs:
+///
+/// - `too_large`: the answer to a client is over 32 MB ([`Bounds::answer`](crate::Bounds)).
+///   Asked again it is the same.
+/// - `unsupported`: the text holds a sign, a word with a colon, a folder or a part of a path
+///   ([`NotBuilt`](crate::NotBuilt)), and WHY names it. Asked again it is the same. In double
+///   quotes its letters are looked for, but for a full path.
+/// - `busy`: answers over 256 KB are prepared one at a time, and this one had to wait, however
+///   short the wait, and was not ready within the 5 seconds. Asked again it may be. But one that needs 5 seconds
+///   by itself never is, so ask again a few times at the most, and then for less.
 ///
 /// With `record`, the bytes of the feed are also written to that file, unchanged.
 ///
@@ -106,6 +122,8 @@ fn run(
     let or_else = service.as_ref().map(|(service, _)| service.or_else.clone());
     // Dropped: nothing. Our own output has no bound.
     let or_else = or_else.unwrap_or_default();
+    #[cfg(feature = "counts")]
+    crate::counts::report(Arc::clone(&latest))?;
     let known = Arc::clone(&latest);
     let questions = Questions::new(&root.shown, known, usual_count(), or_else, post.clone())?;
     let questions = Arc::new(questions);
@@ -130,9 +148,12 @@ fn run(
         })?;
     }
 
-    // An error ends it: without that there is no feed.
-    let watched = feed.watch(Path::new(""));
-    watched.map_err(|e| Error::io("watch", &root.shown, e))?;
+    // An error ends it: without that there is no feed. But for one that says that there is a
+    // feed, which misses some changes: it comes again and is named when the root is listed.
+    match feed.watch(Path::new("")) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+        watched => watched.map_err(|e| Error::io("watch", &root.shown, e))?,
+    }
     let hello = hello(&root.shown, &root.disk, PROTOCOL)?;
     let mut watcher = Watcher::new(root, feed, listers, latest)?;
     if let (Some(place), Some((service, complaints))) = (&mut place, &service) {
@@ -167,8 +188,26 @@ fn goes_on(error: &Error) -> String {
 }
 
 /// Passes the feed on until it fails or nobody listens. Nothing is dropped if the
-/// index falls behind; the queue grows instead.
+/// index falls behind; the queue grows instead. A panic ends the engine, as one of a lister
+/// does: nobody else would read the changes, and no answer could say so.
 pub(crate) fn read_feed(
+    next: impl FnMut() -> io::Result<Vec<u8>>,
+    record: Option<impl Write>,
+    latest: &Latest,
+    post: &Sender<Message>,
+) {
+    // Nothing it could leave half done is used again: this thread ends.
+    let read = catch_unwind(AssertUnwindSafe(|| pass_on(next, record, latest, post)));
+    if let Err(why) = read {
+        let why = panic_text(why.as_ref());
+        let why = Error::Worker(format!("it panicked while reading the changes: {why:?}"));
+        // Dropped: or the owner has ended.
+        let _ = post.send(Message::Ended(Err(why)));
+        latest.end();
+    }
+}
+
+fn pass_on(
     mut next: impl FnMut() -> io::Result<Vec<u8>>,
     mut record: Option<impl Write>,
     latest: &Latest,

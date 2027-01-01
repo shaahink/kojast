@@ -15,6 +15,7 @@ pub mod live;
 #[cfg(test)]
 mod model;
 mod problems;
+mod question;
 mod search;
 mod view;
 mod words;
@@ -25,6 +26,7 @@ pub use entry::{Entry, Kind, Problem, Row};
 pub use index::{Compared, Counts, Shadow};
 pub use index::{Hits, Index, Misfit};
 pub use problems::ProblemsByPath;
+pub use question::{HowRead, NotBuilt, Unread};
 pub use search::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 pub use view::View;
 pub use words::TooManyWords;

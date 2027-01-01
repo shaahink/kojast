@@ -8,7 +8,7 @@ One line per fact about Linux, Windows and their tools, with the test that shows
 
 ## Linux and inotify
 
-All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`.
+All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`, those about mounted file systems in `mount_facts.rs`. Of the last, those that need root are ignored and run in the hosted run `mounts` alone.
 
 - Events of all folders come in the order of the changes: 8,000 events over 20 folders, made by one program. `events_arrive_in_order_across_folders`
 - Changes by eight threads at once come in the order of each thread, none is missing, and all come before a later one. `changes_by_several_threads_at_once_come_in_order_before_a_later_one`
@@ -31,11 +31,16 @@ All tests in `inotify_facts.rs`, those about memory maps in `map_facts.rs`.
 - More about maps, not tested, each seen once by a script on 2026-12-30: `msync` is not reported and moves no time; a second write to a page that is not yet on the disk moves no time either; the end of a program that did not unmap counts as unmapping; with two programs or two halves of a map, the last one counts; tmpfs reports as ext4 does (`tracker/phase-3/x61.md`).
 - A program that is started has, for a moment, a copy of every descriptor of the one that starts it, so a file closed at that moment reports its `CLOSE_WRITE` late. Not tested: it is a matter of chance, 6 of 300 runs with two such tests side by side and none of 300 one after the other.
 - Equal events in a row are joined only while they are unread: two writes are one `MODIFY`, a write after a read is a new one. `equal_events_in_a_row_are_joined_until_they_are_read`
+- A device reports each write to a watch of it as a file does: that of `/dev/null` hears every program that writes there. `each_write_to_a_device_is_reported_to_a_watch_of_it`
 - A read gives whole events or none; a buffer that is too small is an error. `a_read_gives_whole_events_or_none`
 - Looking at files and folders is not reported. `looking_at_files_and_folders_is_not_reported`
 - Names that are not Unicode, have a line break or are 255 bytes long are reported unchanged. `odd_names_are_reported_unchanged`
 - The creation and the closing of one file can come in two reads, so whoever sees a marker file created may not have its `CLOSE_WRITE` yet. Not tested: seen in a log of `kojast watch`, 3 of 38 rounds, and it cannot be forced.
-- A folder over the limit of watches is refused with "No space left on device" (error 28). Not tested: it needs a limit of its own; seen in `bench/results/raw/engine-w15-linux-2026-12-29.log`.
+- A folder over the limit of watches is refused with "No space left on device" (error 28), as root too. `a_folder_over_the_limit_of_watches_is_refused_with_no_space`, in the hosted run `mounts` only
+- A program that starts gets a folder in `/proc`, and neither that nor its end is reported to a watch of `/proc`. `a_program_that_starts_brings_no_event_about_its_folder_in_proc`
+- inotify(7) says that `/dev/pts` cannot be watched either. It can: a new terminal is reported. `a_new_terminal_is_reported_in_dev_pts`
+- `statfs` tells the kind of the file system a folder lies on, by a number that is the same for all in it. `a_folder_says_on_what_kind_of_file_system_it_lies`
+- What is mounted or unmounted brings no event to a watch of the folder it is mounted on, nor to one of the folder above. `/proc/self/mountinfo`, held open, is marked "with priority" for `poll` once after each such change. A watch on a mounted file system ends with that (`IN_UNMOUNT`, `IN_IGNORED`). `a_mount_brings_no_event_and_the_table_of_mounts_wakes_who_waits`, in the hosted run `mounts` only. A rename of a folder above a mount, or of the mount point itself in another mount namespace, changes the table without that mark: for a folder read in `fs/namespace.c` and `fs/namei.c` of the system, not tested
 
 ## Windows and `ReadDirectoryChangesW`
 
@@ -50,11 +55,16 @@ All tests in `windows_facts.rs`. One handle on the root, everything below includ
 - What is kept between reads has the size of the first read's buffer; a larger later one does not help. `what_is_kept_between_reads_has_the_size_of_the_first_read`
 - A change whose name does not fit the waiting read is an overflow too. `a_change_that_does_not_fit_the_waiting_read_is_an_overflow`
 - A read gives whole records, and the last ends with its name. `a_read_gives_whole_records_and_the_last_ends_with_its_name`
-- A name comes as the program that made the change spelled it, if that was the short 8.3 form, for every folder on the way too: `ALONGF~1\ALONGF~1.TEX`. `a_change_through_a_short_name_is_reported_under_the_short_name`
+- A name comes as the program that made the change spelled it, if that was the short 8.3 form, for every folder on the way too, and in capitals whatever case it used: `ALONGF~1\ALONGF~1.TEX`. `a_change_through_a_short_name_is_reported_under_the_short_name`
+- A file that is made under the short name of one that went (deleted, or renamed away) some seconds before gets the long name of that one. What is done by the handle that made it is reported with every folder above it in capitals, `A LONG FOLDER\IN\ALONGN~1`; what other handles do is reported as always, and so are the new name and the loss of the short name by that handle (`a_file_made_anew_that_its_own_handle_deletes_is_reported_in_capitals_alone`). Not so for a folder that is made anew, a file whose own name is short, or a file that is renamed to the short name. `a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capitals`
+- A folder can be set to heed case without admin rights (`fsutil file setCaseSensitiveInfo`), so that `d` and `D` in it are two. The record of a file made anew under its short name then does not say which of them it is in, and Kojast can lose the file or take it for one in the other (issue 158). `a_folder_that_heeds_case_is_reported_in_capitals_too`
 - Another case is put right by the system. After a rename from `Folder` to `folder` the old name still finds it. `names_have_the_case_that_is_on_the_disk`
 - `GetFinalPathNameByHandleW` gives the exact name, also of a link itself and of the one hard link that was opened. `the_path_of_an_open_file_is_spelled_as_on_the_disk`
 - A short name made by the system has at most eight units with `~` and a number at the end, and an extension of at most three (310 names). `a_short_name_made_by_the_system_has_a_tilde_and_a_number`
-- A short name can be set by hand without admin rights (`fsutil file setshortname`, medium integrity, a file of one's own), and need not have a `~`. Setting it is reported as a rename from the old short name to the new one, stripping it as a removal. Changes made through it come under it. `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`
+- A short name can be set by hand without admin rights (`fsutil file setshortname`, medium integrity, a file of one's own), and need not have a `~`. Setting it is reported as a rename from the old short name to the new one, in capitals however it was given, and as a new name alone if there was no old one; stripping it as a removal. Changes made through it come under it. `a_short_name_set_by_hand_can_be_any_and_is_reported_when_it_is_set`
+- A file that takes the place of a deleted one gets its short name too, also one set by hand, and nothing says so. After a short name was taken away, a file that was opened through it is reported under its long name. `a_short_name_passes_to_the_next_file_and_leaves_an_open_one`
+- From the moment a short name is taken away until whoever does it closes the file, a listing of the folder has an old size and time of that file, 0 for one that was made empty and then written; the file itself, when it is asked, has the right ones. Nothing is reported when the listing is right again. Another program that has the file open makes no difference [measured]. `a_folder_is_wrong_about_a_file_while_its_short_name_is_taken_away`
+- A file has one id under all its names, also after a rename, and one that is made in its place has another [measured]. `a_file_has_one_id_under_all_its_names_and_the_next_file_another`
 - A name deleted while its file is open is "not found" at once when asked for (deleted by Rust's standard library). `a_deleted_name_that_is_still_open_is_not_found`
 - Names that end in a dot or a space, have 255 units or hold half a surrogate pair are reported unchanged. `odd_names_are_reported_unchanged`
 - A rename within a folder is an old and a new name, one pair for a whole tree. `a_rename_in_a_folder_is_an_old_and_a_new_name`
@@ -124,6 +134,8 @@ All tests in `serve_facts.rs`, as an ordinary user. **No second account was used
 - Windows: a client that came and went before the server waited gives the server error 232 at its next wait; after a disconnect the pipe works on. `a_client_that_came_and_went_does_not_spoil_the_pipe`
 - Windows: a server that dies in the middle of an answer looks like an ordinary end; only a missing end of line shows it. `a_server_that_dies_looks_like_the_end_of_its_answer`
 - Linux: the same. Not tested: the test is built for Windows only.
+- Windows: the client's end of a pipe can be opened for overlapped use too. Then a read with nothing to read and a write that the server does not take stop at their time, the pipe goes on, and a server that is gone is still an ordinary end. `the_clients_end_of_a_pipe_stops_waiting_at_its_time_too`
+- Linux: a server that takes no client has a queue of as many as it asked for and one more. A client beyond that waits in `connect` without end, unless its socket never waits: then it is told at once (`EAGAIN`), and can come again when one was taken from the queue. `a_socket_that_never_waits_is_told_at_once_that_the_queue_is_full`
 - Windows: a file held for writing and shared for reading can be read by others and not be held twice. Who tests whether it is held, holds it for a moment, so an engine tries more than once. `a_file_held_for_writing_can_be_read_and_not_held_again`
 - Linux: `flock` is refused to a second holder and goes with its process. `a_lock_is_refused_to_a_second_holder_and_goes_with_its_process`
 - Linux: a socket whose server is gone refuses, but its name stays and has to be removed. `a_socket_whose_server_is_gone_refuses_and_its_name_stays`

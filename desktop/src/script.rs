@@ -1,5 +1,5 @@
 //! A script of key presses, to measure the window in the same way twice. This file reads
-//! one; `window.rs` plays it. No input or output here.
+//! one; `script/player.rs` plays it. No input or output here.
 //!
 //! One step to a line; an empty line and one that begins with `#` are passed over:
 //!
@@ -18,15 +18,28 @@
 //! order COLUMN    chooses a column, as a click on its title: path, name, size or modified
 //! more            asks for more rows, as scrolling to the end does
 //! index           opens or closes the panel about the index
+//! hide            puts the window away, as Escape does
+//! show            shows it again, as the icon and the key from anywhere do
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
+//! rounds N        starts again from the first line, until the script was played N times;
+//!                 then goes on with the next line
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
+//! steady          from here on, draws what differs from run to run as one fixed word (what
+//!                 something took, memory, processor time, the number of a process, the
+//!                 versions, the paths of this machine), and times in UTC, and keeps the pointer of the
+//!                 system out of the window: for pictures that are compared with those of
+//!                 another run
 //! wheel X Y N     turns the wheel N lines with the pointer at X across and Y down; with
 //!                 N below zero what is there moves up, as when one reads on
 //! click X Y       clicks at X across and Y down, in points from the top left of the
 //!                 window; rightclick X Y does it with the right button
 //! quit            closes the window
 //! ```
+
+pub mod hands;
+pub mod picture;
+pub mod player;
 
 /// A key that a script can press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,8 +106,14 @@ pub enum Step {
     More,
     /// Open or close the panel about the index.
     Index,
+    /// Put the window away.
+    Hide,
+    /// Show it again.
+    Show,
     /// Start again until so many seconds have passed.
     Repeat(u64),
+    /// Start again until the script was played so many times.
+    Rounds(u64),
     /// Turn the wheel with the pointer at this place; fewer than no lines moves down.
     Wheel {
         /// Across and down.
@@ -104,6 +123,8 @@ pub enum Step {
     },
     /// Write what the window draws to this file, as a PNG picture.
     Shot(String),
+    /// Draw what differs from run to run as a fixed word.
+    Steady,
     /// Click at this place, counted in points from the top left of the window.
     Click {
         /// Across and down.
@@ -165,34 +186,33 @@ fn step(line: &str) -> Result<Step, String> {
         })),
         "more" => alone(Step::More),
         "index" => alone(Step::Index),
+        "hide" => alone(Step::Hide),
+        "show" => alone(Step::Show),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
+        "rounds" => Ok(Step::Rounds(number("rounds")?)),
         "shot" => Ok(Step::Shot(text()?)),
-        "wheel" => {
-            let mut numbers = value.split_whitespace().map(str::parse::<f32>);
-            match (
-                numbers.next(),
-                numbers.next(),
-                numbers.next(),
-                numbers.next(),
-            ) {
-                (Some(Ok(x)), Some(Ok(y)), Some(Ok(lines)), None) => {
-                    Ok(Step::Wheel { at: (x, y), lines })
-                }
-                _ => Err("wheel takes three numbers: across, down and lines".into()),
-            }
-        }
-        "click" | "rightclick" => {
-            let mut numbers = value.split_whitespace().map(str::parse::<f32>);
-            match (numbers.next(), numbers.next(), numbers.next()) {
-                (Some(Ok(x)), Some(Ok(y)), None) => Ok(Step::Click {
-                    at: (x, y),
-                    is_right: word == "rightclick",
-                }),
-                _ => Err(format!("{word} takes two numbers: across and down")),
-            }
-        }
+        "steady" => alone(Step::Steady),
+        "wheel" | "click" | "rightclick" => pointed(word, value),
         "quit" => alone(Step::Quit),
         _ => Err(format!("unknown step {word}")),
+    }
+}
+
+/// A step at a place in the window, with its numbers: `wheel`, `click` or `rightclick`.
+fn pointed(word: &str, value: &str) -> Result<Step, String> {
+    let numbers = value.split_whitespace().map(str::parse::<f32>);
+    let numbers: Vec<_> = numbers.collect();
+    match (word, numbers.as_slice()) {
+        ("wheel", [Ok(x), Ok(y), Ok(lines)]) => Ok(Step::Wheel {
+            at: (*x, *y),
+            lines: *lines,
+        }),
+        ("wheel", _) => Err("wheel takes three numbers: across, down and lines".into()),
+        (_, [Ok(x), Ok(y)]) => Ok(Step::Click {
+            at: (*x, *y),
+            is_right: word == "rightclick",
+        }),
+        _ => Err(format!("{word} takes two numbers: across and down")),
     }
 }
 
@@ -214,118 +234,4 @@ fn key(name: &str) -> Result<Pressed, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_step_is_read() {
-        let text = "# a made-up session\n\
-                    type tax 2026\n\
-                    burst report\r\n\
-                    \n\
-                    key PageDown\n\
-                    key f5\n\
-                    clear\n\
-                    answer\n\
-                    wait 250\n\
-                    view tidy\n\
-                    view all\n\
-                    order modified\n\
-                    more\n\
-                    index\n\
-                    repeat 600\n\
-                    key F1\n\
-                    shot pictures/after the search.png\n\
-                    click 120 48.5\n\
-                    rightclick 300 200\n\
-                    wheel 900 400 -12\n\
-                    scanned\n\
-                    quit\n";
-        let expected = vec![
-            Step::Type("tax 2026".into()),
-            Step::Burst("report".into()),
-            Step::Key(Pressed::PageDown),
-            Step::Key(Pressed::F5),
-            Step::Clear,
-            Step::Answer,
-            Step::Wait(250),
-            Step::View(true),
-            Step::View(false),
-            Step::Order(Column::Modified),
-            Step::More,
-            Step::Index,
-            Step::Repeat(600),
-            Step::Key(Pressed::F1),
-            Step::Shot("pictures/after the search.png".into()),
-            Step::Click {
-                at: (120.0, 48.5),
-                is_right: false,
-            },
-            Step::Click {
-                at: (300.0, 200.0),
-                is_right: true,
-            },
-            Step::Wheel {
-                at: (900.0, 400.0),
-                lines: -12.0,
-            },
-            Step::Scanned,
-            Step::Quit,
-        ];
-        assert_eq!(parse(text), Ok(expected));
-    }
-
-    /// What is typed is kept as written: spaces inside it and at its end are part of it.
-    #[test]
-    fn the_text_to_type_is_all_that_follows_the_one_space() {
-        assert_eq!(parse("type  a  b "), Ok(vec![Step::Type(" a  b ".into())]));
-        assert_eq!(
-            parse("type \"two words\""),
-            Ok(vec![Step::Type("\"two words\"".into())])
-        );
-    }
-
-    #[test]
-    fn every_key_has_its_name_in_any_case() {
-        for (name, key) in [
-            ("Enter", Pressed::Enter),
-            ("escape", Pressed::Escape),
-            ("BACKSPACE", Pressed::Backspace),
-            ("Up", Pressed::Up),
-            ("Down", Pressed::Down),
-            ("PageUp", Pressed::PageUp),
-            ("pagedown", Pressed::PageDown),
-            ("Home", Pressed::Home),
-            ("End", Pressed::End),
-            ("F5", Pressed::F5),
-        ] {
-            assert_eq!(parse(&format!("key {name}")), Ok(vec![Step::Key(key)]));
-        }
-    }
-
-    #[test]
-    fn a_line_that_is_no_step_is_named_with_its_number() {
-        for (text, part) in [
-            ("clear\ndance", "line 2: unknown step dance"),
-            ("key Tab", "line 1: unknown key Tab"),
-            (
-                "wait soon",
-                "line 1: wait takes a whole number of milliseconds",
-            ),
-            ("repeat", "line 1: repeat takes a whole number of seconds"),
-            ("view neat", "line 1: view takes all or tidy"),
-            (
-                "order date",
-                "line 1: order takes path, name, size or modified",
-            ),
-            ("type", "line 1: type needs a text"),
-            ("quit now", "line 1: quit takes nothing"),
-        ] {
-            let said = parse(text);
-            assert!(
-                said.as_ref().is_err_and(|why| why.contains(part)),
-                "{text:?}: {said:?}"
-            );
-        }
-    }
-}
+mod tests;

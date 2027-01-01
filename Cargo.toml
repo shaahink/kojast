@@ -3,6 +3,8 @@ resolver = "3"
 members = ["crates/kojast", "crates/kojast-core", "spikes/layout", "xtask"]
 
 [workspace.package]
+# The version of the whole repository: `docs/versions.md`.
+version = "0.2.0-dev"
 edition = "2024"
 license = "MIT"
 rust-version = "1.101.0"
