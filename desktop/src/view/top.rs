@@ -2,10 +2,9 @@
 
 use egui::text::CCursorRange;
 use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
-use kojast::View;
+use kojast::{Code, Status, View};
 
 use super::look::{self, Tone};
-use crate::engine::answers::{Code, Completeness};
 use crate::engine::{BUSY_ASKS_AGAIN, List};
 use crate::format;
 use crate::message::Message;
@@ -272,14 +271,14 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
 /// click on the line opens the panel.
 fn partial(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     let list = model.results.list.as_ref();
-    let Some(trust) = list.map(|list| &list.source.trust) else {
+    let Some(trust) = list.map(|list| &list.source) else {
         return;
     };
-    if trust.completeness == Completeness::Complete {
+    if trust.status == Status::Complete {
         return;
     }
     let reasons = trust.reasons.iter();
-    let reasons: Vec<String> = reasons.map(|word| says::reason(word, trust)).collect();
+    let reasons: Vec<String> = reasons.map(|why| says::reason(*why, trust)).collect();
     let text = format!("This list is partial. {}", reasons.join(" "));
     let label = Label::new(RichText::new(text).color(look::tone(ui, Tone::Warn)))
         .truncate()

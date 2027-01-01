@@ -2,11 +2,10 @@
 //! a list shows of what matches, in which order and by whom, what a state means, and why
 //! an index is partial. Text out of numbers; no input or output.
 
-use kojast::View;
+use kojast::{Code, Reason, State, Status, Trust, View};
 
-use crate::engine::Asked;
-use crate::engine::answers::{Code, Completeness, Refusal, State, Trust};
 use crate::engine::link::Whose;
+use crate::engine::{Asked, Refusal};
 use crate::format::{count, plain};
 use crate::listing::Order;
 use crate::model::{Engine, Phase, Search};
@@ -160,13 +159,13 @@ pub fn refused(text: &str, refusal: &Refusal, asked: usize) -> String {
             "The engine did not answer \"{text}\": {why}. The answer would have been larger \
              than an engine sends at once; a longer text matches fewer names."
         ),
-        None => format!("The engine did not answer \"{text}\": {why}."),
+        _ => format!("The engine did not answer \"{text}\": {why}."),
     }
 }
 
 /// A state in a word or two, and what it means for an answer.
-pub fn state(state: &State) -> (String, &'static str) {
-    let (word, meaning) = match state {
+pub fn state(state: State) -> (&'static str, &'static str) {
+    match state {
         State::Scanning => (
             "First scan",
             "The engine is reading the folders for the first time: not everything is in \
@@ -191,47 +190,58 @@ pub fn state(state: &State) -> (String, &'static str) {
             "The index was loaded from a file and is followed by nobody: it is as the disk \
              was when the file was made.",
         ),
-        State::Other(word) => {
-            return (
-                word.clone(),
-                "This window does not know this state; the engine is newer than it.",
-            );
-        }
-    };
-    (word.to_string(), meaning)
+        #[allow(unreachable_patterns)]
+        _ => (
+            "Unknown",
+            "This window does not know this state; the engine is newer than it.",
+        ),
+    }
+}
+
+/// Whether anything may be missing, in a word.
+pub fn status(status: Status) -> &'static str {
+    match status {
+        Status::Complete => "complete",
+        _ => "partial",
+    }
 }
 
 /// One of the engine's reasons for `partial`, as a sentence with its count.
-pub fn reason(word: &str, trust: &Trust) -> String {
-    let some = |number: u64, one: &str, many: &str| match number {
+pub fn reason<T>(reason: Reason, trust: &Trust<T>) -> String {
+    let some = |number: usize, one: &str, many: &str| match number {
         1 => format!("1 {one}"),
-        number => format!("{} {many}", count(number)),
+        number => format!("{} {many}", count(number as u64)),
     };
     let waiting = || match trust.pending {
         Some(1) => "1 folder or batch of events waits".to_string(),
-        Some(pending) => format!("{} folders and batches of events wait", count(pending)),
+        Some(pending) => format!(
+            "{} folders and batches of events wait",
+            count(pending as u64)
+        ),
         None => "nothing is known of what waits".to_string(),
     };
-    let unwatched = trust.unwatched.as_ref().map_or(0, |list| list.count) as u64;
-    match word {
-        "scanning" => format!(
+    let unwatched = trust.unwatched_folders.as_ref();
+    let unwatched = unwatched.map_or(0, |list| list.count);
+    match reason {
+        Reason::Scanning => format!(
             "The first scan is not over, so names are still missing: {}.",
             waiting()
         ),
-        "behind" => format!("The index is behind the disk: {}.", waiting()),
-        "degraded" => format!(
+        Reason::Behind => format!("The index is behind the disk: {}.", waiting()),
+        Reason::Degraded => format!(
             "{} cannot be watched; changes in them are not seen.",
             some(unwatched, "folder", "folders")
         ),
-        "denied" => format!(
+        Reason::Denied => format!(
             "{} may not be listed; what is in them is not in the index.",
-            some(trust.refused.count as u64, "folder", "folders")
+            some(trust.refused_folders.count, "folder", "folders")
         ),
-        "failed" => format!(
+        Reason::Failed => format!(
             "{} could not be read.",
-            some(trust.failed.count as u64, "entry", "entries")
+            some(trust.failed_entries.count, "entry", "entries")
         ),
-        other => format!("{other} (a reason this window does not know)."),
+        #[allow(unreachable_patterns)]
+        other => format!("{other:?} (a reason this window does not know)."),
     }
 }
 
@@ -241,22 +251,18 @@ mod tests;
 /// The state of the index in a few words, as its last status said it: `engine` has one.
 pub fn index(engine: &Engine) -> Option<String> {
     let report = &engine.seen.as_ref()?.report;
-    let trust = &report.trust;
-    let mut said = vec![state(&trust.state).0];
-    match &trust.completeness {
-        Completeness::Complete => said.push("complete".into()),
-        Completeness::Partial => said.push("partial".into()),
-        Completeness::Other(word) => said.push(word.clone()),
-    }
-    said.push(format!("{} entries", count(report.entries)));
-    if let (State::Scanning, Some(rate)) = (&trust.state, engine.health.rate) {
+    let trust = report.trust();
+    let mut said = vec![state(trust.state).0.to_string()];
+    said.push(status(trust.status).into());
+    said.push(format!("{} entries", count(report.entries() as u64)));
+    if let (State::Scanning, Some(rate)) = (trust.state, engine.health.rate) {
         said.push(format!("{} a second", count(rate)));
     }
     if let Some(pending) = trust.pending.filter(|pending| *pending > 0) {
-        said.push(format!("{} waiting", count(pending)));
+        said.push(format!("{} waiting", count(pending as u64)));
     }
-    if report.lost > 0 {
-        said.push(format!("{} losses of events", count(report.lost)));
+    if report.lost() > 0 {
+        said.push(format!("{} losses of events", count(report.lost())));
     }
     Some(said.join(" · "))
 }

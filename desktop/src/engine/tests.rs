@@ -1,15 +1,15 @@
 //! The tests of the thread: a worker on a thread of its own, with an engine that is a
 //! thread too, made up or the library's own.
 
-use super::answers::{self, Code, Found, Said, State};
-use super::link::{Asks, Connected, Lost, Whose};
+use super::link::{Answer, Asks, Connected, Lost, Whose};
 use super::worker::Tempo;
 use super::*;
 use crate::args::Connect;
 use crate::listing::By;
 use crate::pace::{self, Change};
 use crate::query::{FIRST_ROWS, MOST_ROWS};
-use kojast::{Client, Question};
+use kojast::{Client, Question, Reply, State, Status};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -164,24 +164,41 @@ fn limit_of(line: &str) -> usize {
 type Replies = Box<dyn FnMut(&str) -> Option<String> + Send>;
 
 /// An engine that is made up: it answers each question with what `reply` makes of its line,
-/// and ends when that is `None`. Every line it was asked goes to `lines`.
+/// and ends when that is `None`. Every line it was asked goes to `lines`. What it answers is
+/// read as the library reads it, and what cannot be read is no answer.
 struct Fake {
     reply: Replies,
     lines: Sender<String>,
 }
 
 impl Fake {
-    fn answer(&mut self, question: &Value) -> Result<Vec<u8>, Lost> {
+    fn answer<T: DeserializeOwned>(&mut self, question: &Value) -> Result<Answer<T>, Lost> {
         let line = question.to_string();
         // Dropped: nothing. A test that does not read them has let go.
         drop(self.lines.send(line.clone()));
-        let answer = (self.reply)(&line).map(String::into_bytes);
-        answer.ok_or_else(|| Lost::Ended("The engine ended: its output ended.".into()))
+        let ended = || Lost::Ended("The engine ended: its output ended.".into());
+        let answer = (self.reply)(&line).ok_or_else(ended)?;
+        let came = Instant::now();
+        let not_now = |e: serde_json::Error| Lost::NotNow(e.to_string());
+        let said: Value = serde_json::from_str(&answer).map_err(not_now)?;
+        if let Some(why) = said["error"].as_str() {
+            let code = match said["code"].as_str() {
+                Some("too_large") => Some(Code::TooLarge),
+                Some("busy") => Some(Code::Busy),
+                Some("unsupported") => Some(Code::Unsupported),
+                _ => None,
+            };
+            let why = why.into();
+            return Err(Lost::Refused(Refusal { why, code }));
+        }
+        let holds = serde_json::from_str(&answer).map_err(not_now)?;
+        let bytes = answer.len();
+        Ok(Answer { holds, bytes, came })
     }
 }
 
 impl Asks for Fake {
-    fn search(&mut self, question: &Question) -> Result<Vec<u8>, Lost> {
+    fn search(&mut self, question: &Question) -> Result<Answer<Reply>, Lost> {
         let asked = question.query();
         self.answer(&json!({
             "search": asked.text, "limit": asked.limit, "view": asked.view,
@@ -189,7 +206,7 @@ impl Asks for Fake {
         }))
     }
 
-    fn status(&mut self, problems: usize) -> Result<Vec<u8>, Lost> {
+    fn status(&mut self, problems: usize) -> Result<Answer<Report>, Lost> {
         self.answer(&json!({"status": true, "problems": problems}))
     }
 
@@ -298,16 +315,13 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     assert_eq!(engine.protocol, Some(kojast::PROTOCOL));
     // The six entries are there once the engine is live.
     let seen = window.next(|news| match news {
-        News::Status(seen) if seen.report.trust.state == State::Live => Some(seen),
+        News::Status(seen) if seen.report.trust().state == State::Live => Some(seen),
         _ => None,
     })?;
-    assert_eq!(seen.report.entries, 6);
-    assert_eq!(seen.report.version.as_deref(), Some(crate::VERSION));
-    assert_eq!(seen.report.protocol, Some(kojast::PROTOCOL));
-    assert_eq!(
-        seen.report.trust.completeness,
-        answers::Completeness::Complete
-    );
+    assert_eq!(seen.report.entries(), 6);
+    assert_eq!(seen.report.version(), Some(crate::VERSION));
+    assert_eq!(seen.report.protocol(), Some(kojast::PROTOCOL));
+    assert_eq!(seen.report.trust().status, Status::Complete);
     assert!(seen.scanned.is_some());
     assert!(seen.window.is_some_and(|usage| usage.resident > 0));
     the_searches_are_answered(&window, &root)
@@ -327,8 +341,8 @@ fn the_searches_are_answered(window: &Window, root: &Path) -> TestResult {
     })?;
     assert_eq!(names(&list), ["Beta Report.txt", "gamma report.rs"]);
     assert_eq!((list.total, list.hidden, list.order), (2, 0, Order::USUAL));
-    assert_eq!(list.source.root, std::path::absolute(root)?);
-    assert_eq!(list.source.trust.state, State::Live);
+    assert_eq!(list.source.taken.root, std::path::absolute(root)?);
+    assert_eq!(list.source.state, State::Live);
 
     // A phrase.
     window.wish(Wish::Search(asked("\"a rep\"", Order::USUAL)))?;
@@ -710,11 +724,11 @@ fn a_list_of_the_first_scan_is_renewed_when_the_scan_is_over() -> TestResult {
         fake(engine, lines.clone())
     })?;
     let first = window.list()?;
-    assert_eq!(first.source.trust.state, State::Scanning);
+    assert_eq!(first.source.state, State::Scanning);
     assert_eq!(first.listing.len(), 1);
     let renewed = window.list()?;
     assert_eq!(renewed.cause, Cause::Renewed);
-    assert_eq!(renewed.source.trust.state, State::Live);
+    assert_eq!(renewed.source.state, State::Live);
     assert_eq!(renewed.listing.len(), 3);
     let after = renewed.made.saturating_duration_since(first.made);
     assert!(
@@ -884,7 +898,9 @@ fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestRe
     let window = Window::open("later", SLOW, wishes, move |_| {
         let reply = |line: &str| {
             Some(match line.contains("\"search\"") {
-                true => r#"{"error":"endings are not built","code":"unsupported"}"#.to_string(),
+                true => {
+                    r#"{"error":"endings are not built","code":"of_a_later_engine"}"#.to_string()
+                }
                 false => status_line(0),
             })
         };
@@ -909,12 +925,17 @@ pub(crate) fn seen_of(usage: Usage) -> Result<Box<Seen>, String> {
     seen_from(&status_line(0), usage)
 }
 
+/// A status as the thread would tell it: the engine has lost events so many times and is in
+/// `state`.
+pub(crate) fn seen_after_losses(lost: u64, state: State) -> Result<Box<Seen>, String> {
+    let mut line: Value = serde_json::from_str(&status_line(0)).map_err(|e| e.to_string())?;
+    (line["lost"], line["state"]) = (json!(lost), json!(state));
+    seen_from(&line.to_string(), Usage::default())
+}
+
 /// A status as the thread would tell it, read from `line` as the engine would write it.
 pub(crate) fn seen_from(line: &str, usage: Usage) -> Result<Box<Seen>, String> {
-    let report = match answers::read::<Report>(line.as_bytes())? {
-        Said::Answer(report) => report,
-        Said::Refused(refusal) => return Err(refusal.why),
-    };
+    let report = serde_json::from_str(line).map_err(|e| e.to_string())?;
     Ok(Box::new(Seen {
         report,
         problems: PROBLEMS_NAMED,
@@ -937,33 +958,25 @@ pub(crate) fn list_of(text: &str, rows: usize, total: usize) -> Result<Box<List>
 /// A list as the thread would tell it, read from `line` as the engine would write it: it
 /// answers `text`, and a key asked for it.
 pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
-    let found = match answers::read::<Found>(line.as_bytes())? {
-        Said::Answer(found) => found,
-        Said::Refused(refusal) => return Err(refusal.why),
-    };
+    let reply: Reply = serde_json::from_str(line).map_err(|e| e.to_string())?;
     let timing = Timing {
         waited: Duration::ZERO,
         round_trip: Duration::ZERO,
         read: Duration::ZERO,
         bytes: line.len(),
-        rows: found.rows.len(),
+        rows: reply.rows().len(),
         to_screen: None,
     };
     Ok(Box::new(List {
         serial: 1,
         asked: asked(text, Order::USUAL),
         cause: Cause::Key,
-        listing: Listing::as_sent(found.rows),
         order: Order::USUAL,
-        total: found.total,
-        hidden: found.hidden,
+        total: reply.total() as u64,
+        hidden: reply.hidden() as u64,
         limit: FIRST_ROWS,
-        source: Source {
-            trust: found.trust,
-            root: found.root,
-            taken_at: found.taken_at,
-            age_seconds: found.age_seconds,
-        },
+        source: reply.trust().clone(),
+        listing: Listing::as_sent(reply),
         timing,
         made: Instant::now(),
     }))

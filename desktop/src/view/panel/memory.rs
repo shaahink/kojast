@@ -52,7 +52,8 @@ pub(super) fn show(model: &Model, seen: &Seen, ui: &mut Ui) {
     match &seen.engine {
         Some(usage) => {
             measured(model, ui, "Engine", of(usage), SOURCE);
-            if let Some(each) = format::per_entry(usage.private, seen.report.entries) {
+            let entries = seen.report.entries() as u64;
+            if let Some(each) = format::per_entry(usage.private, entries) {
                 measured(
                     model,
                     ui,

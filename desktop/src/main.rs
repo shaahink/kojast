@@ -17,7 +17,7 @@
 //! | `format.rs` | Counts, sizes, times and names as text |
 //! | `script.rs`, `script/` | A script of key presses, for measuring and for pictures: its lines, the one that plays it, a picture as a file |
 //! | `process.rs`, `process/` | The memory and processor time of a process |
-//! | `engine.rs`, `engine/` | The engine's side: the thread that asks it, the way to it, and what its lines say |
+//! | `engine.rs`, `engine/` | The engine's side: the thread that asks it, and the way to it |
 //! | `settings.rs` | What is kept from one start to the next, and its file |
 //! | `model.rs`, `model/` | What the window holds that decides what it draws: plain data in five parts |
 //! | `message.rs` | What can happen to the window, and what it then does outside itself |

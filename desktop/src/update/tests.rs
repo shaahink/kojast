@@ -4,14 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kojast::View;
+use kojast::{Code, Row, State, View};
 
 use super::update;
 use crate::args::Connect;
-use crate::engine::answers::{Code, Refusal, State};
 use crate::engine::link::{self, Start, Whose};
-use crate::engine::tests::{list_of, seen_of};
-use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Wish};
+use crate::engine::tests::{list_of, seen_after_losses, seen_of};
+use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Refusal, Wish};
 use crate::format::Steady;
 use crate::health::Recovery;
 use crate::listing::{By, Listing, Order};
@@ -59,7 +58,7 @@ fn with_rows(rows: usize) -> Result<Model, String> {
 fn list_in(order: Order, text: &str, rows: usize, total: usize) -> Result<Box<List>, String> {
     let mut list = list_of(text, rows, total)?;
     let sent = (0..rows).filter_map(|at| list.listing.row(at).cloned());
-    list.listing = Listing::arranged(sent.collect(), order);
+    list.listing = Listing::arranged(sent.collect::<Vec<Row>>(), order);
     (list.order, list.asked.order) = (order, order);
     Ok(list)
 }
@@ -1010,8 +1009,8 @@ fn a_script_has_its_pictures_its_fixed_word_and_its_end() {
 
 /// A status of the made-up engine that came at `at`.
 fn status(lost: u64, state: State, at: Instant) -> Result<Message, String> {
-    let mut seen = seen_of(Usage::default())?;
-    (seen.report.lost, seen.report.trust.state, seen.at) = (lost, state, at);
+    let mut seen = seen_after_losses(lost, state)?;
+    seen.at = at;
     Ok(Message::News(News::Status(seen)))
 }
 

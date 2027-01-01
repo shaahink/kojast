@@ -11,22 +11,22 @@ use crate::model::Model;
 
 /// The paths something is wrong with, in three lists; a click asks for all of them.
 pub(super) fn show(model: &Model, seen: &Seen, ui: &mut Ui, out: &mut Vec<Message>) {
-    let trust = &seen.report.trust;
+    let trust = seen.report.trust();
     let lists: [(&str, &str, Option<&Problems>); 3] = [
         (
             "Folders not watched",
             "Changes in them are not seen.",
-            trust.unwatched.as_ref(),
+            trust.unwatched_folders.as_ref(),
         ),
         (
             "Folders not listed",
             "The system refused to list them; what is in them is not in the index.",
-            Some(&trust.refused),
+            Some(&trust.refused_folders),
         ),
         (
             "Entries not read",
             "Something else went wrong with them.",
-            Some(&trust.failed),
+            Some(&trust.failed_entries),
         ),
     ];
     if lists

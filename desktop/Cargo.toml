@@ -40,11 +40,11 @@ egui_cpu = { version = "0.1", default-features = false, features = ["std", "wini
 egui_system_font_provider = "0.38"
 # The table that lays out only the rows in view.
 egui_extras = { version = "0.38", default-features = false }
-# The client that asks every engine, and the types of a row and a problem.
+# The client that asks every engine, and the types of its answers.
 kojast = { path = "../crates/kojast" }
 # Writes the pictures that a script takes of the window.
 png = "0.18"
-# The engine's lines are JSON.
+# The settings and the record of engines are JSON.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The local time of "modified": the system's time zone rules, which the standard library lacks.

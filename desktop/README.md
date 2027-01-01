@@ -170,7 +170,7 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | Every message has a test of `update` | `every_message_is_named_in_a_test_of_the_update` |
 | Whatever the model holds many of has a row in the table of bounds at the top of `model.rs` | `what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds` |
 | A crate has its row in the table below; the one crate taken by its path is `kojast`; the product does not know the window | `the_manifests_keep_the_window_and_the_product_apart` |
-| The window has no protocol number of its own, writes no line of it, reads the engine's in one file, holds neither end of the engine's lines, and takes no question apart. All it asks goes through the library's client. A line taken apart by hand, with no word of the protocol, is not seen: that needs a parser | `the_window_has_no_protocol_number_of_its_own`, `the_window_writes_no_line_of_the_protocol`, `the_kinds_of_code_are_kept_apart` |
+| The window has no protocol number of its own, writes and reads no line of it, holds neither end of the engine's lines, and takes no question apart. All it asks goes through the library's client. A line taken apart by hand, with no word of the protocol, is not seen: that needs a parser | `the_window_has_no_protocol_number_of_its_own`, `the_window_writes_no_line_of_the_protocol`, `the_kinds_of_code_are_kept_apart` |
 | A question is made by the library's builder, and asks for what is typed and chosen | `a_question_is_made_by_the_builder`, `a_question_asks_for_what_is_wanted` (`src/query/tests.rs`) |
 | A mark is a place where a word of the search stands in the name; a list holds the rows the engine sent | `every_place_of_every_word_is_marked_once` (`src/query/tests.rs`), `rows_as_sent_keep_their_order` (`src/listing/tests.rs`) |
 | A designed state has a recorded picture | `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) |
@@ -181,7 +181,6 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 
 | Exception | Until |
 |---|---|
-| `engine/answers.rs` reads the engine's lines, and its struct `FoundFields` has the 16 fields of an answer | DK27, its second part: the window holds the library's types |
 | `query.rs` takes the text apart as the engine does | DK25, when the window takes the words from the engine (`read.words`) |
 | `listing.rs` gives the orders the engine lacks, and `engine/fetch.rs` asks for every match to do so | DK26, when the engine has those orders |
 
@@ -193,8 +192,8 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | `egui_cpu` | Draws on the processor, only what changed, and shows it in a winit window. It took the place of `eframe` with OpenGL, whose graphics driver held most of the window's memory (finding X81) |
 | `egui_extras` | The table that lays out only the rows in view |
 | `egui_system_font_provider` | A font of the system for a name in a script the built-in fonts lack; the fonts are listed when the first such name is shown |
-| `kojast` | The client that asks every engine, and the types of a row |
-| `serde`, `serde_json` | The engine's lines and the settings are JSON |
+| `kojast` | The client that asks every engine, and the types of its answers |
+| `serde`, `serde_json` | The settings and the record of engines are JSON |
 | `chrono` | The local time of "modified" |
 | `png` | The pictures a script takes |
 | `windows-sys` | Windows only: memory and processor time of a process by its handle |

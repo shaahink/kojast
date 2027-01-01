@@ -3,8 +3,7 @@
 
 use std::time::Instant;
 
-use crate::engine::List;
-use crate::engine::answers::Refusal;
+use crate::engine::{List, Refusal};
 use crate::figures::Figures;
 
 /// Where the table is to be scrolled to before it is drawn.

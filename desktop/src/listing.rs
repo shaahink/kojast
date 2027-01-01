@@ -9,7 +9,7 @@
 use std::cmp::Ordering;
 use std::path::Path;
 
-use kojast::{Row, Sort};
+use kojast::{Reply, Row, Sort};
 
 use crate::query::MOST_ROWS;
 
@@ -102,24 +102,61 @@ pub fn settle(order: Order, held: usize, total: u64) -> Step {
     }
 }
 
+/// Where the rows are held: in the answer they came with, which gives them by reference only
+/// and is not copied; or by themselves.
+#[derive(Debug)]
+pub enum Rows {
+    /// All that were sent.
+    Sent(Box<Reply>),
+    /// A part of them.
+    Kept(Vec<Row>),
+}
+
+impl From<Reply> for Rows {
+    fn from(reply: Reply) -> Self {
+        Rows::Sent(Box::new(reply))
+    }
+}
+
+impl From<Vec<Row>> for Rows {
+    fn from(rows: Vec<Row>) -> Self {
+        Rows::Kept(rows)
+    }
+}
+
+impl std::ops::Deref for Rows {
+    type Target = [Row];
+
+    fn deref(&self) -> &[Row] {
+        match self {
+            Rows::Sent(reply) => reply.rows(),
+            Rows::Kept(rows) => rows,
+        }
+    }
+}
+
 /// The rows of one answer in the order they are shown.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Listing {
-    rows: Vec<Row>,
+    rows: Rows,
     /// The place in `rows` of each row shown, if the window has arranged them.
     places: Option<Vec<u32>>,
 }
 
 impl Listing {
     /// The rows as the engine sent them, by path or by size.
-    pub fn as_sent(rows: Vec<Row>) -> Self {
-        Listing { rows, places: None }
+    pub fn as_sent(rows: impl Into<Rows>) -> Self {
+        Listing {
+            rows: rows.into(),
+            places: None,
+        }
     }
 
     /// Every match, sent by path, in an order of the window's own. Rows that are equal in
     /// it stay in the order of their paths, whichever the direction; a row without a size
     /// comes after all that have one.
-    pub fn arranged(rows: Vec<Row>, order: Order) -> Self {
+    pub fn arranged(rows: impl Into<Rows>, order: Order) -> Self {
+        let rows = rows.into();
         // A sort that keeps equal rows as they were, on rows that came by path.
         let mut places: Vec<u32> = (0..rows.len() as u32).collect();
         let row = |place: &u32| &rows[*place as usize];

@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::engine::answers::State;
+use kojast::State;
 
 /// How long the first scan took: no less than one and no more than the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

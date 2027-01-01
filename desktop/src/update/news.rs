@@ -70,12 +70,15 @@ fn no_engine(shown: &mut Results, engine: &mut Engine, why: String) {
 /// An answer to `status`: what is worked out from it and the one before.
 fn status(shown: &mut Results, engine: &mut Engine, seen: Box<Seen>) {
     let report = &seen.report;
+    let entries = report.entries() as u64;
     let health = &mut engine.health;
     if let Some(before) = health.before {
-        health.rate = health::rate(before, (report.entries, seen.at));
+        health.rate = health::rate(before, (entries, seen.at));
     }
-    health.before = Some((report.entries, seen.at));
-    health.losses.saw(report.lost, &report.trust.state, seen.at);
+    health.before = Some((entries, seen.at));
+    health
+        .losses
+        .saw(report.lost(), &report.trust().state, seen.at);
     if let Some(before) = &engine.seen {
         let between = seen.at.saturating_duration_since(before.at);
         let share = |now: Option<Usage>, then: Option<Usage>| {

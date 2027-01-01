@@ -3,11 +3,12 @@
 //! and gives a question up at its deadline.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use kojast::{Answered, Client, Question, Unanswered, Why};
+use kojast::{Client, Question, Reply, Report, Unanswered, Why};
 
-use super::{Asks, Lost, Own};
+use super::{Answer, Asks, Lost, Own};
+use crate::engine::Refusal;
 use crate::format;
 use crate::process::{Probe, Usage};
 
@@ -38,6 +39,10 @@ impl Served {
     /// ended if its process has, whatever became of the question.
     fn lost(&self, unanswered: &Unanswered) -> Lost {
         match (unanswered.why(), &self.own) {
+            (Why::Refused(refused), _) => Lost::Refused(Refusal {
+                why: refused.words().into(),
+                code: refused.code(),
+            }),
             (why, Some(own)) if own.has_ended() => Lost::Ended(own.ended(&why.to_string())),
             (why @ Why::NoEngine { .. }, Some(own)) => Lost::Ended(own.ended(&why.to_string())),
             (Why::NoEngine { .. }, None) => Lost::Ended(format!(
@@ -47,25 +52,30 @@ impl Served {
             (why, _) => Lost::NotNow(why.to_string()),
         }
     }
-
-    /// The line that the engine answered, or that of its error.
-    fn line<T>(&self, answered: Result<Answered<T>, Unanswered>) -> Result<Vec<u8>, Lost> {
-        answered
-            .map(|answered| answered.line().to_vec())
-            .or_else(|unanswered| match unanswered.why() {
-                Why::Refused(refused) => Ok(refused.line().into_bytes()),
-                _ => Err(self.lost(&unanswered)),
-            })
-    }
 }
 
 impl Asks for Served {
-    fn search(&mut self, question: &Question) -> Result<Vec<u8>, Lost> {
-        self.line(self.client.search(question))
+    fn search(&mut self, question: &Question) -> Result<Answer<Reply>, Lost> {
+        let answered = self
+            .client
+            .search(question)
+            .map_err(|why| self.lost(&why))?;
+        let came = Instant::now();
+        let holds = answered.read().map_err(|why| self.lost(&why))?;
+        let bytes = answered.line().len();
+        Ok(Answer { holds, bytes, came })
     }
 
-    fn status(&mut self, problems: usize) -> Result<Vec<u8>, Lost> {
-        self.line(self.client.status(problems))
+    fn status(&mut self, problems: usize) -> Result<Answer<Report>, Lost> {
+        let answered = self.client.status(problems);
+        let answered = answered.map_err(|why| self.lost(&why))?;
+        let came = Instant::now();
+        // An engine whose status cannot be read is of no use to the window.
+        let holds = answered
+            .read()
+            .map_err(|why| Lost::Ended(format!("The engine's status cannot be used: {why}.")))?;
+        let bytes = answered.line().len();
+        Ok(Answer { holds, bytes, came })
     }
 
     fn usage(&self) -> Option<Usage> {
