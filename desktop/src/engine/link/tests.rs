@@ -181,7 +181,32 @@ fn the_engines_that_are_left_are_ended_and_no_other_process() -> TestResult {
     foreign.wait()?;
     assert!(has_ended, "the engine that was left goes on");
     assert!(lives, "a process that is not ours was ended");
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].ends_with(&id), "{lines:?}");
+    let is_said = matches!(lines.as_slice(), [Ok(line)] if line.ends_with(&id));
+    assert!(is_said, "{lines:?}");
+    Ok(())
+}
+
+/// `--quit` says "ended" only of an engine that has ended. Here the end that is tried does
+/// nothing, as one that the system refused.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_could_not_be_ended_is_not_said_to_have_ended() -> TestResult {
+    let folder = Folder::new("not-ended")?;
+    let record = folder.0.join("engines.json");
+    let (mut engine, input) = waits()?;
+    started::note(&record, &folder.0, engine.id(), None, kojast::PROTOCOL)?;
+    let id = format!("process {}", engine.id());
+
+    let refused = stopper::end_each(started::all_living(&record), |_| {});
+    let lives = engine.try_wait()?.is_none();
+    let ended = end_left(&record);
+    drop(input);
+    engine.wait()?;
+    assert!(lives, "it was ended by an end that does nothing");
+    let is_said = |line: &String, begins| line.starts_with(begins) && line.contains(&id);
+    let not_ended = matches!(refused.as_slice(), [Err(line)] if is_said(line, "could not end "));
+    assert!(not_ended, "{refused:?}");
+    let has_ended = matches!(ended.as_slice(), [Ok(line)] if is_said(line, "ended "));
+    assert!(has_ended, "{ended:?}");
     Ok(())
 }

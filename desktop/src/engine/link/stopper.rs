@@ -128,16 +128,30 @@ impl Stopper {
 }
 
 /// Ends every engine in the `record` that Kojast started and that still runs, as Quit does
-/// where no window runs any more. Gives a line for each.
-pub fn end_left(record: &Path) -> Vec<String> {
-    let ended = started::all_living(record)
-        .into_iter()
-        .map(|(root, process)| {
-            let id = process.id;
-            let stopper = Stopper::default();
-            stopper.hold(Held::Earlier(process), true);
-            stopper.let_go();
-            format!("ended the engine of {root}, process {id}")
-        });
-    ended.collect()
+/// where no window runs any more. Says of each what became of it: `Err` of one that it could
+/// not end.
+pub fn end_left(record: &Path) -> Vec<Result<String, String>> {
+    end_each(started::all_living(record), |process| {
+        let stopper = Stopper::default();
+        stopper.hold(Held::Earlier(process.clone()), true);
+        stopper.let_go();
+    })
+}
+
+/// Has `end` end each of these engines and looks at each after it: only one that runs no
+/// more is said to have ended.
+pub(super) fn end_each(
+    living: Vec<(String, Process)>,
+    end: impl Fn(&Process),
+) -> Vec<Result<String, String>> {
+    let each = living.into_iter().map(|(root, process)| {
+        end(&process);
+        let of = format!("the engine of {root}, process {}", process.id);
+        match Process::of(process.id) {
+            Ok(now) if now.as_ref() != Some(&process) => Ok(format!("ended {of}")),
+            Ok(_) => Err(format!("could not end {of}: it still runs")),
+            Err(e) => Err(format!("could not see what became of {of}: {e}")),
+        }
+    });
+    each.collect()
 }

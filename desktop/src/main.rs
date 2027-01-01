@@ -109,15 +109,24 @@ fn first(args: &args::Args, is_wrong: bool, settings: &settings::Opened) -> Opti
         Ok(Role::Second) => None,
         // No window runs. An engine of an earlier one may.
         Ok(Role::First(_)) if ask.what == What::Quit => {
-            for line in link::end_left(file) {
-                println!("kojast-desktop: {line}");
+            let left = link::end_left(file);
+            let lives = left.iter().any(Result::is_err);
+            for line in left {
+                match line {
+                    Ok(line) => println!("kojast-desktop: {line}"),
+                    Err(line) => eprintln!("kojast-desktop: {line}"),
+                }
+            }
+            if lives {
+                // Whoever asked for the end is told that it did not come.
+                std::process::exit(1);
             }
             None
         }
         Ok(Role::First(first)) => Some(Some(first)),
         Err(why) if ask.what == What::Quit => {
             eprintln!("kojast-desktop: {why}; nothing was ended");
-            None
+            std::process::exit(1);
         }
         Err(why) => {
             eprintln!("kojast-desktop: {why}; this window runs beside any other");
