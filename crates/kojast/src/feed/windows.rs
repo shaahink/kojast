@@ -746,7 +746,7 @@ mod tests {
 
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
 
-    use super::calls::begin_to_strip;
+    use super::calls::{begin_to_strip, delete_by, rename_by, strip_by, to_rename_by};
     use super::*;
     use crate::Row;
     use crate::denied::Denied;
@@ -2556,6 +2556,176 @@ mod tests {
         }
         assert!(all_wrong.is_empty(), "{all_wrong:?}");
         Ok(())
+    }
+
+    /// Makes `a long name` in `folder`, which `by` leads to, anew under its short name, while
+    /// the short names of `others` are being taken away, so that a listing has old sizes of those.
+    /// Then does `then`, with the handle that made the file, and gives what is wrong when all are
+    /// done. If `through`, something was written through a folder of the same short name.
+    fn beside_a_strip(
+        (folder, by, others): (&str, &str, &[&str]),
+        (through, is_looked_at): (bool, bool),
+        then: impl Fn(&mut Held, File, &Path) -> Result<Option<File>, Box<dyn std::error::Error>>,
+    ) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
+        // Windows can forget the old name, and then there is nothing to see.
+        for _ in 0..50 {
+            let mut held = Held::new()?;
+            let folder = held.root.join(folder);
+            let others = Vec::from_iter(others.iter().map(|other| held.root.join(other)));
+            let long = folder.join("a long name");
+            let short = held.root.join(by).join("ALONGN~1");
+            let all = || others.iter().chain([&long]);
+            for file in all() {
+                fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+                fs::write(file, "")?;
+            }
+            if through {
+                fs::create_dir_all(held.root.join("x").join("a long name"))?;
+            }
+            held.catch_up()?;
+            if through {
+                fs::write(held.root.join("x").join("ALONGN~1").join("new"), "")?;
+            }
+            for file in &others {
+                fs::write(file, "12345")?;
+            }
+            fs::remove_file(folder.join("ALONGN~1"))?;
+            held.catch_up()?;
+            assert!(held.wrong()?.is_empty());
+            let strips = others.iter().map(|file| begin_to_strip(file));
+            let strips = strips.collect::<io::Result<Vec<_>>>()?;
+            held.catch_up()?;
+
+            let mut made = to_rename_by().create_new(true).open(&short)?;
+            io::Write::write_all(&mut made, b"123")?;
+            if !long.exists() {
+                continue;
+            }
+            if is_looked_at {
+                held.catch_up()?;
+            }
+            let still_open = then(&mut held, made, &long)?;
+            held.catch_up()?;
+            drop((strips, still_open));
+            held.catch_up()?;
+            return held.wrong();
+        }
+        Err("Windows never gave the old name back".into())
+    }
+
+    /// The handle that made a file deletes or renames it, and the one record of that has the short
+    /// name. Elsewhere that is the name of a folder that something was written through. But what
+    /// has its folders in capitals was no folder, so nothing below it has changed.
+    #[test]
+    fn a_removal_in_capitals_has_no_folder_read_in_depth() -> TestResult {
+        let mut all_wrong = Vec::new();
+        for goes in ["deleted", "renamed"] {
+            for through in [false, true] {
+                for is_looked_at in [false, true] {
+                    let others = ("d", "d", &[r"d\sub\some other long name"][..]);
+                    let wrong = beside_a_strip(others, (through, is_looked_at), |_, made, long| {
+                        match goes {
+                            "deleted" => delete_by(&made)?,
+                            _ => rename_by(&made, &long.with_file_name("backup of it"))?,
+                        }
+                        drop(made);
+                        Ok(None)
+                    });
+                    all_wrong.extend(
+                        wrong?
+                            .into_iter()
+                            .map(|row| (goes, through, is_looked_at, row)),
+                    );
+                }
+            }
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    /// What was made anew loses its short name, by whatever handle, while others in its folder are
+    /// losing theirs. That folder is listed for it, so all files in it are to be asked.
+    #[test]
+    fn all_files_are_asked_when_what_was_made_anew_loses_its_short_name() -> TestResult {
+        let one = &[r"d\some other long name"][..];
+        let three = &[
+            r"d\some other long name",
+            r"d\more of these",
+            r"d\and one more",
+        ][..];
+        let mut all_wrong = Vec::new();
+        for others in [one, three] {
+            for by in [
+                "the maker",
+                "another",
+                "another, when the maker has closed",
+                "the maker, after a write through the long name",
+                "another, after a write through the long name",
+            ] {
+                let wrong =
+                    beside_a_strip(("d", "d", others), (false, true), |held, made, long| {
+                        if by.ends_with("long name") {
+                            fs::write(long, "1234")?;
+                        }
+                        held.catch_up()?;
+                        let mut made = Some(made);
+                        if by.ends_with("closed") {
+                            made = None;
+                            held.catch_up()?;
+                        }
+                        let other = match &made {
+                            Some(made) if by.starts_with("the maker") => {
+                                strip_by(made)?;
+                                None
+                            }
+                            _ => Some(begin_to_strip(long)?),
+                        };
+                        held.catch_up()?;
+                        drop(made);
+                        Ok(other)
+                    });
+                all_wrong.extend(wrong?.into_iter().map(|row| (by, others.len(), row)));
+            }
+        }
+        // The same for a folder that a record in capitals has gone through.
+        let inside = (r"d\a long folder", r"d\ALONGF~1", one);
+        let wrong = beside_a_strip(inside, (false, true), |_, made, long| {
+            drop(made);
+            let folder = long.parent().ok_or("no folder")?;
+            Ok(Some(begin_to_strip(folder)?))
+        });
+        all_wrong.extend(wrong?.into_iter().map(|row| ("its folder", 1, row)));
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    /// The same record, taken as it came as well, would have them asked through `D` once more.
+    #[test]
+    fn a_removal_in_capitals_has_each_file_asked_once() -> TestResult {
+        for _ in 0..50 {
+            let mut held = Held::new()?;
+            let d = held.root.join("d");
+            fs::create_dir(&d)?;
+            for name in ["a long name", "b", "c"] {
+                fs::write(d.join(name), "")?;
+            }
+            held.catch_up()?;
+            fs::remove_file(d.join("ALONGN~1"))?;
+            held.catch_up()?;
+            let made = to_rename_by().create_new(true).open(d.join("ALONGN~1"))?;
+            // Else Windows has forgotten the old name, and there is nothing to see.
+            if d.join("a long name").exists() {
+                held.catch_up()?;
+                held.feed.asked.take();
+                delete_by(&made)?;
+                drop(made);
+                held.catch_up()?;
+                assert_eq!(held.feed.asked.take(), 2, "the two that are left");
+                assert!(held.wrong()?.is_empty());
+                return Ok(());
+            }
+        }
+        Err("Windows never gave the old name back".into())
     }
 
     /// The record means `D`, which has left, and case is not heeded any more: `d` has that name.
