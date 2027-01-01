@@ -1,13 +1,13 @@
 ```
 task:     DK-C1
-status:   blocked: waits for T3-2 (the gate's step `churn`) to land on `phase-4`; then the rebase, the full gate on the last commit of code or tests and the dry landing
-gated:    332c0a3   red: 0cdf52e, hosted run 53082329286, red in what_could_not_be_opened_is_said_from_when_that_is_known
-gate:     hosted full gate, run 53080203331: windows GREEN, linux GREEN
+status:   done
+gated:    8b25519   red: 00cb4e6, hosted run 53082329286, red in what_could_not_be_opened_is_said_from_when_that_is_known
+gate:     hosted full gate, run 53096115025: windows GREEN, linux GREEN
 lines:    product none; window +3386 -2575 with about 2,150 moved, documents +249 -9 (expected 1,190 for DK1a to DK3); tests +2716 with about 1,000 moved, the workflow +162; worked on hosted machines and through the lock
 closes:   none
 differs:  chunk 1 is split, and this is DK1a, DK1b, DK2 and DK3 (DK4 and DK5 are `DK-C1b`); the six pictures are played on the hosted Windows machine only; rule 3 passes over one struct by name; the table of bounds is text; `desktop.yml` finds the other side of the pictures and names no commit
 ```
-**What was done.** The first four tasks of chunk 1 of `tracker/desktop/plan.md`; the window is outside the product's gate, so its own checks are `desktop.yml` (new), on every pull request that touches `desktop/`, `crates/` or the workflow. **The gate is owed once more,** after the rebase over T3-2, on the last commit of code or tests: since the gated one came the narrowed rule, the workflow without an id, the repair `DK3-fix` with its red commit, and seven tests. `gated` and `gate` above then change.
+**What was done.** The first four tasks of chunk 1 of `tracker/desktop/plan.md`; the window is outside the product's gate, so its own checks are `desktop.yml` (new), on every pull request that touches `desktop/`, `crates/` or the workflow. **The gate above ran after the rebase over T3-2,** on the last commit of code or tests; the ids are those after that rebase, and the red commit's hosted run was of the same change before it (`0cdf52e`). An earlier full gate, run 53080203331 on `332c0a3`, was green before the second reader's repairs.
 
 - **DK1a.** The window takes the protocol's number from `kojast::PROTOCOL`, reads `code` and `version`, tells a refusal by its code (`too_large` ends the asking for more rows, `busy` is asked again three times) and keeps the rows of the earlier text when a search is refused. `desktop.yml` builds it against the `crates/` of the same commit on both systems, and each commit of a pull request by itself.
 - **DK1b.** A script's step `steady` draws what differs from run to run as one word. `tests/same_pictures.rs` plays six states in a real window on a tree of made-up names and compares two folders of pictures pixel by pixel. The hosted Windows machine opens a window; two plays differed until the system's pointer was kept out (`DK1b-fix`).
