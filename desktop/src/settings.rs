@@ -38,6 +38,8 @@ pub struct Kept {
     pub stays_in_tray: bool,
     /// The window is put away when a file has opened.
     pub leaves_after_opening: bool,
+    /// The key that shows the window from anywhere, such as `Ctrl+Alt+Space`; none if empty.
+    pub key_from_anywhere: String,
     /// Where the window is, once it has been somewhere.
     pub place: Option<Place>,
 }
@@ -53,6 +55,7 @@ impl Default for Kept {
             is_panel_open: false,
             stays_in_tray: true,
             leaves_after_opening: true,
+            key_from_anywhere: "Ctrl+Alt+Space".into(),
             place: None,
         }
     }

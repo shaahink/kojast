@@ -7,6 +7,7 @@ use super::search;
 use crate::engine::link::Whose;
 use crate::message::Effect;
 use crate::model::{Engine, Phase, Results, Screen, Search, Settings};
+use crate::pace::Attention;
 use crate::platform::tray::Told;
 use crate::query::FIRST_ROWS;
 use crate::says;
@@ -91,6 +92,19 @@ pub fn show(sought: &Search, shown: &mut Results, open: &mut Screen, now: Instan
     effects
 }
 
+/// The key from anywhere: the window that is in front is put away, and any other is shown.
+pub fn toggle(
+    sought: &Search,
+    shown: &mut Results,
+    open: &mut Screen,
+    now: Instant,
+) -> Vec<Effect> {
+    match open.attention {
+        Attention::Focused => put_away(shown, open),
+        Attention::Background | Attention::Hidden => show(sought, shown, open, now),
+    }
+}
+
 /// A file has opened.
 pub fn opened(settings: &Settings, shown: &mut Results, open: &Screen) -> Vec<Effect> {
     match settings.kept.leaves_after_opening {
@@ -119,6 +133,11 @@ pub fn tray(
             super::screen::said(open, format!("No icon beside the clock: {why}"), now)
         }
         Told::Show => show(sought, shown, open, now),
+        Told::Toggle => toggle(sought, shown, open, now),
+        Told::NoKey(why) => {
+            open.presence.no_key = Some(why);
+            Vec::new()
+        }
         Told::Quit => quit(engine, open),
     }
 }
@@ -126,7 +145,10 @@ pub fn tray(
 /// A frame was drawn: the icon says what the index is like, when that has changed.
 pub fn frame_drawn(engine: &Engine, open: &mut Screen) -> Vec<Effect> {
     let presence = &mut open.presence;
-    let line = says::in_a_line(engine);
+    let mut line = says::in_a_line(engine);
+    if presence.no_key.is_some() {
+        line += " · the key from anywhere is not to be had";
+    }
     if !presence.can_return || line == presence.tray_says {
         return Vec::new();
     }

@@ -39,6 +39,8 @@ pub struct Presence {
     pub is_quitting: bool,
     /// The window has come back: the text in the box is to be selected.
     pub selects_text: bool,
+    /// Why the key from anywhere is not to be had, for a line of the window.
+    pub no_key: Option<String>,
     /// What the icon was last given to say.
     pub tray_says: String,
 }

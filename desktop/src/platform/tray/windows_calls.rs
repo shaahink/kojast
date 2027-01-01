@@ -1,4 +1,4 @@
-//! The icon on Windows: a thread with a hidden window, to which the shell sends what is done
+//! The icon and the key from anywhere on Windows: a thread with a hidden window, to which the shell sends what is done
 //! to the icon. The window is a top-level one and not one for messages only, which would not
 //! hear the shell start again, and then the icon is added anew.
 #![allow(unsafe_code, reason = "the icon and its menu have no safe wrapper")]
@@ -12,6 +12,9 @@ use std::thread::JoinHandle;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
     NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -21,10 +24,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    TrackPopupMenu, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WNDCLASSW,
 };
 
-use super::{SIDE, Told, picture};
+use super::{Hotkey, SIDE, Told, picture};
 
 /// Something was done to the icon: sent by the shell.
 const TOUCHED: u32 = WM_APP + 1;
@@ -65,12 +69,14 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 impl Tray {
-    pub fn start(tell: Box<dyn Fn(Told) + Send>) -> Option<Self> {
+    pub fn start(key: Option<Hotkey>, tell: Box<dyn Fn(Told) + Send>) -> Option<Self> {
         let line = Arc::new(Mutex::new("Kojast".to_string()));
         let (made, window) = channel();
         let of_thread = Arc::clone(&line);
         let thread = std::thread::Builder::new().name("tray".into());
-        let thread = thread.spawn(move || run(of_thread, tell, &made)).ok()?;
+        let thread = thread
+            .spawn(move || run(of_thread, key, tell, &made))
+            .ok()?;
         // Without a window the thread has said why, and has ended.
         let window = window.recv().ok()?;
         Some(Tray {
@@ -103,7 +109,12 @@ impl Drop for Tray {
 }
 
 /// The thread: the window, the icon, and the messages until the window is closed.
-fn run(line: Arc<Mutex<String>>, tell: Box<dyn Fn(Told) + Send>, made: &Sender<isize>) {
+fn run(
+    line: Arc<Mutex<String>>,
+    key: Option<Hotkey>,
+    tell: Box<dyn Fn(Told) + Send>,
+    made: &Sender<isize>,
+) {
     let window = match hidden_window() {
         Ok(window) => window,
         Err(e) => return tell(Told::NotThere(e.to_string())),
@@ -117,7 +128,12 @@ fn run(line: Arc<Mutex<String>>, tell: Box<dyn Fn(Told) + Send>, made: &Sender<i
         tell,
     };
     DESK.with_borrow_mut(|held| *held = Some(desk));
-    with_desk(add);
+    with_desk(|desk| {
+        if let Some(key) = key {
+            take(desk, key);
+        }
+        add(desk);
+    });
     if made.send(window as isize).is_err() {
         // Nobody waits for it: there is no icon to be held, and the window ends here.
         return;
@@ -223,6 +239,19 @@ fn notify(desk: &Desk, what: NOTIFY_ICON_MESSAGE) -> bool {
     unsafe { Shell_NotifyIconW(what, &data) != 0 }
 }
 
+/// The number by which this thread knows its one key.
+const KEY: i32 = 1;
+
+/// Takes the key. While it is held down it comes once.
+fn take(desk: &Desk, key: Hotkey) {
+    let held = key.held | MOD_NOREPEAT;
+    // SAFETY: the call takes numbers and a window of this thread, which gets the key until
+    // it lets go of it or ends.
+    if unsafe { RegisterHotKey(desk.window, KEY, held, key.key) } == 0 {
+        (desk.tell)(Told::NoKey(io::Error::last_os_error().to_string()));
+    }
+}
+
 fn add(desk: &Desk) {
     (desk.tell)(match notify(desk, NIM_ADD) {
         true => Told::IsThere,
@@ -268,6 +297,7 @@ extern "system" fn answer(window: HWND, message: u32, with: WPARAM, more: LPARAM
             WM_RBUTTONUP => menu(desk),
             _ => {}
         }),
+        WM_HOTKEY => with_desk(|desk| (desk.tell)(Told::Toggle)),
         // If the shell takes no change it keeps the line before.
         SAYS => with_desk(|desk| {
             notify(desk, NIM_MODIFY);
@@ -281,8 +311,12 @@ extern "system" fn answer(window: HWND, message: u32, with: WPARAM, more: LPARAM
             with_desk(|desk| {
                 notify(desk, NIM_DELETE);
             });
-            // SAFETY: the call takes a number and ends the loop of this thread.
-            unsafe { PostQuitMessage(0) };
+            // SAFETY: both calls take numbers and a window of this thread. That it held no key
+            // is no harm. The second ends the loop of this thread.
+            unsafe {
+                UnregisterHotKey(window, KEY);
+                PostQuitMessage(0);
+            }
         }
         // The shell has started again, and has no icons: this one is added anew.
         began => {

@@ -123,11 +123,12 @@ impl App {
         app
     }
 
-    /// Adds the icon beside the clock, where there is one. Not for a script: nobody is there
+    /// Adds the icon beside the clock and takes the key from anywhere, where there are such. Not for a script: nobody is there
     /// to use it.
     pub fn with_tray(mut self) -> Self {
         if self.script.is_none() {
-            self.outside.add_tray(&self.ctx);
+            let key = &self.model.settings.kept.key_from_anywhere;
+            self.outside.add_tray(&self.ctx, key);
         }
         self
     }

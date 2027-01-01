@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use crate::platform::hotkey;
 use crate::platform::tray::{Told, Tray};
 use crate::settings::{self, Kept};
 
@@ -28,9 +29,15 @@ impl Outside {
         }
     }
 
-    /// Adds the icon beside the clock, where there is one.
-    pub fn add_tray(&mut self, ctx: &egui::Context) {
-        self.tray = Tray::start(self.teller(ctx));
+    /// Adds the icon beside the clock and takes the key from anywhere, where there are
+    /// such. `key` is as the settings write it.
+    pub fn add_tray(&mut self, ctx: &egui::Context, key: &str) {
+        let tell = self.teller(ctx);
+        let key = hotkey::parse(key).unwrap_or_else(|why| {
+            tell(Told::NoKey(why));
+            None
+        });
+        self.tray = Tray::start(key, tell);
     }
 
     /// Takes what the desktop tells from whatever thread, and has the window look at it.

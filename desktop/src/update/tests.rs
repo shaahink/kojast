@@ -639,6 +639,33 @@ fn showing_selects_the_text_and_asks_again() {
 }
 
 #[test]
+fn the_key_from_anywhere_shows_the_window_and_puts_away_the_one_in_front() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    let mut press = |attention| {
+        update(&mut model, Message::Attention(attention), now);
+        let effects = update(&mut model, Message::Tray(Told::Toggle), now);
+        effects.into_iter().next()
+    };
+    assert_eq!(press(Attention::Focused), Some(Effect::Hide));
+    assert_eq!(press(Attention::Hidden), Some(Effect::Show));
+    // One that lies behind another is brought to the front.
+    assert_eq!(press(Attention::Background), Some(Effect::Show));
+}
+
+#[test]
+fn a_key_that_is_not_to_be_had_is_said_in_the_window_and_by_the_icon() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    let told = Message::Tray(Told::NoKey("made up".into()));
+    assert_eq!(update(&mut model, told, now), []);
+    assert_eq!(model.screen.presence.no_key, Some("made up".to_string()));
+    let said = update(&mut model, Message::FrameDrawn, now);
+    let is_said = matches!(said.as_slice(), [Effect::TraySays(line)] if line.contains("key"));
+    assert!(is_said, "{said:?}");
+}
+
+#[test]
 fn escape_closes_a_page_first_and_otherwise_puts_the_window_away() {
     let now = Instant::now();
     let mut model = with_tray(model());

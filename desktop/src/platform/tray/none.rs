@@ -1,13 +1,13 @@
 //! No icon: Linux has no one way to have one (`tracker/desktop/plan.md`, DK8).
 
-use super::Told;
+use super::{Hotkey, Told};
 
 /// None there is.
 pub enum Tray {}
 
 impl Tray {
     /// There is none.
-    pub fn start(_: Box<dyn Fn(Told) + Send>) -> Option<Self> {
+    pub fn start(_: Option<Hotkey>, _: Box<dyn Fn(Told) + Send>) -> Option<Self> {
         None
     }
 

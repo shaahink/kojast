@@ -29,6 +29,13 @@ pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
         ui.add(Label::new(text).truncate())
             .on_hover_text(why.as_str());
     }
+    if let Some(why) = &model.screen.presence.no_key {
+        let key = &model.settings.kept.key_from_anywhere;
+        let text = format!("The key from anywhere ({key}) is not to be had: {why}");
+        let text = RichText::new(text).color(look::tone(ui, Tone::Warn));
+        ui.add(Label::new(text).truncate())
+            .on_hover_text("Another can be written into the settings: key_from_anywhere.");
+    }
     if !model.engine.phase.has_engine() {
         return;
     }
