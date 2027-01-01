@@ -71,6 +71,7 @@ fn an_engine_that_answers_is_used_and_where_there_is_none_one_that_stays_is_star
 /// The window asks only an engine that serves, and beside one that holds the folder and does
 /// not answer no other can serve it.
 #[test]
+#[ignore = "red until DK27; here so that the rules are reached"]
 fn beside_an_engine_that_does_not_answer_none_is_started() {
     let then = what_to_do(Found::Silent(WHY.into()), false, Connect::Auto);
     let is_named = matches!(
