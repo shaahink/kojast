@@ -8,7 +8,7 @@ mod reading;
 
 use std::path::{Path, PathBuf};
 
-use reading::{lexed, structs};
+use reading::{lexed, structs, taken_in};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -305,16 +305,22 @@ struct Apart {
 }
 
 impl Apart {
-    /// The lines of `text` that name what the rule is about, comments apart.
+    /// The lines of `text` that name what the rule is about, comments apart. A path taken in
+    /// by `use` is read whole, in whatever brackets its parts stand.
     fn found_in<'a>(&self, text: &'a str) -> Vec<&'a str> {
         let code = lexed(text).code;
-        let named = |(line, _): &(&str, &str)| {
+        let is_named = |line: &str| {
             let short = without_paths(line);
             let is_named = |what: &&str| names(line, what) || names(&short, what);
             self.no.iter().any(is_named)
         };
-        let lines = code.lines().zip(text.lines());
-        lines.filter(named).map(|(_, line)| line).collect()
+        let taken = taken_in(&code).into_iter();
+        let taken = taken.filter(|(_, path)| is_named(path));
+        let taken: Vec<usize> = taken.map(|(number, _)| number).collect();
+        let lines = code.lines().zip(text.lines()).enumerate();
+        let named =
+            |(number, (line, _)): &(usize, (&str, &str))| is_named(line) || taken.contains(number);
+        lines.filter(named).map(|(_, (_, line))| line).collect()
     }
 
     /// The lines of the file `name` that break the rule.
@@ -424,14 +430,18 @@ const APART: [Apart; 14] = [
         fault: ("view.rs", "impl egui_cpu::App for Second {"),
     },
     Apart {
-        rule: "4: a channel's end is the shell's, the engine's thread's and the icon's",
+        rule: "4: a channel's end is the shell's, or of one of the files named here",
         of: &[],
         no: &["mpsc"],
         but: &[
+            // The shell, in two files since `app.rs` would have over 400 lines.
             "app.rs",
-            "app/",
+            "app/outside.rs",
+            // The engine's thread: its two channels are made where it is started.
             "engine.rs",
-            "engine/",
+            // Its ends of the two.
+            "engine/worker.rs",
+            // The icon's thread hands back its window once, when it has made it.
             "platform/tray/windows_calls.rs",
         ],
         fault: ("view/list.rs", "    wishes: std::sync::mpsc::Sender<Wish>,"),
@@ -537,7 +547,14 @@ const APART: [Apart; 14] = [
 /// The forms of a fault that the second reader of chunk 1 found green, each beside the file it
 /// stands in. What no reading of texts can see is a line of the engine that is taken apart by
 /// hand, with no word of the protocol in it.
-const OTHER_FORMS: [(&str, &str); 13] = [
+const OTHER_FORMS: [(&str, &str); 17] = [
+    ("view/top.rs", "use std::{env, process};"),
+    ("view/top.rs", "use std::{\n    fmt,\n    env,\n};"),
+    ("update/news.rs", "pub(super) use std::{fmt, {net, io}};"),
+    (
+        "view/top.rs",
+        "use crate::{model::{Model as Whole, Phase}, says};",
+    ),
     ("view/top.rs", "use crate::model::Model as Whole;"),
     ("view/top.rs", "use crate::model::{Model as Whole, Phase};"),
     ("view/top.rs", "fn show<'a>(model: &'a mut Model) {"),

@@ -152,6 +152,8 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | A mark is a place where a word of the search stands in the name; a list holds the rows the engine sent | `every_place_of_every_word_is_marked_once` (`src/query/tests.rs`), `rows_as_sent_keep_their_order` (`src/listing/tests.rs`) |
 | A designed state has a recorded picture | `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) |
 
+**Where a channel's end may be:** the shell (`app.rs`, and `app/outside.rs` since the one file would have over 400 lines), the engine's thread (`engine.rs`, where its two channels are made, and `engine/worker.rs`), and the icon's thread, which hands back its window once (`platform/tray/windows_calls.rs`). The rules test names these files.
+
 **The named exceptions,** each with the task of the plan that takes it away. They are in `tests/rules.rs`, which is red when one is needed no more:
 
 | Exception | Until |

@@ -152,9 +152,16 @@ fn the_engines_that_are_left_are_ended_and_no_other_process() -> TestResult {
 
     let lines = end_left(&record);
     let lives = foreign.try_wait()?.is_none();
+    // Waited for in the end that it was told, and its input is still there.
+    let until = Instant::now() + stopper::TO_END;
+    while engine.try_wait()?.is_none() && Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let has_ended = engine.try_wait()?.is_some();
     drop((input, other_input));
     engine.wait()?;
     foreign.wait()?;
+    assert!(has_ended, "the engine that was left goes on");
     assert!(lives, "a process that is not ours was ended");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].ends_with(&id), "{lines:?}");

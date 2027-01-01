@@ -124,6 +124,65 @@ pub fn lexed(text: &str) -> Lexed {
     Lexed { code, bare }
 }
 
+/// The pieces of a list, apart at the commas that stand in no bracket inside it.
+fn pieces(list: &str) -> Vec<&str> {
+    let (mut depth, mut begins, mut found) = (0, 0, Vec::new());
+    for (at, letter) in list.char_indices() {
+        match letter {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                found.push(&list[begins..at]);
+                begins = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(&list[begins..]);
+    found
+        .into_iter()
+        .filter(|one| !one.trim().is_empty())
+        .collect()
+}
+
+/// Every whole path in `tree`, what stands after `use` and `before` it.
+fn paths_in(before: &str, tree: &str, found: &mut Vec<String>) {
+    let tree = tree.trim();
+    match (tree.find('{'), tree.rfind('}')) {
+        (Some(opens), Some(closes)) => {
+            let before = format!("{before}{}", &tree[..opens]);
+            for piece in pieces(&tree[opens + 1..closes]) {
+                paths_in(&before, piece, found);
+            }
+        }
+        _ => found.push(format!("{before}{tree}")),
+    }
+}
+
+/// What a source text without its comments takes in by `use`, each path whole and with the
+/// number of the line it begins in, from 0: `use std::{env, fs::File};` takes in `std::env`
+/// and `std::fs::File`.
+pub fn taken_in(code: &str) -> Vec<(usize, String)> {
+    let (mut all, mut at) = (Vec::new(), 0);
+    for (number, line) in code.split_inclusive('\n').enumerate() {
+        let begins = line.trim_start();
+        // `pub use` and `pub(crate) use` too.
+        let after = match begins.starts_with("pub") {
+            true => begins.split_once(' ').map_or("", |(_, after)| after),
+            false => begins,
+        };
+        if let Some(rest) = after.strip_prefix("use ") {
+            let begins = at + line.len() - rest.len();
+            let ends = code[begins..].find(';').unwrap_or(code.len() - begins);
+            let mut found = Vec::new();
+            paths_in("", &code[begins..begins + ends], &mut found);
+            all.extend(found.into_iter().map(|path| (number, path)));
+        }
+        at += line.len();
+    }
+    all
+}
+
 /// How many pieces a list has: what stands between its commas, those inside other brackets
 /// apart.
 fn pieces_of(list: &str) -> usize {
