@@ -190,8 +190,13 @@ fn one_kojast_however_often_it_is_started_and_its_engine_outlives_it() -> TestRe
     first.wait()?;
     assert!(place.searched("quarterly")?.is_some(), "the engine ended");
     let noted = std::fs::read_to_string(place.folder.join("engines.json"))?;
-    let mut next = place.window(&[])?;
-    // It is there once it hears another start.
+    let log = place.folder.join("questions of the next.log");
+    let log_text = log.to_string_lossy().into_owned();
+    let mut next = place.window(&["--timing-log", &log_text])?;
+    // Until it is there, the start after it would be the first and this one the second.
+    wait_for("the next window", Duration::from_secs(30), || {
+        Ok(log.try_exists()?)
+    })?;
     place.second(&["--show"])?;
     place.is_found()?;
     let now = std::fs::read_to_string(place.folder.join("engines.json"))?;
