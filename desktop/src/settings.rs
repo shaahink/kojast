@@ -3,12 +3,14 @@
 //!
 //! It is written through a file beside it and a rename, so that it is whole at every moment.
 //! A file that cannot be understood is never written over: somebody may have changed it by
-//! hand, and a mistake in it must not cost the rest.
+//! hand, and a mistake in it must not cost the rest. What is written by hand while the window
+//! runs stays too: a write reads the file again and changes only the fields the window did.
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::args::{Args, Connect};
 use crate::format;
@@ -16,7 +18,7 @@ use crate::listing::{By, Order};
 use crate::platform::folders;
 
 /// What is kept. A field that the file does not name has its usual value, and one that this
-/// program does not know is passed over.
+/// program does not know is passed over and stays in the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
@@ -154,9 +156,8 @@ fn open(file: PathBuf) -> Opened {
             };
         }
         Err(e) => e.to_string(),
-        // Some editors begin a file with a mark of its encoding.
-        Ok(text) => match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
-            Ok(kept) => {
+        Ok(text) => match understood(&text) {
+            Ok((kept, _)) => {
                 return Opened {
                     kept,
                     file: Some(file),
@@ -176,9 +177,35 @@ fn open(file: PathBuf) -> Opened {
     }
 }
 
-/// Writes the settings.
-pub fn write(file: &Path, kept: &Kept) -> io::Result<()> {
-    folders::write_whole(file, &serde_json::to_string_pretty(kept)?)
+/// What the text of a file says: the settings, and all its fields by their names, with those
+/// that this program does not know.
+fn understood(text: &str) -> serde_json::Result<(Kept, Map<String, Value>)> {
+    // Some editors begin a file with a mark of its encoding.
+    let text = text.trim_start_matches('\u{feff}');
+    Ok((serde_json::from_str(text)?, serde_json::from_str(text)?))
+}
+
+/// Writes what the window changed: the fields in which `kept` differs from `before`, which
+/// the file was last given or held at the start. Every other field stays as the file has it
+/// now. A file that is not understood is left as it is, and that is the error.
+pub fn write(file: &Path, kept: &Kept, before: &Kept) -> io::Result<()> {
+    let fields = |kept| understood(&serde_json::to_string(kept)?).map(|(_, fields)| fields);
+    let (chosen, before) = (fields(kept)?, fields(before)?);
+    let held = match std::fs::read_to_string(file) {
+        Err(e) if e.kind() == ErrorKind::NotFound => chosen,
+        Err(e) => return Err(e),
+        Ok(text) => {
+            let (_, mut held) = understood(&text).map_err(|e| {
+                io::Error::other(format!(
+                    "the file is not understood and stays as it is: {e}"
+                ))
+            })?;
+            let changed = |(name, value): &(String, Value)| before.get(name) != Some(value);
+            held.extend(chosen.into_iter().filter(changed));
+            held
+        }
+    };
+    folders::write_whole(file, &serde_json::to_string_pretty(&held)?)
 }
 
 #[cfg(test)]

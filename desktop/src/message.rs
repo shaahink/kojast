@@ -116,8 +116,8 @@ pub enum Message {
     IsAtSignIn(bool),
     /// The engine is ended, if it is Kojast's own, and started again.
     EngineAgain,
-    /// The settings could not be written, and why.
-    NotKept(String),
+    /// The settings were written, these, or could not be, and why.
+    Written(Result<Box<Kept>, String>),
     /// The window ends after this.
     Ending,
     /// A script asks for a picture in this file.
@@ -163,8 +163,13 @@ pub enum Effect {
     TraySays(String),
     /// Have Kojast started at sign-in, or no longer.
     AtSignIn(bool),
-    /// Write these settings to their file.
-    Keep(Box<Kept>),
+    /// Write to the file of the settings what differs between the two.
+    Keep {
+        /// The settings as they are now.
+        kept: Box<Kept>,
+        /// As the file was last given them, or held them at the start.
+        before: Box<Kept>,
+    },
     /// Draw another frame at once, though nothing has happened.
     Redraw,
     /// Write this line to the file of timings, if there is one.

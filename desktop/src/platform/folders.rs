@@ -39,14 +39,26 @@ pub fn autostart() -> Result<PathBuf, String> {
 }
 
 /// Writes `file`, whole at every moment: to another beside it, which then takes its place.
-/// Its folder is made if it is not there.
+/// Its folder is made if it is not there. A link stays one, and the file it leads to is
+/// written; one that leads nowhere is an error. On Linux a file keeps its rights.
 pub fn write_whole(file: &Path, text: &str) -> io::Result<()> {
+    let led_to = file.is_symlink().then(|| std::fs::canonicalize(file));
+    let led_to = led_to.transpose().map_err(|e| {
+        let why = format!("it is a link, and what it leads to is not to be had: {e}");
+        io::Error::new(e.kind(), why)
+    })?;
+    let file = led_to.as_deref().unwrap_or(file);
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
     let mut beside = file.as_os_str().to_owned();
     beside.push(format!(".{}.new", std::process::id()));
     let written = std::fs::File::create(&beside).and_then(|mut new| {
+        // Before the text is in it: nobody reads it who could not read the old one.
+        #[cfg(unix)]
+        if let Ok(old) = std::fs::metadata(file) {
+            new.set_permissions(old.permissions())?;
+        }
         new.write_all(text.as_bytes())?;
         new.sync_all()
     });

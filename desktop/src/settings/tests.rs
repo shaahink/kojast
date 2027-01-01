@@ -56,7 +56,7 @@ fn what_is_written_is_read_back_the_same() -> TestResult {
     let file = folder.0.join("Kojast").join("settings.json");
     assert_eq!(open(file.clone()).kept, Kept::default());
     for kept in [chosen(), Kept::default()] {
-        write(&file, &kept)?;
+        write(&file, &kept, &open(file.clone()).kept)?;
         let opened = open(file.clone());
         assert_eq!((opened.kept, opened.wrong), (kept, None));
         assert_eq!(opened.file.as_ref(), Some(&file));
