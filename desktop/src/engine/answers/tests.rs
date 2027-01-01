@@ -200,21 +200,6 @@ fn an_error_with_a_code_it_does_not_know_is_shown_by_its_words() -> TestResult {
     Ok(())
 }
 
-/// Protocol 1 has no such field; an engine that says how it read the text sends it
-/// (`tracker/desktop/plan.md`, DK-E2a), and a window that does not know its form yet
-/// still sees that it is there.
-#[test]
-fn an_answer_says_whether_it_tells_how_it_was_read() -> TestResult {
-    let line = |read: &str| {
-        format!(
-            r#"{{"status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE},"root":"r","taken_at":9,"age_seconds":0,"refused_folders":{NONE},"failed_entries":{NONE},"total":0,"truncated":false,"limit":2,"view":"all","hidden":0,"results":[]{read}}}"#
-        )
-    };
-    assert!(!answer::<Found>(&line(""))?.says_how_read);
-    assert!(answer::<Found>(&line(r#","read":{"words":["a"]}"#))?.says_how_read);
-    Ok(())
-}
-
 #[test]
 fn words_and_fields_of_a_later_engine_are_kept_or_passed_over() -> TestResult {
     let line = format!(

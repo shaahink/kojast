@@ -129,8 +129,13 @@ pub fn copy_pressed(
 }
 
 /// The table drew its rows down to `last_in_view`, scrolled to where it was asked to: more
-/// rows are asked for when the end of what is loaded has come into view, once for a list.
-pub fn rows_in_view(shown: &mut Results, last_in_view: Option<usize>) -> Vec<Effect> {
+/// rows are asked for when the end of what is loaded has come into view, once for a list. Of
+/// rows that do not answer the search box none are: the question would be for others.
+pub fn rows_in_view(
+    sought: &Search,
+    shown: &mut Results,
+    last_in_view: Option<usize>,
+) -> Vec<Effect> {
     shown.scroll = Scroll::default();
     let Some(list) = &shown.list else {
         shown.in_view = None;
@@ -139,7 +144,8 @@ pub fn rows_in_view(shown: &mut Results, last_in_view: Option<usize>) -> Vec<Eff
     shown.in_view = Some((list.serial, last_in_view));
     let held = list.listing.len();
     let is_near = last_in_view.is_some_and(|last| last + NEAR_THE_END >= held);
-    let can = query::more_rows(held, list.limit, list.total as usize).is_some();
+    let can = sought.is_answered_by(list)
+        && query::more_rows(held, list.limit, list.total as usize).is_some();
     if !(is_near && can && shown.no_more.is_none()) || shown.more_wished == Some(list.serial) {
         return Vec::new();
     }

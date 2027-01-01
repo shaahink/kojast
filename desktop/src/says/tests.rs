@@ -1,6 +1,7 @@
 //! The tests of `says.rs`.
 
 use super::*;
+use crate::args::Connect;
 use crate::engine::answers::Completeness;
 use crate::listing::By;
 use kojast::Problems;
@@ -126,6 +127,35 @@ fn a_refusal_is_said_in_the_engines_words_with_what_its_code_means() {
     );
     assert_eq!(earlier("rep"), "Rows of the earlier text \"rep\"");
     assert_eq!(earlier(" "), "Rows of the empty search box, from before");
+}
+
+/// Another text is named before whatever else is another; without one, the view and the order.
+#[test]
+fn rows_are_named_by_what_of_their_search_is_earlier() {
+    let mut sought = Search::new("kojast".into(), Connect::Auto, String::new());
+    sought.text = "rep".into();
+    let by_size = Order {
+        by: By::Size,
+        descending: true,
+    };
+    let of = |text: &str, view, order| {
+        let asked = Asked {
+            text: text.into(),
+            view,
+            order,
+            at: std::time::Instant::now(),
+        };
+        whose(&asked, &sought)
+    };
+    assert_eq!(of("rep", View::All, Order::USUAL), None);
+    assert_eq!(
+        of("re", View::Tidy, by_size).as_deref(),
+        Some("Rows of the earlier text \"re\"")
+    );
+    assert_eq!(
+        of("rep", View::Tidy, by_size).as_deref(),
+        Some("Rows of the earlier view, Tidy, and order")
+    );
 }
 
 #[test]

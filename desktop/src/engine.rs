@@ -63,6 +63,13 @@ pub struct Asked {
     pub at: Instant,
 }
 
+impl Asked {
+    /// Whether the other asks the same, whenever it was typed.
+    pub fn is_the_search(&self, text: &str, view: View, order: Order) -> bool {
+        (self.text.as_str(), self.view, self.order) == (text, view, order)
+    }
+}
+
 /// What the window wants of the thread.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Wish {
@@ -136,8 +143,6 @@ pub struct List {
     pub timing: Timing,
     /// When it was ready.
     pub made: Instant,
-    /// Whether the answer says how the engine read the text.
-    pub says_how_read: bool,
 }
 
 /// One answer to `status`, with what the processes used at that moment.

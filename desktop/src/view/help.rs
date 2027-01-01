@@ -23,8 +23,9 @@ only when it holds every match; else the list stays by path and says so.";
 const NOT_YET: &str = "\
 Not in the engine yet, so not in this window: matching the path, wildcards (* ?),
 regular expressions, or / not, filters by extension, size, date or kind, searching
-below one folder, more than one root. Such signs are searched for as plain letters,
-and the window says so under the search box.";
+below one folder, more than one root. Outside quotes the engine refuses such a sign
+and names it under the search box, and the rows of the earlier text stay. In quotes
+it is plain letters: \"a|b\". A full path is refused in quotes too.";
 
 /// What the window searches and does not, and its keys: over everything else, while it
 /// is open.

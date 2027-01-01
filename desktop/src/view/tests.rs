@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 
 use super::{look, top};
 use crate::args::Connect;
-use crate::engine::answers::Refusal;
+use crate::engine::answers::{Code, Refusal};
 use crate::engine::link::{Engine, Start, Whose};
 use crate::engine::tests::{list_from, list_of, seen_from, seen_of};
 use crate::engine::{Cause, News};
 use crate::format::{self, Steady};
+use crate::listing::By;
 use crate::message::Message;
 use crate::model::{Model, Phase, Search};
 use crate::process::Usage;
@@ -484,5 +485,142 @@ fn each_designed_state_draws_its_recorded_picture() -> TestResult {
     drawn.sort();
     drawn.dedup();
     assert_eq!(held, drawn);
+    Ok(())
+}
+
+/// The engine refuses `text`, as the thread tells it.
+fn refuse(model: &mut Model, text: &str, code: Option<Code>) {
+    let refusal = Refusal {
+        why: "a made-up refusal".into(),
+        code,
+    };
+    let text = text.into();
+    told(model, News::Refused { text, refusal });
+}
+
+/// A window with the first `rows` of `total` rows of "rep" by path, in the view of everything.
+fn with_rep(rows: usize, total: usize) -> Result<Model, String> {
+    let mut model = model();
+    model.search.text = "rep".into();
+    told(&mut model, News::List(list_of("rep", rows, total)?));
+    Ok(model)
+}
+
+/// The line above the rows, and the hover of the refusal's line.
+fn said_of_the_rows(model: &Model) -> Result<(String, &'static str), &'static str> {
+    let list = model.results.list.as_deref().ok_or("no list")?;
+    Ok((top::list_line(model, list), top::hover(model, list)))
+}
+
+/// No row comes by scrolling the rows that stay, so none is promised.
+#[test]
+fn rows_that_stay_after_a_refusal_promise_no_more_of_them() -> TestResult {
+    let mut model = with_rep(200, 1000)?;
+    let (line, _) = said_of_the_rows(&model)?;
+    assert!(line.contains("more as you scroll"), "{line}");
+
+    model.search.text = "rep:".into();
+    refuse(&mut model, "rep:", None);
+    let (line, hover) = said_of_the_rows(&model)?;
+    assert_eq!(
+        line,
+        "Rows of the earlier text \"rep\" \u{b7} 1,000 names match \u{b7} the first 200 are \
+         loaded, and scrolling brings no more \u{b7} by path"
+    );
+    for part in ["of the search before it", "not renewed"] {
+        assert!(hover.contains(part), "{hover}");
+    }
+    Ok(())
+}
+
+/// More rows are wished for once for a list: when the engine refused them, scrolling brings
+/// none.
+#[test]
+fn rows_whose_next_ones_were_refused_promise_no_more_of_them() -> TestResult {
+    let mut model = with_rep(200, 1000)?;
+    update(&mut model, Message::RowsInView(Some(190)), Instant::now());
+    refuse(&mut model, "rep", Some(Code::Busy));
+    let (line, _) = said_of_the_rows(&model)?;
+    assert_eq!(
+        line,
+        "1,000 names match \u{b7} the first 200 are loaded, and scrolling brings no more \
+         \u{b7} by path"
+    );
+    Ok(())
+}
+
+/// The text is the same: what is earlier is the order.
+#[test]
+fn rows_of_an_earlier_order_are_not_called_those_of_an_earlier_text() -> TestResult {
+    let mut model = with_rep(3, 3)?;
+    update(&mut model, Message::ColumnChosen(By::Name), Instant::now());
+    refuse(&mut model, "rep", Some(Code::Busy));
+    let (line, _) = said_of_the_rows(&model)?;
+    assert_eq!(
+        line,
+        "Rows in the earlier order \u{b7} 3 names match \u{b7} by path"
+    );
+    Ok(())
+}
+
+/// The text is the same: what is earlier is the view.
+#[test]
+fn rows_of_an_earlier_view_are_not_called_those_of_an_earlier_text() -> TestResult {
+    let mut model = with_rep(3, 3)?;
+    update(&mut model, Message::ViewChosen(View::Tidy), Instant::now());
+    refuse(&mut model, "rep", Some(Code::Busy));
+    let (line, _) = said_of_the_rows(&model)?;
+    assert_eq!(
+        line,
+        "Rows of the earlier view, All \u{b7} 3 names match \u{b7} by path"
+    );
+    Ok(())
+}
+
+/// The same search asked again and refused: its rows are older, and of no other search.
+#[test]
+fn rows_of_the_same_search_are_not_called_those_of_another() -> TestResult {
+    let mut model = with_rep(200, 1000)?;
+    refuse(&mut model, "rep", Some(Code::Busy));
+    let (line, hover) = said_of_the_rows(&model)?;
+    assert_eq!(
+        line,
+        "1,000 names match \u{b7} the first 200 are loaded, more as you scroll \u{b7} by path"
+    );
+    assert!(
+        hover.contains("of this search") && !hover.contains("before it"),
+        "{hover}"
+    );
+    Ok(())
+}
+
+/// The engine refuses a sign outside quotes and takes it as a letter inside them
+/// (`docs/matches.md`, "What a search matches").
+#[test]
+fn the_help_says_that_signs_are_refused_and_are_letters_in_quotes() {
+    let mut model = model();
+    update(&mut model, Message::HelpToggled, Instant::now());
+    let (texts, _) = drawn(&egui::Context::default(), &model);
+    let help = texts.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(!help.contains("searched for as plain letters"), "{help}");
+    for part in ["the engine refuses", "In quotes", "plain letters: \"a|b\""] {
+        assert!(help.contains(part), "{part} is not in: {help}");
+    }
+}
+
+/// The window says nothing of its own about a sign, with a list on the screen or without.
+#[test]
+fn a_refused_sign_is_never_said_to_be_taken_as_a_letter() -> TestResult {
+    for mut model in [model(), with_rep(3, 3)?] {
+        for text in ["*.cs", "a|b", "!test", "ext:rs", "src/main"] {
+            model.search.text = text.into();
+            refuse(&mut model, text, None);
+            let (texts, _) = drawn(&egui::Context::default(), &model);
+            assert!(texts.contains("a made-up refusal"), "{text}:\n{texts}");
+            for false_words in ["looked for as", "no name holds"] {
+                assert!(!texts.contains(false_words), "{text}:\n{texts}");
+            }
+        }
+    }
     Ok(())
 }
