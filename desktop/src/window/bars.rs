@@ -348,7 +348,7 @@ pub fn bottom(window: &mut Window, ui: &mut Ui) {
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let index = ui
-                .selectable_label(window.model.screen.is_panel_open, "Index")
+                .selectable_label(window.model.screen.is_panel_open, "Index.")
                 .on_hover_text("Everything about the index and the timings (Ctrl+I)");
             clicked |= index.clicked();
             // A note stays for a time: whether a picture has it differs from run to run.
