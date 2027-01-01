@@ -2,6 +2,7 @@
 //! keys, the clicks and the news that a system and an engine would give it. What the
 //! window wishes for reaches no engine: the test holds the thread's ends of the channels.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -567,4 +568,169 @@ fn a_key_that_another_program_holds_is_said_in_a_line_of_the_window() {
     shown.app.send(Message::Tray(Told::NoKey("made up".into())));
     shown.frame(Vec::new());
     assert!(shown.drawn().contains(line), "{}", shown.drawn());
+}
+
+/// A window whose settings are in `file`, as it starts.
+fn with_settings_in(file: &Path) -> Shown {
+    shown_with(settings::of(&Args {
+        settings: Some(file.to_owned()),
+        ..Args::default()
+    }))
+}
+
+/// The fields that the file of the settings holds now.
+fn fields_of(file: &Path) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_str(&std::fs::read_to_string(file)?)?)
+}
+
+/// The next frame, with the second over in which the file is left alone.
+fn frame_a_second_later(shown: &mut Shown) {
+    shown.app.model.settings.not_before = None;
+    shown.frame(Vec::new());
+}
+
+/// The key from anywhere can be changed in the file only, and Kojast runs all day.
+#[test]
+fn a_change_made_by_hand_while_kojast_runs_is_still_there_after_the_next_write() -> TestResult {
+    let folder = Folder::new("by-hand")?;
+    let file = folder.0.join("settings.json");
+    std::fs::write(&file, r#"{"key_from_anywhere": "Ctrl+Alt+Space"}"#)?;
+    let mut shown = with_settings_in(&file);
+    std::fs::write(&file, r#"{"key_from_anywhere": "Ctrl+Alt+K"}"#)?;
+    // After the first write, and after one that follows it.
+    for leaves in [false, true] {
+        shown.app.send(Message::LeavesAfterOpening(leaves));
+        frame_a_second_later(&mut shown);
+        let now = fields_of(&file)?;
+        assert_eq!(now["leaves_after_opening"], leaves, "it was not written");
+        assert_eq!(now["key_from_anywhere"], "Ctrl+Alt+K", "the change is lost");
+    }
+    Ok(())
+}
+
+/// Somebody is in the middle of a change by hand, or made a slip in it.
+#[test]
+fn a_file_broken_by_hand_while_kojast_runs_is_left_as_it_is_and_said() -> TestResult {
+    let folder = Folder::new("broken-by-hand")?;
+    let file = folder.0.join("settings.json");
+    std::fs::write(&file, "{}")?;
+    let mut shown = with_settings_in(&file);
+    let broken = r#"{"key_from_anywhere": "Ctrl+Alt+K","#;
+    std::fs::write(&file, broken)?;
+    shown.app.send(Message::LeavesAfterOpening(false));
+    frame_a_second_later(&mut shown);
+    assert_eq!(std::fs::read_to_string(&file)?, broken, "written over");
+    shown.frame(Vec::new());
+    let drawn = shown.drawn();
+    assert!(
+        drawn.contains("The settings could not be written"),
+        "{drawn}"
+    );
+
+    // Put right by hand, it gets what was chosen meanwhile.
+    std::fs::write(&file, r#"{"key_from_anywhere": "Ctrl+Alt+K"}"#)?;
+    frame_a_second_later(&mut shown);
+    let now = fields_of(&file)?;
+    assert_eq!(now["key_from_anywhere"], "Ctrl+Alt+K");
+    assert_eq!(now["leaves_after_opening"], false);
+    assert_eq!(shown.app.model.settings.wrong, None);
+    Ok(())
+}
+
+/// A field of a later version, or one whose name has a slip of the pen.
+#[test]
+fn a_field_the_window_does_not_know_is_still_there_after_a_write() -> TestResult {
+    let folder = Folder::new("unknown-field")?;
+    let file = folder.0.join("settings.json");
+    std::fs::write(&file, r#"{"a later one": [1, {"two": null}]}"#)?;
+    let mut shown = with_settings_in(&file);
+    shown.app.send(Message::LeavesAfterOpening(false));
+    shown.frame(Vec::new());
+    let now = fields_of(&file)?;
+    assert_eq!(now["leaves_after_opening"], false, "it was not written");
+    assert_eq!(now["a later one"], serde_json::json!([1, {"two": null}]));
+    Ok(())
+}
+
+/// As people have it who keep their settings in one place.
+#[test]
+#[cfg(unix)]
+fn a_settings_file_that_is_a_link_stays_one_and_its_target_keeps_its_rights() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("link")?;
+    let (file, target) = (folder.0.join("settings.json"), folder.0.join("kept.json"));
+    std::fs::write(&target, "{}")?;
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))?;
+    std::os::unix::fs::symlink("kept.json", &file)?;
+    let mut shown = with_settings_in(&file);
+    shown.app.send(Message::LeavesAfterOpening(false));
+    shown.frame(Vec::new());
+    assert!(file.is_symlink(), "the link is a plain file now");
+    assert_eq!(fields_of(&target)?["leaves_after_opening"], false);
+    let rights = std::fs::metadata(&target)?.permissions().mode() & 0o777;
+    assert_eq!(rights, 0o600, "{rights:o}");
+    Ok(())
+}
+
+/// The place it leads to may be away for a while.
+#[test]
+#[cfg(unix)]
+fn a_link_that_leads_nowhere_stays_and_is_said() -> TestResult {
+    let folder = Folder::new("link-nowhere")?;
+    let file = folder.0.join("settings.json");
+    std::os::unix::fs::symlink("away/kept.json", &file)?;
+    let mut shown = with_settings_in(&file);
+    shown.app.send(Message::LeavesAfterOpening(false));
+    shown.frame(Vec::new());
+    assert!(file.is_symlink(), "the link is a plain file now");
+    assert!(shown.app.model.settings.wrong.is_some());
+    Ok(())
+}
+
+/// A window whose settings could not be written once: where their folder is to be stands a
+/// file, which is taken away again.
+fn after_a_failed_write(folder: &Folder) -> Result<(Shown, PathBuf), Box<dyn std::error::Error>> {
+    let place = folder.0.join("Kojast");
+    let file = place.join("settings.json");
+    let mut shown = with_settings_in(&file);
+    std::fs::write(&place, "")?;
+    shown.app.send(Message::LeavesAfterOpening(false));
+    shown.frame(Vec::new());
+    let wrong = shown.app.model.settings.wrong.clone().unwrap_or_default();
+    assert!(wrong.contains("could not be written"), "{wrong}");
+    std::fs::remove_file(&place)?;
+    Ok((shown, file))
+}
+
+#[test]
+fn the_line_that_the_settings_were_not_written_goes_after_a_write_that_succeeds() -> TestResult {
+    let folder = Folder::new("line-goes")?;
+    let (mut shown, file) = after_a_failed_write(&folder)?;
+    shown.app.send(Message::NameShare(0.25));
+    frame_a_second_later(&mut shown);
+    assert_eq!(fields_of(&file)?["name_share"], 0.25, "it was not written");
+    shown.frame(Vec::new());
+    let drawn = shown.drawn();
+    assert!(!drawn.contains("could not be written"), "{drawn}");
+    Ok(())
+}
+
+#[test]
+fn a_change_whose_write_failed_is_tried_again_by_a_later_frame() -> TestResult {
+    let folder = Folder::new("again")?;
+    let (mut shown, file) = after_a_failed_write(&folder)?;
+    frame_a_second_later(&mut shown);
+    assert!(file.exists(), "it was not tried again");
+    assert_eq!(fields_of(&file)?["leaves_after_opening"], false);
+    Ok(())
+}
+
+#[test]
+fn a_change_whose_write_failed_is_tried_again_at_the_end() -> TestResult {
+    let folder = Folder::new("again-at-the-end")?;
+    let (mut shown, file) = after_a_failed_write(&folder)?;
+    egui_cpu::App::on_exit(&mut shown.app, &shown.ctx);
+    assert!(file.exists(), "it was not tried again");
+    assert_eq!(fields_of(&file)?["leaves_after_opening"], false);
+    Ok(())
 }
