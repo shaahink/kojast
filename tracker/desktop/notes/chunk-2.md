@@ -4,17 +4,27 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first, then `chunk
 
 ## For the next agent: where it stands
 
-Draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`. DK6 to DK12 are built. **The second reader said broken twice (`347d16b`, `12f6d81`), so another builder goes on from here.** Both comments are on the pull request; the second is the work list.
+Draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`. DK6 to DK12 are built. **The second reader said broken twice (`347d16b`, `12f6d81`). A second builder repaired six of its second list, A to K, and stopped at a green state on 2027-01-01; a third goes on from here.** The letters are the run's, for the reader's second comment on the pull request; tests and guarded lines are in "The repairs after the second look" below.
 
-- **First:** A, `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too` is blind since the repair of finding 5 (`let_go` ends what is held): look at the process after `hold` and before `let_go`. Then the sentence of the README (C), and B, D, E and the rest of that comment as the run rules. None of these is begun.
-- **`task/dk-c2`:** pushed at `347d16b`. Push nothing there while the long run 53113823257 goes: a push cancels it.
-- **`task/dk-c2-wip`:** the repairs of the 13 findings and these notes.
-- **Only on this disk:** one commit on top, in the worktree `dk-c2`, "DK12-fix, 2,000 rounds, an engine not found is not judged": `desktop/soak/`, its lines in `desktop/README.md` and the job's limit. Not tried, and its limits (200 minutes for the job, 163 in `soak.ps1`) are guesses to be replaced.
+- **Done, green in the Linux container, each test seen red with its line out:** A `9694dc8`, E `6f71807`, I `e6397ff`, D `39e80a0`, G `09b5d62`.
+- **Written and not proved: B `cb32e77`.** Its test is for Windows only and has run nowhere. To see it red a hosted Windows run needs the check out, and `every commit` runs on Linux: only `window, windows` at the head of a push shows it. A commit titled `DK-C2, red: ...` as the head of one push to `task/dk-c2`, and its repair in the next push, would do it (R8).
+- **Not begun: C, F, H, J, K.** Nothing was taken back out.
+- **C, beside the reader's case** (Kojast's own engine that was not asked within 3 s), three more ends that the README's list lacks: Kojast's own engine that lives by the record while nobody serves the folder (`what_to_do`, `(Found::None(_), is_ours)`); an engine just started that does not say its first line (`start_one`, `stopper.stop()`); and whatever is still held when an engine is started again after `News::Ended` (`search::begin` sends `StopEngine`, and `connect` begins with `let_go`).
+- **H, as it was meant:** a fifteenth `Apart` for all files with `no: ["std as", "self as"]`, its fault `use std as s;`, and both forms in `OTHER_FORMS`. No file has either today.
+- **J:** the comment at `shows` in `platform/screens.rs` says what X11 does with a place beside every screen, as the README does. Neither was tried.
+- **E, left:** that a start with `--quit` ends with 1 (`main.rs`) has no test. It does so now also where the place of the one Kojast cannot be known ("nothing was ended"). No process of one's own refuses its end, so the test hands `end_each` an end that does nothing and looks at the real process. The README's sentence on `--quit` does not say yet that it can fail.
+- **D took a second line:** Windows says where a hidden window is, so the place the system gave a `--background` window would have been kept over the real one while it waits to go back. `settings::placed` keeps nothing while `presence.goes_to` is set. That nothing flashes at sign-in needs a hand: no machine sees it.
+- **G:** the size had the fault of the corner and is kept without the zoom too. On Windows `back_to` asks for the real screens, so its tests use places near 0, 0.
+- **K:** the long run 53113823257 on `347d16b` ended red at 10:39 UTC: 2,874 rounds in two hours, and the window grew past 1 MB. Its figures are in "The long run" below; its pace is not yet made into a limit. The draft of the soak commit is the local branch `dk-c2-soak-draft` (`d0e6cc2`), on the second builder's disk only: untried, its limits guesses. The jobs `window` and `soak` build the pull request **as merged into `phase-4`**, not its head alone; `run.txt` should say so of its figures.
+- **A, on another Unix:** the three tests of `engine/link/tests.rs` that look at a process are for Windows and Linux, so `Duration` and `Instant` are taken in for nothing elsewhere. Nothing builds there.
+- **`task/dk-c2`:** pushed at `347d16b`, and nothing since. No run goes on it now; a push there while a long run goes cancels that run.
+- **`task/dk-c2-wip`:** the repairs of the 13 findings, those of A, B, D, E, G and I, and these notes. The worktree `dk-c2` is at its head.
+- **Only on that disk:** the branch `dk-c2-soak-draft`, one commit on `ae5964d`: `desktop/soak/`, its lines in `desktop/README.md` and the job's limit (200 minutes for the job, 163 in `soak.ps1`, both guesses). It is made anew on top of the repairs.
 - **Not tried on a hosted machine:** everything after `347d16b`. The Windows code was linted only, and `tests/there_all_day.rs` with its new waits and its `--quit` with no window was never run. On `347d16b` the other jobs of `desktop.yml` and `ci` 53113823264 were green.
 
-**The long run 53113823257** is on `347d16b`, so with finding 1 in it. It began at 08:34 UTC and ends at about 10:45. Its figures are in the log of its job `soak` (`gh run view 53113823257 --log`): a line for each minute, then `ended with ... after N rounds`, then the smallest and largest of each process. **The pace:** N divided by the minutes after the first scan, 120 less about 9; the engine's memory in the lines of the first minutes should show when the scan was over. Known so far, from the 12 minutes: 9 for the scan, then 92 rounds of about 2.6 s, by which 2,000 rounds take about 96 minutes with the scan. The job's limit is to be what 2,000 rounds need and a fifth, with the builds before them, 360 minutes at most; the pace goes into "The long run".
+**The long run 53113823257** was on `347d16b`, so with finding 1 in it, and is over; see "The long run". **The pace for the limit:** 2,874 rounds in the 119 minutes read, of which the scan took the first 6 or 7 (the engine's memory stands still from minute 6). The job's limit is to be what 2,000 rounds need at that pace and a fifth, with the builds before them (about 5 minutes with the cache), 360 minutes at most.
 
-**The pushes as planned:** (1) when the run has ended, its figures into these notes; (2) the repairs to `task/dk-c2`, then `desktop.yml` and `ci.yml` green on both systems; (3) the soak commit alone, newest and last, which starts the run that counts, and nothing pushed until it is over; (4) its figures, the landing notes, the hosted full gate, `land.ps1 -DryRun`.
+**The pushes as planned:** (1) the rest of A to K, to `task/dk-c2-wip`; (2) the repairs to `task/dk-c2`, then `desktop.yml` and `ci.yml` green on both systems; (3) the soak commit alone, newest and last, which starts the run that counts, and nothing pushed until it is over; (4) its figures, the landing notes, the hosted full gate, `land.ps1 -DryRun`.
 
 **The checks in the Linux container,** from PowerShell (the first clippy is for the Windows code). Format first with `cargo fmt` on the host, through the lock too:
 
@@ -57,6 +67,25 @@ The reader's comment is on pull request 156. Each test was seen red with the lin
 
 **Left, with its cost:** on Windows a folder named in another case of letters (`c:\code` beside `C:\Code`) is another text, so a second start that names it so starts the engine of that folder again, and the index is read from its cache or made again. Comparing as the disk does needs the system to be asked, and a folder on Windows may tell cases apart.
 
+## The repairs after the second look
+
+The reader's second comment on pull request 156, by the run's letters. Each line was changed by hand in the Linux container and the test was red, except where it says otherwise.
+
+| | Commit title | The line | Red |
+|---|---|---|---|
+| A | DK7-fix, the test of an engine after Quit looks before let_go | `engine/link/stopper.rs`, `if state.is_over` in `hold` | `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too` |
+| E | DK7-fix, --quit says ended only of an engine that has ended | `engine/link/stopper.rs`, `Ok(_) => Err(..)` in `end_each` | `an_engine_that_could_not_be_ended_is_not_said_to_have_ended` |
+| | | `main.rs`, `std::process::exit(1)` | none |
+| I | DK8-fix, a window that is only made small lets go of nothing | `update/window.rs`, `if !presence.is_away` in `put_away` | `a_window_that_is_only_made_small_lets_go_of_nothing`, `escape_closes_a_page_first_and_otherwise_puts_the_window_away` |
+| D | DK6-fix, the window goes back to its place when first shown | `update/window.rs`, `if presence.is_away` in `back` | `a_window_goes_back_to_its_place_when_it_is_first_shown_and_not_while_away` |
+| | | `update/settings.rs`, `goes_to.is_none()` in `placed` | the same |
+| | | `app.rs`, the commands of `Effect::BackTo` | `a_second_start_shows_the_window_as_it_was_left` |
+| G | DK6-fix, the place is kept without the toolkit's zoom | `app/place.rs`, `points * zoom` in `of` | `a_place_is_the_same_pixels_whatever_the_zoom`, `where_the_window_is_is_kept_without_the_zoom` |
+| | | `app.rs`, `zoom_factor()` in `hear` | `where_the_window_is_is_kept_without_the_zoom` |
+| B | DK6-fix, a Windows test of a screen that is gone, not yet run | `app/place.rs`, `if !screens::shows(..)` in `back_to` | `a_window_does_not_go_back_to_a_screen_that_is_gone`: Windows only, **not run and not seen red** |
+
+**I, which of the two:** a window that is made small lets go of nothing. It is not away (`Presence::is_away` stays false), so rule 8 of section 4, the first page only while hidden, holds as before for a window that is hidden. The thread is not sent `Wish::FirstPage` either, so a list that is renewed while the window is small keeps its rows.
+
 ## The planted faults: each test and the line it guards
 
 For each fault the line was changed by hand, the test named was red, and the line was put back.
@@ -81,7 +110,7 @@ For each fault the line was changed by hand, the test named was red, and the lin
 | | `model/engine.rs`, `< MOST_STARTS` | `after_five_starts_in_ten_minutes_it_stops_and_says_so` |
 | | `platform/process/unix.rs`, `if !process.lives()` in `end` | `a_process_is_ended_by_its_number_and_the_moment_it_began` |
 | | `update/news.rs`, `if engine.phase != Phase::Running` | `the_end_of_an_engine_that_was_replaced_is_no_news` |
-| | `engine/link/stopper.rs`, `if state.is_over` in `hold` | `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too`: **blind since the repair of finding 5**, see the head |
+| | `engine/link/stopper.rs`, `if state.is_over` in `hold` | `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too`: blind after the repair of finding 5, and sees it again since A |
 | **DK8** | `update/window.rs`, `presence.is_quitting` in `close_wished` | `a_close_with_the_tray_hides_and_cancels` |
 | | `update/results.rs`, `is_answered` in `act` | `enter_opens_nothing_while_the_list_is_of_an_earlier_text` |
 | | `update/window.rs`, `keep_first(FIRST_ROWS)` | `hiding_lets_go_of_rows_beyond_the_first_page` |
@@ -142,6 +171,8 @@ All of them come to the window as `Message::Tray(Told)`, through `app/outside.rs
 `desktop/soak/`: `day.script` is one round, `soak.ps1` repeats it for the minutes that `run.txt` says and reads the memory each minute by process id, the job `soak` runs it when the newest commit changes that folder. A newer push ends it: push nothing for two hours.
 
 [measured, hosted Windows, 12 minutes, run 53111657469] The first scan of the whole of `C:\` took about 9 minutes, then 92 rounds of about 2.6 s. The window's private memory was 8.6 to 8.9 MB during the scan and 9.81 to 9.84 MB from minute 10; the engine's 144.6 MB. The job was red for its count of rounds only, which is meant for two hours. **The two hours run on the commit that says `minutes: 120`.**
+
+[measured, hosted Windows, two hours, run 53113823257, on `347d16b` as merged into `phase-4`: the head that still had finding 1 of the first look] 2,874 rounds, and the window ended with 0. **Red: the window did not stay within 1 MB.** From minute 10 its private memory was between 9.71 and 10.78 MB, and it rose in steps: 9.90 at minute 10, 10.23 from minute 40 to 80, 10.61 at 90 and 100, 10.75 at 110, 10.71 at the end. The engine: 142.33 to 142.79 MB, level from minute 6. Handles: 225 throughout. Whether the steps are the rows that came back to a hidden window (finding 1) is not known: the run on the repaired head will say.
 
 ## For the owner's hand: the first day
 
