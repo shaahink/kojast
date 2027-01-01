@@ -60,7 +60,9 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
         put -- before a QUERY that starts with a dash
         --json prints the engine's own line, whose field read says how QUERY was read;
         an error of the engine is then also one line of JSON on the error output, with
-        the code that says what kind it is, if it has one
+        the code that says what kind it is, if it has one: the line that begins with {{,
+        for lines in words can stand before it (engines passed over) and after it
+        a saved index refuses the same texts, in words alone: no code, also with --json
         --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT};
         an engine sends at most {most} MiB; for more: kojast index, then --saved
         --view tidy hides and counts what tools make: .git, node_modules, build output,
