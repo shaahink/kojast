@@ -2398,47 +2398,61 @@ mod tests {
                 ("ALONGN~1", "move"),
                 ("OTHER", "delete"),
             ] {
-                let mut held = Held::new()?;
-                fs::create_dir_all(held.root.join(real.replace('_', " ")))?;
-                assert!(held.step("look")?);
-                let set = match short {
-                    "OTHER" => format!("short {real}/a_long_name OTHER"),
-                    _ => "look".to_string(),
-                };
-                for step in [
-                    format!("write {real}/a_long_name 1"),
-                    set,
-                    "look".to_string(),
-                    format!("{goes} {by}/{short} {by}/backup"),
-                    "look".to_string(),
-                    format!("write {by}/{short} 5"),
-                    "look".to_string(),
-                ] {
-                    assert!(held.step(&step)?, "{step}");
-                }
+                let case = format!("{by}/{short}, {goes}");
+                let held = until_it_has_its_old_name(real, &case, |held| {
+                    if short == "OTHER" {
+                        assert!(held.step(&format!("short {real}/a_long_name OTHER"))?);
+                    }
+                    for step in [
+                        "look",
+                        &format!("{goes} {by}/{short} {by}/backup"),
+                        "look",
+                        &format!("write {by}/{short} 5"),
+                        "look",
+                    ] {
+                        assert!(held.step(step)?, "{step}");
+                    }
+                    Ok(())
+                })?;
                 let wrong = held.wrong()?;
-                assert!(wrong.is_empty(), "{by}/{short}, {goes}: {wrong:?}");
+                assert!(wrong.is_empty(), "{case}: {wrong:?}");
             }
         }
         Ok(())
     }
 
+    /// Does `save` to the file `a long name` in the folder `real`, until Windows has given the new
+    /// file that name. It forgets the name when many other files go meanwhile, and then there is
+    /// nothing to see.
+    fn until_it_has_its_old_name(
+        real: &str,
+        case: &str,
+        save: impl Fn(&mut Held) -> TestResult,
+    ) -> Result<Held, Box<dyn std::error::Error>> {
+        for _ in 0..50 {
+            let mut held = Held::new()?;
+            let folder = held.root.join(real.replace('_', " ").replace('/', r"\"));
+            fs::create_dir_all(&folder)?;
+            fs::write(folder.join("a long name"), "x")?;
+            held.catch_up()?;
+            save(&mut held)?;
+            if folder.join("a long name").exists() {
+                return Ok(held);
+            }
+        }
+        Err(format!("{case}: Windows never gave the old name back").into())
+    }
+
     /// It is found by asking for its folder and for itself, and not by reading the folder.
     #[test]
     fn a_folder_in_capitals_is_asked_for_and_not_listed() -> TestResult {
-        let mut held = Held::new()?;
-        for step in [
-            "folder d",
-            "write d/a_long_name 1",
-            "look",
-            "delete d/ALONGN~1",
-            "look",
-        ] {
-            assert!(held.step(step)?, "{step}");
-        }
-        held.feed.asked.take();
-        held.listings = 0;
-        assert!(held.step("write d/ALONGN~1 5")? && held.step("look")?);
+        let held = until_it_has_its_old_name("d", "not listed", |held| {
+            assert!(held.step("delete d/ALONGN~1")? && held.step("look")?);
+            held.feed.asked.take();
+            held.listings = 0;
+            assert!(held.step("write d/ALONGN~1 5")? && held.step("look")?);
+            Ok(())
+        })?;
         assert!(held.wrong()?.is_empty());
         assert_eq!((held.listings, held.feed.asked.take()), (0, 0));
         Ok(())
