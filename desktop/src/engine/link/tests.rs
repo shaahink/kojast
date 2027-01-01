@@ -144,6 +144,8 @@ fn an_engine_on_its_way_when_another_folder_is_chosen_is_ended() -> TestResult {
     assert!(process.lives());
     stopper.let_go();
     assert!(!process.lives());
+    // Told to end, at once: without that it is ended only after the wait for its own end.
+    assert!(stopper.is_told(), "it was waited for and not told");
     drop(input);
     Ok(())
 }
