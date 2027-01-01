@@ -46,6 +46,7 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::process::{Child, Command, Stdio};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -68,19 +69,26 @@ mod tests {
     #[test]
     #[cfg(any(windows, target_os = "linux"))]
     fn a_process_is_ended_by_its_number_and_the_moment_it_began() -> TestResult {
+        let started = |child: &Child| -> io::Result<Process> {
+            Process::of(child.id())?.ok_or(io::ErrorKind::NotFound.into())
+        };
+        // One with its number that began at another time is another: it is not ended. So it
+        // still takes its line and ends by itself with 0, which one that was ended does not,
+        // also if its end has only begun.
         let mut child = waits()?;
-        let process = Process::of(child.id())?.ok_or("it has ended already")?;
-        assert!(process.lives());
-
-        // One with its number that began at another time is another: it is not ended.
+        let process = started(&child)?;
         let other = Process {
             began: format!("{}0", process.began),
             ..process.clone()
         };
         assert!(!other.lives());
         other.end()?;
-        assert!(process.lives() && child.try_wait()?.is_none());
+        child.stdin.take().ok_or("no input")?.write_all(b"go\n")?;
+        assert!(child.wait()?.success(), "another process was ended");
 
+        let mut child = waits()?;
+        let process = started(&child)?;
+        assert!(process.lives());
         process.end()?;
         child.wait()?;
         assert!(!process.lives());
