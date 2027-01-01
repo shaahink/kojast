@@ -23,18 +23,21 @@ pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 5.0;
             engine(model, ui);
+            buttons(model, ui, out);
             let Some(seen) = model.engine.seen.as_deref() else {
                 ui.add_space(10.0);
                 if model.engine.which.is_some() {
                     ui.weak("The engine has not answered a status yet.");
                 }
                 timings::show(model, ui);
+                this_window(model, ui, out);
                 return;
             };
             index::show(model, seen, ui);
             problems::show(model, seen, ui, out);
             memory::show(model, seen, ui);
             timings::show(model, ui);
+            this_window(model, ui, out);
         });
 }
 
@@ -44,7 +47,8 @@ fn title(ui: &mut Ui, text: &str) {
     ui.strong(text);
 }
 
-/// A figure that differs from run to run, which a script can have drawn as a fixed word.
+/// A figure that differs from run to run, or from one version of the program to the next,
+/// which a script can have drawn as a fixed word.
 fn measured(model: &Model, ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
     figure(ui, name, model.screen.steady.figure(value), source);
 }
@@ -81,33 +85,7 @@ fn engine(model: &Model, ui: &mut Ui) {
         format::plain(&engine.root.to_string_lossy()),
         "The engine's first line, or the folder that was asked for.",
     );
-    match &engine.whose {
-        Whose::Own { program, process } => {
-            measured(
-                model,
-                ui,
-                "Whose",
-                format!("this window's own, process {process}"),
-                "Started by this window as kojast watch, asked over its input and output. \
-                 It ends when the window closes.",
-            );
-            measured(
-                model,
-                ui,
-                "Program",
-                format::plain(&program.to_string_lossy()),
-                "",
-            );
-        }
-        Whose::Served => figure(
-            ui,
-            "Whose",
-            "one that already served this folder",
-            "Found on this machine's channel for the folder (kojast watch --serve). It was \
-             not started by this window and stays when the window closes. It does not say \
-             which process it is, so its memory is not known here.",
-        ),
-    }
+    whose(model, &engine.whose, ui);
     let theirs = match &engine.version {
         Some(version) => format!("engine {}", format::plain(version)),
         None => "the engine does not say its version".to_string(),
@@ -116,7 +94,8 @@ fn engine(model: &Model, ui: &mut Ui) {
         Some(protocol) => format!("protocol {protocol}"),
         None => "it does not say its protocol".to_string(),
     };
-    figure(
+    measured(
+        model,
         ui,
         "Versions",
         format!("window {} · {theirs} · {protocol}", crate::VERSION),
@@ -126,5 +105,99 @@ fn engine(model: &Model, ui: &mut Ui) {
     );
     if let Some(note) = &engine.note {
         ui.add(Label::new(RichText::new(note.as_str()).weak()).wrap());
+    }
+}
+
+/// Whose the engine is, and so whether Quit ends it.
+fn whose(model: &Model, whose: &Whose, ui: &mut Ui) {
+    match whose {
+        Whose::Own {
+            program,
+            process,
+            stays,
+        } => {
+            measured(
+                model,
+                ui,
+                "Whose",
+                format!("this window's own, process {process}"),
+                match stays {
+                    true => {
+                        "Started by this window as kojast watch --serve, asked over its input \
+                         and output. Others can ask it too. Quit ends it."
+                    }
+                    false => {
+                        "Started by this window as kojast watch, asked over its input and \
+                         output. It ends when the window closes."
+                    }
+                },
+            );
+            measured(
+                model,
+                ui,
+                "Program",
+                format::plain(&program.to_string_lossy()),
+                "",
+            );
+        }
+        Whose::Earlier { process } => measured(
+            model,
+            ui,
+            "Whose",
+            format!("Kojast's own, of an earlier window, process {process}"),
+            "Found on this machine's channel for the folder, and noted by an earlier window \
+             as one that it started. Quit ends it.",
+        ),
+        Whose::Served => figure(
+            ui,
+            "Whose",
+            "not started by Kojast: Quit leaves it running",
+            "Found on this machine's channel for the folder (kojast watch --serve). It does \
+             not say which process it is, so its memory is not known here.",
+        ),
+    }
+}
+
+/// What can be done with the engine.
+fn buttons(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
+    let whose = model.engine.which.as_ref().map(|engine| &engine.whose);
+    ui.horizontal(|ui| {
+        // One that is not Kojast's own is not ended, so it cannot be started again either.
+        let is_ours = whose.is_some_and(|whose| *whose != Whose::Served);
+        if is_ours && ui.button("Start the engine again").clicked() {
+            out.push(Message::EngineAgain);
+        }
+        if ui.button("Quit Kojast").clicked() {
+            out.push(Message::Quit);
+        }
+    });
+}
+
+/// What the window does when it is closed, and when a file has opened.
+fn this_window(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
+    let kept = &model.settings.kept;
+    title(ui, "This window");
+    let mut leaves = kept.leaves_after_opening;
+    if ui
+        .checkbox(&mut leaves, "Put it away when a file has opened")
+        .clicked()
+    {
+        out.push(Message::LeavesAfterOpening(leaves));
+    }
+    if let Some(mut on) = model.settings.at_sign_in
+        && ui
+            .checkbox(&mut on, "Start it when I sign in, put away")
+            .clicked()
+    {
+        out.push(Message::AtSignIn(on));
+    }
+    if model.screen.presence.can_return {
+        let mut stays = kept.stays_in_tray;
+        if ui
+            .checkbox(&mut stays, "Keep it running when it is closed")
+            .clicked()
+        {
+            out.push(Message::StaysInTray(stays));
+        }
     }
 }

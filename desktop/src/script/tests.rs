@@ -18,6 +18,8 @@ fn every_step_is_read() {
                     order modified\n\
                     more\n\
                     index\n\
+                    hide\n\
+                    show\n\
                     repeat 600\n\
                     key F1\n\
                     steady\n\
@@ -40,6 +42,8 @@ fn every_step_is_read() {
         Step::Order(Column::Modified),
         Step::More,
         Step::Index,
+        Step::Hide,
+        Step::Show,
         Step::Repeat(600),
         Step::Key(Pressed::F1),
         Step::Steady,

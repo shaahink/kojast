@@ -45,6 +45,17 @@ fn which_folder(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
         ui.heading("Which folder?");
         ui.label("Kojast searches the names of everything below one folder.");
         ask_for_root(model, ui, "Start", out);
+        if !model.engine.served.is_empty() {
+            ui.add_space(8.0);
+            ui.weak("An engine already serves:");
+        }
+        for root in &model.engine.served {
+            let root = root.to_string_lossy();
+            if ui.button(format::plain(&root)).clicked() {
+                out.push(Message::RootChanged(root.into_owned()));
+                out.push(Message::Start);
+            }
+        }
         if let Some(message) = &model.screen.message {
             ui.add_space(8.0);
             ui.colored_label(look::tone(ui, Tone::Warn), message.as_str());
@@ -64,6 +75,14 @@ fn no_engine(model: &Model, why: &str, ui: &mut Ui, out: &mut Vec<Message>) {
             Connect::Running => {
                 "This window was told to use only an engine that already serves the \
                  folder (--connect running)."
+            }
+            Connect::Auto | Connect::Own if model.engine.restarts.due.is_some() => {
+                "It is started again by itself in a moment. The rows that were here are gone \
+                 with it."
+            }
+            Connect::Auto | Connect::Own if model.engine.restarts.are_over() => {
+                "It was started again five times in ten minutes and ended each time, so it is \
+                 left. Nothing is searched until an engine runs."
             }
             Connect::Auto | Connect::Own if model.engine.lost_rows => {
                 "Nothing is searched until an engine runs. The rows that were here \

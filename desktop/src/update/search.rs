@@ -1,6 +1,5 @@
 //! What is typed and chosen, and the wishes for an engine and for a list that follow.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use kojast::View;
@@ -9,11 +8,11 @@ use crate::engine::link::Start;
 use crate::engine::{Asked, Wish};
 use crate::listing::By;
 use crate::message::Effect;
-use crate::model::{Engine, Health, Phase, Results, Screen, Search};
+use crate::model::{Engine, Health, Phase, Restarts, Results, Screen, Search};
 
 /// Wishes for the list of what is typed and chosen now, if an engine was wished for. `now`
 /// is the beginning of the frame that read the key.
-fn ask(sought: &Search, shown: &mut Results, now: Instant) -> Vec<Effect> {
+pub fn ask(sought: &Search, shown: &mut Results, now: Instant) -> Vec<Effect> {
     if sought.started.is_none() {
         return Vec::new();
     }
@@ -60,16 +59,29 @@ pub fn start(
         return Vec::new();
     }
     let start = Start {
-        root: PathBuf::from(root),
+        root: sought.whole(root),
         program: sought.program.clone(),
         connect: sought.connect,
     };
     open.message = None;
+    engine.restarts = Restarts::default();
+    sought.started = Some(start.clone());
+    begin(start, sought, shown, engine, now)
+}
+
+/// Wishes for the engine, in place of the one there was, and for the list of what is in the
+/// search box.
+pub fn begin(
+    start: Start,
+    sought: &Search,
+    shown: &mut Results,
+    engine: &mut Engine,
+    now: Instant,
+) -> Vec<Effect> {
     engine.phase = Phase::Connecting;
     (engine.which, engine.seen) = (None, None);
     (shown.list, shown.refused, shown.unanswered) = (None, None, None);
     engine.health = Health::default();
-    sought.started = Some(start.clone());
     // An engine of our own that does not answer is ended first, since the thread may be
     // waiting for it.
     let mut effects = vec![Effect::StopEngine, Effect::Ask(Wish::Start(start))];

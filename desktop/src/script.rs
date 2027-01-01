@@ -18,12 +18,16 @@
 //! order COLUMN    chooses a column, as a click on its title: path, name, size or modified
 //! more            asks for more rows, as scrolling to the end does
 //! index           opens or closes the panel about the index
+//! hide            puts the window away, as Escape does
+//! show            shows it again, as the icon and the key from anywhere do
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
+//! rounds N        starts again from the first line, until the script was played N times;
+//!                 then goes on with the next line
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
 //! steady          from here on, draws what differs from run to run as one fixed word (what
 //!                 something took, memory, processor time, the number of a process, the
-//!                 paths of this machine), and times in UTC, and keeps the pointer of the
+//!                 versions, the paths of this machine), and times in UTC, and keeps the pointer of the
 //!                 system out of the window: for pictures that are compared with those of
 //!                 another run
 //! wheel X Y N     turns the wheel N lines with the pointer at X across and Y down; with
@@ -102,8 +106,14 @@ pub enum Step {
     More,
     /// Open or close the panel about the index.
     Index,
+    /// Put the window away.
+    Hide,
+    /// Show it again.
+    Show,
     /// Start again until so many seconds have passed.
     Repeat(u64),
+    /// Start again until the script was played so many times.
+    Rounds(u64),
     /// Turn the wheel with the pointer at this place; fewer than no lines moves down.
     Wheel {
         /// Across and down.
@@ -176,7 +186,10 @@ fn step(line: &str) -> Result<Step, String> {
         })),
         "more" => alone(Step::More),
         "index" => alone(Step::Index),
+        "hide" => alone(Step::Hide),
+        "show" => alone(Step::Show),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
+        "rounds" => Ok(Step::Rounds(number("rounds")?)),
         "shot" => Ok(Step::Shot(text()?)),
         "steady" => alone(Step::Steady),
         "wheel" | "click" | "rightclick" => pointed(word, value),

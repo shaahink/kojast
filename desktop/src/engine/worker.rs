@@ -45,6 +45,8 @@ pub struct Worker<C> {
     pub wake: Box<dyn Fn() + Send>,
     /// Finds or starts an engine: `link::connect`, or a test's own.
     pub connect: C,
+    /// Looks for the folders that engines serve.
+    pub roots: Box<dyn Fn() -> Vec<std::path::PathBuf> + Send>,
     /// How often to ask unbidden.
     pub tempo: Tempo,
     /// Where the timings go, if anywhere.
@@ -92,6 +94,7 @@ struct Turn {
     start: Option<Start>,
     list: Option<Cause>,
     status: bool,
+    roots: bool,
 }
 
 impl Turn {
@@ -116,12 +119,18 @@ impl Turn {
                     self.list = Some(Cause::More);
                 }
             }
+            Wish::FirstPage => {
+                if let Some(wanted) = &mut held.wanted {
+                    (wanted.limit, wanted.limit_before) = (FIRST_ROWS, FIRST_ROWS);
+                }
+            }
             Wish::Again => self.list = self.list.or(Some(Cause::Again)),
             Wish::Attention(now) => {
                 // Seen again: what is shown is brought up to date at once.
                 self.status |= held.attention == Attention::Hidden || now == Attention::Focused;
                 held.attention = now;
             }
+            Wish::Roots => self.roots = true,
             Wish::Problems(most) => (held.problems, self.status) = (most, true),
         }
     }
@@ -215,7 +224,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                 turn.status = true;
                 turn.list = held.wanted.as_ref().map(|_| Cause::Again);
             }
-            Err(why) => self.tell(News::Ended(why)),
+            Err(why) => self.tell(News::NoEngine(why)),
         }
     }
 
@@ -225,6 +234,9 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         // With a new engine the status comes before the list, so that the list is known
         // to be as new as that status; after a key the list comes first.
         let status_first = turn.start.is_some();
+        if turn.roots {
+            self.tell(News::Roots((self.roots)()));
+        }
         if let Some(start) = turn.start.take() {
             self.start(&start, &mut turn, held);
         }

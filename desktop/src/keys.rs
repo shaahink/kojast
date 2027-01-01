@@ -86,7 +86,7 @@ const ENDS: (&str, &str) = ("Ctrl+Home / End", "first / last loaded row");
 /// Every key, in the order in which they are looked for and their messages are sent: a key
 /// with something held down comes before the same key alone, and the steps come first, so
 /// that what is done to a row is done to the row the keys of the same frame went to.
-pub const KEYS: [Binding; 15] = [
+pub const KEYS: [Binding; 16] = [
     in_a_list(key(Modifiers::NONE, Key::ArrowDown), steps(1, 0), ROW),
     in_a_list(key(Modifiers::NONE, Key::ArrowUp), steps(-1, 0), ROW),
     in_a_list(key(Modifiers::NONE, Key::PageDown), steps(0, 1), PAGE),
@@ -119,12 +119,20 @@ pub const KEYS: [Binding; 15] = [
     always(
         key(Modifiers::NONE, Key::Escape),
         || Message::Escape,
-        ("Esc", "empty the search box"),
+        ("Esc", "put the window away"),
     ),
     always(
         key(Modifiers::NONE, Key::F5),
         || Message::Again,
         ("F5", "ask again"),
+    ),
+    always(
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Q),
+        || Message::Quit,
+        (
+            "Ctrl+Shift+Q",
+            "quit, and end the engine that Kojast started",
+        ),
     ),
     in_a_list(
         key(Modifiers::COMMAND, Key::Enter),
@@ -134,7 +142,7 @@ pub const KEYS: [Binding; 15] = [
     in_a_list(
         key(Modifiers::NONE, Key::Enter),
         Does::Sends(|| Message::Act(Act::Open, None)),
-        ("Enter", "open"),
+        ("Enter", "open, or the first"),
     ),
     in_a_list(
         Chord::Copy { with_shift: true },
@@ -156,7 +164,7 @@ const NO_KEYS: [(&str, &str); 2] = [
 
 /// The page of help about the keys: which entries share a line, each by its keys as
 /// written. The words of what they do are those of the table.
-const LINES: [&[&str]; 8] = [
+const LINES: [&[&str]; 9] = [
     &["type"],
     &["Up Down", "PgUp PgDn"],
     &["Ctrl+Home / End"],
@@ -165,6 +173,7 @@ const LINES: [&[&str]; 8] = [
     &["Esc", "F5"],
     &["Ctrl+T", "Ctrl+I"],
     &["F1", "right click"],
+    &["Ctrl+Shift+Q"],
 ];
 
 /// What the entry of the page with these keys does, in the words of the table.
@@ -202,6 +211,13 @@ fn times(input: &mut InputState, chord: Chord) -> usize {
 fn moved(step: &mut isize) -> Option<Message> {
     let by = std::mem::take(step);
     (by != 0).then_some(Message::Move(Move::By(by)))
+}
+
+/// Whether the message of a key is for the update only after those of the views of the same
+/// frame: the key for copying is the search box's while something is selected there, and the
+/// box says so when it has taken the keys of this frame itself.
+pub fn goes_by_the_views(message: &Message) -> bool {
+    matches!(message, Message::CopyPressed)
 }
 
 /// Whether Enter was pressed in this frame. For the field of one line that a folder is

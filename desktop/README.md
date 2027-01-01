@@ -22,7 +22,7 @@ target\release\kojast-desktop.exe C:\            Windows, the whole drive
 target/release/kojast-desktop /srv/projects      Linux
 ```
 
-Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash and the quote for part of the name. Without a folder the window asks for one. `--help` shows the options in the window, since a program without a console has nowhere to print.
+Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash and the quote for part of the name. Without a folder the window takes the one of the last time, and the first time it asks for one. `--help` shows the options in the window, since a program without a console has nowhere to print.
 
 | Option | Does |
 |---|---|
@@ -30,10 +30,37 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 | `--connect own` | Always starts its own engine |
 | `--connect running` | Only uses an engine that already serves the folder |
 | `--engine FILE` | The engine's program; without it the one beside the window, else the one on the `PATH` |
+| `--settings FILE` | Where what is chosen is kept, in place of the user's own file (below) |
+| `--show`, `--toggle`, `--search TEXT`, `--quit` | What the Kojast that runs is asked: to come to the front; to go if it is there; to search for TEXT; to end with its engine. A start with none of them is `--show` |
+| `--new-instance` | A window beside the one that runs |
+| `--background` | Starts with the window put away. It is what the start at sign-in uses |
 | `--script FILE` | Plays key presses, clicks and pictures from a file, to measure or check the window the same way twice; the steps are listed at the top of `src/script.rs`. A script has no step that opens a file, except `key Enter` |
 | `--timing-log FILE` | Writes one line for each list and for each time one reached the screen |
 
-**Pictures of six states.** `scripts/no-folder.script` and `scripts/six-states.script` take six pictures of the window: without a folder, with a list, with no match, with the index panel, with the help, and in the tidy view. They are played on a tree of made-up names that `tests/same_pictures.rs` makes. The step `steady` draws what differs from run to run as one fixed word (what something took, memory, processor time, the number of a process, the paths of the machine) and times in UTC, and it keeps the pointer of the system out of the window, so that the pictures of two runs are the same pixel by pixel; the same file compares two folders of them. Neither is part of a usual `cargo test`, since the first opens a window: how to run them is at the top of that file.
+**What is kept.** The folder, which engine is used, the view, the order, the width of the name, the window's size and place, and whether the panel is open are there at the next start. A folder is kept whole, whatever way it was named. Two ways to name one folder can still be two folders to a second start, which then ends the engine and starts it anew: on Linux a path with `..` in it, since a link may stand before it, and on Windows another case of letters. A place that is on no screen any more is not used on Windows, and the system chooses one. On Linux the window asks for its old place without a look at the screens; what becomes of it there was not tried. They are in one JSON file, `%APPDATA%\Kojast\settings.json` on Windows and `$XDG_CONFIG_HOME/kojast/settings.json` on Linux (`~/.config` if that is not set), written at most once a second and at the end, through a file beside it and a rename. A field that is missing has its usual value, and one that the window does not know is passed over. A file that cannot be understood is left as it is: the window says so in a line, has the usual settings and keeps nothing. With `--script` nothing is read or kept, unless `--settings` names a file.
+
+**The engine stays.** The window starts its engine as `kojast watch --root DIR --serve`, so `kojast search` and other programs can ask it too. It is noted in `engines.json` beside the settings: its folder, its process, when that process began, its version and protocol. A later window that finds it takes it for Kojast's own only if a living process has that number and that beginning. **Quit** (Ctrl+Shift+Q, or the button in the panel) ends the window and the engine that Kojast started; one that somebody else started goes on, and the panel says so. An engine of another protocol is replaced if it is Kojast's own, else a page names both versions. An engine that ended is started again after 1, 2, 4, 8 and 16 seconds, five times in ten minutes at most. With `--connect own`, and for a script without `--settings`, the engine is started without `--serve` and ends with the window.
+
+**What ends an engine.** Only one that Kojast started is ever ended, and it goes on through everything but these:
+
+- Quit, in the window or in the icon's menu, and `--quit` from another start. Where no window runs, `--quit` ends every engine that `engines.json` names and that still runs, and says which. That can fail: it ends with 1 if an engine still runs after it, or if it could not find out whether a window runs (then it ends nothing), and says so; else with 0. Where a window runs, 0 says only that the window was told. A window started with `--new-instance` does not count as one that runs: `--quit` does not end it, but may end the engine that it uses, and the window then starts one again.
+- Another folder, or another way to use an engine, chosen in the window: the engine of the one before ends, also if it was still starting.
+- "Start the engine again" in the panel: the new one takes its place.
+- Another protocol: a window that needs another version of it replaces the engine that it finds.
+- No answer: a window with `--connect auto` that looks for the engine of its folder and could not ask it within 3 seconds ends it and starts another. So it does with one that still runs by `engines.json` while nobody serves the folder.
+- A start that went wrong: an engine that was just started, and whose output ends before its first line or begins with one that the window does not take.
+- A start again by itself: where the window took its engine for ended, the process is ended, if it still runs, before the next one is started.
+- The end of the window, for an engine that is not served (`--connect own`, a script).
+
+**Putting it away.** Esc puts the window away, whatever the box holds (it first closes the help or a menu, if one is open), and so does a file that has opened (a switch in the panel). On Windows there is an icon beside the clock: closing the window then hides it (a switch too), a click on the icon shows it again with its text selected, and its menu has the state of the index and Quit. **Ctrl+Alt+Space** shows the window from anywhere, and puts it away when it is in front; another key is `key_from_anywhere` in the settings, and an empty text is none. A key that another program holds is said in a line of the window.
+
+**At sign-in.** The switch is in the index panel and in the icon's menu, and is off until you choose it. On Windows it is the value `Kojast` under your own `Software\Microsoft\Windows\CurrentVersion\Run`, on Linux the file `autostart/kojast.desktop` in your own settings folder; neither needs a right that you have not. It starts the Kojast of your usual settings. On Linux bring the window back with `--toggle`.
+
+**One Kojast.** A second start hands what it was asked for to the one that runs, and ends; a Kojast with another `--settings` file is another one. Linux has no such icon and no such key: give `kojast-desktop --toggle` a key in the settings of your desktop. There closing the window ends it, unless the switch in the panel says otherwise, and on Wayland, where no program can show a window again that it has hidden, putting it away makes it small. Closing, hiding and the end of the window leave the engine, and a later window finds it.
+
+**The long run.** `soak/` has a day's use as a script, and the job `soak` of `.github/workflows/desktop.yml` plays it for two hours on a hosted Windows machine and reads the memory each minute. It passes if the window made at least 2,000 rounds and its private memory stayed within 1 MB after minute 10; a run that was cut short, or whose engine was not found, is not judged and fails. It does not measure the icon, the key from anywhere, the settings file or an engine that serves others, since a script has none of them. It runs when the newest commit of a pull request changes that folder: write the date and the reason into `soak/run.txt`.
+
+**Pictures of six states.** `scripts/no-folder.script` and `scripts/six-states.script` take six pictures of the window: without a folder, with a list, with no match, with the index panel, with the help, and in the tidy view. They are played on a tree of made-up names that `tests/same_pictures.rs` makes. The step `steady` draws what differs from run to run as one fixed word (what something took, memory, processor time, the number of a process, the versions, the paths of the machine) and times in UTC, and it keeps the pointer of the system out of the window, so that the pictures of two runs are the same pixel by pixel; the same file compares two folders of them. Neither is part of a usual `cargo test`, since the first opens a window: how to run them is at the top of that file.
 
 **The recorded pictures.** `tests/pictures/` holds a picture of each of the six states, and the test `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) draws each state again and compares pixel by pixel. It opens no window and starts no engine: it makes the model of a state by hand, from answers as an engine writes them about a tree of made-up names, and draws the views into a plain buffer. So it is part of every `cargo test`, on Linux and on Windows, and it is the test of the views; the scripts above stay for what only a real window shows. Five of the pictures are the same pixels on both systems and are compared on both. The list's is recorded twice, `2-list-backslash.png` and `2-list-slash.png`: its bottom bar shows the whole path of the picked row, which the view joins with the separator of the system, so each of the two is compared only where that separator is the system's. A picture that changed on purpose is recorded again with `KOJAST_RECORD_PICTURES=tests/pictures cargo test each_designed_state` (the variable names the folder to write into), on Windows and on Linux for the list's, and is looked at before it is committed.
 
@@ -56,7 +83,8 @@ Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine, so the
 | Ctrl+Home, Ctrl+End | The first and the last loaded row |
 | Enter, Ctrl+Enter | Open; show in its folder |
 | Ctrl+C, Ctrl+Shift+C | Copy the path; copy the name |
-| Esc, F5 | Empty the search box; ask again |
+| Esc, F5 | Close the page, or put the window away; ask again |
+| Ctrl+Alt+Space | From anywhere, on Windows: show the window, or put it away. Another key: `key_from_anywhere` in the settings |
 | Ctrl+T, Ctrl+I, F1 | All or tidy; the index panel; help |
 
 A right click on a row offers the same. A click on a column's title orders by it; the line between the titles of name and folder can be dragged.
@@ -112,7 +140,7 @@ By the Elm architecture: a model, messages, one update, views (`tracker/desktop/
 
 | Kind | Where, under `src/` | Is | May not |
 |---|---|---|---|
-| The model | `model.rs`, `model/` | Plain data in four parts: `Search`, `Results`, `Engine`, `Screen` | Hold a channel, a thread, a file or anything of egui |
+| The model | `model.rs`, `model/` | Plain data in five parts: `Search`, `Results`, `Engine`, `Screen`, `Settings` | Hold a channel, a thread, a file or anything of egui |
 | The update | `update.rs`, `update/`, with `message.rs` | `update(&mut Model, Message, now) -> Vec<Effect>`: every decision of the window. A function under `update/` takes the parts it changes by name | Do input or output, read a clock, draw |
 | The views | `view.rs`, `view/` | `fn(&Model, &mut Ui, &mut Vec<Message>)`: they read, draw, and say what the person did | Change the model, ask the engine |
 | The shell and the system | `app.rs`, `engine/`, `platform/`, `process/`, `script/` | The one `egui_cpu::App`, the thread that talks to the engine, and what is asked of the system. They turn keys, news and frames into messages and carry out effects | Decide anything |
@@ -124,16 +152,18 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | Rule | Fails |
 |---|---|
 | A file has at most 400 lines outside its tests; one of over 250 lines has its tests beside it, in `tests.rs` | `no_file_is_long_and_a_long_one_has_its_tests_beside_it` |
-| A function has at most 60 lines | the lint `clippy::too_many_lines`, with `clippy.toml` |
+| A function has at most 60 lines, and none is let off | the lint `clippy::too_many_lines`, with `clippy.toml`; `the_kinds_of_code_are_kept_apart` |
 | No struct has over 12 fields | `no_struct_has_over_twelve_fields` |
-| The four kinds are kept apart; no key is read outside `keys.rs`; the update decides nothing by a version number; `unsafe` only in files named `windows_calls.rs` | `the_kinds_of_code_are_kept_apart` |
+| The four kinds are kept apart, by whatever name a part of the model goes in a view; a view reads nothing of the system; no key is read outside `keys.rs`; the update decides nothing by a version number; `unsafe` only in files named `windows_calls.rs` | `the_kinds_of_code_are_kept_apart` |
 | Every message has a test of `update` | `every_message_is_named_in_a_test_of_the_update` |
 | Whatever the model holds many of has a row in the table of bounds at the top of `model.rs` | `what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds` |
 | A crate has its row in the table below; the one crate taken by its path is `kojast`; the product does not know the window | `the_manifests_keep_the_window_and_the_product_apart` |
-| The window has no protocol number of its own, writes no line of the protocol, takes no question apart, and reads the engine's lines in one file | `the_window_has_no_protocol_number_of_its_own`, `the_kinds_of_code_are_kept_apart` |
+| The window has no protocol number of its own, writes no line of the protocol, takes no question apart, and reads the engine's lines in one file, by the code that asks the engine and no other. A line taken apart by hand, with no word of the protocol, is not seen: that needs a parser | `the_window_has_no_protocol_number_of_its_own`, `the_kinds_of_code_are_kept_apart` |
 | The search line is the library's | `a_question_is_the_line_of_version_1` (`src/query/tests.rs`) |
 | A mark is a place where a word of the search stands in the name; a list holds the rows the engine sent | `every_place_of_every_word_is_marked_once` (`src/query/tests.rs`), `rows_as_sent_keep_their_order` (`src/listing/tests.rs`) |
 | A designed state has a recorded picture | `each_designed_state_draws_its_recorded_picture` (`src/view/tests.rs`) |
+
+**Where a channel's end may be:** the shell (`app.rs`, and `app/outside.rs` since the one file would have over 400 lines), the engine's thread (`engine.rs`, where its two channels are made, and `engine/worker.rs`), and the icon's thread, which hands back its window once (`platform/tray/windows_calls.rs`). The rules test names these files.
 
 **The named exceptions,** each with the task of the plan that takes it away. They are in `tests/rules.rs`, which is red when one is needed no more:
 
@@ -153,7 +183,7 @@ In a frame (`App::frame`) the news and the keys go to the update as messages, `v
 | `egui_extras` | The table that lays out only the rows in view |
 | `egui_system_font_provider` | A font of the system for a name in a script the built-in fonts lack; the fonts are listed when the first such name is shown |
 | `kojast` | The client's side of a served engine, and the types of a row |
-| `serde`, `serde_json` | The engine's lines are JSON |
+| `serde`, `serde_json` | The engine's lines and the settings are JSON |
 | `chrono` | The local time of "modified" |
 | `png` | The pictures a script takes |
 | `windows-sys` | Windows only: memory and processor time of a process by its handle |

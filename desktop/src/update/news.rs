@@ -1,5 +1,8 @@
 //! What the news of the engine's thread does to the model.
 
+use std::time::Instant;
+
+use crate::args::Connect;
 use crate::engine::{Cause, List, News, Seen};
 use crate::health;
 use crate::message::Effect;
@@ -8,7 +11,13 @@ use crate::process::Usage;
 use crate::query;
 
 /// Takes one piece of news.
-pub fn take(sought: &Search, shown: &mut Results, engine: &mut Engine, told: News) -> Vec<Effect> {
+pub fn take(
+    sought: &Search,
+    shown: &mut Results,
+    engine: &mut Engine,
+    told: News,
+    now: Instant,
+) -> Vec<Effect> {
     match told {
         News::Engine(which) => {
             let title = format!("Kojast: {}", which.root.display());
@@ -27,15 +36,33 @@ pub fn take(sought: &Search, shown: &mut Results, engine: &mut Engine, told: New
         News::Unanswered(why) => {
             (shown.unanswered, shown.waiting.since) = (Some(why), None);
         }
+        // An engine that was replaced, or that Quit ended, is no news.
+        News::Ended(_) if engine.phase != Phase::Running => {}
         News::Ended(why) => {
-            (engine.phase, shown.waiting.since) = (Phase::Ended(why), None);
             engine.lost_rows = shown.list.is_some();
-            // What a dead engine said is shown nowhere: neither rows nor a state.
-            (engine.which, engine.seen) = (None, None);
-            (shown.list, shown.picked) = (None, None);
+            no_engine(shown, engine, why);
+            if sought.connect != Connect::Running {
+                engine.restarts.plan(now);
+            }
         }
+        News::NoEngine(why) => {
+            no_engine(shown, engine, why);
+            // One that was started again by itself is tried again; any other is named wrong.
+            if !engine.restarts.starts.is_empty() {
+                engine.restarts.plan(now);
+            }
+        }
+        News::Roots(roots) => engine.served = roots,
     }
     Vec::new()
+}
+
+/// There is no engine, and this is why. What a dead engine said is shown nowhere: neither
+/// rows nor a state.
+fn no_engine(shown: &mut Results, engine: &mut Engine, why: String) {
+    (engine.phase, shown.waiting.since) = (Phase::Ended(why), None);
+    (engine.which, engine.seen) = (None, None);
+    (shown.list, shown.picked) = (None, None);
 }
 
 /// An answer to `status`: what is worked out from it and the one before.

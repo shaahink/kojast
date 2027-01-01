@@ -9,9 +9,15 @@ use egui::{Event, Key, Modifiers};
 
 use super::*;
 use crate::engine::link::{Engine, Whose};
-use crate::engine::tests::list_of;
+use crate::engine::tests::{list_of, of_a_busy_index};
 use crate::engine::{Cause, PROBLEMS_NAMED};
-use crate::model::{Phase, Scroll};
+use crate::model::{NOTE_STAYS, Phase, Scroll};
+
+use crate::listing::By;
+use crate::platform::tray::Told;
+use crate::query::FIRST_ROWS;
+use crate::settings;
+use crate::settings::tests::Folder;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -23,12 +29,30 @@ struct Shown {
     wished: Receiver<Wish>,
     /// What the last frame drew.
     shapes: Vec<egui::epaint::ClippedShape>,
+    /// What the system says of the window.
+    window: egui::ViewportInfo,
+    /// What the last frame asked of the window.
+    commands: Vec<egui::ViewportCommand>,
+    /// What the last frame gave to the clipboard, in this order.
+    copied: Vec<String>,
     frames: u32,
+    /// After how long the last frame asked for the next one.
+    next: Duration,
 }
 
 fn shown() -> Shown {
+    shown_with(Opened::default())
+}
+
+/// The same with these settings.
+fn shown_with(settings: Opened) -> Shown {
+    shown_by(Args::default(), settings)
+}
+
+/// The same with this command line.
+fn shown_by(args: Args, settings: Opened) -> Shown {
     let ctx = egui::Context::default();
-    let mut app = App::new(&ctx, Args::default(), None);
+    let mut app = App::new(&ctx, args, None, settings);
     let (tell, news) = channel();
     let (wishes, wished) = channel();
     (app.news, app.wishes) = (news, wishes);
@@ -38,7 +62,11 @@ fn shown() -> Shown {
         tell,
         wished,
         shapes: Vec::new(),
+        window: egui::ViewportInfo::default(),
+        commands: Vec::new(),
+        copied: Vec::new(),
         frames: 0,
+        next: Duration::ZERO,
     }
 }
 
@@ -60,6 +88,7 @@ impl Shown {
             screen_rect: Some(screen),
             time: Some(f64::from(self.frames)),
             events,
+            viewports: std::iter::once((egui::ViewportId::ROOT, self.window.clone())).collect(),
             ..egui::RawInput::default()
         };
         let app = &mut self.app;
@@ -67,8 +96,16 @@ impl Shown {
         // The fonts' texture, which a test gives to no display.
         output.textures_delta.clear();
         self.shapes = std::mem::take(&mut output.shapes);
-        let root = output.viewport_output.get(&egui::ViewportId::ROOT);
-        root.is_some_and(|viewport| viewport.repaint_delay.is_zero())
+        let commands = std::mem::take(&mut output.platform_output.commands);
+        let copied = commands.into_iter().filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        });
+        self.copied = copied.collect();
+        let root = output.viewport_output.remove(&egui::ViewportId::ROOT);
+        let root = root.map(|root| (root.repaint_delay, root.commands));
+        (self.next, self.commands) = root.unwrap_or((Duration::MAX, Vec::new()));
+        self.next.is_zero()
     }
 
     /// Frames with no events, until one asks for no other: the first ones lay out what is
@@ -221,6 +258,39 @@ fn a_frame_tells_the_update_the_news_the_keys_and_what_was_drawn() -> TestResult
     Ok(())
 }
 
+/// The key for copying goes by the selection of the frame it is pressed in, also when
+/// another key of the same frame makes that selection or ends it: what is copied last is
+/// what the person sees selected, and the note says what was copied.
+#[test]
+fn ctrl_c_goes_by_the_selection_of_its_own_frame() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    shown.frame(Vec::new());
+    shown.frame(vec![Event::Text("r".into())]);
+    shown.frame(key(Key::ArrowDown));
+    assert_eq!(shown.app.model.results.picked, Some(0));
+    shown.settle()?;
+
+    let select_all = Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    shown.frame(vec![select_all, Event::Copy]);
+    assert_eq!(shown.copied, ["r"]);
+    assert_eq!(shown.app.model.screen.note, None);
+
+    // The step to the right ends the selection: the key is the list's again.
+    let row = Path::new("made up").join("f00000");
+    shown.frame([key(Key::ArrowRight), vec![Event::Copy]].concat());
+    assert_eq!(shown.copied, [row.to_string_lossy()]);
+    let note = shown.app.model.screen.note.as_ref();
+    assert!(note.is_some_and(|(said, _)| said.starts_with("Copied ")));
+    Ok(())
+}
+
 /// While a folder is being typed, the keys are that field's: Enter there starts an engine.
 #[test]
 fn enter_in_the_field_of_a_folder_starts_an_engine_for_it() -> TestResult {
@@ -235,6 +305,101 @@ fn enter_in_the_field_of_a_folder_starts_an_engine_for_it() -> TestResult {
     let starts =
         |wish: &Wish| matches!(wish, Wish::Start(start) if start.root.ends_with("made up"));
     assert!(shown.wished().iter().any(starts));
+    Ok(())
+}
+
+/// A note is taken away when its time is over, though nobody touches the window. The frame
+/// of the key asks for another at once, for which egui forgets what is asked for later: so
+/// every frame asks for the one that ends the note, and it is the last request that stays.
+#[test]
+fn a_note_has_the_frame_that_ends_it() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    shown.frame(key(Key::ArrowDown));
+    shown.settle()?;
+    assert!(shown.next > Duration::from_secs(60), "{:?}", shown.next);
+
+    shown.frame(vec![Event::Copy]);
+    shown.settle()?;
+    assert!(shown.app.model.screen.note.is_some());
+    let after = NOTE_STAYS + Duration::from_millis(50);
+    assert!(shown.next <= after, "{:?}", shown.next);
+
+    // With its time over, nothing more is asked for.
+    let long_ago = Instant::now().checked_sub(after);
+    let long_ago = long_ago.ok_or("this machine has run for under three seconds")?;
+    shown.app.model.screen.note = Some(("Copied".into(), long_ago));
+    shown.settle()?;
+    assert!(shown.next > Duration::from_secs(60), "{:?}", shown.next);
+    Ok(())
+}
+
+/// What was chosen is there at the next start, and the window where it was. Both windows
+/// have a file of the test's own. Neither starts an engine: what the first wishes for
+/// reaches nobody, and the second looks for the folder that the first has kept, which is not
+/// there.
+#[test]
+fn a_second_start_shows_the_window_as_it_was_left() -> TestResult {
+    let folder = Folder::new("second-start")?;
+    let file = folder.0.join("settings.json");
+    let args = || Args {
+        settings: Some(file.clone()),
+        ..Args::default()
+    };
+    let mut first = shown_with(settings::of(&args()));
+    let at = |x, y| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(900.0, 500.0));
+    first.window.outer_rect = Some(at(40.0, 20.0));
+    first.window.inner_rect = Some(at(40.0, 20.0));
+    first.window.native_pixels_per_point = Some(1.5);
+    first.with_rows()?;
+    first.app.send(Message::ViewToggled);
+    first.app.send(Message::ColumnChosen(By::Size));
+    first.app.send(Message::NameShare(0.25));
+    first.app.send(Message::PanelToggled);
+    // Written by the frame that shows it, and what came after it at the end.
+    first.frame(Vec::new());
+    let written = settings::of(&args()).kept;
+    assert!(written.is_tidy && written.is_panel_open);
+    first.app.send(Message::NameShare(0.375));
+    egui_cpu::App::on_exit(&mut first.app, &first.ctx);
+
+    let mut second = shown_with(settings::of(&args()));
+    // Made by the system wherever it likes, and brought back to the same pixels.
+    second.window.outer_rect = Some(at(0.0, 0.0));
+    second.window.inner_rect = Some(at(0.0, 0.0));
+    second.frame(Vec::new());
+    let moved = egui::ViewportCommand::OuterPosition(egui::pos2(60.0, 30.0));
+    assert!(second.commands.contains(&moved), "{:?}", second.commands);
+    let place = |shown: &Shown| shown.app.model.settings.kept.place;
+    assert_eq!(place(&second), place(&first));
+    second.frame(Vec::new());
+    assert!(!second.commands.contains(&moved), "moved twice");
+    let (was, is) = (&first.app.model, &second.app.model);
+    let chosen = |search: &Search| (search.view, search.order, search.connect);
+    assert_eq!(chosen(&is.search), chosen(&was.search));
+    let whole = std::path::absolute("made up")?;
+    assert_eq!(is.search.root_text, whole.to_string_lossy());
+    assert_eq!(is.screen.name_share, 0.375);
+    assert!(is.screen.is_panel_open);
+    assert_eq!(is.engine.phase, Phase::Connecting);
+    Ok(())
+}
+
+/// The window has come back: the whole text of the box is selected, so that the next letter
+/// takes its place, and only the first one does.
+#[test]
+fn a_window_that_comes_back_has_its_text_selected() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    shown.settle()?;
+    shown.frame(vec![Event::Text("old".into())]);
+    shown.settle()?;
+    shown.app.send(Message::Tray(Told::Show));
+    shown.settle()?;
+    assert!(shown.app.model.screen.box_selects);
+    shown.frame(vec![Event::Text("n".into())]);
+    shown.frame(vec![Event::Text("ew".into())]);
+    assert_eq!(shown.app.model.search.text, "new");
     Ok(())
 }
 
@@ -271,12 +436,135 @@ fn what_became_of_a_picture_is_said_from_when_that_is_known() -> TestResult {
     shown.app.script = Some(script);
     a_frame_that_began_three_seconds_ago(&mut shown.app)?;
     let app = &mut shown.app;
-    let mut output = shown
-        .ctx
-        .run_ui(egui::RawInput::default(), |ui| app.hear(ui));
+    let mut output = shown.ctx.run_ui(egui::RawInput::default(), |ui| {
+        let keys = app.hear(ui);
+        assert!(keys.is_empty());
+    });
     output.textures_delta.clear();
     shown.frame(Vec::new());
     shown.frame(Vec::new());
     assert!(shown.drawn().contains("No picture "), "{}", shown.drawn());
     Ok(())
+}
+
+/// The toolkit's own zoom (Ctrl and plus) makes every point larger, and the system's word
+/// of where the window is comes in such points: what is kept is without it.
+#[test]
+fn where_the_window_is_is_kept_without_the_zoom() {
+    let mut shown = shown();
+    shown.ctx.set_zoom_factor(1.5);
+    let zoomed = egui::Rect::from_min_size(egui::pos2(200.0, 100.0), egui::vec2(600.0, 400.0));
+    (shown.window.outer_rect, shown.window.inner_rect) = (Some(zoomed), Some(zoomed));
+    shown.frame(Vec::new());
+    shown.frame(Vec::new());
+    let place = shown.app.model.settings.kept.place;
+    let kept = place.map(|place| (place.at, place.size));
+    assert_eq!(kept, Some((Some((300.0, 150.0)), (900.0, 600.0))));
+}
+
+/// Started with `--background`, and the shell takes no icon.
+#[test]
+fn a_window_started_away_is_shown_when_there_is_no_icon() {
+    let args = Args {
+        background: true,
+        root: Some("a made-up folder that is not there".into()),
+        ..Args::default()
+    };
+    let mut shown = shown_by(args, Opened::default());
+    // All that Windows says of a hidden window.
+    shown.window.focused = Some(false);
+    shown.frame(Vec::new());
+    assert_eq!(shown.app.model.screen.attention, Attention::Hidden);
+    shown
+        .app
+        .send(Message::Tray(Told::NotThere("made up".into())));
+    shown.frame(Vec::new());
+    let shows = egui::ViewportCommand::Visible(true);
+    assert!(shown.commands.contains(&shows), "{:?}", shown.commands);
+    assert_eq!(shown.app.model.screen.attention, Attention::Background);
+}
+
+/// What the second reader of chunk 2 ran: the rows that were loaded come back to a window
+/// that is away, with the first change of the index.
+#[test]
+fn a_window_that_is_away_holds_the_first_page_though_the_index_changes() -> TestResult {
+    let mut shown = shown();
+    (shown.app.wishes, shown.app.news) = of_a_busy_index(50 * FIRST_ROWS)?;
+    shown.app.send(Message::RootChanged("made up".into()));
+    shown.app.send(Message::Start);
+    shown.app.send(Message::Tray(Told::IsThere));
+    let held = |shown: &Shown| {
+        let list = shown.app.model.results.list.as_ref();
+        list.map_or(0, |list| list.listing.len())
+    };
+    let began = Instant::now();
+    let mut more = false;
+    while held(&shown) <= FIRST_ROWS {
+        assert!(began.elapsed() < Duration::from_secs(20), "no more rows");
+        if held(&shown) == FIRST_ROWS && !more {
+            more = true;
+            shown.app.send(Message::MoreWished);
+        }
+        shown.frame(Vec::new());
+    }
+    shown.app.send(Message::Escape);
+    shown.window.focused = Some(false);
+    let events = |shown: &Shown| {
+        let seen = shown.app.model.engine.seen.as_ref();
+        seen.map_or(0, |seen| seen.report.events)
+    };
+    let before = events(&shown);
+    while events(&shown) < before + 20 {
+        assert!(began.elapsed() < Duration::from_secs(40), "no status");
+        shown.frame(Vec::new());
+        assert_eq!(held(&shown), FIRST_ROWS);
+    }
+    Ok(())
+}
+
+/// A file that did open puts the window away, as the update's own test has it. Here no
+/// file is opened: a program of this machine would come up.
+#[test]
+fn a_file_that_did_not_open_keeps_the_window_and_says_why() {
+    let mut shown = shown();
+    shown.app.send(Message::Tray(Told::IsThere));
+    assert!(shown.app.model.settings.kept.leaves_after_opening);
+    let gone = Path::new("a made-up folder that is not there").join("made-up.txt");
+    shown.app.carry_out(Effect::Open(gone));
+    shown.frame(Vec::new());
+    let hides = egui::ViewportCommand::Visible(false);
+    assert!(!shown.commands.contains(&hides), "{:?}", shown.commands);
+    assert!(!shown.app.model.screen.presence.is_away);
+    let note = shown.app.model.screen.note.as_ref();
+    assert!(note.is_some_and(|(said, _)| said.starts_with("Not opened: ")));
+}
+
+/// The cross of the window, as the system hands it over, where the icon is there.
+#[test]
+fn closing_with_the_icon_there_hides_the_window_and_does_not_end_it() {
+    use egui::ViewportCommand::{CancelClose, Visible};
+    let mut shown = shown();
+    shown.app.send(Message::Tray(Told::IsThere));
+    shown.app.send(Message::StaysInTray(true));
+    shown.window.events = vec![egui::ViewportEvent::Close];
+    shown.frame(Vec::new());
+    for command in [CancelClose, Visible(false)] {
+        assert!(shown.commands.contains(&command), "{:?}", shown.commands);
+    }
+    // With the switch off it ends, as without an icon.
+    shown.app.send(Message::Tray(Told::Show));
+    shown.app.send(Message::StaysInTray(false));
+    shown.frame(Vec::new());
+    assert!(!shown.commands.contains(&CancelClose));
+}
+
+#[test]
+fn a_key_that_another_program_holds_is_said_in_a_line_of_the_window() {
+    let mut shown = shown();
+    let line = "The key from anywhere (Ctrl+Alt+Space) is not to be had: made up";
+    shown.frame(Vec::new());
+    assert!(!shown.drawn().contains(line));
+    shown.app.send(Message::Tray(Told::NoKey("made up".into())));
+    shown.frame(Vec::new());
+    assert!(shown.drawn().contains(line), "{}", shown.drawn());
 }

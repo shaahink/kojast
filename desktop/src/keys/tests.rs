@@ -28,18 +28,19 @@ fn every_key_has_its_line_in_the_help_and_no_key_is_bound_twice() {
     }
 }
 
-/// The page reads as it did when its lines were written out by hand.
+/// The page reads as its lines do when they are written out by hand.
 #[test]
 fn the_help_is_set_in_columns() {
     let by_hand = "\
 type             search; the keyboard is always the search box's
 Up Down          pick a row            PgUp PgDn    a page
 Ctrl+Home / End  first / last loaded row
-Enter            open                  Ctrl+Enter   show in its folder
+Enter            open, or the first    Ctrl+Enter   show in its folder
 Ctrl+C           copy the path         Ctrl+Shift+C copy the name
-Esc              empty the search box  F5           ask again
+Esc              put the window away   F5           ask again
 Ctrl+T           all / tidy            Ctrl+I       the index panel
-F1               this page             right click  the same for a row";
+F1               this page             right click  the same for a row
+Ctrl+Shift+Q     quit, and end the engine that Kojast started";
     assert_eq!(help(), by_hand);
 }
 

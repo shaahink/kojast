@@ -1,66 +1,34 @@
-//! An engine of the window's own: `kojast watch --root DIR` as a child, asked over its
-//! input and answered over its output, a line each. It ends when its input ends, so it
-//! ends with the window, however the window ends.
+//! An engine that this window started: `kojast watch --root DIR` as a child, asked over its
+//! input and answered over its output, a line each. It ends when its input ends, and so
+//! with the window, however the window ends; but one that is to stay is started with
+//! `--serve`, goes on without its window, and is ended through the [`Stopper`].
 
+use std::cell::Cell;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::Lost;
+use super::stopper::{Held, Stopper};
 use super::talk::Talk;
 use crate::engine::answers::{self, Hello, Said};
 use crate::format;
 use crate::process::Probe;
 
-/// How long an engine of the window's own gets to end by itself once its input has ended.
-const TO_END: Duration = Duration::from_secs(2);
-
 /// How much of what an engine wrote to its error output is kept: the end of it.
 const LAST_WORDS: usize = 4096;
-
-/// The child process of an engine of the window's own, held so that the window can end it
-/// while the thread that talks to it waits for an answer.
-#[derive(Clone, Default)]
-pub struct Stopper(Arc<Mutex<Option<Child>>>);
-
-impl Stopper {
-    /// Ends the engine now, if there is one. Its output ends with it, which whoever waits
-    /// for an answer takes as its end.
-    pub fn stop(&self) {
-        let mut child = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(child) = child.as_mut() {
-            // Dropped: the error that it has ended already, which is what is wanted.
-            drop(child.kill());
-        }
-    }
-
-    /// Waits for the child to end by itself, and ends it if it has not after `patience`.
-    fn settle(&self, patience: Duration) {
-        let until = Instant::now() + patience;
-        let mut child = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(mut child) = child.take() else {
-            return;
-        };
-        while matches!(child.try_wait(), Ok(None)) {
-            if Instant::now() >= until {
-                // Dropped: the error that it has ended meanwhile.
-                drop(child.kill());
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        // Dropped: how it ended. It is waited for so that nothing of it is left behind.
-        drop(child.wait());
-    }
-}
 
 /// An engine of the window's own.
 pub struct Own {
     talk: Talk,
     stopper: Stopper,
+    /// It serves, and does not end with its input.
+    stays: bool,
+    /// It was found to have ended.
+    has_ended: Cell<bool>,
     pub(super) probe: Option<Probe>,
     /// The end of what it wrote to its error output.
     said: Arc<Mutex<String>>,
@@ -74,15 +42,18 @@ impl Own {
         Own {
             talk,
             stopper: Stopper::default(),
+            stays: false,
+            has_ended: Cell::new(false),
             probe: None,
             said: Arc::default(),
         }
     }
 
     /// The command that starts an engine for `root`, with its three pipes.
-    fn command(program: &Path, root: &Path) -> Command {
+    fn command(program: &Path, root: &Path, stays: bool) -> Command {
         let mut command = Command::new(program);
         command.arg("watch").arg("--root").arg(root);
+        command.args(stays.then_some("--serve"));
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -97,13 +68,15 @@ impl Own {
         command
     }
 
-    /// Starts `program watch --root root`, with nothing read from it yet.
+    /// Starts `program watch --root root`, with nothing read from it yet. `stays`: it
+    /// serves, and goes on without the window.
     pub(super) fn start(
         program: &Path,
         root: &Path,
         stopper: &Stopper,
+        stays: bool,
     ) -> Result<(Self, u32), String> {
-        let mut child = Self::command(program, root).spawn().map_err(|e| {
+        let mut child = Self::command(program, root, stays).spawn().map_err(|e| {
             format!(
                 "the engine, {}, cannot be started: {e}",
                 format::quoted(program)
@@ -136,10 +109,12 @@ impl Own {
         let process = child.id();
         // Dropped: why it cannot be asked. Then its memory is not shown, and is said to be unknown.
         let probe = Probe::of(&child).ok();
-        *stopper.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+        stopper.hold(Held::Child(child), stays);
         let own = Own {
             talk: Talk::over(input, output),
             stopper: stopper.clone(),
+            stays,
+            has_ended: Cell::new(false),
             probe,
             said,
         };
@@ -170,6 +145,7 @@ impl Own {
 
     /// How the engine ended: what went wrong on this side, and its own last words.
     fn ended(&self, how: &str) -> Lost {
+        self.has_ended.set(true);
         // Its last words may still be on their way.
         thread::sleep(Duration::from_millis(150));
         let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
@@ -209,7 +185,10 @@ impl Drop for Own {
     fn drop(&mut self) {
         // Its input ends, which is how it is told to end.
         self.talk.input = None;
-        self.stopper.settle(TO_END);
+        // One that stays is waited for only if it ends: else it goes on without the window.
+        if !self.stays || self.has_ended.get() || self.stopper.is_told() {
+            self.stopper.settle();
+        }
     }
 }
 

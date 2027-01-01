@@ -1,0 +1,89 @@
+//! The folders that the system has for a program's own files, and a file written there.
+
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+/// The folder of this user's settings of Kojast. It need not be there. The error is for a
+/// person.
+pub fn settings() -> Result<PathBuf, String> {
+    settings_by(cfg!(windows), |name| std::env::var_os(name))
+}
+
+/// The same from the variables that `of` gives: `%APPDATA%\Kojast` on Windows, elsewhere
+/// `$XDG_CONFIG_HOME/kojast`, which is `~/.config/kojast` unless it is set to a whole path.
+fn settings_by(is_windows: bool, of: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
+    if is_windows {
+        let roaming = of("APPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.has_root());
+        let roaming = roaming.ok_or("the system names no folder for them (APPDATA)")?;
+        return Ok(roaming.join("Kojast"));
+    }
+    Ok(config_by(of)?.join("kojast"))
+}
+
+/// The folder of this user's settings of every program, on Linux.
+fn config_by(of: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
+    let whole = |name| of(name).map(PathBuf::from).filter(|path| path.has_root());
+    let home = || whole("HOME").map(|home| home.join(Path::new(".config")));
+    let config = whole("XDG_CONFIG_HOME").or_else(home);
+    config.ok_or_else(|| "the system names no folder for them (HOME)".into())
+}
+
+/// The file that has the desktop start Kojast at sign-in, on Linux.
+#[cfg(unix)]
+pub fn autostart() -> Result<PathBuf, String> {
+    let config = config_by(|name| std::env::var_os(name))?;
+    Ok(config.join("autostart/kojast.desktop"))
+}
+
+/// Writes `file`, whole at every moment: to another beside it, which then takes its place.
+/// Its folder is made if it is not there.
+pub fn write_whole(file: &Path, text: &str) -> io::Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut beside = file.as_os_str().to_owned();
+    beside.push(format!(".{}.new", std::process::id()));
+    let written = std::fs::File::create(&beside).and_then(|mut new| {
+        new.write_all(text.as_bytes())?;
+        new.sync_all()
+    });
+    let moved = written.and_then(|()| std::fs::rename(&beside, file));
+    if moved.is_err() {
+        // Dropped: the error that it cannot be removed either. The first one is told.
+        drop(std::fs::remove_file(&beside));
+    }
+    moved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_are_in_the_users_own_folder() {
+        let by = |is_windows, all: &[(&str, &str)]| {
+            settings_by(is_windows, |name| {
+                let found = all.iter().find(|(one, _)| *one == name);
+                found.map(|(_, value)| value.into())
+            })
+        };
+        let roaming = by(true, &[("APPDATA", "/made up")]);
+        assert_eq!(roaming, Ok(Path::new("/made up").join("Kojast")));
+        assert!(by(true, &[]).is_err());
+
+        let home = ("HOME", "/made up");
+        let in_home = Path::new("/made up/.config/kojast");
+        assert_eq!(by(false, &[home]), Ok(in_home.into()));
+        // A path that is not whole is as if it were not set.
+        assert_eq!(
+            by(false, &[home, ("XDG_CONFIG_HOME", "config")]),
+            Ok(in_home.into())
+        );
+        let own = by(false, &[home, ("XDG_CONFIG_HOME", "/config")]);
+        assert_eq!(own, Ok("/config/kojast".into()));
+        assert!(by(false, &[]).is_err());
+    }
+}

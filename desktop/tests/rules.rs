@@ -4,7 +4,11 @@
 //! of the recorded pictures in `src/view/tests.rs`; what says which check keeps which rule
 //! is `README.md`, "How the code is arranged".
 
+mod reading;
+
 use std::path::{Path, PathBuf};
+
+use reading::{lexed, structs, taken_in};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -35,13 +39,18 @@ fn sources() -> std::io::Result<Vec<(PathBuf, String)>> {
 
 /// A source text without the module of tests that it holds itself, if it holds one: from
 /// its `#[cfg(test)]` to the `}` at the beginning of a line that closes it. What stands
-/// after such a module is code like what stands before it.
+/// after such a module is code like what stands before it, and what stands in a string or a
+/// comment opens none and closes none.
 fn outside_tests(text: &str) -> String {
-    let Some((before, tests)) = text.split_once("#[cfg(test)]\nmod tests {") else {
+    const OPENS: &str = "#[cfg(test)]\nmod tests {";
+    const CLOSES: &str = "\n}\n";
+    let bare = lexed(text).bare;
+    let Some(begins) = bare.find(OPENS) else {
         return text.to_string();
     };
-    let after = tests.split_once("\n}\n").map_or("", |(_, after)| after);
-    format!("{before}{after}")
+    let ends = bare[begins..].find(CLOSES);
+    let ends = ends.map_or(text.len(), |ends| begins + ends + CLOSES.len());
+    format!("{}{}", &text[..begins], &text[ends..])
 }
 
 /// The code of the window outside its tests: every file below `src` that is no `tests.rs`,
@@ -185,50 +194,6 @@ fn the_window_has_no_protocol_number_of_its_own() -> TestResult {
     Ok(())
 }
 
-/// The structs of a source text with named fields, and how many fields each has. A field
-/// is a line one step in from its struct that names something and its type; a comment, an
-/// attribute and the later lines of a long type are none.
-fn structs(text: &str) -> Vec<(String, usize)> {
-    let mut found = Vec::new();
-    let mut inside: Option<(String, String, usize)> = None;
-    for line in text.lines() {
-        let indent = &line[..line.len() - line.trim_start().len()];
-        let trimmed = line.trim();
-        match &mut inside {
-            None => {
-                let opens = trimmed.ends_with('{');
-                let mut words = trimmed.split_whitespace();
-                let names = words.by_ref().any(|word| word == "struct");
-                let is_code = !trimmed.starts_with("//");
-                if let (true, true, true, Some(name)) = (is_code, names, opens, words.next()) {
-                    let name = name.split(['<', '{']).next().unwrap_or(name);
-                    inside = Some((indent.to_string(), name.to_string(), 0));
-                }
-            }
-            Some((outer, _, _)) if indent == outer && trimmed.starts_with('}') => {
-                found.extend(inside.take().map(|(_, name, fields)| (name, fields)));
-            }
-            Some((outer, _, fields)) => {
-                let one_step_in = indent.len() == outer.len() + 4;
-                let names = trimmed.split_once(':').is_some_and(|(name, _)| {
-                    let name = name
-                        .trim_start_matches("pub ")
-                        .trim_start_matches("pub(crate) ");
-                    let name = name.trim_start_matches("pub(super) ");
-                    !name.is_empty()
-                        && name
-                            .chars()
-                            .all(|letter| letter.is_alphanumeric() || letter == '_')
-                });
-                if one_step_in && names && !trimmed.starts_with("//") {
-                    *fields += 1;
-                }
-            }
-        }
-    }
-    found
-}
-
 /// Whether `path` is the file `name` below `desktop/src`, such as `engine/answers.rs`.
 fn is_file(path: &Path, name: &str) -> bool {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -277,7 +242,7 @@ pub struct One<'a> {
 }
 
 struct Unit;
-struct Pair(u8, u8);
+struct Pair(u8, Box<dyn Fn(u8, u8) -> u8>);
 
 impl One<'_> {
     fn new() -> Self {
@@ -295,17 +260,33 @@ impl One<'_> {
     }
 ";
     let counted = structs(text);
-    assert_eq!(counted, [("One".to_string(), 3), ("Inner".to_string(), 1)]);
+    let expected = [("One", 3), ("Unit", 0), ("Pair", 2), ("Inner", 1)];
+    assert_eq!(
+        counted,
+        expected.map(|(name, fields)| (name.into(), fields))
+    );
+    // Thirteen, however they are written.
     let many: String = (0..13).map(|at| format!("    field_{at}: u8,\n")).collect();
-    let counted = structs(&format!("struct Wide {{\n{many}}}\n"));
+    for opens in [
+        "struct Wide {",
+        "struct Wide { // What it holds: much.",
+        "struct Wide<T>\nwhere\n    T: Fn(u8) -> u8,\n{",
+    ] {
+        let counted = structs(&format!("{opens}\n{many}}}\n"));
+        assert_eq!(counted, [("Wide".to_string(), 13)], "{opens}");
+    }
+    let counted = structs(&format!("struct Wide({});", "u8, ".repeat(13)));
     assert_eq!(counted, [("Wide".to_string(), 13)]);
     Ok(())
 }
 
-/// Whether the file `name` is at one of `places`: the beginning of its path below `src`, or
-/// its name in whatever folder.
+/// Whether the file `name` is at one of `places`: the beginning of its path below `src`, or,
+/// after a star, its name in whatever folder.
 fn is_at(name: &str, places: &[&str]) -> bool {
-    let is_there = |place: &&str| name.starts_with(place) || name.ends_with(&format!("/{place}"));
+    let is_there = |place: &&str| match place.strip_prefix('*') {
+        Some(ending) => name.ends_with(ending),
+        None => name.starts_with(place),
+    };
     places.iter().any(is_there)
 }
 
@@ -324,14 +305,22 @@ struct Apart {
 }
 
 impl Apart {
-    /// The lines of `text` that name what the rule is about, comments apart.
+    /// The lines of `text` that name what the rule is about, comments apart. A path taken in
+    /// by `use` is read whole, in whatever brackets its parts stand.
     fn found_in<'a>(&self, text: &'a str) -> Vec<&'a str> {
-        let named = |line: &&str| {
+        let code = lexed(text).code;
+        let is_named = |line: &str| {
             let short = without_paths(line);
             let is_named = |what: &&str| names(line, what) || names(&short, what);
-            !line.trim_start().starts_with("//") && self.no.iter().any(is_named)
+            self.no.iter().any(is_named)
         };
-        text.lines().filter(named).collect()
+        let taken = taken_in(&code).into_iter();
+        let taken = taken.filter(|(_, path)| is_named(path));
+        let taken: Vec<usize> = taken.map(|(number, _)| number).collect();
+        let lines = code.lines().zip(text.lines()).enumerate();
+        let named =
+            |(number, (line, _)): &(usize, (&str, &str))| is_named(line) || taken.contains(number);
+        lines.filter(named).map(|(_, (_, line))| line).collect()
     }
 
     /// The lines of the file `name` that break the rule.
@@ -347,7 +336,7 @@ impl Apart {
 
 /// Rules 4, 6, 7 and 9 of section 4, and B1 and B5 to B7 of section 5. The exceptions of
 /// section 5 are the `but` of B5, B6 and B7, each with the task that takes it away.
-const APART: [Apart; 11] = [
+const APART: [Apart; 14] = [
     Apart {
         rule: "4: the model and the update know no toolkit, file, process, network, channel or clock",
         of: &["model", "update", "message.rs"],
@@ -363,6 +352,7 @@ const APART: [Apart; 11] = [
             "thread::",
             "mpsc",
             "Instant::now",
+            "elapsed()",
             "SystemTime",
         ],
         but: &[],
@@ -382,9 +372,23 @@ const APART: [Apart; 11] = [
         ),
     },
     Apart {
-        rule: "4: a view changes no model and asks no engine",
+        rule: "4: a view changes no model and no part of one, and asks no engine",
         of: &["view"],
-        no: &["&mut Model", "Wish"],
+        no: &[
+            "mut Model",
+            "mut Search",
+            "mut Results",
+            "mut Engine",
+            "mut Screen",
+            "mut Settings",
+            "Model as",
+            "Search as",
+            "Results as",
+            "Engine as",
+            "Screen as",
+            "Settings as",
+            "Wish",
+        ],
         but: &[],
         fault: (
             "view/top.rs",
@@ -392,17 +396,54 @@ const APART: [Apart; 11] = [
         ),
     },
     Apart {
+        rule: "4: a view reads the model and nothing of the system",
+        of: &["view"],
+        no: &[
+            "std::fs",
+            "fs::",
+            "File::",
+            "std::process",
+            "Command",
+            "std::net",
+            "net::",
+            "thread::",
+            "std::env",
+        ],
+        but: &[],
+        fault: (
+            "view/top.rs",
+            "    let text = std::fs::read_to_string(file);",
+        ),
+    },
+    Apart {
+        rule: "2: no function is let off the lint of its length",
+        of: &[],
+        no: &["too_many_lines", "clippy::pedantic", "clippy::all"],
+        but: &[],
+        fault: ("view/top.rs", "#[allow(clippy::too_many_lines)]"),
+    },
+    Apart {
         rule: "4: only app.rs implements egui_cpu::App",
         of: &[],
-        no: &["App for"],
+        no: &["App for", "App as"],
         but: &["app.rs"],
         fault: ("view.rs", "impl egui_cpu::App for Second {"),
     },
     Apart {
-        rule: "4: a channel's end is the shell's and the engine's thread's",
+        rule: "4: a channel's end is the shell's, or of one of the files named here",
         of: &[],
         no: &["mpsc"],
-        but: &["app.rs", "engine.rs", "engine/"],
+        but: &[
+            // The shell, in two files since `app.rs` would have over 400 lines.
+            "app.rs",
+            "app/outside.rs",
+            // The engine's thread: its two channels are made where it is started.
+            "engine.rs",
+            // Its ends of the two.
+            "engine/worker.rs",
+            // The icon's thread hands back its window once, when it has made it.
+            "platform/tray/windows_calls.rs",
+        ],
         fault: ("view/list.rs", "    wishes: std::sync::mpsc::Sender<Wish>,"),
     },
     Apart {
@@ -437,7 +478,7 @@ const APART: [Apart; 11] = [
         rule: "9: unsafe only in files named windows_calls.rs",
         of: &[],
         no: &["unsafe", "unsafe_code"],
-        but: &["windows_calls.rs"],
+        but: &["*/windows_calls.rs"],
         fault: (
             "process.rs",
             "    let this = unsafe { GetCurrentProcess() };",
@@ -455,6 +496,7 @@ const APART: [Apart; 11] = [
         of: &[],
         no: &[
             "r#\"{",
+            "{\\\"",
             "kojast::request",
             "fn words",
             "fn hints",
@@ -476,13 +518,69 @@ const APART: [Apart; 11] = [
         rule: "B7: one file reads the lines of the engine",
         of: &[],
         no: &["Deserialize", "serde_json"],
-        // Until the typed client of the library (DK27).
-        but: &["engine/answers.rs"],
+        // `answers.rs` until the typed client of the library (DK27). `settings.rs` and
+        // `started.rs` read files of the window's own, and no line of the engine.
+        but: &["engine/answers.rs", "settings.rs", "engine/link/started.rs"],
         fault: (
             "engine/fetch.rs",
             "    let found: Found = serde_json::from_slice(&line)?;",
         ),
     },
+    Apart {
+        rule: "B7: who asks the engine reads its answer through answers.rs, and nobody else does",
+        of: &[],
+        no: &["answers::read", "read::<"],
+        // Until the typed client of the library (DK27).
+        but: &[
+            "engine/fetch.rs",
+            "engine/status.rs",
+            "engine/link.rs",
+            "engine/link/own.rs",
+        ],
+        fault: (
+            "platform/open.rs",
+            "    let hello = answers::read::<Hello>(&line)?;",
+        ),
+    },
+];
+
+/// The forms of a fault that the second reader of chunk 1 found green, each beside the file it
+/// stands in. What no reading of texts can see is a line of the engine that is taken apart by
+/// hand, with no word of the protocol in it. And `use std as s;` or `use std::{self as s};` is
+/// left: `s::env` is then not seen, but nobody gives `std` another name by accident.
+const OTHER_FORMS: [(&str, &str); 17] = [
+    ("view/top.rs", "use std::{env, process};"),
+    ("view/top.rs", "use std::{\n    fmt,\n    env,\n};"),
+    ("update/news.rs", "pub(super) use std::{fmt, {net, io}};"),
+    (
+        "view/top.rs",
+        "use crate::{model::{Model as Whole, Phase}, says};",
+    ),
+    ("view/top.rs", "use crate::model::Model as Whole;"),
+    ("view/top.rs", "use crate::model::{Model as Whole, Phase};"),
+    ("view/top.rs", "fn show<'a>(model: &'a mut Model) {"),
+    ("view/top.rs", "fn show(open: &mut crate::model::Screen) {"),
+    ("view/top.rs", "    let file = std::fs::File::open(path);"),
+    ("view.rs", "use egui_cpu::App as Program;"),
+    ("view/app.rs", "impl egui_cpu::App for Second {"),
+    ("view/keys.rs", "if ui.input(|i| i.key_pressed(Enter)) {"),
+    (
+        "view/top.rs",
+        "#[expect(clippy::too_many_lines, reason = \"long\")]",
+    ),
+    ("update/results.rs", "    let took = at.elapsed();"),
+    (
+        "engine/worker.rs",
+        "    let line = \"{\\\"status\\\":true}\";",
+    ),
+    (
+        "engine/worker.rs",
+        "    let text = \"\n// no comment\"; use kojast_core::Index;",
+    ),
+    (
+        "engine/worker.rs",
+        "const A: &str = \"\n#[cfg(test)]\nmod tests {\";\nuse kojast_core::Index;",
+    ),
 ];
 
 /// The four kinds of code are kept apart, and the window from the engine (section 4, rules
@@ -521,6 +619,16 @@ fn the_kinds_of_code_are_kept_apart() -> TestResult {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    for (file, text) in OTHER_FORMS {
+        let text = outside_tests(text);
+        let is_seen = |rule: &Apart| !rule.broken_by(file, &text).is_empty();
+        assert!(APART.iter().any(is_seen), "{file}: {text}");
+    }
+    // One `App`, and not a second in the file that may have one.
+    let app = code.iter().find(|(name, _)| name == "app.rs");
+    let (_, app) = app.ok_or("no app.rs")?;
+    assert_eq!(app.matches("App for ").count(), 1);
     Ok(())
 }
 
@@ -653,15 +761,27 @@ fn what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds() -> TestResult
     Ok(())
 }
 
-/// The names of the crates that a manifest depends on, and of those it takes by a path.
+/// The names of the crates that a manifest depends on, and the paths of those it takes by
+/// one, whatever they are called there. A crate has a line, or a table of its own.
 fn dependencies(manifest: &str) -> (Vec<&str>, Vec<&str>) {
-    let (mut all, mut by_path, mut is_inside) = (Vec::new(), Vec::new(), false);
-    for line in manifest.lines() {
-        if line.starts_with('[') {
-            is_inside = line.ends_with("dependencies]");
-        } else if let (true, Some((name, value))) = (is_inside, line.split_once(" = ")) {
-            all.push(name);
-            by_path.extend(value.contains("path =").then_some(name));
+    let (mut all, mut by_path) = (Vec::new(), Vec::new());
+    let (mut is_inside, mut is_of_one) = (false, false);
+    for line in manifest.lines().filter(|line| !line.starts_with('#')) {
+        if let Some(table) = line.strip_prefix('[') {
+            let table = table.trim_end().trim_end_matches(']');
+            let own = table.rsplit_once("dependencies.").map(|(_, name)| name);
+            all.extend(own);
+            is_of_one = own.is_some();
+            is_inside = is_of_one || table.ends_with("dependencies");
+        } else if let (true, Some((name, value))) = (is_inside, line.split_once('=')) {
+            if !is_of_one {
+                all.push(name.trim());
+            }
+            let path = match (is_of_one, name.trim()) {
+                (true, "path") => Some(value),
+                _ => value.split_once("path").map(|(_, path)| path),
+            };
+            by_path.extend(path.and_then(|path| path.split('"').nth(1)));
         }
     }
     (all, by_path)
@@ -681,7 +801,7 @@ fn the_manifests_keep_the_window_and_the_product_apart() -> TestResult {
 
     let (crates, by_path) = dependencies(&manifest);
     assert!(crates.len() > 8, "{crates:?}");
-    assert_eq!(by_path, ["kojast"]);
+    assert_eq!(by_path, ["../crates/kojast"]);
     let readme = std::fs::read_to_string(folder.join("README.md"))?;
     let table = readme
         .split("\n## The crates")
@@ -712,7 +832,16 @@ fn the_manifests_keep_the_window_and_the_product_apart() -> TestResult {
                    egui = \"0.38\"\nkojast_core = { path = \"../crates/kojast-core\" }\n[profile.release]\nlto = \"thin\"\n";
     assert_eq!(
         dependencies(made_up),
-        (vec!["egui", "kojast_core"], vec!["kojast_core"])
+        (vec!["egui", "kojast_core"], vec!["../crates/kojast-core"])
+    );
+    let made_up = "[dependencies.kojast-core]\npath = \"../crates/kojast-core\"\n\
+                   [target.'cfg(windows)'.dependencies]\nkojast = { path = \"../other\" }\n";
+    assert_eq!(
+        dependencies(made_up),
+        (
+            vec!["kojast-core", "kojast"],
+            vec!["../crates/kojast-core", "../other"]
+        )
     );
     assert!(names(
         "members = [\"crates/kojast\", \"desktop\", \"xtask\"]",

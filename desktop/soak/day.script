@@ -1,0 +1,13 @@
+# One round of a day: the window is brought back, a name is typed over what was there
+# before, the list is read down and up, and the window is put away. `soak.ps1` adds the
+# line that repeats it and the last one, `quit`.
+scanned
+show
+wait 200
+type report
+answer
+key PageDown
+key PageDown
+key Home
+hide
+wait 2000

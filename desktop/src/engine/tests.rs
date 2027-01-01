@@ -77,6 +77,7 @@ impl Window {
             news: tell,
             wake: Box::new(|| {}),
             connect,
+            roots: Box::new(|| vec!["made up".into()]),
             tempo,
             log: Arc::default(),
         };
@@ -575,6 +576,45 @@ fn an_order_of_the_windows_own_is_given_only_over_every_match() -> TestResult {
     Ok(())
 }
 
+/// A window that was put away holds the first page, so no later list brings more.
+#[test]
+fn a_list_after_the_window_was_put_away_has_the_first_page_only() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open("put away", SLOW, wishes, move |_| {
+        fake(plain(5000), lines.clone())
+    })?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    window.wish(Wish::More)?;
+    assert!(window.list()?.listing.len() > FIRST_ROWS);
+    window.wish(Wish::FirstPage)?;
+    window.wish(Wish::Again)?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    Ok(())
+}
+
+/// The two ends of a thread that talks to an engine with `total` names, whose every status
+/// says that the index has changed. Lists are renewed as the window is seen, and at once.
+pub(crate) fn of_a_busy_index(total: usize) -> std::io::Result<(Sender<Wish>, Receiver<News>)> {
+    const TEMPO: Tempo = Tempo {
+        status_every: |_, _| Duration::from_millis(5),
+        renews: |change, _, _, seen| change != Change::None && seen != Attention::Hidden,
+    };
+    let (lines, _) = channel();
+    let window = Window::open("busy", TEMPO, Vec::new(), move |_| {
+        let (mut events, mut rows) = (0, plain(total));
+        let reply = move |line: &str| match line.contains("\"search\"") {
+            true => rows(line),
+            false => {
+                events += 1;
+                Some(status_line(events))
+            }
+        };
+        fake(reply, lines.clone())
+    })?;
+    Ok((window.wishes, window.news))
+}
+
 #[test]
 fn the_list_is_made_again_when_the_status_shows_a_change() -> TestResult {
     let (lines, _asked_lines) = channel();
@@ -691,6 +731,110 @@ fn a_busy_answer_is_asked_again_and_then_said() -> TestResult {
     Ok(())
 }
 
+/// A window, the lines its engine is asked, and what holds the engine back.
+type HeldUp = (Window, Receiver<String>, Sender<()>);
+
+/// A window whose engine has answered "f" with 200 of 50,000 rows and now holds back its
+/// answer to "old", which is `busy`, until the last of the three is dropped. The second is
+/// every line it is asked from then on.
+fn held_up(name: &'static str) -> Result<HeldUp, Box<dyn std::error::Error>> {
+    let (lines, asked_lines) = channel();
+    let (release, held) = channel::<()>();
+    let mut answers = plain(50_000);
+    let reply = move |line: &str| {
+        if !line.contains(r#""search":"old""#) {
+            return answers(line);
+        }
+        // The error says that the test has let go, which is what is waited for.
+        while held.recv().is_ok() {}
+        Some(r#"{"error":"other large answers came first","code":"busy"}"#.into())
+    };
+    let mut reply = Some(reply);
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open(name, SLOW, wishes, move |_| {
+        fake(reply.take().ok_or("started twice")?, lines.clone())
+    })?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    window.wish(Wish::Search(asked("old", Order::USUAL)))?;
+    while !asked_lines.recv_timeout(LIMIT)?.contains("old") {}
+    Ok((window, asked_lines, release))
+}
+
+/// The searches among the lines that were asked.
+fn searches(lines: &Receiver<String>) -> Vec<String> {
+    let lines = lines.try_iter();
+    lines.filter(|line| line.contains("\"search\"")).collect()
+}
+
+/// Nobody waits any more for the answer to a text that was typed over.
+#[test]
+fn a_busy_answer_is_not_asked_again_once_a_newer_search_waits() -> TestResult {
+    let (window, asked_lines, release) = held_up("overtaken")?;
+    window.wish(Wish::Search(asked("new", Order::USUAL)))?;
+    drop(release);
+    assert_eq!(window.list()?.asked.text, "new");
+    let searches = searches(&asked_lines);
+    assert!(
+        searches.len() == 1 && searches[0].contains("new"),
+        "{searches:?}"
+    );
+    Ok(())
+}
+
+/// Wishes that came while a search was asked again are done next, not at the next status,
+/// which can be half a minute away.
+#[test]
+fn what_was_wished_while_the_engine_was_busy_is_done_at_once() -> TestResult {
+    let (window, _asked_lines, release) = held_up("early")?;
+    window.wish(Wish::Problems(7))?;
+    window.wish(Wish::Search(asked("new", Order::USUAL)))?;
+    drop(release);
+    assert_eq!(window.list()?.asked.text, "new");
+    assert_eq!(window.status()?.problems, 7);
+    Ok(())
+}
+
+/// More rows are wished of the list on the screen: beside a new search the wish is void,
+/// and the new list begins with its first rows.
+#[test]
+fn more_rows_wished_beside_a_new_search_are_not_asked_for() -> TestResult {
+    let (window, _asked_lines, release) = held_up("more beside")?;
+    window.wish(Wish::Search(asked("new", Order::USUAL)))?;
+    window.wish(Wish::More)?;
+    drop(release);
+    let list = window.list()?;
+    assert_eq!(
+        (list.asked.text.as_str(), list.cause, list.limit),
+        ("new", Cause::Key, FIRST_ROWS)
+    );
+    Ok(())
+}
+
+/// A renewal that the engine refuses once is no end of the renewing: what is known of the
+/// list on the screen is kept, and the next change renews it.
+#[test]
+fn a_list_is_renewed_after_a_renewal_that_was_refused() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open("refused once", FAST, wishes, move |_| {
+        let (mut events, mut searches) = (0, 0);
+        let reply = move |line: &str| {
+            let is_search = line.contains("\"search\"");
+            (events, searches) = (events + 1, searches + usize::from(is_search));
+            Some(match (is_search, searches) {
+                (true, 2) => r#"{"error":"the search was stopped after 5 seconds"}"#.into(),
+                (true, _) => found_line(3, 3, limit_of(line)),
+                (false, _) => status_line(events),
+            })
+        };
+        fake(reply, lines.clone())
+    })?;
+    assert_eq!(window.list()?.cause, Cause::Again);
+    window.next(|news| matches!(news, News::Refused { .. }).then_some(()))?;
+    assert_eq!(window.list()?.cause, Cause::Renewed);
+    Ok(())
+}
+
 /// A code this window does not know changes nothing of what it does: the search is
 /// refused once, by the engine's words, and is not asked again.
 #[test]
@@ -787,4 +931,160 @@ pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
         made: Instant::now(),
         says_how_read: found.says_how_read,
     }))
+}
+
+/// The library's engine on a thread, which serves `root` and is found in `folder`. It ends
+/// when its root goes.
+fn serves(root: &Path, folder: &Path) -> Result<Connected, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let (their_input, our_end) = std::io::pipe().map_err(io)?;
+    let (our_output, their_output) = std::io::pipe().map_err(io)?;
+    let service = kojast::Service {
+        folder: folder.to_path_buf(),
+        bounds: kojast::Bounds::default(),
+        or_else: String::new(),
+    };
+    let watched = root.to_path_buf();
+    let spawned = thread::Builder::new().spawn(move || {
+        // Dropped: how it ended. The test sees what it needs in the news.
+        drop(kojast::watch_and_serve(
+            &watched,
+            None,
+            Some(Box::new(BufReader::new(their_input))),
+            their_output,
+            &service,
+            std::io::sink(),
+        ));
+    });
+    spawned.map_err(io)?;
+    let mut own = Own::without_process(Talk::over(our_end, our_output));
+    let hello = own.greet(Path::new("the library"))?;
+    Ok(Connected {
+        link: Link::Own(own),
+        engine: Engine {
+            root: hello.watching.0,
+            whose: Whose::Served,
+            note: None,
+            version: hello.version,
+            protocol: Some(hello.protocol),
+        },
+    })
+}
+
+/// Twenty times in a row, since what is looked for is a race: while the window asks its
+/// engine over its input, others ask it over its channel, and a second window takes it in
+/// place of starting one of its own.
+#[test]
+fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResult {
+    for round in 0..20 {
+        let folder = Folder::new(&format!("shared-{round}"))?;
+        let (root, service) = (folder.0.join("root"), folder.0.join("s"));
+        // The library serves only in a folder that nobody else can enter.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
+        }
+        std::fs::create_dir(&root)?;
+        std::fs::write(root.join("alpha.txt"), "one")?;
+        let places = Places {
+            service: Ok(service.clone()),
+            record: Some(folder.0.join("engines.json")),
+        };
+        assert_eq!(link::served_roots(&places), Vec::<PathBuf>::new());
+
+        let wishes = vec![Wish::Start(start()), Wish::Search(asked("a", Order::USUAL))];
+        let mut connected = Some(serves(&root, &service)?);
+        let connect = move |_: &Start| connected.take().ok_or("started twice".into());
+        let window = Window::open("shared", FAST, wishes, connect)?;
+        window.next(|news| matches!(news, News::Engine(_)).then_some(()))?;
+        for _ in 0..5 {
+            let answer = kojast::ask(&service, Some(&root), "status", LIMIT).answer;
+            assert!(answer.is_ok(), "{round}: {answer:?}");
+            window.status()?;
+        }
+        assert_eq!(link::served_roots(&places), [std::path::absolute(&root)?]);
+
+        // No program of this name is there: it is not started, since one serves.
+        let second = Start {
+            root: root.clone(),
+            program: folder.0.join("no-such-program"),
+            connect: Connect::Auto,
+        };
+        let connected = link::connect(&second, &places, &Stopper::default())?;
+        assert_eq!(connected.engine.whose, Whose::Served);
+        assert_eq!(connected.engine.protocol, Some(kojast::PROTOCOL));
+        assert!(matches!(connected.link, Link::Served(_)));
+    }
+    Ok(())
+}
+
+/// The window's own search for the folders that are served, on its thread.
+#[test]
+fn the_folders_that_are_served_are_told_when_they_are_wished_for() -> TestResult {
+    let window = Window::open("roots", SLOW, vec![Wish::Roots], |_| Err("none".into()))?;
+    let roots = window.next(|news| match news {
+        News::Roots(roots) => Some(roots),
+        _ => None,
+    })?;
+    assert_eq!(roots, ["made up"].map(PathBuf::from));
+    Ok(())
+}
+
+/// The library says that an engine speaks another protocol in words alone, and by those the
+/// window knows it: here they are the library's own, so that other words there turn this red.
+/// On Windows nobody can write to the file that an engine holds.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_engine_of_another_protocol_is_known_by_the_librarys_own_words() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("another-protocol")?;
+    std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
+    let (root, service) = (folder.0.join("root"), folder.0.join("s"));
+    std::fs::create_dir(&root)?;
+    let _engine = serves(&root, &service)?;
+    let file = std::fs::read_dir(&service)?
+        .filter_map(|item| Some(item.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|ending| ending == "engine"))
+        .ok_or("the engine has no file")?;
+    let mut says: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    says["protocol"] = (kojast::PROTOCOL + 1).into();
+    std::fs::write(&file, says.to_string())?;
+
+    let start = Start {
+        root: root.clone(),
+        program: folder.0.join("no-such-program"),
+        connect: Connect::Auto,
+    };
+    let places = Places {
+        service: Ok(service),
+        record: Some(folder.0.join("engines.json")),
+    };
+    let refused = link::connect(&start, &places, &Stopper::default()).err();
+    let refused = refused.ok_or("it was used")?;
+    for part in [
+        format!("version {} of the protocol", kojast::PROTOCOL + 1),
+        format!("version {}", kojast::PROTOCOL),
+        "Kojast did not start it and does not end it".into(),
+    ] {
+        assert!(refused.contains(&part), "{refused}");
+    }
+    Ok(())
+}
+
+/// A thread that waits for the answer of an engine that is not Kojast's has nothing that
+/// could be ended: it goes with the process.
+#[test]
+fn a_window_that_closes_does_not_wait_for_an_engine_that_is_not_kojasts() -> TestResult {
+    let (answers, answer) = channel::<String>();
+    let (say, closed) = channel();
+    let waits = thread::Builder::new().spawn(move || drop(answer.recv()))?;
+    thread::Builder::new().spawn(move || {
+        super::wait_at_most(Duration::from_millis(20), waits, &Stopper::default());
+        // Dropped: nothing. The other end is held below.
+        drop(say.send(String::new()));
+    })?;
+    closed.recv_timeout(LIMIT)?;
+    drop(answers);
+    Ok(())
 }

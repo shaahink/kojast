@@ -5,13 +5,14 @@
 //! left for the shell to do, since the update does no input and no output itself.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use kojast::View;
 
 use crate::engine::{News, Wish};
 use crate::listing::By;
 use crate::pace::Attention;
+use crate::platform::tray::Told;
+use crate::settings::{Kept, Place};
 
 /// What can be done with a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +94,32 @@ pub enum Message {
     AllProblemsWished,
     /// Something was done outside, and this is to be said of it.
     Said(String),
+    /// The window is at another place on the screen, or has another size.
+    Placed(Place),
+    /// The icon beside the clock.
+    Tray(Told),
+    /// The window was asked to close.
+    CloseWished,
+    /// The window is to be put away.
+    PutAway,
+    /// The text in the search box was selected, as `model.screen.presence` asks.
+    TextSelected,
+    /// A file or a folder was handed to the system.
+    Opened,
+    /// Whether closing puts the window away.
+    StaysInTray(bool),
+    /// Whether the window is put away when a file has opened.
+    LeavesAfterOpening(bool),
+    /// Whether Kojast is to be started at sign-in.
+    AtSignIn(bool),
+    /// Whether the system has it so.
+    IsAtSignIn(bool),
+    /// The engine is ended, if it is Kojast's own, and started again.
+    EngineAgain,
+    /// The settings could not be written, and why.
+    NotKept(String),
+    /// The window ends after this.
+    Ending,
     /// A script asks for a picture in this file.
     PictureWished(PathBuf),
     /// A script asks for what differs from run to run to be drawn as a fixed word.
@@ -102,12 +129,14 @@ pub enum Message {
 }
 
 /// What the shell does for the update.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Effect {
     /// Tell the engine's thread a wish.
     Ask(Wish),
     /// End an engine of the window's own now: the thread may be waiting for it.
     StopEngine,
+    /// End it, and any that is still to be started: Kojast ends.
+    EndEngine,
     /// Open this file or folder with its program.
     Open(PathBuf),
     /// Show it in its folder.
@@ -120,8 +149,24 @@ pub enum Effect {
     Close,
     /// Write what the window draws to this file.
     Picture(PathBuf),
-    /// Draw again after so long, though nothing has happened.
-    RedrawAfter(Duration),
+    /// Do not close, though it was asked for.
+    KeepOpen,
+    /// Hide the window: the icon brings it back.
+    Hide,
+    /// Make the window small, where nothing else would bring it back.
+    Minimize,
+    /// Show the window and give it the keyboard.
+    Show,
+    /// Bring the window to where it was the last time.
+    BackTo(Place),
+    /// What the icon says.
+    TraySays(String),
+    /// Have Kojast started at sign-in, or no longer.
+    AtSignIn(bool),
+    /// Write these settings to their file.
+    Keep(Box<Kept>),
+    /// Draw another frame at once, though nothing has happened.
+    Redraw,
     /// Write this line to the file of timings, if there is one.
     Log(String),
 }

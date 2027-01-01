@@ -1,0 +1,185 @@
+//! What was chosen, kept from one start to the next: one JSON file in the user's own folder of
+//! settings, or the one that `--settings` names.
+//!
+//! It is written through a file beside it and a rename, so that it is whole at every moment.
+//! A file that cannot be understood is never written over: somebody may have changed it by
+//! hand, and a mistake in it must not cost the rest.
+
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::args::{Args, Connect};
+use crate::format;
+use crate::listing::{By, Order};
+use crate::platform::folders;
+
+/// What is kept. A field that the file does not name has its usual value, and one that this
+/// program does not know is passed over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    /// The folder that is searched; empty while none was named.
+    pub root: String,
+    /// Which engine is used.
+    #[serde(with = "ConnectWord")]
+    pub connect: Connect,
+    /// The tidy view, in place of all.
+    pub is_tidy: bool,
+    /// The order of the list.
+    #[serde(with = "OrderWords")]
+    pub order: Order,
+    /// The name's share of the width that name and folder have together.
+    pub name_share: f32,
+    /// The panel about the index is open.
+    pub is_panel_open: bool,
+    /// Closing the window puts it away, where something can bring it back.
+    pub stays_in_tray: bool,
+    /// The window is put away when a file has opened.
+    pub leaves_after_opening: bool,
+    /// The key that shows the window from anywhere, such as `Ctrl+Alt+Space`; none if empty.
+    pub key_from_anywhere: String,
+    /// Where the window is, once it has been somewhere.
+    pub place: Option<Place>,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Kept {
+            root: String::new(),
+            connect: Connect::Auto,
+            is_tidy: false,
+            order: Order::USUAL,
+            name_share: 0.5,
+            is_panel_open: false,
+            // Where there is no icon to bring it back, the person is to choose it.
+            stays_in_tray: cfg!(windows),
+            leaves_after_opening: true,
+            key_from_anywhere: "Ctrl+Alt+Space".into(),
+            place: None,
+        }
+    }
+}
+
+/// Where the window is on the screen, in points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    /// Its corner at the top left, with its frame. Not every system says it.
+    pub at: Option<(f32, f32)>,
+    /// The size of its inside.
+    pub size: (f32, f32),
+    /// How many pixels a point has there.
+    pub scale: f32,
+    /// It fills the screen; the rest is then what it goes back to.
+    pub is_maximized: bool,
+}
+
+/// [`Connect`] as the file and the command line name it.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Connect", rename_all = "lowercase")]
+enum ConnectWord {
+    Auto,
+    Own,
+    Running,
+}
+
+/// [`By`] in lower case.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "By", rename_all = "lowercase")]
+enum ByWord {
+    Path,
+    Name,
+    Size,
+    Modified,
+}
+
+/// [`Order`], field by field.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Order")]
+struct OrderWords {
+    #[serde(with = "ByWord")]
+    by: By,
+    descending: bool,
+}
+
+/// The settings as a window starts with them.
+#[derive(Debug, Default, PartialEq)]
+pub struct Opened {
+    /// What was kept, or the usual.
+    pub kept: Kept,
+    /// Where the engines are noted that Kojast started: beside the settings, and there also
+    /// while those are broken. Without a place for settings there is none for these.
+    pub engines: Option<PathBuf>,
+    /// Where they are written from now on, if anywhere.
+    pub file: Option<PathBuf>,
+    /// Why they are not read, or not written, for a person.
+    pub wrong: Option<String>,
+}
+
+/// The file for a window that was started so: the one it names, else the user's own. A
+/// script has none unless it names one: what it does is not what the person chose.
+fn file_for(args: &Args) -> Result<Option<PathBuf>, String> {
+    match (&args.settings, &args.script) {
+        (Some(file), _) => Ok(Some(file.clone())),
+        (None, Some(_)) => Ok(None),
+        (None, None) => Ok(Some(folders::settings()?.join("settings.json"))),
+    }
+}
+
+/// The settings for a window that was started so.
+pub fn of(args: &Args) -> Opened {
+    match file_for(args) {
+        Ok(Some(file)) => Opened {
+            engines: Some(file.with_file_name("engines.json")),
+            ..open(file)
+        },
+        Ok(None) => Opened::default(),
+        Err(why) => Opened {
+            wrong: Some(format!("The settings are not kept: {why}.")),
+            ..Opened::default()
+        },
+    }
+}
+
+/// Reads the settings in `file`. If there is none they are the usual ones, and it is made
+/// when something is chosen. If it cannot be read or understood they are the usual ones too,
+/// a line says so, and it is left as it is.
+fn open(file: PathBuf) -> Opened {
+    let why = match std::fs::read_to_string(&file) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Opened {
+                file: Some(file),
+                ..Opened::default()
+            };
+        }
+        Err(e) => e.to_string(),
+        // Some editors begin a file with a mark of its encoding.
+        Ok(text) => match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+            Ok(kept) => {
+                return Opened {
+                    kept,
+                    file: Some(file),
+                    ..Opened::default()
+                };
+            }
+            Err(e) => e.to_string(),
+        },
+    };
+    let named = format::quoted(&file);
+    Opened {
+        wrong: Some(format!(
+            "The settings in {named} are not understood: {why}. This window has the usual ones, \
+             keeps nothing, and leaves that file as it is."
+        )),
+        ..Opened::default()
+    }
+}
+
+/// Writes the settings.
+pub fn write(file: &Path, kept: &Kept) -> io::Result<()> {
+    folders::write_whole(file, &serde_json::to_string_pretty(kept)?)
+}
+
+#[cfg(test)]
+pub mod tests;
