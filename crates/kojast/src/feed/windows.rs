@@ -36,7 +36,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use crate::lister::{list, with_stand_ins};
 use crate::walk::{is_gone, look};
 use crate::{Error, Kind};
-use calls::{Changes, id_of, open_to_ask, path_of};
+use calls::{Changes, heeds_case, id_of, open_to_ask, path_of};
 
 /// Bytes that one read can return, and so also what the system keeps between two reads
 /// (`what_is_kept_between_reads_has_the_size_of_the_first_read`).
@@ -85,7 +85,8 @@ pub struct Feed {
     looked_up: std::cell::Cell<usize>,
 }
 
-/// What is to be done about a folder in which short names went: see `Feed::look_again`.
+/// What is to be done about a folder in which short names went, or a name is that nobody can tell:
+/// see `Feed::look_again`.
 #[derive(Default)]
 struct Shortened {
     /// Whether all below it is to be read, and not the folder alone.
@@ -306,26 +307,29 @@ impl Feed {
         let units: Vec<u16> = name.encode_wide().collect();
         let parts = units.split(|unit| *unit == u16::from(b'\\'));
         let mut path = PathBuf::new();
-        let mut parts = parts.map(OsString::from_wide).peekable();
-        while let Some(part) = parts.next() {
-            let is_last = parts.peek().is_none();
-            if !is_one_name(&part) {
+        let parts = Vec::from_iter(parts.map(OsString::from_wide));
+        let last_short = parts.iter().rposition(|part| self.is_perhaps_short(part));
+        for (n, part) in parts.iter().enumerate() {
+            let is_last = n + 1 == parts.len();
+            if !is_one_name(part) {
                 // The folder's listing gives it a name that it can have here, names it as
                 // failed, and says when it is gone. Nothing below it is indexed, and what is
                 // written in it changes nothing.
                 let is_told = is_last && change != Change::Edited;
                 return is_told.then_some(Event::Name(path, Change::Touched));
             }
-            let is_known = self.known_short.contains(&part)
-                || self.known_short.len() >= MOST_NAMES && can_be_set(Path::new(&part));
-            if !is_known && !may_be_short(&part) {
-                path.push(part);
+            if !self.is_perhaps_short(part) {
+                let is_before_short = last_short.is_some_and(|last| n < last);
+                match is_before_short && !has_small(part) {
+                    true => path.push(self.folder_in_capitals(&path, part, is_settled)?),
+                    false => path.push(part),
+                }
                 continue;
             }
             if !is_last && self.gone_through.len() < MOST_NAMES {
                 self.gone_through.insert(part.clone());
             }
-            let whole = path.join(&part);
+            let whole = path.join(part);
             let now = self.real_name(&whole);
             if is_last && change == Change::Vanished {
                 // What the name still leads to is not what has lost it. Nor is it known who did if
@@ -337,14 +341,14 @@ impl Feed {
                     let there = self.real_name(&path.join(&was.0));
                     there.is_ok_and(|there| there == *was)
                 };
-                let was = was.filter(|was| was.0 == part || is_there(was));
+                let was = was.filter(|was| was.0 == *part || is_there(was));
                 // It was a real name if it was seen as one, or if the index has it as an entry and
                 // nothing has it now. Then this is an event like any other. A look for a short name
                 // can have found a new real one ahead of its record; but each that is found, and is
                 // not gone without a record, is taken for one record at the most, and the short
                 // name has a record too, so one is left over that finds none.
                 let is_real = match &was {
-                    Some((name, _)) => *name == part,
+                    Some((name, _)) => name == part,
                     None => is_settled(&whole) && now.is_err_and(|e| is_gone(&e)),
                 };
                 if is_real {
@@ -359,7 +363,7 @@ impl Feed {
                 // changed below another folder that had the name only reading all of it finds.
                 let gone = self.shortened.entry(path.clone()).or_default();
                 gone.in_depth |=
-                    self.gone_through.contains(&part) || self.gone_through.len() >= MOST_NAMES;
+                    self.gone_through.contains(part) || self.gone_through.len() >= MOST_NAMES;
                 // With such an entry, this may be about that, and what was seen to have the name
                 // can have lost it to another without a record. Then the next one is not about it.
                 gone.ask_all |= was.is_none() || is_settled(&whole);
@@ -395,6 +399,47 @@ impl Feed {
             return Some(Event::Name(path, Change::Unsure));
         }
         Some(Event::Name(path, change))
+    }
+
+    /// Whether a name can be a short one, by its form or by what was reported.
+    fn is_perhaps_short(&self, name: &OsStr) -> bool {
+        let is_known = self.known_short.contains(name)
+            || self.known_short.len() >= MOST_NAMES && can_be_set(Path::new(name));
+        is_known || may_be_short(name)
+    }
+
+    /// The name on the disk of the folder that a record calls `name`, if that is in capitals and a
+    /// short name follows it. Then its own name can have small letters
+    /// (`a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capitals`).
+    ///
+    /// Nothing if nobody can tell, and then `above`, where it is, is read with all below it: see
+    /// `look_again`. That is so if another folder there can have the same name in other letters
+    /// (`a_folder_that_heeds_case_is_reported_in_capitals_too`). Nothing too if it has gone, which
+    /// has an event of its own.
+    fn folder_in_capitals(
+        &mut self,
+        above: &Path,
+        name: &OsStr,
+        is_settled: &dyn Fn(&Path) -> bool,
+    ) -> Option<OsString> {
+        let whole = above.join(name);
+        let heeds_case = open_to_ask(&self.root.join(above)).and_then(|above| heeds_case(&above));
+        let real = match heeds_case {
+            Ok(true) => Err(io::Error::other("it can be one of several")),
+            // The index is as the disk was when the record was made.
+            Ok(false) if is_settled(&whole) => return Some(name.to_os_string()),
+            Ok(false) => self.real_name(&whole),
+            Err(e) => Err(e),
+        };
+        match real {
+            Ok((real, _)) => Some(real),
+            Err(e) => {
+                if !is_gone(&e) {
+                    self.shortened.entry(above.into()).or_default().in_depth = true;
+                }
+                None
+            }
+        }
     }
 
     /// The same event, about something new, or a touch of the nearest folder there is above it
@@ -583,11 +628,16 @@ fn is_of_short_form(name: &[u16]) -> bool {
 
 /// Whether the last name in `path` is as Windows reports a short name that was set by hand.
 fn can_be_set(path: &Path) -> bool {
-    let is_small = |unit: &u16| (u16::from(b'a')..=u16::from(b'z')).contains(unit);
     path.file_name().is_some_and(|name| {
         let units: Vec<u16> = name.encode_wide().collect();
-        is_of_short_form(&units) && !units.iter().any(is_small)
+        is_of_short_form(&units) && !has_small(name)
     })
+}
+
+/// Whether a name is surely not in capitals. Letters other than these are not looked at.
+fn has_small(name: &OsStr) -> bool {
+    let small = u16::from(b'a')..=u16::from(b'z');
+    name.encode_wide().any(|unit| small.contains(&unit))
 }
 
 /// By the rule of the listings, so that both take the same names for odd ones.
