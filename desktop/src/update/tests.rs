@@ -8,7 +8,7 @@ use kojast::View;
 
 use super::update;
 use crate::args::Connect;
-use crate::engine::answers::{Refusal, State};
+use crate::engine::answers::{Code, Refusal, State};
 use crate::engine::link::{self, Start, Whose};
 use crate::engine::tests::{list_of, seen_of};
 use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Wish};
@@ -1465,4 +1465,55 @@ fn the_folders_that_engines_serve_are_kept_for_the_first_page() {
         model.engine.served,
         ["made up"].map(std::path::PathBuf::from)
     );
+}
+
+/// A window whose box held `rep`, with 200 of its 1,000 rows, and then `next`, which the
+/// engine refuses.
+fn with_rows_that_stay(next: &str, code: Option<Code>) -> Result<Model, String> {
+    let now = Instant::now();
+    let mut model = model();
+    update(&mut model, Message::TextChanged("rep".into()), now);
+    let rows = News::List(list_of("rep", FIRST_ROWS, 1000)?);
+    update(&mut model, Message::News(rows), now);
+    update(&mut model, Message::TextChanged(next.into()), now);
+    let refused = News::Refused {
+        text: next.into(),
+        refusal: Refusal {
+            why: "a made-up refusal".into(),
+            code,
+        },
+    };
+    update(&mut model, Message::News(refused), now);
+    Ok(model)
+}
+
+/// The rows that stay after a refusal are of another search than the box holds: more rows
+/// wished for would be rows of the refused one.
+#[test]
+fn rows_that_stay_after_a_refusal_are_scrolled_without_a_question() -> TestResult {
+    let now = Instant::now();
+    for (next, code) in [("rep:", None), ("repo", Some(Code::Busy))] {
+        let mut model = with_rows_that_stay(next, code)?;
+        for last in [190, FIRST_ROWS - 1] {
+            let asked = update(&mut model, Message::RowsInView(Some(last)), now);
+            assert_eq!(asked, [], "{next}, row {last}");
+        }
+    }
+    Ok(())
+}
+
+/// Once the box again holds a search that is answered, its rows are scrolled as ever.
+#[test]
+fn an_answer_after_a_refusal_is_scrolled_as_before() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows_that_stay("rep:", None)?;
+    update(&mut model, Message::TextChanged("rep".into()), now);
+    let mut answer = list_of("rep", FIRST_ROWS, 1000)?;
+    answer.serial = 2;
+    update(&mut model, Message::News(News::List(answer)), now);
+    assert_eq!(
+        update(&mut model, Message::RowsInView(Some(190)), now),
+        [Effect::Ask(Wish::More)]
+    );
+    Ok(())
 }

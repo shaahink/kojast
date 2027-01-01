@@ -203,6 +203,11 @@ fn took(model: &Model, ui: &mut Ui) {
         );
 }
 
+/// What the hover of a refusal's line says of the rows below it.
+pub(super) fn hover(_model: &Model, _list: &List) -> &'static str {
+    "The rows below are still those of the search before it."
+}
+
 /// The lines that are there only when there is something to say: that the list comes
 /// from an index that was not whole, that the engine does not answer, and what of the text
 /// the engine takes as plain letters.
@@ -229,14 +234,14 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
         ui.colored_label(warn, text);
     }
     // With no list the refusal has the page in the middle.
-    if let (Some((text, refusal)), Some(_)) = (&results.refused, &results.list) {
+    if let (Some((text, refusal)), Some(list)) = (&results.refused, &results.list) {
         let asked = match refusal.code {
             Some(Code::Busy) => 1 + BUSY_ASKS_AGAIN,
             _ => 1,
         };
         let text = says::refused(text, refusal, asked);
         ui.add(Label::new(RichText::new(text).color(warn)).truncate())
-            .on_hover_text("The rows below are still those of the search before it.");
+            .on_hover_text(hover(model, list));
     }
     if let Some(why) = &results.unanswered {
         let text = format!("A question went without an answer: {why}. F5 asks again.");

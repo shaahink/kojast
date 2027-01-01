@@ -1088,3 +1088,102 @@ fn a_window_that_closes_does_not_wait_for_an_engine_that_is_not_kojasts() -> Tes
     drop(answers);
     Ok(())
 }
+
+/// A window whose engine has answered "f" with 200 of 50,000 rows and has then refused
+/// `next` with `refusal`, and every line it is asked from then on. It refuses `next` four times
+/// in all, and answers it after them. Each of its statuses says that the index has changed.
+fn refused_after_f(
+    name: &'static str,
+    tempo: Tempo,
+    next: &'static str,
+    refusal: &'static str,
+) -> Result<(Window, Receiver<String>), Box<dyn std::error::Error>> {
+    let (lines, asked_lines) = channel();
+    let (mut events, mut refused, mut rows) = (0, 0, plain(50_000));
+    let sought = format!(r#""search":"{next}""#);
+    let reply = move |line: &str| {
+        if line.contains(&sought) && refused <= BUSY_ASKS_AGAIN {
+            refused += 1;
+            return Some(refusal.to_string());
+        }
+        if line.contains("\"search\"") {
+            return rows(line);
+        }
+        events += 1;
+        Some(status_line(events))
+    };
+    let mut reply = Some(reply);
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open(name, tempo, wishes, move |_| {
+        fake(reply.take().ok_or("started twice")?, lines.clone())
+    })?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    window.wish(Wish::Search(asked(next, Order::USUAL)))?;
+    window.next(|news| matches!(news, News::Refused { .. }).then_some(()))?;
+    while asked_lines.try_recv().is_ok() {}
+    Ok((window, asked_lines))
+}
+
+const UNSUPPORTED: &str = r#"{"error":"a word with a colon is not built","code":"unsupported"}"#;
+
+/// More rows are wished of the list on the screen. Of a text that the engine refused there is
+/// no such list, whoever wishes: a scroll, or a script.
+#[test]
+fn more_rows_are_not_asked_of_a_text_that_was_refused() -> TestResult {
+    let (window, asked_lines) = refused_after_f("more refused", SLOW, "f:", UNSUPPORTED)?;
+    window.wish(Wish::More)?;
+    // The answer to a status comes after whatever was asked for the wish before it.
+    window.wish(Wish::Problems(7))?;
+    while window.status()?.problems != 7 {}
+    assert_eq!(searches(&asked_lines), [""; 0]);
+    Ok(())
+}
+
+/// The engine was too busy for "fo" and is free again: the rows of "f" that are scrolled are
+/// not swapped for a list of "fo".
+#[test]
+fn a_scroll_does_not_bring_the_list_of_another_search() -> TestResult {
+    const BUSY: &str = r#"{"error":"other large answers came first","code":"busy"}"#;
+    let (window, _asked_lines) = refused_after_f("more busy", SLOW, "fo", BUSY)?;
+    window.wish(Wish::More)?;
+    window.wish(Wish::Problems(7))?;
+    let brought = window.next(|news| match news {
+        News::List(list) => Some(Some((list.asked.text, list.cause))),
+        News::Status(seen) if seen.problems == 7 => Some(None),
+        _ => None,
+    })?;
+    assert_eq!(brought, None);
+    Ok(())
+}
+
+/// The rows that stay are a still picture: what changes on the disk has neither them nor the
+/// refused text asked for again.
+#[test]
+fn rows_that_stay_after_a_refusal_are_not_renewed() -> TestResult {
+    let (window, asked_lines) = refused_after_f("still", FAST, "f:", UNSUPPORTED)?;
+    for _ in 0..5 {
+        window.status()?;
+    }
+    assert_eq!(searches(&asked_lines), [""; 0]);
+    Ok(())
+}
+
+/// After a refusal the next search that is answered has its next rows as ever.
+#[test]
+fn more_rows_of_an_answer_after_a_refusal_are_its_own() -> TestResult {
+    let (window, asked_lines) = refused_after_f("answered", SLOW, "f:", UNSUPPORTED)?;
+    window.wish(Wish::Search(asked("fo", Order::USUAL)))?;
+    assert_eq!(window.list()?.limit, FIRST_ROWS);
+    window.wish(Wish::More)?;
+    let list = window.list()?;
+    assert_eq!(
+        (list.asked.text.as_str(), list.cause, list.limit),
+        ("fo", Cause::More, 2000)
+    );
+    assert!(
+        searches(&asked_lines)
+            .iter()
+            .all(|line| line.contains(r#""fo""#))
+    );
+    Ok(())
+}
