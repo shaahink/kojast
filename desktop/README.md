@@ -47,6 +47,9 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 - Another folder, or another way to use an engine, chosen in the window: the engine of the one before ends, also if it was still starting.
 - "Start the engine again" in the panel: the new one takes its place.
 - Another protocol: a window that needs another version of it replaces the engine that it finds.
+- No answer: a window with `--connect auto` that looks for the engine of its folder and could not ask it within 3 seconds ends it and starts another. So it does with one that still runs by `engines.json` while nobody serves the folder.
+- A start that went wrong: an engine that was just started, and whose output ends before its first line or begins with one that the window does not take.
+- A start again by itself: where the window took its engine for ended, the process is ended, if it still runs, before the next one is started.
 - The end of the window, for an engine that is not served (`--connect own`, a script).
 
 **Putting it away.** Esc puts the window away, whatever the box holds (it first closes the help or a menu, if one is open), and so does a file that has opened (a switch in the panel). On Windows there is an icon beside the clock: closing the window then hides it (a switch too), a click on the icon shows it again with its text selected, and its menu has the state of the index and Quit. **Ctrl+Alt+Space** shows the window from anywhere, and puts it away when it is in front; another key is `key_from_anywhere` in the settings, and an empty text is none. A key that another program holds is said in a line of the window.
