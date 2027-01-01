@@ -7,8 +7,8 @@ unless a hosted run is named beside it.
 
 **Where the chunk stands.** On `task/dk-c3`, over `phase-4` at `9477fb1`, in the draft pull
 request 150: W39 (`70becbc`), four repairs of what its second reader found (`67eb5eb`,
-`383fa0e`, `1da8876`, `cfb8382`; "W39-fix" below), DK-E6 (`f7101fd`) and DK-E2a (the commit
-`DK-C3: DK-E2a, ...`, named with its hosted runs under "DK-E2a" below). The reader's second
+`383fa0e`, `1da8876`, `cfb8382`; "W39-fix" below), DK-E6 (`f7101fd`) and DK-E2a (`bec34e2`,
+with its hosted runs under "DK-E2a" below). The reader's second
 look said **holds** at `e5c66b1`; its three small points are `cfb8382`. A finding is repaired in
 a new commit, `DK-C3: W39-fix, ...`; a pushed commit is never rewritten. `task/dk-c3-wip` is an
 older copy of W39 in pieces and is of no use any more.
@@ -18,11 +18,13 @@ older copy of W39 in pieces and is of no use any more.
 | W39: `kojast search` and `kojast status` through the client | Done, `70becbc`; read twice, `holds` |
 | The reader's findings, both looks | Repaired, each with a test seen red: "W39-fix" below. **Two things are said and not repaired:** a root that a person types on Windows is resolved on the disk (X-DK-C3-5), and a folder of engines on a share that does not answer is still told as "no engine" (X-DK-C3-6) |
 | DK-E6: `status` names the process and the scan's times | Done, `f7101fd`: "DK-E6" below |
-| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | Done, and **not yet read by a second reader:** "DK-E2a" below, with what ran where. What the reader is asked stands at its end |
+| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | Done, `bec34e2`, and **not yet read by a second reader:** "DK-E2a" below, with what ran where. What the reader is asked stands at its end |
+| **The window's hosted check at `bec34e2`** | **Red on the merge with today's `phase-4`, in one test, by the number 2 in one recorded picture;** green on the commit's own tree. Nothing under `desktop/` may be changed here, so it is the orchestrator's to decide: "DK-E2a", "The window's check" |
 | The lines outside tests | `tracker/phase-4/notes/DK-C3.md`: 1,626 for the chunk, of 1,080 expected; the stop line for the chunk is 2,160. DK-E2a has 390 of 350 expected (its stop line is 700) |
 | `tracker/phase-4/notes/DK-C3.md` | **At its forty lines.** A new row needs one taken out. The parser's own choices have no row there for that reason: "DK-E2a", "Decided" |
 
-**Next, in order:** (1) a second reader reads DK-E2a: it changes the protocol's number and how
+**Next, in order:** (0) the orchestrator decides how the window's recorded picture follows the
+number 2 ("DK-E2a", "The window's check"); (1) a second reader reads DK-E2a: it changes the protocol's number and how
 a text is read; a finding is repaired as `DK-C3: DK-E2a-fix, ...`; (2) before each push `git
 fetch origin` and `tools/outgoing.ps1`; no rebase, since the branch is pushed (the landing
 script rebases in its own clone); (3) the chunk stops before DK27 and W39-2, which need chunk 2
@@ -124,7 +126,9 @@ core's tests see it in a second.
 `NotBuilt` (what `Error::Query` holds for a search of a saved index). `kojast::Query` and
 `kojast::request` are as they were.
 
-**The medians of the quick look:** under "DK-E2a" below, with how rough they are.
+**The medians of the quick look:** under "DK-E2a" below, "The quick look", with how rough they
+are: the plain searches are 7 to 18 in a hundred slower than at the chunk's start, once, on a
+machine in use; under the fifth that stops a merge, and the cause is not named.
 
 **What is where (as of W39):**
 
@@ -406,8 +410,7 @@ fields. Nothing tests the text while a scan still runs (a line without its lengt
 
 ## DK-E2a
 
-One commit, `DK-C3: DK-E2a, ...`; its hash and its hosted runs are in the table at the end of
-this part. The design note N1 is built as written for its rules of reading 2 and 3; rule 1 (a
+One commit, `bec34e2`; its hosted runs are in the table at the end of this part. The design note N1 is built as written for its rules of reading 2 and 3; rule 1 (a
 folder) and the forms are told apart and refused by name.
 
 **What it gives.**
@@ -500,6 +503,8 @@ byte with their copies afterwards):
 
 **Not done, and not checked.**
 
+- **The window's hosted check is not green at this commit,** which the plan asks of it: "The
+  window's check" below. Not repaired.
 - **Linux was not run locally.** The hosted Linux jobs stand in (the table below).
 - **Nothing was measured on a quiet machine.** The quick look below is rough by the brief.
 - **A search of a saved index passes no code on** (above).
@@ -523,4 +528,53 @@ only for the window (nothing: `read` is printed by `kojast search`, the code by 
 |---|---|---|
 | Windows, locally, through the lock | The gate's format check, its two lint commands and its test command (`cargo test --locked --no-fail-fast -p kojast -p kojast-core -p xtask`), once: the library 194, the core 161, `tests/serve.rs` 20, `tests/client.rs` 8, `tests/watch.rs` 21, `tests/acceptance.rs` 35, `xtask` with the rules, the citations and the packages 151, the fact tests 62. Not the gate itself: no churn, no soak | Green. Red on the way: the core's random check of the blocks, whose made-up texts held a sign; two older tests of `tests/serve.rs` (above) |
 | Linux, locally | Not run | |
-| Hosted | Named in the rows below once each run has ended | |
+| Hosted, the pull request's quick gate of `bec34e2` | Run 53117075283 | Green, both systems |
+| Hosted, the integration tests 20 times (`-f run=tests-20`) | Run 53117134397 | Green, both systems |
+| Hosted, the full gate (`-f run=full-gate`) | Run 53117121408 | Green, both systems ("the gate is GREEN" in each job's log) |
+| Hosted, the window's check of `bec34e2` | Run 53117075291 | **Red in the two jobs of the merge, green in `every commit`:** below |
+
+**The window's check.** Run 53117075291 has three jobs. `every commit`, which builds and tests
+the window of this branch's own tree against this commit's engine, is green: that window passes
+over `read` and the new code, as the plan says. `window, linux` and `window, windows`, which
+test the pull request as merged into `phase-4` (at `ee54f77`, with chunk 1 of the window in it),
+are red in one test of 140, the same on both systems:
+
+    view::tests::each_designed_state_draws_its_recorded_picture
+    4-panel.png: pixels that differ: 45; the first at 989 across and 219 down, the last 228 down
+
+The cause [code, `phase-4` at `ee54f77`]: the state that this picture is drawn from names the
+engine's protocol as `kojast::PROTOCOL` (`desktop/src/view/tests.rs`, `with_an_engine`), the
+panel prints "protocol N" (`desktop/src/view/panel.rs`), and the recorded picture
+`desktop/tests/pictures/4-panel.png` holds the 1. So any commit of the engine that raises the
+number turns this picture red, and only a change under `desktop/` turns it green again: either
+the picture is recorded again in a tree that has both (`KOJAST_RECORD_PICTURES`, as the test's
+comment says), or the drawn state names a number of its own, so that no number of the engine
+is in a picture. Neither is this task's to make: nothing under `desktop/` is changed here, and
+this branch does not hold that tree (it is not rebased). The same state names the window's own
+version, so a rise of the version will do the same. **Not repaired; the orchestrator decides.**
+
+**The quick look** (plan, section 6), once, rough: the owner's machine was in use, and nothing
+was measured on a quiet machine. `pwsh tools/quick-look.ps1 -Builds 9477fb1,bec34e2 -Root <the
+code tree of the benchmarks>`, as a session through the lock, four rounds of 15 questions each,
+the builds made by `tools/measure.ps1 -Build`. The chunk's start against its last commit, so
+W39 and DK-E6 are in the difference too. Medians of the four rounds:
+
+| | The chunk's start, `9477fb1` | DK-E2a, `bec34e2` | Ratio |
+|---|---|---|---|
+| The first scan, s | 4.49 | 4.31 | 0.96 |
+| Private memory after it, MB | 59.73 | 59.62 | 1.00 |
+| A search with no match, ms | 0.65 | 0.72 | 1.11 |
+| `e`, the first 100 rows, ms | 1.72 | 2.03 | 1.18 |
+| `e` by size, 100 rows, ms | 3.41 | 4.02 | 1.18 |
+| `e` with `tidy`, 100 rows, ms | 7.00 | 7.51 | 1.07 |
+
+- **No question is worse by more than a fifth,** which is the line that stops a merge; two are
+  close to it, at 0.3 and 0.6 ms more.
+- **The cause is not named, and it is not known that there is one.** What DK-E2a adds to a
+  search is the same for every text: the reading of the text, one copy of `read`, and about 25
+  bytes of the line. The differences are not the same: 0.07 ms on the search with no match and
+  0.3 to 0.6 ms on those with rows. In each round the newer build was asked second; in the
+  first round it was the faster one on three of the four questions. So the figures do not tell a
+  slower search from the order within a round or from the machine.
+- **Not done:** a second take with the builds in the other order, which would tell; the brief
+  allows one. DK-O1, the optimising round, measures on a quiet machine.
