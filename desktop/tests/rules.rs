@@ -546,7 +546,8 @@ const APART: [Apart; 14] = [
 
 /// The forms of a fault that the second reader of chunk 1 found green, each beside the file it
 /// stands in. What no reading of texts can see is a line of the engine that is taken apart by
-/// hand, with no word of the protocol in it.
+/// hand, with no word of the protocol in it. And `use std as s;` or `use std::{self as s};` is
+/// left: `s::env` is then not seen, but nobody gives `std` another name by accident.
 const OTHER_FORMS: [(&str, &str); 17] = [
     ("view/top.rs", "use std::{env, process};"),
     ("view/top.rs", "use std::{\n    fmt,\n    env,\n};"),
