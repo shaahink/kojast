@@ -3,12 +3,59 @@
 Written by the builder of the chunk, and kept current with each commit. Nothing here is green
 unless a hosted run is named beside it.
 
-## For the next chunk
+## For whoever goes on (written 2027-01-01, when the builder's session was ended)
 
-**Where the work stands (2027-01-01):** the red tests of W39, DK-E6 and DK-E2a are on
-`task/dk-c3-red` (commit `d7bed11`), pushed alone; their hosted run is named below when it has
-ended. W39 is being written on `task/dk-c3` and is not pushed. DK-E6 and DK-E2a follow, one commit
-each. DK27 and W39-2 wait for chunk 2.
+**Nothing may be pushed to `task/dk-c3` that is not green.** The red run is read by the
+orchestrator (hosted run 53095680016 of `d7bed11` on `task/dk-c3-red`, pull request 148: the same
+18 tests red on both systems, no failure to compile, nothing else red), so pushing is allowed once
+a commit is clean. The work in progress is on `task/dk-c3-wip`, which is only a copy so that it is
+not on one disk alone: it is not the branch that lands, and it has no pull request.
+
+**Where W39 stands.** `task/dk-c3-wip` is `phase-4` at `8e30bea` and four commits: the notes, two
+of work in progress, and a last one that holds what was not checked yet. Before the first push to
+`task/dk-c3` they become one commit, `DK-C3: W39, ...`.
+
+| What | State |
+|---|---|
+| The client (`client.rs`, `client/reach.rs`, `client/unanswered.rs`), no thread in it | Written. Ran green on Windows, locally, before the last changes: `tests/client.rs` 6 of 6, `serve::` in the crate 32 of 32 with the 4 new ones, `tests/serve.rs` 14 of 14, `tests/serve_facts.rs` 10 of 10 with the new fact |
+| `kojast status`, and `kojast search` through the client (`main.rs`, `answer.rs`) | Written. `status_prints_the_state_the_entries_and_the_version` was green on Windows, locally, before the last changes |
+| The last changes: one `Question` in `main.rs` for the engine and the saved index; `reach::ask`; `client/unanswered.rs` cut out of `client.rs`; the documents and the README | **Not checked.** They were formatted; a run of the linter and of all tests on Windows was started and its result was not read. Run it again first |
+| Linux | **Nothing of W39 has run on Linux**, not even the linter (only the red branch was linted in the container). `serve/linux.rs` connects by `rustix` with a socket that never waits; the fact test `a_socket_that_never_waits_is_told_at_once_that_the_queue_is_full` has never run, and its count of 2 in the queue is what the kernel's code says, not yet seen |
+| The new tests 20 times in a row on each system | Not done |
+| The lines against the 600 expected | Not counted. `git diff --stat 8e30bea -- crates/kojast/src ':!crates/kojast/src/serve/tests.rs'` is the place to begin; `ask.rs` lost some 310 |
+| The draft pull request of `task/dk-c3` | Not opened: nothing is pushed there |
+| The W39 part of these notes, and the block in `tracker/phase-4/notes/DK-C3.md` | Not written beyond this head |
+
+**Next, in order:** (1) lint and all tests on Windows through `tools/slot.ps1`; (2) the same for
+Linux in the gate's container (`tools/gate.ps1 -System linux -Quick`), and repair what the fact
+test shows; (3) the tests of `rules.rs` and `citations.rs` in `xtask`: comments name fact tests in
+backticks, and `tests/client.rs` is on the list of files with a cfg; (4) the new tests 20 times on
+each system; (5) one commit, `tools/outgoing.ps1`, push to `task/dk-c3`, the draft pull request
+`DK-C3: the engine, its typed client and the question's form`, the hosted quick gate; (6) the
+check point to the orchestrator: the public surface as a list, what is for the window alone, how a
+deadline ends on each system, the lines; a second reader reads there. Then DK-E6 and DK-E2a, each
+its own commit, with their tests from the red branch (`git checkout task/dk-c3-red -- <file>` and
+take the test; the W39 tree left them out on purpose).
+
+**What W39 left out of the red branch's skeleton on purpose,** to come back with their tasks:
+`Report::process`, `scan_began`, `scan_ms` and their tests (DK-E6); `Reply::read`, `HowRead`,
+`Code::Unsupported`, and the tests of the signs, of `read` and of protocol 2 (DK-E2a).
+
+**Why `the_same_sign_in_quotes_is_searched_as_letters` is red on today's code,** though it reads
+like something that holds already: it does hold. Today's engine takes what stands in quotes as
+one word of plain letters, so `"!important"` finds the file and the totals are right. The test is
+red at its first text for one reason only: it also wants `read.words` in the answer, a field that
+DK-E2a adds (in the red log: left `Null`, right `["!important"]`). Its own subject is shown red by
+DK-E2a's deliberate fault, "a sign inside quotes is refused".
+
+**What `kojast status` prints** (so that no field is for the window alone): the state and the
+entries; complete or partial with the reasons and the paths; the root as typed and as on the
+disk (from the engine's first line); events applied, what waits, how often events were lost; the
+last marker; the engine's version and protocol. With `--json`, the engine's own line. What the
+command line does not print: the `code` of an error, only its words; a program reads it from
+`Why::Refused`.
+
+## For the next chunk
 
 **What is where (as W39 is being built; corrected when it is pushed):**
 
@@ -48,7 +95,12 @@ each. DK27 and W39-2 wait for chunk 2.
 
 ## W39
 
-Not pushed yet.
+Not pushed yet. Differs from the plan so far: `serve/windows_calls.rs` is not changed (its calls
+already take any pipe end opened for overlapped use); `README.md` names `kojast status` in one
+line, which the plan does not list; `xtask/tests/rules.rs` lists `tests/client.rs` (one line).
+`serve.rs` asks the engine that holds a place through `client/reach.rs`, not through `ask`.
+New fact tests: `the_clients_end_of_a_pipe_stops_waiting_at_its_time_too` (Windows, seen green
+locally), `a_socket_that_never_waits_is_told_at_once_that_the_queue_is_full` (Linux, not run yet).
 
 ## DK-E6
 

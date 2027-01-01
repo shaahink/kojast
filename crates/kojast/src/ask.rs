@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::channel::system;
 use crate::client::{Why, reach};
 
 /// Why there is no answer. As text it does not say what to do about it, nor which roots are
@@ -71,9 +70,7 @@ pub struct Asked {
 pub fn ask(folder: &Path, root: Option<&Path>, request: &str, give_up: Duration) -> Asked {
     let until = Instant::now() + give_up;
     let mut passed_over = Vec::new();
-    let answer = system::this_user()
-        .map_err(|e| Why::Failed(format!("who is asking? {e}")))
-        .and_then(|user| reach::exchange(folder, root, request, &user, until, &mut passed_over))
+    let answer = reach::ask(folder, root, request, until, &mut passed_over)
         .map(|(_, line)| line)
         .map_err(NotAnswered::from);
     Asked {

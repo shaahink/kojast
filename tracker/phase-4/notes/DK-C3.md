@@ -1,7 +1,7 @@
 ```
 task:     DK-C3
 status:   blocked: in work, W39 is being written; DK27 and W39-2 wait for chunk 2
-gated:    none yet   red: d7bed11, hosted run not ended yet
+gated:    none yet   red: d7bed11, hosted run 53095680016, red in the 18 new tests on both systems
 gate:     none yet
 lines:    not counted yet
 closes:   none

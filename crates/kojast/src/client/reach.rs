@@ -159,6 +159,18 @@ pub(crate) struct Engine {
     pub lines: Lines,
 }
 
+/// [`exchange`] for the user that this program runs as.
+pub(crate) fn ask(
+    folder: &Path,
+    root: Option<&Path>,
+    request: &str,
+    until: Instant,
+    passed_over: &mut Vec<String>,
+) -> Result<(Hello, Vec<u8>), Why> {
+    let user = system::this_user().map_err(|e| failed(format!("who is asking? {e}")))?;
+    exchange(folder, root, request, &user, until, passed_over)
+}
+
 /// Sends the line `request` to the engine of `root`, or to the only one if no root is named,
 /// and gives its first line and the line it answers, with its end. `user` is who the engine
 /// must belong to. For `passed_over` see [`running`].

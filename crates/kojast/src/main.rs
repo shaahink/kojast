@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime};
 
 use kojast::{
     Answered, Bounds, Client, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, OUTPUT_BUFFER,
-    PROTOCOL, Query, Question, Service, Sort, Unanswered, View, Why, load, save, search,
-    service_folder, status_text, unix_seconds, walk, watch, watch_and_serve,
+    PROTOCOL, Question, Service, Sort, Unanswered, View, Why, load, save, search, service_folder,
+    status_text, unix_seconds, walk, watch, watch_and_serve,
 };
 use kojast_core::fault;
 
@@ -101,12 +101,8 @@ enum Command {
         file: Option<PathBuf>,
     },
     Search {
-        query: String,
+        question: Question,
         json: bool,
-        sort: Sort,
-        limit: usize,
-        view: View,
-        problems: usize,
         source: Source,
     },
     Status {
@@ -258,12 +254,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             Err("--root asks an engine; it does not go with --saved or --index-file".into())
         }
         (Some("search"), root, Some(query)) => Ok(Command::Search {
-            query,
+            question: Question::new(query)
+                .sort(sort.unwrap_or(Sort::Path))
+                .limit(limit.unwrap_or(DEFAULT_LIMIT))
+                .view(view.unwrap_or(DEFAULT_VIEW))
+                .problems(problems.unwrap_or(DEFAULT_PROBLEMS)),
             json,
-            sort: sort.unwrap_or(Sort::Path),
-            limit: limit.unwrap_or(DEFAULT_LIMIT),
-            view: view.unwrap_or(DEFAULT_VIEW),
-            problems: problems.unwrap_or(DEFAULT_PROBLEMS),
             source: if saved || file.is_some() {
                 Source::Saved(file)
             } else {
@@ -311,25 +307,13 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             write!(out, "{}", status_text(&index, now))?;
         }
         Command::Search {
-            query,
+            question,
             json,
-            sort,
-            limit,
-            view,
-            problems,
             source,
         } => {
-            let query = Query {
-                text: &query,
-                sort,
-                limit,
-                view,
-                problems,
-            };
+            let sort = question.query().sort;
             let file = match source {
                 Source::Engine(root) => {
-                    let question = Question::new(query.text).sort(sort).limit(limit);
-                    let question = question.view(view).problems(problems);
                     let answered = told(client(root)?.search(&question))?;
                     if json {
                         out.write_all(answered.line())?;
@@ -342,7 +326,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             };
             let index = load(&file)?;
             let now = unix_seconds(SystemTime::now())?;
-            let answer = search(&index, &query, now)?;
+            let answer = search(&index, &question.query(), now)?;
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
             if json {
                 answer.write_json(&mut out)?;

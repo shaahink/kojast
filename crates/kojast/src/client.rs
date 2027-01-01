@@ -5,7 +5,6 @@
 //! answers one question for each connection, so each question makes its own (`reach.rs`), on
 //! the thread that asks and with one deadline for all of it.
 
-use std::fmt;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -13,14 +12,15 @@ use std::time::{Duration, Instant};
 use kojast_core::{Query, Sort, View};
 use serde::de::DeserializeOwned;
 
-use crate::channel::system;
 use crate::protocol::{
-    Code, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, Reply, Report, Request,
-    SearchRequest, StatusRequest, refusal_in,
+    DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, Reply, Report, Request, SearchRequest,
+    StatusRequest, refusal_in,
 };
 
-#[path = "client/reach.rs"]
 pub(crate) mod reach;
+mod unanswered;
+
+pub use unanswered::{Refused, Unanswered, Why};
 
 /// Asks the engines that are found in one folder.
 #[derive(Clone, Debug)]
@@ -66,13 +66,8 @@ impl Client {
     fn ask<T>(&self, request: &Request) -> Result<Answered<T>, Unanswered> {
         let until = Instant::now() + self.give_up;
         let mut passed_over = Vec::new();
-        let asked = system::this_user()
-            .map_err(|e| Why::Failed(format!("who is asking? {e}")))
-            .and_then(|user| {
-                let (folder, root) = (&self.folder, self.root.as_deref());
-                let line = request.line();
-                reach::exchange(folder, root, &line, &user, until, &mut passed_over)
-            })
+        let (folder, root) = (&self.folder, self.root.as_deref());
+        let asked = reach::ask(folder, root, &request.line(), until, &mut passed_over)
             .and_then(|(engine, line)| refused(&line).map(|()| (engine, line)));
         match asked {
             Ok((engine, line)) => Ok(Answered {
@@ -81,7 +76,7 @@ impl Client {
                 passed_over,
                 holds: PhantomData,
             }),
-            Err(why) => Err(Unanswered { why, passed_over }),
+            Err(why) => Err(Unanswered::new(why, passed_over)),
         }
     }
 }
@@ -90,7 +85,7 @@ impl Client {
 fn refused(line: &[u8]) -> Result<(), Why> {
     match refusal_in(line) {
         Ok(None) => Ok(()),
-        Ok(Some((words, code))) => Err(Why::Refused(Refused { words, code })),
+        Ok(Some((words, code))) => Err(Why::Refused(Refused::new(words, code))),
         Err(e) => Err(not_understood(&e)),
     }
 }
@@ -183,10 +178,8 @@ impl<T> Answered<T> {
 
 impl<T: DeserializeOwned> Answered<T> {
     fn read_as(&self) -> Result<T, Unanswered> {
-        serde_json::from_slice(&self.line).map_err(|e| Unanswered {
-            why: not_understood(&e),
-            passed_over: self.passed_over.clone(),
-        })
+        let read = serde_json::from_slice(&self.line);
+        read.map_err(|e| Unanswered::new(not_understood(&e), self.passed_over.clone()))
     }
 }
 
@@ -202,92 +195,6 @@ impl Answered<Report> {
     /// The answer, read; see [`Answered::<Reply>::read`].
     pub fn read(&self) -> Result<Report, Unanswered> {
         self.read_as()
-    }
-}
-
-/// A question that got no answer.
-#[derive(Debug)]
-pub struct Unanswered {
-    why: Why,
-    passed_over: Vec<String>,
-}
-
-impl Unanswered {
-    /// Why there is none.
-    pub fn why(&self) -> &Why {
-        &self.why
-    }
-
-    /// As [`Answered::passed_over`].
-    pub fn passed_over(&self) -> &[String] {
-        &self.passed_over
-    }
-}
-
-impl fmt::Display for Unanswered {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.why.fmt(f)
-    }
-}
-
-impl std::error::Error for Unanswered {}
-
-/// Why a question got no answer. As text it does not say what to do about it, nor which roots
-/// are served: who shows it knows how it can be asked again.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Why {
-    /// No engine runs, or none for this root.
-    NoEngine {
-        /// The root that was asked for, if one was.
-        asked: Option<PathBuf>,
-        /// The roots that are served.
-        served: Vec<PathBuf>,
-    },
-    /// No root was named, and these are served.
-    WhichRoot(Vec<PathBuf>),
-    /// The engine gave an error in place of an answer.
-    Refused(Refused),
-    /// The time for the question ran out. The engine may have been sending its answer: what
-    /// had come of it is dropped, since a part of an answer is none.
-    TimedOut(String),
-    /// An engine is there, or may be, and this went wrong.
-    Failed(String),
-}
-
-impl std::error::Error for Why {}
-
-impl fmt::Display for Why {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Why::NoEngine { asked: None, .. } => write!(f, "no engine is running"),
-            Why::NoEngine {
-                asked: Some(asked), ..
-            } => write!(f, "no engine is running for {asked:?}"),
-            Why::WhichRoot(_) => write!(f, "several engines are running"),
-            Why::Refused(refused) => write!(f, "the engine could not answer: {}", refused.words),
-            Why::TimedOut(why) | Why::Failed(why) => write!(f, "{why}"),
-        }
-    }
-}
-
-/// The error an engine gave in place of an answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refused {
-    words: String,
-    code: Option<Code>,
-}
-
-impl Refused {
-    /// The engine's words, for people. They can change from one engine to the next.
-    pub fn words(&self) -> &str {
-        &self.words
-    }
-
-    /// What kind of error it is, for a program. `None` if the engine names none, or one that
-    /// this program does not know.
-    pub fn code(&self) -> Option<Code> {
-        self.code
     }
 }
 

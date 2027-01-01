@@ -35,7 +35,7 @@ It rises by one when one side is from before the change, the other from after it
 | The same, but the old fields are misread without it, such as a unit or a mark that an answer is cut | Yes |
 | The same, but at the top of an answer and named `error` | Yes: a client takes the answer for an error |
 | A new word in a field that is there, such as another `state`, `reasons` or `kind` | Yes: `kojast search` refuses the answer |
-| Other words in an error | No: they are for people, and a program reads `code` (below). A known debt: until task W39 the desktop window still reads the words "the answer would be larger than" (`is_too_large` in `desktop/src/answers.rs`), so who changes those changes the window too |
+| Other words in an error | No: they are for people, and a program reads `code` (below). The library's client gives the `code` out as a type (`Code`, since W39). A known debt: until the desktop window asks through that client (DK27) it still reads the words "the answer would be larger than" (`is_too_large` in `desktop/src/answers.rs`), so who changes those changes the window too |
 | A new `code`, or a `code` for an error that had none | No: see below |
 | A `code` taken away, renamed or given another meaning | Yes |
 
@@ -47,7 +47,7 @@ Tests in `protocol.rs`: `a_first_line_with_or_without_the_version_is_read_by_bot
 
 - **An engine** names its version and the protocol's number in its file, in its first line and in the answer to `status`. It names no features there. `kojast --version` does, for every build for a check; on the error stream of `kojast watch` only a build with a deliberate fault says what it is.
 - **A client that finds another protocol** asks nothing and names the version and the protocol's number of both sides. An engine that does not name its version, 0.1.0 or a first build of 0.2.0-dev, is named as such.
-- **With the same protocol nothing is said,** also if the versions differ: the two understand each other. The answer to `status` tells it, but no command of `kojast` asks for that: a program does, over the pipe or socket or on the input of `kojast watch`. So a client asks an engine that does not name its version, and an older client asks one that does.
+- **With the same protocol nothing is said,** also if the versions differ: the two understand each other. The answer to `status` tells it, and `kojast status` prints it: the engine's version and the protocol's number, as the engine says them. So a client asks an engine that does not name its version, and an older client asks one that does.
 - **Not built, the desktop window:** it shows its own version and, once connected, the engine's version and protocol. It already refuses an engine of another protocol and names both numbers.
 
 ## Making a release
