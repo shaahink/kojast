@@ -11,8 +11,8 @@ pub fn shows(at: (f32, f32), size: (f32, f32)) -> bool {
     windows_calls::shows(at, size)
 }
 
-/// On Linux the window's manager has the last word: on X11 it brings a window that lies
-/// beside every screen back to one, and on Wayland no program can place a window at all.
+/// Linux is not asked: the window's manager has the last word there. What one on X11 does with
+/// a place beside every screen was not tried; on Wayland no program can place a window.
 #[cfg(not(windows))]
 pub fn shows(_at: (f32, f32), _size: (f32, f32)) -> bool {
     true
