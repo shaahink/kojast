@@ -58,8 +58,9 @@ impl Hello {
         self.protocol
     }
 
-    /// The version of the engine's program, for showing. `None` from an engine before 0.2.0,
-    /// which speaks the same protocol and does not say it.
+    /// The version of the engine's program, for showing. `None` from an engine that does
+    /// not say it: 0.1.0 and the first builds of 0.2.0-dev. They speak protocol 1, so this
+    /// client asks none of them.
     pub fn version(&self) -> Option<&str> {
         self.version.as_deref()
     }
@@ -999,7 +1000,8 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     /// The first line of 0.1.0 had no `version`, and its client reads the line as this older
-    /// form of `Hello`: neither refuses the other, so the protocol's number stays.
+    /// form of `Hello`. Each can read the other's line, so the field alone did not raise the
+    /// protocol's number. Since protocol 2 the two refuse each other by that number.
     #[test]
     fn a_first_line_with_or_without_the_version_is_read_by_both_sides() -> TestResult {
         #[derive(Deserialize)]
@@ -1026,7 +1028,7 @@ mod tests {
     }
 
     /// A client from before 0.2.0 reads the answer to `status` as this, and passes over the two
-    /// new fields: the protocol's number stays.
+    /// new fields, so these alone did not raise the protocol's number.
     #[test]
     fn a_status_that_names_the_version_is_read_by_an_older_client() -> TestResult {
         #[derive(Deserialize)]
