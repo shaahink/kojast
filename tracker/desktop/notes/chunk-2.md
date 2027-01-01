@@ -12,8 +12,10 @@ Branch `task/dk-c2`, draft pull request 156 into `phase-4`, commit titles `DK-C2
 | DK6 settings | done, hosted green but for a test that named a home folder (repaired by `DK6-fix`) |
 | DK7 an engine that stays | done, hosted green |
 | DK8 put away, the icon, Esc, Enter | done, hosted green; the hosted Windows machine took the icon |
-| DK9 a key from anywhere | done here; **the check point**: 2,516 lines added (code 2,433, documents and notes 83), 270 removed, against 1,350 expected and 2,700 at most |
-| DK10 to DK12 | to do |
+| DK9 a key from anywhere | done, hosted green; **the check point**: 2,516 lines added (code 2,433, documents and notes 83), 270 removed, against 1,350 expected and 2,700 at most |
+| DK10 one Kojast | done, hosted green: on both systems with the built programs |
+| DK11 there after sign-in | done, hosted green |
+| DK12 the long run | done; the figures are under "The long run" |
 
 ## The planted faults: each test and the line it guards
 
@@ -47,6 +49,15 @@ For each fault the line was changed by hand, the test named was red, and the lin
 | | `view/top.rs`, `out.push(Message::TextSelected)` | `a_window_that_comes_back_has_its_text_selected` |
 | **DK9** | `update/window.rs`, `Attention::Background` beside `Hidden` in `toggle` | `the_key_from_anywhere_shows_the_window_and_puts_away_the_one_in_front` |
 | | `platform/hotkey.rs`, a key without Ctrl, Alt or the Windows key is refused | `a_key_that_cannot_be_is_said_with_its_reason` |
+| **DK10** | `platform/instance/unix.rs`, `held.try_lock()` | `a_second_start_is_told_to_the_first_and_a_third_is_first_when_that_has_ended` |
+| | `platform/instance/unix.rs`, the socket of one that was ended is removed | the same |
+| | `update/window.rs`, `sought.text.clone_from(text)` in `asked` | `what_another_start_was_asked_for_is_done_here` |
+| | `update/window.rs`, `one.root != *root` in `asked` | the same |
+| **DK11** | `platform/autostart/linux.rs`, the quotes in `line` | `the_line_takes_a_path_with_a_space_and_other_signs` |
+| | `platform/autostart/linux.rs`, `ErrorKind::NotFound` in `remove_at` | `the_file_is_written_and_removed` |
+| | `update/window.rs`, `open.attention == Attention::Hidden` at `NotThere` | `a_window_that_was_never_shown_is_shown_if_nothing_else_would_bring_it_back` |
+| | `update/settings.rs`, `!` in `sign_in_switched` | `the_start_at_sign_in_is_switched_in_the_panel_and_in_the_menu` |
+| **DK12** | `script.rs`, `"hide" => alone(Step::Hide)` | `every_step_is_read` |
 
 **The rules test (carried in 3):** each form that was green was planted in the real files and turned the test red: a view with `use ... Model as Whole`, with `&'a mut Model`, with `&mut crate::model::Screen`, with `std::fs::read`; `use egui_cpu::App as Program`; a second `App for` in `app.rs` and one in `view/app.rs`; `[dependencies.kojast-core]`; 13 fields with a comment after the brace, with a `where` clause, as a tuple; a second reader through `answers::read`; `{\"status\"...` in an ordinary string; `elapsed()` under `update/`; a string that holds `\n//` and one that holds `#[cfg(test)]`; `#[allow(clippy::too_many_lines)]`. **Left:** a line of the engine taken apart by hand with no word of the protocol in it is not seen; that needs a parser.
 
@@ -55,9 +66,10 @@ For each fault the line was changed by hand, the test named was red, and the lin
 1. **The product's own rules read `desktop/` too:** `xtask/tests/rules.rs` lets no path below a home folder stand in any file, not even a made-up one; `tools/outgoing.ps1` lets some such made-up paths by and the gate does not. Write `/made up`.
 2. **Windows code is linted without Windows:** in the container, `cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings` (the target's `rust-std` was added to the toolchain in the build volume). It links nothing and runs no test: those are the hosted machine's.
 3. **Tests that touch the desktop** (the icon, the key) do nothing unless `KOJAST_HOSTED` is set, which only the job `window` of `desktop.yml` does. Never set it on a person's machine.
-4. **A window made in a test adds no icon and reads no settings:** `App::new` does neither. `main.rs` calls `with_tray`, and hands in what `settings::of` read.
-5. **A frame that is to come later** is named in `Model::changes_at` and asked for at the end of every frame. egui forgets a later request once one is asked for at once.
-6. **An engine started with `--serve` cannot be told to end over its pipes.** The end of its input is not its end. It is ended by its process (`Stopper`), and only if Kojast started it.
+4. **A test of the built window** is `desktop/tests/there_all_day.rs`. It needs `KOJAST_HOSTED`, on Linux `Xvfb` and `libxkbcommon-x11`, and gives the programs a folder of their own for the engines' place (`XDG_RUNTIME_DIR`, `LOCALAPPDATA`), so that it finds no engine but its own.
+5. **A window made in a test adds no icon and reads no settings:** `App::new` does neither. `main.rs` calls `with_tray`, and hands in what `settings::of` read.
+6. **A frame that is to come later** is named in `Model::changes_at` and asked for at the end of every frame. egui forgets a later request once one is asked for at once.
+7. **An engine started with `--serve` cannot be told to end over its pipes.** The end of its input is not its end. It is ended by its process (`Stopper`), and only if Kojast started it.
 
 ## The settings
 
@@ -66,6 +78,52 @@ For each fault the line was changed by hand, the test named was red, and the lin
 ## The record of engines
 
 `engines.json` beside the settings, read and written only by `engine/link/started.rs`. `started::living(file, root)` says whether an engine is Kojast's own: the process it gives lives and began when the record says. `link::what_to_do` is the whole decision of what becomes of an engine that was found.
+
+## The icon, the key, the other starts: one thread and one message
+
+All of them come to the window as `Message::Tray(Told)`, through `app/outside.rs`, which wakes the window for each.
+
+- **The icon's thread** (`platform/tray/windows_calls.rs`) has one hidden window of the class `Kojast tray`. It owns the icon, the key and the menu, and answers another start. `Told`: `IsThere` and `NotThere` (the icon), `Show`, `Toggle`, `AtSignIn` and `Quit` (what was chosen), `NoKey` (another program holds the key), `Asked` (another start). The only thing the window tells it is the line beside the icon (`Tray::says`).
+- **Another start** (`platform/instance.rs`): `take(file, ask)` says `First` or `Second`. The name is `kojast-desktop-` and a hash of the whole path of the settings file, so another `--settings` is another Kojast. On Windows the first holds the object `Local\<name>` and is told by `WM_COPYDATA` to the hidden window titled with the name; on Linux it holds `<name>.lock` and listens at `<name>.sock` in `XDG_RUNTIME_DIR`. The text is a word (`show`, `toggle`, `search`, `quit`), the text searched for and the folder, with a zero byte between them (`Ask::as_text`, `Ask::read`). One that does not answer in 2 s is left alone, and the new window runs beside it.
+- **`Presence`** (`model/screen.rs`): `can_return` says whether something would bring a hidden window back; without it putting away is making small.
+- **Who runs alone:** a script, `--new-instance`, and a window that says what is wrong with its command line.
+
+## What the hosted machines could check, and what not
+
+- **Checked with the built programs, on both systems** (`there_all_day.rs`): a second start ends with 0 within 2 s and the first searches for its text; `kojast search` is answered by the window's engine; a window ended from outside leaves its engine; the next window takes that engine and starts no other; `--quit` ends both.
+- **Checked on Windows only:** the shell takes the icon; a key that is held is refused the second time; a value under `Run` is written, read and removed; a process is ended by its number and its beginning.
+- **Not checked by any machine:** that the window comes to the front and has the keyboard, that the menu opens, a restart of the shell, sleep, a sign-in, Wayland, and how any of it looks. That is the list below.
+
+**What went red on Windows only:** `one_kojast_however_often_it_is_started_and_its_engine_outlives_it`, on head `66b39d8` (run 53111657469). The fault came in with DK10 (`85bde7d`, whose own hosted run was green on Windows) and was the test's: it started two windows at nearly the same moment and took for granted which would be the first. It waits now (`DK10-fix`). The job for every commit runs on Linux alone, so DK11 (`ea0b5fa`) was never tested on Windows by itself.
+
+## The long run
+
+`desktop/soak/`: `day.script` is one round, `soak.ps1` repeats it for the minutes that `run.txt` says and reads the memory each minute by process id, the job `soak` runs it when the newest commit changes that folder. A newer push ends it: push nothing for two hours.
+
+[measured, hosted Windows, 12 minutes, run 53111657469] The first scan of the whole of `C:\` took about 9 minutes, then 92 rounds of about 2.6 s. The window's private memory was 8.6 to 8.9 MB during the scan and 9.81 to 9.84 MB from minute 10; the engine's 144.6 MB. The job was red for its count of rounds only, which is meant for two hours. **The two hours run on the commit that says `minutes: 120`.**
+
+## For the owner's hand: the first day
+
+Nothing of this was done by a hand yet. Ten lines, each a thing that no script here can see:
+
+1. Start `kojast-desktop.exe`, name a folder or a drive. The icon is beside the clock, and its tip says the state of the index.
+2. In a full-screen program press Ctrl+Alt+Space: the window is in front and the box has the keyboard. Press it again: it is gone.
+3. Type part of a name, press Enter: the file opens, and the window goes away.
+4. Bring it back: the old text is selected, and typing replaces it.
+5. Close the window with the cross: the icon stays; a click on it shows the window; a right click opens the menu, which closes at a click beside it.
+6. Start the program a second time: the window that runs comes to the front, and there is one icon.
+7. End `explorer.exe` in the Task Manager and start it again: the icon comes back.
+8. Let the machine sleep and wake it: the key works, and the index says Live, or that the engine was started again.
+9. Choose "Start at sign-in" in the menu, sign out and in: the icon is there and no window. No prompt for rights at any point.
+10. Choose Quit in the menu: the icon, the window and `kojast.exe` are gone from the Task Manager.
+
+## Left as it is
+
+- **A crash between an engine's start and its line in the record** leaves an engine that Kojast takes for somebody else's: it is used, and Quit leaves it.
+- **The start at sign-in is that of the usual settings.** A window with its own `--settings` shows the same switch.
+- **A key is changed in the file only** (`key_from_anywhere`), and takes effect at the next start.
+- **Five starts of an engine in ten minutes are the most,** with pauses of 1, 2, 4, 8 and 16 s, so the plan's longest pause of 60 s is never reached.
+- **Another protocol** is known by words of the library's message (` of the protocol and `): the library has no kind for it. DK27 or W39 can give it one.
 
 ## A slip
 

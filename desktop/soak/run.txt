@@ -1,5 +1,6 @@
 The job `soak` of desktop.yml runs when the newest commit of a pull request changes a
 file of this folder. To run it again, write the date and the reason here.
 
-minutes: 12
+minutes: 120
 2027-01-01: the first try, short, to see that the job itself works.
+2027-01-01: the two hours. The short one worked: the first scan took 9 of its 12 minutes.
