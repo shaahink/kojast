@@ -334,8 +334,10 @@ fn a_note_has_the_frame_that_ends_it() -> TestResult {
     Ok(())
 }
 
-/// What was chosen is there at the next start. Both windows have a file of the test's own,
-/// and neither starts an engine: what the window wishes for reaches nobody.
+/// What was chosen is there at the next start, and the window where it was. Both windows
+/// have a file of the test's own. Neither starts an engine: what the first wishes for
+/// reaches nobody, and the second looks for the folder that the first has kept, which is not
+/// there.
 #[test]
 fn a_second_start_shows_the_window_as_it_was_left() -> TestResult {
     let folder = Folder::new("second-start")?;
@@ -345,6 +347,10 @@ fn a_second_start_shows_the_window_as_it_was_left() -> TestResult {
         ..Args::default()
     };
     let mut first = shown_with(settings::of(&args()));
+    let at = |x, y| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(900.0, 500.0));
+    first.window.outer_rect = Some(at(40.0, 20.0));
+    first.window.inner_rect = Some(at(40.0, 20.0));
+    first.window.native_pixels_per_point = Some(1.5);
     first.with_rows()?;
     first.app.send(Message::ViewToggled);
     first.app.send(Message::ColumnChosen(By::Size));
@@ -357,7 +363,17 @@ fn a_second_start_shows_the_window_as_it_was_left() -> TestResult {
     first.app.send(Message::NameShare(0.375));
     egui_cpu::App::on_exit(&mut first.app, &first.ctx);
 
-    let second = shown_with(settings::of(&args()));
+    let mut second = shown_with(settings::of(&args()));
+    // Made by the system wherever it likes, and brought back to the same pixels.
+    second.window.outer_rect = Some(at(0.0, 0.0));
+    second.window.inner_rect = Some(at(0.0, 0.0));
+    second.frame(Vec::new());
+    let moved = egui::ViewportCommand::OuterPosition(egui::pos2(60.0, 30.0));
+    assert!(second.commands.contains(&moved), "{:?}", second.commands);
+    let place = |shown: &Shown| shown.app.model.settings.kept.place;
+    assert_eq!(place(&second), place(&first));
+    second.frame(Vec::new());
+    assert!(!second.commands.contains(&moved), "moved twice");
     let (was, is) = (&first.app.model, &second.app.model);
     let chosen = |search: &Search| (search.view, search.order, search.connect);
     assert_eq!(chosen(&is.search), chosen(&was.search));

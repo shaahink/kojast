@@ -6,4 +6,5 @@ pub mod hotkey;
 pub mod instance;
 pub mod open;
 pub mod process;
+pub mod screens;
 pub mod tray;

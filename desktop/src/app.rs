@@ -108,7 +108,8 @@ impl App {
         let is_away = args.starts_away(&settings.kept.root);
         let search = sought(args, &settings.kept);
         let starts = !search.root_text.is_empty() && message.is_none();
-        let (opens_panel, file) = (settings.kept.is_panel_open, settings.file.clone());
+        let opens_panel = settings.kept.is_panel_open;
+        let outside = Outside::new(settings.file.clone(), settings.kept.place);
         let now = Instant::now();
         let mut app = App {
             model: Model::restored(search, message, settings),
@@ -119,7 +120,7 @@ impl App {
             log,
             worker,
             script,
-            outside: Outside::new(file),
+            outside,
             arrived: Vec::new(),
             frame_began: now,
             last_frame: now,
@@ -278,7 +279,12 @@ impl App {
         }
         let attention = Attention::of(viewport.visible(), viewport.focused);
         self.send(Message::Attention(attention));
-        if let Some(place) = place::of(&viewport, self.model.settings.kept.place) {
+        if let Some(place) = self.outside.goes_to.take() {
+            // Where the system put the window is no place to keep.
+            for command in place::back_to(place, ui.ctx().pixels_per_point()) {
+                ui.ctx().send_viewport_cmd(command);
+            }
+        } else if let Some(place) = place::of(&viewport, self.model.settings.kept.place) {
             self.send(Message::Placed(place));
         }
         self.send(Message::FrameBegan);
