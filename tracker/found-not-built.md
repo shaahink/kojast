@@ -136,7 +136,63 @@ Two things found about 1.5:
 - **Issue 128, Windows:** a file saved through a short path can be missing for good under `complete` and `live` [measured]. Task W45-4, after W45-2.
 - **Issue 122, Linux:** a new mount with the same line in the table of mounts can be missed [code, not reproduced]. No task.
 - **`kojast --help` and `kojast search --help` are refused** as an unknown option, with exit code 2 and the usage text [measured, the build of `e0f25ad`]. No task.
-- **What agents do with files** is being studied for the owner outside the repository. It is not in this ledger until he says so.
+- **What agents do with files** was studied for the owner on 2026-12-31. Its summary is part 4 of this ledger; the counts behind it stay outside the repository.
+
+## 4. What coding agents ask about files, and what that means for Kojast
+
+In the repository by the owner's word of 2027-01-01. A study for the next plan, not a capability: nothing here is built or decided. Its proposals are numbered A1 to A5 so that a plan can cite them.
+
+2026-12-31. From some tens of thousands of tool calls in one developer's coding-agent transcripts, counted by a script that printed only counts and shapes; the rest from general knowledge. One machine and few projects: the shares are indications. Kinds were guessed from the commands. Times are upper bounds, from small samples for the searches.
+
+**Answer.** Yes, as a small command for "where is it", "what is newest" and "is it really not there", above all outside the current repository. No, as a replacement for an agent's everyday file tools: most of what agents do is reading known files, and inside a repository today's tools are fast enough.
+
+### Findings
+
+1. **Searches an index could answer are about 3% of file questions** (name, kind, age, size, number, tree). Reading known files and looking for text in them are about two thirds.
+2. **They cost well under 1% of tool time.** An index will not make agents visibly faster on average.
+3. **The tail is slow, and lies outside the repository:** 0.5 s in the middle inside the project, about 7 s elsewhere below the home folder, with tens of seconds at worst.
+4. **A saved call is worth more than a faster one:** between a result and the next call pass 3.7 s in the middle.
+5. **Agents used the shell, not the special tools.** Glob was a rounding error beside `find`, `ls` and `Get-ChildItem`. Half of the shell calls with a file question held more than one kind.
+6. **Three in ten searches for a file by name threw the error text away,** so an empty answer could not be told from a refused folder. Kojast's `complete`/`partial` answers exactly this.
+7. **Agents cut answers themselves:** a third of name searches and four fifths of "the newest" ended in `head` or the like, without a total. More than a quarter left out tool folders by hand.
+8. **Half of all folder listings were of a folder already listed in the same session,** but walking folder by folder and hunting for one name were rare.
+9. **Part of a name is asked more often than an ending,** and "the newest" more often than either.
+10. **The missing piece is the search below a folder.** Experiment E1 measured it as cheap; it is not in the product.
+
+### The main table
+
+Kojast: *today* is built; *E1* is measured in an experiment, not built; *E2, E3* are experiments to come.
+
+| Question | How often | Today's tool, median / slowest tenth | Kojast | Gain for an agent |
+|---|---|---|---|---|
+| Read or edit a known file | about half | Read, `cat`: under 0.1 / 0.4 s | never | none |
+| Text in files | about a quarter | ripgrep, `git grep`: 0.2 to 0.3 / 1 to 3 s | never | none |
+| Changed since a commit | 7% | git: 0.6 / 3.4 s | never | none |
+| What is in this folder | 6% | `ls`: 0.3 / 1.4 s | E1, children only still to add | small |
+| Does this path exist | 5% | `test -f`, `stat`: 0.4 / 3 s | nearly today | none |
+| Everything below a folder | 1% | `git ls-files`: 0.4 / 1.2 s | E1 | small in a repository |
+| Newest, changed lately | 0.6% | `ls -t`, `find`: 0.9 / 12 s | E1 | **large** across big trees |
+| How many files | 0.5% | `find`, `wc -l`: 0.6 / 3.5 s | today for a name; E1 below a folder | middling |
+| Where is a file, by name | 0.5% | `find`: 0.7 to 1 / 7 to 15 s | today over one root; E1 below a folder; E2 paths; E3 `*` | **large** outside the repository |
+| All files of a kind | 0.2% | `find`, Glob: 0.5 / 1.2 s | roughly today; E1 exactly | small in a repository |
+| What is big | 0.2% | `du`, sorting: too few timed | files: today and E1; folder totals: no experiment | large, if totals are built |
+| Anywhere on this machine | rare; common for desktop agents | avoided, or up to minutes | today, if an engine runs on the drive | **largest** |
+
+### Judgement
+
+- **Command line first, a thin MCP server later.** Agents with a shell chain and pipe; a command costs no tokens until it is used. MCP is for agents without a shell, which are also those that look for documents across a machine.
+- **The answer's form:** JSON Lines, the trust in the first line (agents cut off the end), paths relative to the folder asked about, 50 rows and the total, tool folders hidden and counted, an exit code that tells "none" from "none, but some folders could not be read".
+- **The engine must already run.** A first scan takes 3.7 s for 660,000 entries and 18.5 s for 2.75 million: longer than `find` takes in one repository.
+- **Agents must be told about it,** in two lines of their instructions, for use outside the repository. Inside one, `git ls-files` and Glob stay right.
+- **Risks:** a false "complete" makes an agent write a second file; an index of a whole drive shows an agent, and its provider, every file name; secret files show up by name; a file name can carry an instruction. Folders an agent may ask about should be set by the owner.
+
+### Proposals
+
+A1. **Replay before building.** Ask the counted questions of today's tools and of the E1 prototype on the same tree. Takes a script and a measuring window. Measure: right rows, time, size of the answer, the share that can be asked at all (at least 80%).
+A2. **E1's forms in the product:** below a folder, exact name, ending, time, newest first, count only, children only. Takes a new protocol number and the checks for each form. Measure: the speed limits already set, and the replay.
+A3. **An answer made for agents on the command line,** as above, with `--help` and several questions in one call. Takes client work, no new index. Measure: bytes for each answer; whether agents judge "missing" rightly when a folder was refused or the index is behind.
+A4. **An engine that is simply there,** started from a saved index and honest until it has caught up. Takes experiment E4 first. Measure: time to the first honest answer; no false "complete" under churn.
+A5. **A trial with real agents, which decides about MCP.** Some twenty tasks with and without Kojast. Takes 2 and 3. Measure: tasks right, calls, tokens, and how often the agent chose it unasked.
 
 ## Built since
 
