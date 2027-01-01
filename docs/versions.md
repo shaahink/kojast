@@ -50,7 +50,7 @@ The number rose from 1 to 2 on 2027-01-01 (DK-E2a), once for all the search form
 | An engine and a client of different numbers | Nothing can be done wrong: neither asks the other, and each names both versions and both numbers. Start the engine again from the same build as the client |
 | `kojast search`, `kojast status` | Nothing: they are built with the engine |
 | A program that uses the library (`Client`, or the older `ask`) | Be built again with the library, which carries the number. It then reads `Reply::read` if it wants it, and `Code::Unsupported` as an error's code |
-| The desktop window | Be built with this library, from which it takes the number. It passes over `read` and shows an error by its words until it is moved onto the typed client (DK27) and shows how a text was read (DK25) |
+| The desktop window | Be built with this library, from which it takes the number. It asks through the typed client since DK27. It passes over `read` and shows an error by its words until it shows how a text was read (DK25) |
 | A program that writes the lines itself | Name 2 where it checks the number, and expect an error where it sent a sign, a colon or a path outside quotes |
 
 **The later forms raise nothing as long as no release lies between them:** a form that is built turns its error into an answer and adds its part to `read`, and a new field or a new word of `sort` in a request is added under the same number 2, which no release has carried yet. After a release each of those raises the number again, by the table above. No client learns from a number what an engine can do: it reads the answer.
