@@ -75,6 +75,15 @@ impl Home {
         Ok(command.output()?)
     }
 
+    fn status(&self, root: Option<&Path>, more: &[&str]) -> Fallible<Output> {
+        let mut command = self.command();
+        command.arg("status").args(more);
+        if let Some(root) = root {
+            command.arg("--root").arg(root);
+        }
+        Ok(command.output()?)
+    }
+
     /// An engine that serves, given an input that stays open.
     fn serve(&self, root: &Path) -> Fallible<Engine> {
         Engine::start(self, root, Stdio::piped())
@@ -516,6 +525,62 @@ fn the_first_line_says_the_root_both_ways_and_the_version() -> TestResult {
         json!(fs::canonicalize(home.path("one"))?)
     );
     assert_eq!(hello["protocol"], 1);
+    Ok(())
+}
+
+/// W39. What a program asks over the channel, a person asks with `kojast status`: the same
+/// answer, for people or as the engine's own line.
+#[test]
+fn status_prints_the_state_the_entries_and_the_version() -> TestResult {
+    let home = Home::new()?;
+    let (one, two) = (home.path("one"), home.path("two"));
+    let none = home.status(None, &[])?;
+    assert_said(&none, 3, &["no engine is running", "--serve"]);
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    assert_said(
+        &home.status(Some(&two), &[])?,
+        3,
+        &["no engine", &quoted(&one)?],
+    );
+
+    // A folder, a file and the marker.
+    let version = concat!("kojast ", env!("CARGO_PKG_VERSION"));
+    let shown = std::path::absolute(&one)?.display().to_string();
+    let start = Instant::now();
+    loop {
+        let output = home.status(Some(&one), &[])?;
+        assert_said(&output, 0, &["state: ", "3 entries", version, &shown]);
+        let text = String::from_utf8(output.stdout)?;
+        if text.contains("state: live, 3 entries\nstatus: complete\n") {
+            break;
+        }
+        assert!(start.elapsed() < TO_SETTLE, "{text}");
+    }
+    // As JSON it is the line that the engine gives on its own output.
+    let start = Instant::now();
+    loop {
+        let output = home.status(None, &["--json"])?;
+        assert_said(&output, 0, &[]);
+        let theirs: Value = serde_json::from_slice(&output.stdout)?;
+        let own = engine.tell("status")?;
+        assert_eq!(own["entries"], 3, "{own}");
+        assert_eq!(own["version"], env!("CARGO_PKG_VERSION"));
+        if theirs == own && own["state"] == "live" {
+            break;
+        }
+        assert!(start.elapsed() < TO_SETTLE, "{theirs}\n{own}");
+    }
+    let all = home.status(None, &["--json", "--problems", "0"])?;
+    assert_said(&all, 0, &[r#""refused_folders":{"count":0,"first":[]}"#]);
+    // What only a search takes is refused, and a second engine makes it say which.
+    assert_said(&home.status(None, &["--limit", "3"])?, 2, &["--limit"]);
+    assert_said(&home.status(None, &["--saved"])?, 2, &["--saved"]);
+    let mut second = home.serve(&two)?;
+    second.assert_serves();
+    let which = home.status(None, &[])?;
+    assert_said(&which, 2, &["--root", &quoted(&one)?, &quoted(&two)?]);
     Ok(())
 }
 

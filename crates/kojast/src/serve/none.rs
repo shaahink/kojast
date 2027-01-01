@@ -9,7 +9,7 @@ use std::time::Instant;
 const NOT_BUILT: &str = "asking a running engine is not built for this system yet";
 
 pub type User = ();
-pub type Client = File;
+pub struct Client(());
 pub struct Listener(());
 pub struct Stream(());
 
@@ -56,6 +56,16 @@ impl Listener {
 }
 
 impl Stream {
+    pub fn read(&mut self, _room: &mut [u8], _until: Instant) -> io::Result<usize> {
+        not_built()
+    }
+
+    pub fn write(&mut self, _bytes: &[u8], _until: Instant) -> io::Result<usize> {
+        not_built()
+    }
+}
+
+impl Client {
     pub fn read(&mut self, _room: &mut [u8], _until: Instant) -> io::Result<usize> {
         not_built()
     }

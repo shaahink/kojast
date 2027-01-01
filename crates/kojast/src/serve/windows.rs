@@ -1,4 +1,4 @@
-//! What `serve.rs` and `ask.rs` need from Windows: a folder of the user's own, a file
+//! What `serve.rs` and `client/reach.rs` need from Windows: a folder of the user's own, a file
 //! that one engine holds, and named pipes that only this user can open.
 
 use std::fs::{self, File, OpenOptions};
@@ -9,15 +9,38 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_SHARING_VIOLATION};
-use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, SECURITY_IDENTIFICATION};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, SECURITY_IDENTIFICATION,
+};
 
 use super::windows_calls as calls;
 
 /// A SID as text.
 pub type User = String;
 
-/// The client's end. Reading and writing wait as long as it takes, see `ask.rs`.
-pub type Client = File;
+/// The client's end of a pipe. It is opened for overlapped use, as the engine's end is, so
+/// that reading and writing can stop at a time
+/// (`the_clients_end_of_a_pipe_stops_waiting_at_its_time_too`). The standard library's own
+/// reading and writing are not for such a file, so it is not given out.
+pub struct Client(File);
+
+impl Client {
+    /// As `Read::read`, but not beyond `until`; then an error of the kind `TimedOut`.
+    pub fn read(&mut self, room: &mut [u8], until: Instant) -> io::Result<usize> {
+        calls::read(&mut self.0, room, until)
+    }
+
+    /// As `Write::write`, but not beyond `until`; then an error of the kind `TimedOut`.
+    pub fn write(&mut self, bytes: &[u8], until: Instant) -> io::Result<usize> {
+        calls::write(&mut self.0, bytes, until)
+    }
+
+    /// A second handle of the same end.
+    #[cfg(test)]
+    pub fn try_clone(&self) -> io::Result<Self> {
+        self.0.try_clone().map(Client)
+    }
+}
 
 pub fn this_user() -> io::Result<User> {
     calls::this_user()
@@ -146,9 +169,10 @@ pub fn open(_file: &Path, pipe: Option<&str>) -> io::Result<Client> {
     let mut options = OpenOptions::new();
     let options = options.read(true).write(true);
     let opened = options
+        .custom_flags(FILE_FLAG_OVERLAPPED)
         .security_qos_flags(SECURITY_IDENTIFICATION)
         .open(pipe);
-    opened.map_err(|e| {
+    opened.map(Client).map_err(|e| {
         // Every place is taken, or its last client has just left
         // (`what_a_client_has_not_read_is_lost_when_it_is_disconnected`).
         if calls::is(&e, ERROR_PIPE_BUSY) {
@@ -161,5 +185,5 @@ pub fn open(_file: &Path, pipe: Option<&str>) -> io::Result<Client> {
 
 /// The user at the other end (`the_owner_of_a_pipe_can_be_asked_by_its_client`).
 pub fn server_of(client: &Client) -> io::Result<User> {
-    calls::owner_of(client)
+    calls::owner_of(&client.0)
 }
