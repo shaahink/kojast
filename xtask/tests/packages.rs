@@ -194,26 +194,6 @@ fn the_repository_has_one_version() {
     assert_eq!(wrong_versions("[workspace]\n", &[&taken], &same).len(), 2);
 }
 
-/// The number of the protocol in the text of a source file.
-fn protocol_in(source: &str) -> Option<&str> {
-    let start = "pub const PROTOCOL: u32 = ";
-    let number = source.lines().find_map(|line| line.strip_prefix(start));
-    number?.strip_suffix(';')
-}
-
-/// The desktop window has a constant of its own, and refuses an engine of another number.
-#[test]
-fn the_desktop_speaks_the_protocol_of_the_engine() {
-    let engine = protocol_in(include_str!("../../crates/kojast/src/protocol.rs"));
-    let desktop = protocol_in(include_str!("../../desktop/src/answers.rs"));
-    assert!(engine.is_some(), "protocol.rs has no number");
-    assert_eq!(engine, desktop, "the engine's number, and the desktop's");
-
-    let other = "//! a\npub const PROTOCOL: u32 = 2;\n";
-    assert_eq!(protocol_in(other), Some("2"));
-    assert_eq!(protocol_in("const PROTOCOLS: u32 = 2;"), None);
-}
-
 #[test]
 fn a_dependency_that_is_not_listed_is_seen() {
     let uses = |name: &str, used: &str| {

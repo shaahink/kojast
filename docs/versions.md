@@ -7,7 +7,7 @@
 | Number | Now | Where it stands | Who sees it |
 |---|---|---|---|
 | The version of the repository | 0.2.0-dev | `[workspace.package]` in `Cargo.toml` | `kojast --version`; an engine's first line, its file and its answer to `status`; the message when two sides do not fit |
-| The protocol | 1 | `PROTOCOL` in `protocol.rs`, repeated in `desktop/src/answers.rs`; the test `the_desktop_speaks_the_protocol_of_the_engine` compares them | the same |
+| The protocol | 1 | `PROTOCOL` in `protocol.rs`, which the library gives out as `kojast::PROTOCOL`; no check of the product reads another program's source for it | the same |
 | The saved file's format | 1 | `FORMAT` in `store.rs` | the message when a file does not fit |
 
 - **One version for the repository.** `kojast`, `kojast-core` and `xtask` take it from the root manifest. `desktop/` is a workspace of its own and repeats it; the test `the_repository_has_one_version` is red when the two differ.
