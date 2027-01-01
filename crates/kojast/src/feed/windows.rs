@@ -2728,6 +2728,72 @@ mod tests {
         Ok(())
     }
 
+    /// #204. Something was written through the short name of `a long name`, so the feed has seen what
+    /// that leads to. When the name goes, the folder is listed while others in it are losing theirs,
+    /// and has old sizes of those.
+    #[test]
+    fn a_short_name_that_was_looked_up_hides_no_old_size_of_another_file() -> TestResult {
+        let mut all_wrong = Vec::new();
+        for (folder, others) in [("", 1), ("", 3), ("d", 1), ("d", 3)] {
+            let mut held = Held::new()?;
+            let at = held.root.join(folder);
+            fs::create_dir_all(&at)?;
+            let long = at.join("a long name");
+            let names = (0..others).map(|n| at.join(format!("some other long name {n}")));
+            let names = Vec::from_iter(names);
+            for file in names.iter().chain([&long]) {
+                fs::write(file, "")?;
+            }
+            held.catch_up()?;
+            for file in &names {
+                fs::write(file, "12345")?;
+            }
+            let strips = names.iter().map(|file| begin_to_strip(file));
+            let strips = strips.collect::<io::Result<Vec<_>>>()?;
+            held.catch_up()?;
+
+            fs::write(at.join("ALONGN~1"), "123")?;
+            held.catch_up()?;
+            let strip = begin_to_strip(&long)?;
+            held.catch_up()?;
+            drop((strips, strip));
+            held.catch_up()?;
+            let wrong = held.wrong()?.into_iter();
+            all_wrong.extend(wrong.map(|row| (folder, others, row)));
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    /// #206, in one round. `d\ALONGN~1` was written and is being deleted: for as long as a handle is
+    /// open, Windows refuses to open it. Then all of `d` is read in depth, while a file below it is
+    /// losing its short name, and nobody asks that one.
+    #[test]
+    fn a_file_that_is_being_deleted_brings_no_old_size_of_one_further_down() -> TestResult {
+        let mut held = Held::new()?;
+        let short = held.root.join(r"d\ALONGN~1");
+        let other = held.root.join(r"d\sub\some other long name");
+        fs::create_dir_all(held.root.join(r"d\sub"))?;
+        fs::write(short.with_file_name("a long name"), "")?;
+        fs::write(&other, "")?;
+        held.catch_up()?;
+        fs::write(&other, "12345")?;
+        let strip = begin_to_strip(&other)?;
+        held.catch_up()?;
+
+        fs::write(&short, "123")?;
+        let deleting = to_rename_by().open(&short)?;
+        delete_by(&deleting)?;
+        held.catch_up()?;
+        drop(deleting);
+        held.catch_up()?;
+        drop(strip);
+        held.catch_up()?;
+        let wrong = held.wrong()?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        Ok(())
+    }
+
     /// The same record, taken as it came as well, would have them asked through `D` once more.
     #[test]
     fn a_removal_in_capitals_has_each_file_asked_once() -> TestResult {
