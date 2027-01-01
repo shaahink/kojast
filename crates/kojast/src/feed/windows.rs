@@ -71,6 +71,9 @@ pub struct Feed {
     /// How many times a file was asked whether its folder is right about it.
     #[cfg(test)]
     asked: std::cell::Cell<usize>,
+    /// Files that go between the listing of their folder and the question to them.
+    #[cfg(test)]
+    going: std::cell::RefCell<Vec<PathBuf>>,
     /// How many names were looked up on the disk.
     #[cfg(test)]
     looked_up: std::cell::Cell<usize>,
@@ -142,6 +145,8 @@ impl Feed {
             shortened: BTreeMap::new(),
             #[cfg(test)]
             asked: Default::default(),
+            #[cfg(test)]
+            going: Default::default(),
             #[cfg(test)]
             looked_up: Default::default(),
         };
@@ -234,6 +239,10 @@ impl Feed {
         let Listing::Names(names) = list(&full) else {
             return Vec::new();
         };
+        #[cfg(test)]
+        for path in self.going.take() {
+            drop(fs::remove_file(path));
+        }
         // An odd name is no entry here, and must not be joined to a path.
         let mut names = with_stand_ins(names);
         names.retain(|(name, listed)| match listed {
@@ -1800,8 +1809,9 @@ mod tests {
     fn names_that_go_while_the_files_are_asked_have_them_not_asked_again() -> TestResult {
         const FILES: usize = 20;
         let mut all_rounds = Vec::new();
-        // The second time the folder is wrong about a file when all are asked.
-        for is_open in [false, true] {
+        // The second time the folder is wrong about a file when all are asked, the third time
+        // each goes while they are.
+        for (is_open, is_going) in [(false, false), (true, false), (false, true)] {
             let mut held = Held::new()?;
             let root = held.root.clone();
             fs::write(root.join("a long name"), "")?;
@@ -1825,13 +1835,19 @@ mod tests {
             let mut rounds = 0;
             for n in 0..FILES {
                 held.list()?;
+                if is_going {
+                    held.feed.going.replace(vec![at("SEA_", n)]);
+                }
                 let events = held.feed.look_again()?;
+                held.feed.going.take();
                 rounds += usize::from(held.feed.asked.take() > 0);
                 for event in events {
                     held.live.apply(event, |path| look_for(&root.join(path)))?;
                 }
                 // Before the folder is listed again.
-                fs::remove_file(at("SEA_", n))?;
+                if at("SEA_", n).exists() {
+                    fs::remove_file(at("SEA_", n))?;
+                }
                 let name = format!("SEA_{n:04}.JPG");
                 held.is_slow = true;
                 held.apply(&record(0, FILE_ACTION_REMOVED, &name))?;
@@ -1843,7 +1859,54 @@ mod tests {
             assert!(wrong.is_empty(), "{wrong:?}");
             all_rounds.push(rounds);
         }
-        assert_eq!(all_rounds, [1, 1], "times that all were asked");
+        assert_eq!(all_rounds, [1, 1, 1], "times that all were asked");
+        Ok(())
+    }
+
+    /// Its record was used up before, or never comes.
+    #[test]
+    fn a_file_that_goes_while_it_is_asked_does_not_stay() -> TestResult {
+        let mut held = Held::new()?;
+        let gone = held.root.join("SEA.JPG");
+        fs::write(&gone, "")?;
+        held.catch_up()?;
+        held.apply(&record(0, FILE_ACTION_REMOVED, "GONE~1"))?;
+        held.feed.going.replace(vec![gone.clone()]);
+        held.settle()?;
+        assert!(!gone.exists() && held.feed.asked.take() > 0);
+        let wrong = held.wrong()?;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        Ok(())
+    }
+
+    /// A real name went, and the file that has got it as its short one since loses it without a
+    /// record to a third one. Then it is there and explains the record of the real one, which
+    /// the index still has when the record of the third one comes.
+    #[test]
+    fn a_name_that_went_and_is_still_in_the_index_hides_no_old_size() -> TestResult {
+        for aside in ["aside", r"d\aside"] {
+            let mut held = Held::new()?;
+            let [real, one, two] =
+                ["ALONGN~1", "a long name", "a long name two"].map(|name| held.root.join(name));
+            fs::create_dir(held.root.join("d"))?;
+            fs::write(&real, "")?;
+            held.catch_up()?;
+            held.is_slow = true;
+            fs::remove_file(&real)?;
+            fs::write(&one, "")?;
+            // What was written in the real one is looked at only now.
+            held.apply(&record(0, FILE_ACTION_MODIFIED, "ALONGN~1"))?;
+            assert_eq!(held.feed.led_to.len(), 1);
+            fs::rename(&one, held.root.join(aside))?;
+            fs::write(&two, "")?;
+            fs::rename(held.root.join(aside), &one)?;
+            fs::write(&two, "12345")?;
+            let stripping = begin_to_strip(&two)?;
+            held.catch_up()?;
+            drop(stripping);
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{aside}: {wrong:?}");
+        }
         Ok(())
     }
 
