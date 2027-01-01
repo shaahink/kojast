@@ -11,6 +11,7 @@ use kojast::View;
 use crate::engine::{News, Wish};
 use crate::listing::By;
 use crate::pace::Attention;
+use crate::platform::tray::Told;
 use crate::settings::{Kept, Place};
 
 /// What can be done with a row.
@@ -95,6 +96,18 @@ pub enum Message {
     Said(String),
     /// The window is at another place on the screen, or has another size.
     Placed(Place),
+    /// The icon beside the clock.
+    Tray(Told),
+    /// The window was asked to close.
+    CloseWished,
+    /// The text in the search box was selected, as `model.screen.presence` asks.
+    TextSelected,
+    /// A file or a folder was handed to the system.
+    Opened,
+    /// Whether closing puts the window away.
+    StaysInTray(bool),
+    /// Whether the window is put away when a file has opened.
+    LeavesAfterOpening(bool),
     /// The engine is ended, if it is Kojast's own, and started again.
     EngineAgain,
     /// The settings could not be written, and why.
@@ -130,6 +143,16 @@ pub enum Effect {
     Close,
     /// Write what the window draws to this file.
     Picture(PathBuf),
+    /// Do not close, though it was asked for.
+    KeepOpen,
+    /// Hide the window: the icon brings it back.
+    Hide,
+    /// Make the window small, where nothing else would bring it back.
+    Minimize,
+    /// Show the window and give it the keyboard.
+    Show,
+    /// What the icon says.
+    TraySays(String),
     /// Write these settings to their file.
     Keep(Box<Kept>),
     /// Draw another frame at once, though nothing has happened.

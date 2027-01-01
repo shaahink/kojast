@@ -40,6 +40,7 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::FrameDrawn => {
             let mut effects = results::frame_drawn(shown);
             effects.extend(settings::frame_drawn(kept, sought, open, now));
+            effects.extend(window::frame_drawn(engine, open));
             effects
         }
         Message::Attention(seen) => screen::attention(open, seen),
@@ -53,22 +54,28 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::MoreWished => results::more_wished(),
         Message::Move(to) => results::moved(shown, to),
         Message::Picked(at) => results::picked(shown, at),
-        Message::Act(act, at) => results::act(shown, open, act, at, now),
-        Message::CopyPressed => results::copy_pressed(shown, open, now),
+        Message::Act(act, at) => results::act(sought, shown, open, act, at, now),
+        Message::CopyPressed => results::copy_pressed(sought, shown, open, now),
         Message::BoxSelects(selects) => screen::box_selects(open, selects),
         Message::RowsInView(last) => results::rows_in_view(shown, last),
         Message::NameShare(share) => screen::name_share(open, share),
-        Message::Escape => screen::escape(sought, shown, engine, open, now),
+        Message::Escape => screen::escape(shown, open),
         Message::PanelToggled => screen::panel_toggled(engine, open),
         Message::HelpToggled => screen::help_toggled(open),
         Message::HelpClosed => screen::help_closed(open),
         Message::AllProblemsWished => screen::all_problems_wished(engine),
         Message::Said(text) => screen::said(open, text, now),
+        Message::Tray(told) => window::tray(told, sought, shown, engine, open, now),
+        Message::CloseWished => window::close_wished(kept, shown, open),
+        Message::TextSelected => screen::text_selected(open),
+        Message::Opened => window::opened(kept, shown, open),
+        Message::StaysInTray(stays) => settings::stays_in_tray(kept, stays),
+        Message::LeavesAfterOpening(leaves) => settings::leaves_after_opening(kept, leaves),
         Message::Placed(place) => settings::placed(kept, place),
         Message::NotKept(why) => settings::not_kept(kept, &why),
         Message::Ending => settings::ending(kept, sought, open),
         Message::PictureWished(file) => vec![Effect::Picture(file)],
         Message::Steady => screen::steady(open),
-        Message::Quit => window::quit(engine),
+        Message::Quit => window::quit(engine, open),
     }
 }

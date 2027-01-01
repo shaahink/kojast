@@ -35,9 +35,9 @@ fn the_help_is_set_in_columns() {
 type             search; the keyboard is always the search box's
 Up Down          pick a row            PgUp PgDn    a page
 Ctrl+Home / End  first / last loaded row
-Enter            open                  Ctrl+Enter   show in its folder
+Enter            open, or the first    Ctrl+Enter   show in its folder
 Ctrl+C           copy the path         Ctrl+Shift+C copy the name
-Esc              empty the search box  F5           ask again
+Esc              put the window away   F5           ask again
 Ctrl+T           all / tidy            Ctrl+I       the index panel
 F1               this page             right click  the same for a row
 Ctrl+Shift+Q     quit, and end the engine that Kojast started";

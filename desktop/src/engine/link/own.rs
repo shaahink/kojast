@@ -109,7 +109,7 @@ impl Own {
         let process = child.id();
         // Dropped: why it cannot be asked. Then its memory is not shown, and is said to be unknown.
         let probe = Probe::of(&child).ok();
-        stopper.hold(Held::Child(child));
+        stopper.hold(Held::Child(child), stays);
         let own = Own {
             talk: Talk::over(input, output),
             stopper: stopper.clone(),

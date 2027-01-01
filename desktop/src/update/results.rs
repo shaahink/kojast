@@ -4,10 +4,10 @@
 use std::path::Path;
 use std::time::Instant;
 
-use crate::engine::Wish;
+use crate::engine::{List, Wish};
 use crate::format;
 use crate::message::{Act, Effect, Move};
-use crate::model::{Results, Screen, Scroll};
+use crate::model::{Results, Screen, Scroll, Search};
 use crate::query;
 
 /// How near the end of the loaded rows the view must come for more to be asked for.
@@ -71,6 +71,7 @@ pub fn picked(shown: &mut Results, at: usize) -> Vec<Effect> {
 /// row. Opening is left to the shell, which says so if it cannot; what is copied is said
 /// here.
 pub fn act(
+    sought: &Search,
     shown: &mut Results,
     open: &mut Screen,
     act: Act,
@@ -79,6 +80,13 @@ pub fn act(
 ) -> Vec<Effect> {
     if at.is_some() {
         shown.picked = at;
+    }
+    // With none picked, the first is opened: but not the first of an earlier text, whose
+    // rows are still there while the answer to this one is on its way.
+    let is_answered = |list: &List| sought.is_answered_by(list);
+    if act == Act::Open && shown.picked.is_none() && shown.list.as_deref().is_some_and(is_answered)
+    {
+        shown.picked = Some(0);
     }
     let (Some(list), Some(at)) = (&shown.list, shown.picked) else {
         return Vec::new();
@@ -108,11 +116,16 @@ pub fn act(
 
 /// The key for copying copies what is selected in the search box, which the box does
 /// itself; with nothing selected there, the path of the row that is picked.
-pub fn copy_pressed(shown: &mut Results, open: &mut Screen, now: Instant) -> Vec<Effect> {
+pub fn copy_pressed(
+    sought: &Search,
+    shown: &mut Results,
+    open: &mut Screen,
+    now: Instant,
+) -> Vec<Effect> {
     if open.box_selects {
         return Vec::new();
     }
-    act(shown, open, Act::CopyPath, None, now)
+    act(sought, shown, open, Act::CopyPath, None, now)
 }
 
 /// The table drew its rows down to `last_in_view`, scrolled to where it was asked to: more

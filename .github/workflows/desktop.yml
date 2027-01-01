@@ -73,6 +73,9 @@ jobs:
       - name: Tests
         if: ${{ !cancelled() }}
         working-directory: desktop
+        # Lets the tests add an icon beside the clock, and the like: nobody uses this machine.
+        env:
+          KOJAST_HOSTED: 1
         run: cargo test --locked
 
   commits:

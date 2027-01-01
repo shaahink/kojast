@@ -14,6 +14,8 @@ use crate::engine::{Cause, PROBLEMS_NAMED};
 use crate::model::{NOTE_STAYS, Phase, Scroll};
 
 use crate::listing::By;
+use crate::platform::tray::Told;
+use crate::settings;
 use crate::settings::tests::Folder;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -349,6 +351,24 @@ fn a_second_start_shows_the_window_as_it_was_left() -> TestResult {
     assert_eq!(is.screen.name_share, 0.375);
     assert!(is.screen.is_panel_open);
     assert_eq!(is.engine.phase, Phase::Connecting);
+    Ok(())
+}
+
+/// The window has come back: the whole text of the box is selected, so that the next letter
+/// takes its place, and only the first one does.
+#[test]
+fn a_window_that_comes_back_has_its_text_selected() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    shown.settle()?;
+    shown.frame(vec![Event::Text("old".into())]);
+    shown.settle()?;
+    shown.app.send(Message::Tray(Told::Show));
+    shown.settle()?;
+    assert!(shown.app.model.screen.box_selects);
+    shown.frame(vec![Event::Text("n".into())]);
+    shown.frame(vec![Event::Text("ew".into())]);
+    assert_eq!(shown.app.model.search.text, "new");
     Ok(())
 }
 

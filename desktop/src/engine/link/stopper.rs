@@ -41,6 +41,8 @@ struct State {
     held: Option<Held>,
     /// The one that is held was ended from here.
     is_told: bool,
+    /// It goes on without the window.
+    stays: bool,
     /// Kojast quits: no engine is to run any more.
     is_over: bool,
 }
@@ -54,9 +56,11 @@ impl Stopper {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Holds an engine from now on. If Kojast has quit meanwhile it is ended at once.
-    pub fn hold(&self, mut held: Held) {
+    /// Holds an engine from now on, which goes on without the window or not. If Kojast has
+    /// quit meanwhile it is ended at once.
+    pub fn hold(&self, mut held: Held, stays: bool) {
         let mut state = self.state();
+        state.stays = stays;
         state.is_told = state.is_over;
         if state.is_over {
             held.end();
@@ -78,6 +82,12 @@ impl Stopper {
     pub fn stop_for_good(&self) {
         self.state().is_over = true;
         self.stop();
+    }
+
+    /// Whether the engine goes on though the window ends.
+    pub fn stays(&self) -> bool {
+        let state = self.state();
+        state.stays && !state.is_told
     }
 
     /// Whether the engine was ended from here.

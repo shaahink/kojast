@@ -149,6 +149,14 @@ impl Listing {
         }
     }
 
+    /// Lets go of all rows but the first `most`, and of their memory.
+    pub fn keep_first(&mut self, most: usize) {
+        if most < self.len() {
+            let first: Vec<Row> = (0..most).filter_map(|at| self.row(at).cloned()).collect();
+            *self = Listing::as_sent(first);
+        }
+    }
+
     /// How many rows.
     pub fn len(&self) -> usize {
         self.rows.len()

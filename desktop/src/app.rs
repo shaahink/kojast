@@ -8,11 +8,12 @@
 //! is drawn when a key or the pointer did something, when news arrived, or when something
 //! on the screen is due to change; else the window sleeps.
 
+mod outside;
 mod place;
 #[cfg(test)]
 mod tests;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
@@ -30,9 +31,10 @@ use crate::model::{Model, Search};
 use crate::pace::{self, Attention};
 use crate::platform::open;
 use crate::script::player::Player;
-use crate::settings::{self, Opened};
+use crate::settings::Opened;
 use crate::update::update;
 use crate::view;
+use outside::Outside;
 
 /// The window: the model, and what reaches outside it.
 pub struct App {
@@ -46,8 +48,8 @@ pub struct App {
     worker: Option<JoinHandle<()>>,
     /// The script that the command line names, if it names one.
     script: Option<Player>,
-    /// Where the settings are written, if anywhere.
-    settings_file: Option<PathBuf>,
+    /// The rest of the desktop: the settings' file and the icon beside the clock.
+    outside: Outside,
     /// The news that arrived before this frame began.
     arrived: Vec<News>,
     /// When this frame began: the moment of everything that happens in it.
@@ -105,7 +107,7 @@ impl App {
             log,
             worker,
             script,
-            settings_file: file,
+            outside: Outside::new(file),
             arrived: Vec::new(),
             frame_began: now,
             last_frame: now,
@@ -119,6 +121,15 @@ impl App {
             app.carry_out(Effect::Ask(Wish::Roots));
         }
         app
+    }
+
+    /// Adds the icon beside the clock, where there is one. Not for a script: nobody is there
+    /// to use it.
+    pub fn with_tray(mut self) -> Self {
+        if self.script.is_none() {
+            self.outside.add_tray(&self.ctx);
+        }
+        self
     }
 
     /// What happened goes to the update, and what the update asks for is carried out. The
@@ -141,17 +152,33 @@ impl App {
     }
 
     fn carry_out(&mut self, effect: Effect) {
-        use egui::ViewportCommand::{Close, Title};
+        use egui::ViewportCommand::{CancelClose, Close, Focus, Minimized, Title, Visible};
         match effect {
             // Dropped: the error that the thread has ended. It ends only with the window.
             Effect::Ask(wish) => drop(self.wishes.send(wish)),
             Effect::StopEngine => self.stopper.stop(),
             Effect::EndEngine => self.stopper.stop_for_good(),
-            Effect::Open(path) => self.handed(&path, open::open(&path)),
+            Effect::Open(path) => {
+                let opened = open::open(&path);
+                let has_opened = opened.is_ok();
+                self.handed(&path, opened);
+                if has_opened {
+                    self.send(Message::Opened);
+                }
+            }
             Effect::Reveal(path) => self.handed(&path, open::reveal(&path)),
             Effect::Copy(text) => self.ctx.copy_text(text),
             Effect::Title(title) => self.ctx.send_viewport_cmd(Title(title)),
             Effect::Close => self.ctx.send_viewport_cmd(Close),
+            Effect::KeepOpen => self.ctx.send_viewport_cmd(CancelClose),
+            Effect::Hide => self.ctx.send_viewport_cmd(Visible(false)),
+            Effect::Minimize => self.ctx.send_viewport_cmd(Minimized(true)),
+            Effect::Show => {
+                for command in [Visible(true), Minimized(false), Focus] {
+                    self.ctx.send_viewport_cmd(command);
+                }
+            }
+            Effect::TraySays(line) => self.outside.says(&line),
             // Only a script asks for a picture.
             Effect::Picture(file) => {
                 if let Some(script) = &self.script {
@@ -159,9 +186,7 @@ impl App {
                 }
             }
             Effect::Keep(kept) => {
-                let file = self.settings_file.as_deref();
-                let written = file.map(|file| settings::write(file, &kept)).transpose();
-                if let Err(e) = written {
+                if let Err(e) = self.outside.keep(&kept) {
                     self.send(Message::NotKept(e.to_string()));
                 }
             }
@@ -208,7 +233,13 @@ impl App {
         for news in std::mem::take(&mut self.arrived) {
             self.send(Message::News(news));
         }
+        for what in self.outside.told() {
+            self.send(Message::Tray(what));
+        }
         let viewport = ui.input(|input| input.viewport().clone());
+        if viewport.close_requested() {
+            self.send(Message::CloseWished);
+        }
         let attention = Attention::of(viewport.visible(), viewport.focused);
         self.send(Message::Attention(attention));
         if let Some(place) = place::of(&viewport, self.model.settings.kept.place) {
@@ -274,8 +305,6 @@ impl egui_cpu::App for App {
 
     fn on_exit(&mut self, _ctx: &egui::Context) {
         self.send(Message::Ending);
-        // Until the window can be put away, its end is that of the engine it started.
-        self.stopper.stop_for_good();
         // The thread ends when the wishes end.
         let (wishes, _) = channel();
         drop(std::mem::replace(&mut self.wishes, wishes));

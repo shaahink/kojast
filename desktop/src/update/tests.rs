@@ -18,6 +18,7 @@ use crate::listing::{By, Listing, Order};
 use crate::message::{Act, Effect, Message, Move};
 use crate::model::{Model, NOTE_STAYS, Phase, Scroll, Search};
 use crate::pace::Attention;
+use crate::platform::tray::Told;
 use crate::process::Usage;
 use crate::query::FIRST_ROWS;
 use crate::settings::Place;
@@ -509,7 +510,7 @@ fn a_row_is_opened_by_the_shell_and_what_is_copied_is_said() -> TestResult {
     let now = Instant::now();
     let mut model = with_rows(5)?;
     // With no row picked a key does nothing.
-    assert_eq!(update(&mut model, Message::Act(Act::Open, None), now), []);
+    assert_eq!(update(&mut model, Message::Act(Act::Reveal, None), now), []);
 
     model.results.picked = Some(1);
     let path = Path::new("made up").join("f00001");
@@ -575,39 +576,170 @@ fn the_line_between_name_and_folder_is_kept() {
     assert_eq!(model.screen.name_share, 0.25);
 }
 
+/// A window that the icon beside the clock brings back.
+fn with_tray(mut model: Model) -> Model {
+    let there = Message::Tray(Told::IsThere);
+    assert_eq!(update(&mut model, there, Instant::now()), []);
+    model
+}
+
 #[test]
-fn escape_closes_the_help_then_empties_the_box_then_closes_the_panel() {
+fn a_close_with_the_tray_hides_and_cancels() {
     let now = Instant::now();
-    let mut model = model();
-    assert_eq!(update(&mut model, Message::HelpToggled, now), []);
-    let opened = update(&mut model, Message::PanelToggled, now);
-    assert_eq!(opened, [Effect::Ask(Wish::Problems(PROBLEMS_NAMED))]);
-    let typed = update(&mut model, Message::TextChanged("rep".into()), now);
-    assert_eq!(typed.len(), 1);
-    let open = |model: &Model| (model.screen.is_help_open, model.screen.is_panel_open);
-    assert_eq!(
-        (open(&model), model.search.text.as_str()),
-        ((true, true), "rep")
-    );
+    let mut model = with_tray(model());
+    let closed = update(&mut model, Message::CloseWished, now);
+    assert_eq!(closed, [Effect::KeepOpen, Effect::Hide]);
+    // Quit is not turned into putting away.
+    update(&mut model, Message::Tray(Told::Quit), now);
+    assert_eq!(update(&mut model, Message::CloseWished, now), []);
+}
 
+#[test]
+fn a_close_without_it_ends() {
+    let now = Instant::now();
+    assert_eq!(update(&mut model(), Message::CloseWished, now), []);
+    // Nor with it, if the person wants it so, or if the icon has gone.
+    let mut model = with_tray(model());
+    assert_eq!(update(&mut model, Message::StaysInTray(false), now), []);
+    assert_eq!(update(&mut model, Message::CloseWished, now), []);
+    let mut model = with_tray(self::model());
+    update(
+        &mut model,
+        Message::Tray(Told::NotThere("made up".into())),
+        now,
+    );
+    assert_eq!(update(&mut model, Message::CloseWished, now), []);
+    let said = model.screen.note.map(|(said, _)| said);
+    assert!(said.is_some_and(|said| said.contains("made up")));
+}
+
+#[test]
+fn hiding_lets_go_of_rows_beyond_the_first_page() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_tray(with_rows(5 * FIRST_ROWS)?);
+    model.results.picked = Some(FIRST_ROWS);
+    assert_eq!(update(&mut model, Message::Escape, now), [Effect::Hide]);
+    let held = model.results.list.as_ref().map(|list| list.listing.len());
+    assert_eq!((held, model.results.picked), (Some(FIRST_ROWS), None));
+    Ok(())
+}
+
+#[test]
+fn showing_selects_the_text_and_asks_again() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    update(&mut model, Message::TextChanged("rep".into()), now);
+    let effects = update(&mut model, Message::Tray(Told::Show), now);
+    let again = search("rep", View::All, Order::USUAL, now);
+    assert_eq!(effects, [Effect::Show, again]);
+    assert!(model.screen.presence.selects_text);
+    // Once: what is typed after it stays.
+    assert_eq!(update(&mut model, Message::TextSelected, now), []);
+    assert!(!model.screen.presence.selects_text);
+}
+
+#[test]
+fn escape_closes_a_page_first_and_otherwise_puts_the_window_away() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    update(&mut model, Message::HelpToggled, now);
+    update(&mut model, Message::PanelToggled, now);
     assert_eq!(update(&mut model, Message::Escape, now), []);
-    assert_eq!(
-        (open(&model), model.search.text.as_str()),
-        ((false, true), "rep")
-    );
+    assert!(!model.screen.is_help_open);
+    assert_eq!(update(&mut model, Message::Escape, now), [Effect::Hide]);
+    // The panel lies beside the list and not over it: it is there when the window is.
+    assert!(model.screen.is_panel_open);
+    // Where nothing would bring a hidden window back it is made small.
+    let put_away = update(&mut self::model(), Message::Escape, now);
+    assert_eq!(put_away, [Effect::Minimize]);
+}
 
-    let emptied = update(&mut model, Message::Escape, now);
-    assert_eq!(emptied, [search("", View::All, Order::USUAL, now)]);
-    assert_eq!(
-        (open(&model), model.search.text.as_str()),
-        ((false, true), "")
-    );
+#[test]
+fn escape_with_text_in_the_box_puts_the_window_away_in_one_press() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    update(&mut model, Message::TextChanged("rep".into()), now);
+    assert_eq!(update(&mut model, Message::Escape, now), [Effect::Hide]);
+    assert_eq!(model.search.text, "rep");
+}
 
-    let closed = update(&mut model, Message::Escape, now);
-    assert_eq!(closed, [Effect::Ask(Wish::Problems(1))]);
-    assert_eq!(open(&model), (false, false));
-    // And then it has nothing left to do.
-    assert_eq!(update(&mut model, Message::Escape, now), []);
+#[test]
+fn enter_with_no_row_picked_opens_the_first() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(5)?;
+    let first = Path::new("made up").join("f00000");
+    let opened = update(&mut model, Message::Act(Act::Open, None), now);
+    assert_eq!(opened, [Effect::Open(first)]);
+    assert_eq!(model.results.picked, Some(0));
+    // Only to open: nothing else is done to a row that nobody picked.
+    model.results.picked = None;
+    assert_eq!(update(&mut model, Message::Act(Act::Reveal, None), now), []);
+    assert_eq!(update(&mut model, Message::CopyPressed, now), []);
+    Ok(())
+}
+
+#[test]
+fn enter_opens_nothing_while_the_list_is_of_an_earlier_text() -> TestResult {
+    let now = Instant::now();
+    let mut model = with_rows(5)?;
+    update(&mut model, Message::TextChanged("rep".into()), now);
+    assert_eq!(update(&mut model, Message::Act(Act::Open, None), now), []);
+    assert_eq!(model.results.picked, None);
+    Ok(())
+}
+
+#[test]
+fn a_file_that_opened_puts_the_window_away() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    assert_eq!(update(&mut model, Message::Opened, now), [Effect::Hide]);
+    assert_eq!(
+        update(&mut model, Message::LeavesAfterOpening(false), now),
+        []
+    );
+    assert_eq!(update(&mut model, Message::Opened, now), []);
+}
+
+/// The shell says what went wrong and nothing else, so that nothing puts the window away.
+#[test]
+fn a_file_that_did_not_open_keeps_the_window_and_says_why() {
+    let now = Instant::now();
+    let mut model = with_tray(model());
+    let why = "Not opened: made up: gone";
+    assert_eq!(update(&mut model, Message::Said(why.into()), now), []);
+    assert_eq!(model.screen.note, Some((why.to_string(), now)));
+}
+
+#[test]
+fn an_engine_that_ended_while_hidden_is_started_again() {
+    let now = Instant::now();
+    let mut model = with_tray(answering(OWN()));
+    update(&mut model, Message::Escape, now);
+    update(&mut model, Message::Attention(Attention::Hidden), now);
+    update(
+        &mut model,
+        Message::News(News::Ended("made up".into())),
+        now,
+    );
+    // The icon says so.
+    let says = |effects: Vec<Effect>| match effects.as_slice() {
+        [Effect::TraySays(line)] => line.clone(),
+        _ => format!("{effects:?}"),
+    };
+    let said = says(update(&mut model, Message::FrameDrawn, now));
+    assert_eq!(said, "Kojast: The engine ended and is started again");
+    // Once.
+    assert_eq!(update(&mut model, Message::FrameDrawn, now), []);
+    let due = now + Duration::from_secs(1);
+    assert!(starts(&update(&mut model, Message::FrameBegan, due)));
+}
+
+#[test]
+fn the_icon_says_that_quit_leaves_an_engine_that_is_not_kojasts() {
+    let mut model = with_tray(answering(Whose::Served));
+    let said = update(&mut model, Message::FrameDrawn, Instant::now());
+    let line = "Kojast: Waiting for the engine · Quit leaves this engine running";
+    assert_eq!(said, [Effect::TraySays(line.into())]);
 }
 
 #[test]

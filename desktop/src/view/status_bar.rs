@@ -64,25 +64,10 @@ fn state(model: &Model, seen: &Seen, ui: &mut Ui) -> bool {
     let trust = &report.trust;
     let tone = tone_of(&trust.state, &trust.completeness);
     look::dot(ui, tone);
-    let (word, meaning) = says::state(&trust.state);
-    let mut said = vec![word];
-    match &trust.completeness {
-        Completeness::Complete => said.push("complete".into()),
-        Completeness::Partial => said.push("partial".into()),
-        Completeness::Other(word) => said.push(word.clone()),
-    }
-    said.push(format!("{} entries", format::count(report.entries)));
-    if let (State::Scanning, Some(rate)) = (&trust.state, model.engine.health.rate) {
-        said.push(format!("{} a second", format::count(rate)));
-    }
-    if let Some(pending) = trust.pending.filter(|pending| *pending > 0) {
-        said.push(format!("{} waiting", format::count(pending)));
-    }
-    if report.lost > 0 {
-        said.push(format!("{} losses of events", format::count(report.lost)));
-    }
-    let line = Label::new(RichText::new(said.join(" · ")).color(look::tone(ui, tone)))
-        .sense(egui::Sense::click());
+    let (_, meaning) = says::state(&trust.state);
+    let said = says::index(&model.engine).unwrap_or_default();
+    let line =
+        Label::new(RichText::new(said).color(look::tone(ui, tone))).sense(egui::Sense::click());
     let hover = format!("{meaning}\n\nClick for the index panel (Ctrl+I).");
     ui.add(line).on_hover_text(hover).clicked()
 }
@@ -102,8 +87,8 @@ fn memory(model: &Model, seen: &Seen, ui: &mut Ui) -> bool {
     ui.add(label)
         .on_hover_text(
             "Memory that is the process's alone (private bytes), read when the \
-             status was last asked. ? : the engine is not this window's own, \
-             and does not say what it uses.",
+             status was last asked. ? : the engine is not Kojast's own, and \
+             does not say what it uses.",
         )
         .clicked()
 }

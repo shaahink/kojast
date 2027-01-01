@@ -34,6 +34,10 @@ pub struct Kept {
     pub name_share: f32,
     /// The panel about the index is open.
     pub is_panel_open: bool,
+    /// Closing the window puts it away, where there is an icon beside the clock.
+    pub stays_in_tray: bool,
+    /// The window is put away when a file has opened.
+    pub leaves_after_opening: bool,
     /// Where the window is, once it has been somewhere.
     pub place: Option<Place>,
 }
@@ -47,6 +51,8 @@ impl Default for Kept {
             order: Order::USUAL,
             name_share: 0.5,
             is_panel_open: false,
+            stays_in_tray: true,
+            leaves_after_opening: true,
             place: None,
         }
     }

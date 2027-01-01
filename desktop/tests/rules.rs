@@ -424,10 +424,16 @@ const APART: [Apart; 14] = [
         fault: ("view.rs", "impl egui_cpu::App for Second {"),
     },
     Apart {
-        rule: "4: a channel's end is the shell's and the engine's thread's",
+        rule: "4: a channel's end is the shell's, the engine's thread's and the icon's",
         of: &[],
         no: &["mpsc"],
-        but: &["app.rs", "engine.rs", "engine/"],
+        but: &[
+            "app.rs",
+            "app/",
+            "engine.rs",
+            "engine/",
+            "platform/tray/windows_calls.rs",
+        ],
         fault: ("view/list.rs", "    wishes: std::sync::mpsc::Sender<Wish>,"),
     },
     Apart {

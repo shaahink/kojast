@@ -30,12 +30,14 @@ pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
                     ui.weak("The engine has not answered a status yet.");
                 }
                 timings::show(model, ui);
+                this_window(model, ui, out);
                 return;
             };
             index::show(model, seen, ui);
             problems::show(model, seen, ui, out);
             memory::show(model, seen, ui);
             timings::show(model, ui);
+            this_window(model, ui, out);
         });
 }
 
@@ -169,4 +171,26 @@ fn buttons(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
             out.push(Message::Quit);
         }
     });
+}
+
+/// What the window does when it is closed, and when a file has opened.
+fn this_window(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
+    let kept = &model.settings.kept;
+    title(ui, "This window");
+    let mut leaves = kept.leaves_after_opening;
+    if ui
+        .checkbox(&mut leaves, "Put it away when a file has opened")
+        .clicked()
+    {
+        out.push(Message::LeavesAfterOpening(leaves));
+    }
+    if model.screen.presence.can_return {
+        let mut stays = kept.stays_in_tray;
+        if ui
+            .checkbox(&mut stays, "Keep it beside the clock when it is closed")
+            .clicked()
+        {
+            out.push(Message::StaysInTray(stays));
+        }
+    }
 }

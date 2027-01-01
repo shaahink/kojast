@@ -58,6 +58,18 @@ pub fn ending(settings: &mut Settings, sought: &Search, open: &Screen) -> Vec<Ef
     keep(settings)
 }
 
+/// Whether closing puts the window away.
+pub fn stays_in_tray(settings: &mut Settings, stays: bool) -> Vec<Effect> {
+    settings.kept.stays_in_tray = stays;
+    Vec::new()
+}
+
+/// Whether the window is put away when a file has opened.
+pub fn leaves_after_opening(settings: &mut Settings, leaves: bool) -> Vec<Effect> {
+    settings.kept.leaves_after_opening = leaves;
+    Vec::new()
+}
+
 /// The window is at another place, or has another size.
 pub fn placed(settings: &mut Settings, place: Place) -> Vec<Effect> {
     settings.kept.place = Some(place);

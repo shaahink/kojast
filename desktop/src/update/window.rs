@@ -1,12 +1,15 @@
-//! What becomes of the window and of its engine as a whole: the engine that ended and is
-//! started again, and Quit.
+//! What becomes of the window and of its engine as a whole: it is put away and shown again,
+//! the engine that ended is started again, and Quit.
 
 use std::time::Instant;
 
 use super::search;
 use crate::engine::link::Whose;
 use crate::message::Effect;
-use crate::model::{Engine, Phase, Results, Search};
+use crate::model::{Engine, Phase, Results, Screen, Search, Settings};
+use crate::platform::tray::Told;
+use crate::query::FIRST_ROWS;
+use crate::says;
 
 /// A frame began: an engine that ended is started again if that is due.
 pub fn frame_began(
@@ -39,7 +42,8 @@ pub fn engine_again(
 
 /// Kojast ends, and with it the engine that it started, in this window or in an earlier
 /// one. An engine that somebody else started goes on.
-pub fn quit(engine: &mut Engine) -> Vec<Effect> {
+pub fn quit(engine: &mut Engine, open: &mut Screen) -> Vec<Effect> {
+    open.presence.is_quitting = true;
     let whose = engine.which.as_ref().map(|which| &which.whose);
     let effects = match whose {
         Some(Whose::Served) => vec![Effect::Close],
@@ -51,4 +55,81 @@ pub fn quit(engine: &mut Engine) -> Vec<Effect> {
     // Its end is no news: it is not started again.
     (engine.phase, engine.restarts.due) = (Phase::Connecting, None);
     effects
+}
+
+/// Puts the window away. Nothing ends; the rows beyond the first page are let go of, since
+/// the list is asked for again when the window is shown.
+pub fn put_away(shown: &mut Results, open: &Screen) -> Vec<Effect> {
+    if let Some(list) = &mut shown.list {
+        list.listing.keep_first(FIRST_ROWS);
+    }
+    shown.picked = shown.picked.filter(|at| *at < FIRST_ROWS);
+    vec![match open.presence.can_return {
+        true => Effect::Hide,
+        false => Effect::Minimize,
+    }]
+}
+
+/// The window was asked to close: it is put away, if the icon brings it back and the person
+/// wants it so. Else it ends, and its engine stays.
+pub fn close_wished(settings: &Settings, shown: &mut Results, open: &Screen) -> Vec<Effect> {
+    let presence = &open.presence;
+    if presence.is_quitting || !presence.can_return || !settings.kept.stays_in_tray {
+        return Vec::new();
+    }
+    let mut effects = vec![Effect::KeepOpen];
+    effects.extend(put_away(shown, open));
+    effects
+}
+
+/// The window is to be seen: its box has the keyboard, with its text selected, and the list
+/// is asked for again.
+pub fn show(sought: &Search, shown: &mut Results, open: &mut Screen, now: Instant) -> Vec<Effect> {
+    open.presence.selects_text = true;
+    let mut effects = vec![Effect::Show];
+    effects.extend(search::ask(sought, shown, now));
+    effects
+}
+
+/// A file has opened.
+pub fn opened(settings: &Settings, shown: &mut Results, open: &Screen) -> Vec<Effect> {
+    match settings.kept.leaves_after_opening {
+        true => put_away(shown, open),
+        false => Vec::new(),
+    }
+}
+
+/// Something was done to the icon, or it came or went.
+pub fn tray(
+    told: Told,
+    sought: &Search,
+    shown: &mut Results,
+    engine: &mut Engine,
+    open: &mut Screen,
+    now: Instant,
+) -> Vec<Effect> {
+    match told {
+        Told::IsThere => {
+            // One that is new says nothing yet.
+            (open.presence.can_return, open.presence.tray_says) = (true, String::new());
+            Vec::new()
+        }
+        Told::NotThere(why) => {
+            open.presence.can_return = false;
+            super::screen::said(open, format!("No icon beside the clock: {why}"), now)
+        }
+        Told::Show => show(sought, shown, open, now),
+        Told::Quit => quit(engine, open),
+    }
+}
+
+/// A frame was drawn: the icon says what the index is like, when that has changed.
+pub fn frame_drawn(engine: &Engine, open: &mut Screen) -> Vec<Effect> {
+    let presence = &mut open.presence;
+    let line = says::in_a_line(engine);
+    if !presence.can_return || line == presence.tray_says {
+        return Vec::new();
+    }
+    presence.tray_says.clone_from(&line);
+    vec![Effect::TraySays(line)]
 }

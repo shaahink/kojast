@@ -72,6 +72,6 @@ fn main() -> Result<(), egui_cpu::AppError> {
             let wrong = Some("the window was made twice".into());
             (args::Args::default(), wrong, settings::Opened::default())
         });
-        app::App::new(&ctx, args, wrong, settings)
+        app::App::new(&ctx, args, wrong, settings).with_tray()
     })
 }

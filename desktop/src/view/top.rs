@@ -1,5 +1,6 @@
 //! The bar at the top: the search box, the view, and what the answer under them is.
 
+use egui::text::CCursorRange;
 use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 use kojast::View;
 
@@ -82,11 +83,18 @@ fn search_box(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
         .desired_width(f32::INFINITY)
         .margin(egui::Margin::symmetric(8, 6))
         .font(egui::FontId::proportional(15.0));
-    let output = ui.add_enabled_ui(has_engine, |ui| search.show(ui)).inner;
+    let mut output = ui.add_enabled_ui(has_engine, |ui| search.show(ui)).inner;
     // The keyboard is the search box's whenever there is something to search: typing
     // searches, whatever was clicked before.
     if has_engine && !model.screen.is_help_open && !output.response.has_focus() {
         output.response.request_focus();
+    }
+    // A window that has come back has its text selected: the next letter takes its place.
+    if has_engine && model.screen.presence.selects_text {
+        let all = CCursorRange::select_all(&output.galley);
+        output.state.cursor.set_char_range(Some(all));
+        output.state.clone().store(ui.ctx(), output.response.id);
+        out.push(Message::TextSelected);
     }
     // The key for copying copies what is selected in the box, which the box does itself.
     // The update is told whether anything is: with nothing selected the key is the list's.

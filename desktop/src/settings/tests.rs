@@ -37,6 +37,8 @@ pub fn chosen() -> Kept {
         },
         name_share: 0.25,
         is_panel_open: true,
+        stays_in_tray: false,
+        leaves_after_opening: false,
         place: Some(Place {
             at: Some((-40.0, 12.5)),
             size: (900.0, 500.0),

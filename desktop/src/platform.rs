@@ -3,3 +3,4 @@
 pub mod folders;
 pub mod open;
 pub mod process;
+pub mod tray;

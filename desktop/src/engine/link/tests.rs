@@ -91,7 +91,7 @@ fn an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too() -> std::io::Res
     let stopper = Stopper::default();
     stopper.stop_for_good();
     let began = std::time::Instant::now();
-    stopper.hold(Held::Child(child));
+    stopper.hold(Held::Child(child), true);
     stopper.let_go();
     assert!(began.elapsed() < stopper::TO_END);
     drop(input);

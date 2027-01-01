@@ -26,6 +26,21 @@ pub struct Screen {
     pub steady: Steady,
     /// Something is selected in the search box: the key for copying is the box's then.
     pub box_selects: bool,
+    /// Whether the window can be put away, and is to end.
+    pub presence: Presence,
+}
+
+/// The window as the desktop has it.
+#[derive(Default)]
+pub struct Presence {
+    /// Something can bring the window back once it is hidden: the icon beside the clock.
+    pub can_return: bool,
+    /// Kojast ends: a request to close is not turned into putting away.
+    pub is_quitting: bool,
+    /// The window has come back: the text in the box is to be selected.
+    pub selects_text: bool,
+    /// What the icon was last given to say.
+    pub tray_says: String,
 }
 
 impl Default for Screen {
@@ -39,6 +54,7 @@ impl Default for Screen {
             name_share: 0.5,
             steady: Steady::default(),
             box_selects: false,
+            presence: Presence::default(),
         }
     }
 }

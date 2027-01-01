@@ -253,7 +253,7 @@ pub fn connect(start: &Start, places: &Places, stopper: &Stopper) -> Result<Conn
             _,
         ) => {
             if let (true, Some(process)) = (ends_other, ours) {
-                stopper.hold(Held::Earlier(process));
+                stopper.hold(Held::Earlier(process), true);
                 stopper.stop();
                 stopper.let_go();
             }
@@ -274,7 +274,7 @@ fn use_one(mut found: Connected, ours: Option<Process>, stopper: &Stopper) -> Co
             // Dropped: why it cannot be asked. Then its memory is said to be unknown.
             served.probe = Probe::by(process.id).ok();
         }
-        stopper.hold(Held::Earlier(process));
+        stopper.hold(Held::Earlier(process), true);
     }
     found
 }

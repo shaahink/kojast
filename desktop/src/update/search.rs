@@ -13,7 +13,7 @@ use crate::model::{Engine, Health, Phase, Restarts, Results, Screen, Search};
 
 /// Wishes for the list of what is typed and chosen now, if an engine was wished for. `now`
 /// is the beginning of the frame that read the key.
-fn ask(sought: &Search, shown: &mut Results, now: Instant) -> Vec<Effect> {
+pub fn ask(sought: &Search, shown: &mut Results, now: Instant) -> Vec<Effect> {
     if sought.started.is_none() {
         return Vec::new();
     }

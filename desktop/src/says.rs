@@ -2,9 +2,11 @@
 //! a list shows of what matches, in which order and by whom, what a state means, and why
 //! an index is partial. Text out of numbers; no input or output.
 
-use crate::engine::answers::{Code, Refusal, State, Trust};
+use crate::engine::answers::{Code, Completeness, Refusal, State, Trust};
+use crate::engine::link::Whose;
 use crate::format::{count, plain};
 use crate::listing::Order;
+use crate::model::{Engine, Phase};
 use crate::query::MOST_ROWS;
 
 /// Whether the list on the screen can grow.
@@ -198,3 +200,45 @@ pub fn reason(word: &str, trust: &Trust) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// The state of the index in a few words, as its last status said it: `engine` has one.
+pub fn index(engine: &Engine) -> Option<String> {
+    let report = &engine.seen.as_ref()?.report;
+    let trust = &report.trust;
+    let mut said = vec![state(&trust.state).0];
+    match &trust.completeness {
+        Completeness::Complete => said.push("complete".into()),
+        Completeness::Partial => said.push("partial".into()),
+        Completeness::Other(word) => said.push(word.clone()),
+    }
+    said.push(format!("{} entries", count(report.entries)));
+    if let (State::Scanning, Some(rate)) = (&trust.state, engine.health.rate) {
+        said.push(format!("{} a second", count(rate)));
+    }
+    if let Some(pending) = trust.pending.filter(|pending| *pending > 0) {
+        said.push(format!("{} waiting", count(pending)));
+    }
+    if report.lost > 0 {
+        said.push(format!("{} losses of events", count(report.lost)));
+    }
+    Some(said.join(" · "))
+}
+
+/// The line of the icon beside the clock: the state of the index, and whether Quit would
+/// leave the engine.
+pub fn in_a_line(engine: &Engine) -> String {
+    let state = match (&engine.phase, index(engine)) {
+        (Phase::Asking, _) => "No folder yet".into(),
+        (Phase::Ended(_), _) if engine.restarts.due.is_some() => {
+            "The engine ended and is started again".into()
+        }
+        (Phase::Ended(_), _) => "No engine".into(),
+        (Phase::Running, Some(index)) => index,
+        (Phase::Connecting | Phase::Running, _) => "Waiting for the engine".into(),
+    };
+    let whose = engine.which.as_ref().map(|engine| &engine.whose);
+    match whose {
+        Some(Whose::Served) => format!("Kojast: {state} · Quit leaves this engine running"),
+        _ => format!("Kojast: {state}"),
+    }
+}

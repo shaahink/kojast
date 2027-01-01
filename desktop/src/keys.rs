@@ -119,7 +119,7 @@ pub const KEYS: [Binding; 16] = [
     always(
         key(Modifiers::NONE, Key::Escape),
         || Message::Escape,
-        ("Esc", "empty the search box"),
+        ("Esc", "put the window away"),
     ),
     always(
         key(Modifiers::NONE, Key::F5),
@@ -142,7 +142,7 @@ pub const KEYS: [Binding; 16] = [
     in_a_list(
         key(Modifiers::NONE, Key::Enter),
         Does::Sends(|| Message::Act(Act::Open, None)),
-        ("Enter", "open"),
+        ("Enter", "open, or the first"),
     ),
     in_a_list(
         Chord::Copy { with_shift: true },

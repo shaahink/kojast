@@ -1,12 +1,12 @@
-//! What is open on the screen: the panel, the help, the note, and what Escape closes.
+//! What is open on the screen: the panel, the help, the note, and what Escape does.
 
 use std::time::Instant;
 
-use super::search;
+use super::window;
 use crate::engine::{PROBLEMS_NAMED, Wish};
 use crate::format::Steady;
 use crate::message::Effect;
-use crate::model::{Engine, Results, Screen, Search};
+use crate::model::{Engine, Results, Screen};
 use crate::pace::Attention;
 
 /// How much of the window is seen: the engine's thread is told when that changes.
@@ -24,25 +24,14 @@ pub fn name_share(open: &mut Screen, share: f32) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Escape closes the help; with no help open it empties the search box; with that empty
-/// it closes the panel.
-pub fn escape(
-    sought: &mut Search,
-    shown: &mut Results,
-    engine: &mut Engine,
-    open: &mut Screen,
-    now: Instant,
-) -> Vec<Effect> {
+/// Escape closes the help, if it lies on top; else it puts the window away, whatever the
+/// search box holds. (A menu that is open closes on it before it comes here.)
+pub fn escape(shown: &mut Results, open: &mut Screen) -> Vec<Effect> {
     if open.is_help_open {
         open.is_help_open = false;
-        Vec::new()
-    } else if !sought.text.is_empty() {
-        search::text_changed(sought, shown, String::new(), now)
-    } else if open.is_panel_open {
-        panel_toggled(engine, open)
-    } else {
-        Vec::new()
+        return Vec::new();
     }
+    window::put_away(shown, open)
 }
 
 /// Opens or closes the panel about the index. While it is open the status names more of
@@ -92,5 +81,11 @@ pub fn box_selects(open: &mut Screen, selects: bool) -> Vec<Effect> {
 /// From here on what differs from run to run is drawn as a fixed word.
 pub fn steady(open: &mut Screen) -> Vec<Effect> {
     open.steady = Steady(true);
+    Vec::new()
+}
+
+/// The text in the search box was selected, as it is when the window has come back.
+pub fn text_selected(open: &mut Screen) -> Vec<Effect> {
+    open.presence.selects_text = false;
     Vec::new()
 }
