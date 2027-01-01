@@ -37,11 +37,12 @@ impl Client {
     /// last byte of its answer.
     ///
     /// **That ends every wait for an engine, and not a question to the disk about the root**
-    /// ([`Client::root`]). A root that an engine names, as it was written when the engine was
-    /// started or as it is on the disk, is found without such a question. Any other root is
-    /// resolved first, on the thread that asks, and for a share that does not answer the
-    /// system takes its own time, some 20 seconds on Windows, whatever `give_up` is. Only a
-    /// thread could give up earlier, and a client starts none.
+    /// ([`Client::root`]). Only a root written as it is on the disk, which is what
+    /// [`Hello::resolved`] of its engine gives, is found without such a question. Any other
+    /// root is resolved first, also one written as the engine's user wrote it, on the thread
+    /// that asks; and for a share that does not answer the system takes its own time, some
+    /// 20 seconds on Windows, whatever `give_up` is. Only a thread could give up earlier, and
+    /// a client starts none.
     pub fn new(folder: impl Into<PathBuf>, give_up: Duration) -> Self {
         Client {
             folder: folder.into(),
