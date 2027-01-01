@@ -2477,6 +2477,47 @@ mod tests {
         Ok(())
     }
 
+    /// The short name of another file in the folder is being taken away, so a listing has an old
+    /// size of that. What was made anew has left its short name when it is looked at.
+    #[test]
+    fn a_file_made_anew_that_has_left_has_its_folder_not_listed() -> TestResult {
+        let mut all_wrong = Vec::new();
+        'goes: for goes in ["renamed", "deleted"] {
+            // Windows can forget the old name, see `until_it_has_its_old_name`.
+            for _ in 0..50 {
+                let mut held = Held::new()?;
+                let d = held.root.join("d");
+                fs::create_dir(&d)?;
+                let (long, other) = (d.join("a long name"), d.join("some other name"));
+                fs::write(&long, "")?;
+                fs::write(&other, "")?;
+                held.catch_up()?;
+                fs::write(&other, "12345")?;
+                fs::remove_file(d.join("ALONGN~1"))?;
+                held.catch_up()?;
+                assert!(held.wrong()?.is_empty());
+                let stripping = begin_to_strip(&other)?;
+                held.catch_up()?;
+
+                fs::write(d.join("ALONGN~1"), "123")?;
+                if !long.exists() {
+                    continue;
+                }
+                match goes {
+                    "renamed" => fs::rename(&long, d.join("backup of it"))?,
+                    _ => fs::remove_file(&long)?,
+                }
+                held.catch_up()?;
+                drop(stripping);
+                all_wrong.extend(held.wrong()?.into_iter().map(|row| (goes, row)));
+                continue 'goes;
+            }
+            return Err(format!("{goes}: Windows never gave the old name back").into());
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
     /// Two folders that differ only in case, and in one of them the short name of a file is being
     /// taken away. A listing has an old size of that file, so none may be made for what goes on in
     /// the other folder, not even if the same short name leads to a folder here.
