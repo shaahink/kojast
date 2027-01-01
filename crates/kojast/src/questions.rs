@@ -468,11 +468,7 @@ mod tests {
     const LIMIT: Duration = Duration::from_secs(120);
 
     fn file(size: u64) -> Look {
-        Look::Entry(Entry {
-            kind: Kind::File,
-            size: Some(size),
-            modified: 0,
-        })
+        Look::Entry(Entry::new(Kind::File, Some(size), 0))
     }
 
     /// About a root with 20,000 files, searched by two threads, for an owner that is not there.
@@ -549,11 +545,7 @@ mod tests {
     #[test]
     fn one_row_longer_than_a_large_answer_is_sent_whole() -> Fallible<()> {
         let name = "n".repeat(50_000);
-        let folder = Entry {
-            kind: Kind::Folder,
-            size: None,
-            modified: 0,
-        };
+        let folder = Entry::new(Kind::Folder, None, 0);
         let (questions, _messages) = questions_about(|above| {
             let depth = above.components().count();
             let next = match depth {
@@ -1197,11 +1189,7 @@ mod tests {
 
     /// In folders of 500, so that making it takes little more than it holds.
     fn made_up(files: usize) -> Fallible<(Questions, Receiver<Message>)> {
-        let folder = Entry {
-            kind: Kind::Folder,
-            size: None,
-            modified: 0,
-        };
+        let folder = Entry::new(Kind::Folder, None, 0);
         questions_about(|above| {
             let (count, is_root) = match above.as_os_str().is_empty() {
                 true => (files / 500, true),
@@ -1246,13 +1234,8 @@ mod tests {
         let reading = questions.latest.read().ok_or("it is over")?;
         let index = &reading.snapshot.index;
         for sort in [crate::Sort::Path, crate::Sort::Size] {
-            let query = Query {
-                text: "file",
-                sort,
-                limit: 0,
-                view: crate::View::All,
-                problems: 0,
-            };
+            let mut query = Query::new("file");
+            query.sort = sort;
             let wanted = Wanted::new(&query).map_err(|e| e.to_string())?;
             let taken = Taken::at(Path::new("r"), 1, 1);
             let trust = reading.snapshot.trust(0, 0, taken);

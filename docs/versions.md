@@ -49,7 +49,7 @@ The number rose from 1 to 2 on 2027-01-01 (DK-E2a), once for all the search form
 |---|---|
 | An engine and a client of different numbers | Nothing can be done wrong: neither asks the other, and each names both versions and both numbers. Start the engine again from the same build as the client |
 | `kojast search`, `kojast status` | Nothing: they are built with the engine |
-| A program that uses the library (`Client`, or the older `ask`) | Be built again with the library, which carries the number. It then reads `Reply::read` if it wants it, and `Code::Unsupported` as an error's code |
+| A program that uses the library (`Client`) | Be built again with the library, which carries the number. It then reads `Reply::read` if it wants it, and `Code::Unsupported` as an error's code |
 | The desktop window | Be built with this library, from which it takes the number. It asks through the typed client since DK27. It passes over `read` and shows an error by its words until it shows how a text was read (DK25) |
 | A program that writes the lines itself | Name 2 where it checks the number, and expect an error where it sent a sign, a colon or a path outside quotes |
 

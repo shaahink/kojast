@@ -190,7 +190,6 @@ pub fn state(state: State) -> (&'static str, &'static str) {
             "The index was loaded from a file and is followed by nobody: it is as the disk \
              was when the file was made.",
         ),
-        #[allow(unreachable_patterns)]
         _ => (
             "Unknown",
             "This window does not know this state; the engine is newer than it.",
@@ -240,7 +239,6 @@ pub fn reason<T>(reason: Reason, trust: &Trust<T>) -> String {
             "{} could not be read.",
             some(trust.failed_entries.count, "entry", "entries")
         ),
-        #[allow(unreachable_patterns)]
         other => format!("{other:?} (a reason this window does not know)."),
     }
 }

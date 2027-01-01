@@ -13,6 +13,7 @@ use crate::words::looked_for;
 
 /// What a search asks for.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Query<'a> {
     /// The text as it was typed; see [`Wanted::new`].
     pub text: &'a str,
@@ -26,9 +27,24 @@ pub struct Query<'a> {
     pub problems: usize,
 }
 
+impl<'a> Query<'a> {
+    /// For `text`: every row by path, nothing hidden and every problem named. The fields
+    /// say less.
+    pub fn new(text: &'a str) -> Self {
+        Query {
+            text,
+            sort: Sort::Path,
+            limit: 0,
+            view: View::All,
+            problems: 0,
+        }
+    }
+}
+
 /// The order of results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Sort {
     /// By path, folder by folder.
     Path,

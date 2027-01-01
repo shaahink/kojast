@@ -563,7 +563,7 @@ mod tests {
     use crate::protocol::{PROTOCOL, Refusal, Taken, Trust, hello, to_line};
     use crate::questions::Questions;
     use crate::threads::start;
-    use crate::{Answer, Entry, Hints, Index, Kind, Query, Reply, SavedIndex, Sort, View, search};
+    use crate::{Answer, Entry, Hints, Index, Kind, Query, Reply, SavedIndex, View, search};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -611,11 +611,7 @@ mod tests {
     }
 
     fn seen(kind: Kind) -> Look {
-        Look::Entry(Entry {
-            kind,
-            size: None,
-            modified: 0,
-        })
+        Look::Entry(Entry::new(kind, None, 0))
     }
 
     /// Gives the listing of the folder that is next to be listed, which must be `folder`.
@@ -659,13 +655,8 @@ mod tests {
         reasons: &[&str],
         found: usize,
     ) -> Result<Value, Box<dyn Error>> {
-        let query = Query {
-            text: query,
-            sort: Sort::Path,
-            limit: 0,
-            view: View::All,
-            problems: 10,
-        };
+        let mut query = Query::new(query);
+        query.problems = 10;
         // It began at 1, and it is 9 now. The changes that wait have come in between.
         let time = Arc::new(AtomicI64::new(1));
         let clock = Arc::clone(&time);
@@ -1224,13 +1215,7 @@ mod tests {
         };
         let (owner, messages) = channel();
         let (mut watcher, questions) = watcher_of(root, feed, listers, place, owner.clone())?;
-        let file = |size| {
-            Look::Entry(Entry {
-                kind: Kind::File,
-                size: Some(size),
-                modified: 0,
-            })
-        };
+        let file = |size| Look::Entry(Entry::new(Kind::File, Some(size), 0));
         let files = |size| (0..40_000).map(move |n| (format!("file {n:05}").into(), file(size)));
         list(
             &mut watcher.live,
@@ -2722,13 +2707,8 @@ mod tests {
         live.refused.insert(path.into(), why.into());
         live.failed.insert(path.into(), why.into());
         live.marker = Some(path.into());
-        let query = Query {
-            text: "",
-            sort: Sort::Path,
-            limit: 0,
-            view: View::All,
-            problems: 0,
-        };
+        let query = Query::new("");
+
         let root = Path::new("r\u{200f}");
         let snapshot = Snapshot::of(&live);
         let trust = snapshot.trust(0, 0, Taken::at(root, 1, 9));
@@ -2768,13 +2748,10 @@ mod tests {
         live.refused.insert("d".into(), "no".into());
         live.failed.insert("e".into(), "odd".into());
         live.marker = Some("m".into());
-        let query = Query {
-            text: "a",
-            sort: Sort::Path,
-            limit: 1,
-            view: View::Tidy,
-            problems: 1,
-        };
+        let mut query = Query::new("a");
+        query.limit = 1;
+        query.view = View::Tidy;
+        query.problems = 1;
         let one = |path: &str, why: &str| {
             format!(r#"{{"count":1,"first":[{{"path":"{path}","error":"{why}"}}]}}"#)
         };
@@ -2848,13 +2825,7 @@ mod tests {
     fn odd_names_and_a_complete_answer_are_byte_for_byte_those_of_version_1() -> TestResult {
         let (odd, odd_json) = odd();
         let mut live = Live::new();
-        let entry = |kind, size, modified| {
-            Look::Entry(Entry {
-                kind,
-                size,
-                modified,
-            })
-        };
+        let entry = |kind, size, modified| Look::Entry(Entry::new(kind, size, modified));
         let names = vec![
             (
                 "a\u{202e}\u{1}\u{7f}\"".into(),
@@ -2863,13 +2834,8 @@ mod tests {
             (odd.clone(), entry(Kind::Link, None, 7)),
         ];
         list(&mut live, "", Listing::Names(names))?;
-        let query = Query {
-            text: "",
-            sort: Sort::Path,
-            limit: 0,
-            view: View::All,
-            problems: 0,
-        };
+        let query = Query::new("");
+
         let snapshot = Snapshot::of(&live);
         let trust = snapshot.trust(0, query.problems, Taken::at(Path::new(&odd), 9, 9));
         let answer = answer_of(&live, trust, &query)?;

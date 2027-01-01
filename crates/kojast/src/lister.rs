@@ -455,11 +455,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_folder_on_a_file_system_that_does_not_report_every_change_is_named() -> TestResult {
-        let folder = Look::Entry(Entry {
-            kind: Kind::Folder,
-            size: None,
-            modified: 0,
-        });
+        let folder = Look::Entry(Entry::new(Kind::Folder, None, 0));
         let list = move |path: &Path| match path == Path::new("/") {
             true => Listing::Names(["proc", "tmp"].map(|n| (n.into(), folder.clone())).to_vec()),
             false => Listing::Names(vec![("in it".into(), folder.clone())]),
@@ -688,11 +684,7 @@ mod tests {
     /// Two odd names, one of them there twice, beside a name that looks like a stand-in.
     #[test]
     fn a_stand_in_takes_no_other_name() {
-        let entry = Look::Entry(Entry {
-            kind: Kind::File,
-            size: None,
-            modified: 0,
-        });
+        let entry = Look::Entry(Entry::new(Kind::File, None, 0));
         let names = ["a/b", "a?2Fb", "a/b", "a\0b"].map(|name| (name.into(), entry.clone()));
         let given = with_stand_ins(names.to_vec());
         let is_entry = |look: &Look| matches!(look, Look::Entry(_));

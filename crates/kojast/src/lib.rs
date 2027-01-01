@@ -7,7 +7,6 @@
 //! they are compared with.
 
 mod answer;
-mod ask;
 mod channel;
 mod client;
 mod console;
@@ -35,8 +34,7 @@ mod timing;
 mod walk;
 mod watch;
 
-pub use answer::{Hints, OUTPUT_BUFFER, request, search, status, status_text};
-pub use ask::{Asked, NotAnswered, ask};
+pub use answer::{Hints, OUTPUT_BUFFER, search, status, status_text};
 pub use client::{Answered, Client, Question, Refused, Unanswered, Why};
 pub use error::Error;
 pub use kojast_core::{
@@ -45,9 +43,14 @@ pub use kojast_core::{
 };
 pub use protocol::{
     Answer, Code, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, PROTOCOL, Problems, Reason,
-    Reply, Report, State, Status, Taken, Trust, error_in,
+    Reply, Report, State, Status, Taken, Trust,
 };
 pub use serve::{Bounds, Service, service_folder};
 pub use store::{SavedIndex, load, save};
 pub use walk::{unix_seconds, walk};
 pub use watch::{watch, watch_and_serve};
+
+/// What a program that uses the library cannot write; read by `cargo test` alone.
+#[cfg(doctest)]
+#[doc = include_str!("../tests/closed.md")]
+struct Closed;
