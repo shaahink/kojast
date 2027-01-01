@@ -48,6 +48,8 @@ pub struct Health {
 pub struct Engine {
     /// Whether there is one.
     pub phase: Phase,
+    /// The number of the last start: each start has one of its own, and so has its news.
+    pub start: u64,
     /// Which engine answers.
     pub which: Option<link::Engine>,
     /// Its last answer to `status`.

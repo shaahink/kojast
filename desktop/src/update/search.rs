@@ -79,13 +79,17 @@ pub fn begin(
     now: Instant,
 ) -> Vec<Effect> {
     engine.phase = Phase::Connecting;
+    engine.start += 1;
     (engine.which, engine.seen) = (None, None);
     (shown.list, shown.refused, shown.unanswered) = (None, None, None);
     shown.is_left = false;
     engine.health = Health::default();
     // An engine of our own that does not answer is ended first, since the thread may be
     // waiting for it.
-    let mut effects = vec![Effect::StopEngine, Effect::Ask(Wish::Start(start))];
+    let mut effects = vec![
+        Effect::StopEngine,
+        Effect::Ask(Wish::Start(engine.start, start)),
+    ];
     effects.extend(ask(sought, shown, now));
     effects
 }
