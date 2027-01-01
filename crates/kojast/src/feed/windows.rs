@@ -461,9 +461,14 @@ impl Feed {
     /// it is taken as it is, and `above` is read with all below it: see `look_again`.
     fn folders_in_capitals(&mut self, above: &Path, name: &OsStr) -> Vec<OsString> {
         let whole = above.join(name);
+        // After another error a folder that is refused need not be the one that is meant.
+        let is_refused = |e: &io::Error| {
+            e.kind() == io::ErrorKind::PermissionDenied
+                && (self.is_refused(&whole) || self.is_refused(above))
+        };
         match self.names_in_any_case(above, name) {
             Ok(names) => names,
-            Err(e) if is_gone(&e) || self.is_refused(&whole) || self.is_refused(above) => vec![],
+            Err(e) if is_gone(&e) || is_refused(&e) => vec![],
             Err(_) => {
                 self.shortened.entry(above.into()).or_default().in_depth = true;
                 vec![name.to_os_string()]
@@ -482,16 +487,18 @@ impl Feed {
     /// Where case is heeded, more than one name in `above` can be `name` in other letters, and it
     /// does not lead to them (`a_folder_that_heeds_case_is_reported_in_capitals_too`).
     fn names_in_any_case(&self, above: &Path, name: &OsStr) -> io::Result<Vec<OsString>> {
-        #[cfg(test)]
-        self.may_fail(Question::Case)?;
         let full = self.root.join(above);
-        if !heeds_case(&open_to_ask(&full)?)? {
+        let heeds = open_to_ask(&full).and_then(|above| heeds_case(&above));
+        #[cfg(test)]
+        let heeds = self.may_fail(Question::Case).and(heeds);
+        if !heeds? {
             return Ok(vec![self.real_name(&above.join(name))?.0]);
         }
+        let listed = fs::read_dir(full);
         #[cfg(test)]
-        self.may_fail(Question::Names)?;
+        let listed = self.may_fail(Question::Names).and(listed);
         let mut names = Vec::new();
-        for item in fs::read_dir(full)? {
+        for item in listed? {
             names.extend(Some(item?.file_name()).filter(|it| is_same_but_for_case(it, name)));
         }
         Ok(names)
