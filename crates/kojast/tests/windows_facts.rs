@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use calls::{Changes, begin_to_strip, heeds_case, id_of, open_to_ask, path_of};
+use calls::{Changes, begin_to_strip, heeds_case, id_of, no_case_if_unknown, open_to_ask, path_of};
 use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -1251,6 +1251,11 @@ fn a_folder_that_heeds_case_is_reported_in_capitals_too() -> TestResult {
     }
     assert!(heeds_case(&open_to_ask(&cs)?)?);
     assert!(!heeds_case(&open_to_ask(&probe.root)?)?);
+    // Who does not know the question has no such folder; any other error is no answer.
+    for (code, is_no) in [(1, true), (50, true), (87, true), (5, false), (1117, false)] {
+        let answer = no_case_if_unknown(io::Error::from_raw_os_error(code));
+        assert_eq!(answer.is_ok_and(|heeds| !heeds), is_no, "{code}");
+    }
     fs::write(cs.join("d").join("a long name"), "x")?;
     let seen = make_anew(&mut probe, &cs.join("d"), |short| fs::remove_file(short))?;
     assert!(!fs::exists(cs.join("D").join("a long name"))?);
