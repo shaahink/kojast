@@ -142,8 +142,8 @@ From `desktop/README.md`, "What the window needs from the engine and does not ha
 | Wanted | Where it goes |
 |---|---|
 | The engine's own time for an answer | Not in this run: diagnostics |
-| The length and the start of the first scan in `status` | Not in this run: diagnostics |
-| The engine's process id or memory in `status` | Not in this run: diagnostics. Its version comes with V1 |
+| The length and the start of the first scan in `status` | Done by DK-E6 (`41aed0c`) |
+| The engine's process id or memory in `status` | The process: done by DK-E6 (`41aed0c`). The memory: not in this run. Its version came with V1-2 |
 | An offset or a continuation for a search | N1 |
 | Orders by name and by time, and both directions | E1, N1 |
 | Matching the path, wildcards, "or" and "not" | E2, N1; wildcards E3, later in the list. Regular expressions: issue 70 |
@@ -152,5 +152,5 @@ From `desktop/README.md`, "What the window needs from the engine and does not ha
 | The words of a query, or the matched ranges of a name | N1 |
 | A kind of refusal that a program can read | W26d1 (the code for "too large") |
 | The count of what a scan will find | Not in this run: diagnostics. The engine does not know it; N2 says what a start from a saved index could say |
-| A typed client in the library, with the first line and exact paths | W39, later in the list |
+| A typed client in the library, with the first line and exact paths | Done by W39 (`41aed0c`) |
 | Serving a saved index | N2 |

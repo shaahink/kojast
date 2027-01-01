@@ -4,7 +4,7 @@ What changed for a user of Kojast. The form is that of [Keep a Changelog](https:
 
 ## Unreleased: phase four
 
-Protocol 1, saved file format 1.
+Protocol 2, saved file format 1.
 
 ### Added
 
@@ -13,6 +13,8 @@ Protocol 1, saved file format 1.
 - The answer to `status` ends with the engine's `version` and `protocol`. When a program and an engine speak different protocols, the message names the version and the protocol of both. <!-- L-V1-2-1 -->
 - The desktop window keeps its folder, view, order, size and place, and its engine stays when it closes, so the next start is on a live index. <!-- L-DK-C2-1 -->
 - On Windows an icon beside the clock and Ctrl+Alt+Space bring the window back from anywhere; a second start is handed to the first; it can start at sign-in. <!-- L-DK-C2-2 -->
+- `kojast status [--root DIR] [--json] [--problems N]` asks the running engine how its index stands: the state, the entries, what may be missing and why, and which program answers: its version, its process, and when its first scan began and how long it took. <!-- L-DK-C3-1 -->
+- A typed client in the library (`Client`, `Question`, `Answered`, `Unanswered`), which `kojast search` and `kojast status` use. A program that asks through it writes and reads no line itself. <!-- L-DK-C3-2 -->
 
 ### Changed
 
@@ -30,6 +32,8 @@ Protocol 1, saved file format 1.
 - The rows of a large answer are sent as they are made, so an answer with every row no longer takes its own size in memory. If something fails on the way the line has no end: a line without its newline is not an answer. <!-- L-W26d2-1 -->
 - The 5 seconds of a search count until the first byte of its answer. So a very large answer on the engine's own output is no longer refused because its rows take long to write. <!-- L-W26d2-2 -->
 - The desktop window says what the engine's refusal means by its code, keeps the list while a search is refused, and shows the versions of both programs. <!-- L-DK-C1-1 -->
+- A question that gives up at its deadline leaves no thread behind, also through the older `ask`; it is told as "no answer from the engine", with what was waited for. <!-- L-DK-C3-3 -->
+- Protocol 2. A search text is read by one parser in the engine, and the answer says how, in its new field `read` (`kojast search` prints `read as: ...` after the rows). A sign outside quotes (`|`, `!`, `<`, `>`, `*`, `?`), a word with a colon (`ext:rs`), a full path and a part of a path are refused by name with the code `unsupported` until each is built, and no longer looked for as letters; in double quotes they are letters still. `kojast search --json` and `kojast status --json` pass an error of the engine on as a line of JSON with its `code`. <!-- L-DK-C3-4 -->
 
 ### Fixed
 
@@ -56,6 +60,9 @@ Protocol 1, saved file format 1.
 - On Windows, a name such as `a:b` that appears while Kojast runs is named under the failed entries, and no longer when it is gone (#37, in part). Not tried on such a disk. <!-- L-W45-3 -->
 - On Windows, a file whose short name is taken away no longer keeps an old size in Kojast, but in the order under Known. <!-- L-W45-6 -->
 - On Windows, a name with a backslash, such as `a\b` from a disk written by Linux, that appears while Kojast runs is named under the failed entries (#37). Not tried on such a disk. <!-- L-W45-2-1 --> <!-- L-W45-5 -->
+- On Windows the window no longer freezes while the menu of the icon beside the clock is open, and the icon's thread ends at once when Kojast quits (#190). The quit of the whole program with the menu open is still to be tried by hand (#178). <!-- L-DK-F2-1 -->
+- In the desktop window, scrolling the rows that stay after a refused search no longer asks for the refused text, and the line above them says what is earlier: the text, the view or the order. <!-- L-DK-F1-1 -->
+- The window's help says that signs such as `*` are refused outside quotes and are plain letters in them. <!-- L-DK-F1-2 -->
 
 ### Known
 
