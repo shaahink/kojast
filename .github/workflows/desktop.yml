@@ -138,10 +138,17 @@ jobs:
           for commit in $commits; do
             count=$((count + 1))
             echo "::group::commit $count, $commit"
-            printf '%s %s\n' "$commit" "$(git log -1 --format=%s "$commit")"
+            title=$(git log -1 --format=%s "$commit")
+            printf '%s %s\n' "$commit" "$title"
             git checkout --quiet --detach "$commit"
             green=true
-            if [[ -d desktop ]]; then
+            if [[ -d desktop && $title =~ ^[A-Za-z0-9-]+,\ red:\  ]]; then
+              # A commit titled `<task>, red: ...` shows a fault before its repair. It is
+              # built and linted like any other; its tests are run and do not count.
+              (cd desktop && cargo fmt --check &&
+                cargo clippy --all-targets --locked -- -D warnings) || green=false
+              (cd desktop && cargo test --locked) || echo "red, as its title says"
+            elif [[ -d desktop ]]; then
               (cd desktop && cargo fmt --check &&
                 cargo clippy --all-targets --locked -- -D warnings &&
                 cargo test --locked) || green=false

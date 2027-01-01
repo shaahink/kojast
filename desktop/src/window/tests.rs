@@ -198,3 +198,36 @@ fn a_refused_search_keeps_the_last_list_and_names_it_as_the_earlier_texts() -> T
     );
     Ok(())
 }
+
+/// As if the act of this frame had taken three seconds, which is longer than a note stays:
+/// a look at a file in a folder of a machine that is gone can take as long.
+fn a_frame_that_began_three_seconds_ago(window: &mut Window) -> TestResult {
+    let ago = Instant::now().checked_sub(Duration::from_secs(3));
+    window.frame_began = ago.ok_or("this machine has run for under three seconds")?;
+    Ok(())
+}
+
+/// Enter on a row that cannot be opened says so, and the note stays its time from when
+/// that is known, not from the beginning of the frame that tried.
+#[test]
+fn what_could_not_be_opened_is_said_from_when_that_is_known() -> TestResult {
+    let (ctx, mut window) = window();
+    a_frame_that_began_three_seconds_ago(&mut window)?;
+    let gone = Path::new("a made-up folder that is not there").join("made-up.txt");
+    window.carry_out(Effect::Open(gone));
+    assert!(drawn(&ctx, &mut window).contains("Not opened: "));
+    Ok(())
+}
+
+/// The same of a picture: the note of what became of it counts from after the writing.
+#[test]
+fn what_became_of_a_picture_is_said_from_when_that_is_known() -> TestResult {
+    let (ctx, mut window) = window();
+    a_frame_that_began_three_seconds_ago(&mut window)?;
+    let file = Path::new("a made-up folder that is not there").join("made-up.png");
+    let image = Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::BLACK));
+    window.script.pictures.0.send((file, image))?;
+    window.write_pictures();
+    assert!(drawn(&ctx, &mut window).contains("No picture "));
+    Ok(())
+}
