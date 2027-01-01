@@ -7,7 +7,7 @@ use kojast::View;
 
 use crate::message::Effect;
 use crate::model::{Screen, Search, Settings};
-use crate::settings::Place;
+use crate::settings::{Kept, Place};
 
 /// How long the file is left alone after it was written.
 const AT_MOST_EVERY: Duration = Duration::from_secs(1);
@@ -24,13 +24,15 @@ fn gather(settings: &mut Settings, sought: &Search, open: &Screen) {
     (kept.name_share, kept.is_panel_open) = (open.name_share, open.is_panel_open);
 }
 
-/// Has the file written if it lacks something.
-fn keep(settings: &mut Settings) -> Vec<Effect> {
+/// Has the file written if it lacks something. It lacks it until [`written`] says otherwise.
+fn keep(settings: &Settings) -> Vec<Effect> {
     if !settings.is_due() {
         return Vec::new();
     }
-    settings.written = settings.kept.clone();
-    vec![Effect::Keep(Box::new(settings.kept.clone()))]
+    vec![Effect::Keep {
+        kept: Box::new(settings.kept.clone()),
+        before: Box::new(settings.written.clone()),
+    }]
 }
 
 /// A frame was drawn: what it changed is kept, a second after the last time at the earliest.
@@ -42,6 +44,11 @@ pub fn frame_drawn(
     now: Instant,
 ) -> Vec<Effect> {
     gather(settings, sought, open);
+    if settings.has_file && settings.wrong.is_some() && !settings.is_due() {
+        // What could not be written was taken back: the file lacks nothing.
+        settings.wrong = None;
+        return vec![Effect::Redraw];
+    }
     if settings.not_before.is_some_and(|at| now < at) {
         return Vec::new();
     }
@@ -79,10 +86,22 @@ pub fn placed(settings: &mut Settings, open: &Screen, place: Place) -> Vec<Effec
     Vec::new()
 }
 
-/// The file could not be written. It is tried again when something else is chosen.
-pub fn not_kept(settings: &mut Settings, why: &str) -> Vec<Effect> {
-    settings.wrong = Some(format!("The settings could not be written: {why}."));
-    Vec::new()
+/// The file was written, or could not be. Then a line says so until it is, and it is tried
+/// again by a frame that is drawn a second later or more, and at the end.
+pub fn written(settings: &mut Settings, written: Result<Box<Kept>, String>) -> Vec<Effect> {
+    let wrong = match written {
+        Ok(kept) => {
+            settings.written = *kept;
+            None
+        }
+        Err(why) => Some(format!("The settings could not be written: {why}.")),
+    };
+    if wrong == settings.wrong {
+        return Vec::new();
+    }
+    // The views have drawn this frame: the line comes or goes in the next.
+    settings.wrong = wrong;
+    vec![Effect::Redraw]
 }
 
 /// Whether Kojast is started at sign-in, as the system has it now.

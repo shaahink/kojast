@@ -3,12 +3,16 @@
 //!
 //! It is written through a file beside it and a rename, so that it is whole at every moment.
 //! A file that cannot be understood is never written over: somebody may have changed it by
-//! hand, and a mistake in it must not cost the rest.
+//! hand, and a mistake in it must not cost the rest. What is written by hand while the window
+//! runs stays too: a write reads the file again and changes only the fields the window did.
 
+use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{Map, Value};
 
 use crate::args::{Args, Connect};
 use crate::format;
@@ -16,7 +20,7 @@ use crate::listing::{By, Order};
 use crate::platform::folders;
 
 /// What is kept. A field that the file does not name has its usual value, and one that this
-/// program does not know is passed over.
+/// program does not know is passed over and stays in the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
@@ -154,9 +158,8 @@ fn open(file: PathBuf) -> Opened {
             };
         }
         Err(e) => e.to_string(),
-        // Some editors begin a file with a mark of its encoding.
-        Ok(text) => match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
-            Ok(kept) => {
+        Ok(text) => match understood(&text) {
+            Ok((kept, _)) => {
                 return Opened {
                     kept,
                     file: Some(file),
@@ -176,9 +179,70 @@ fn open(file: PathBuf) -> Opened {
     }
 }
 
-/// Writes the settings.
-pub fn write(file: &Path, kept: &Kept) -> io::Result<()> {
-    folders::write_whole(file, &serde_json::to_string_pretty(kept)?)
+/// The fields of an object by their names, each as the text that stands for it: a number keeps
+/// its last digit, which a float would not.
+type Texts = BTreeMap<String, Box<RawValue>>;
+
+/// The settings that a file says, and its text without the mark of its encoding, with which
+/// some editors begin a file.
+fn understood(text: &str) -> serde_json::Result<(Kept, &str)> {
+    let text = text.trim_start_matches('\u{feff}');
+    // An object, and not a list, which would pass for settings without their names.
+    serde_json::from_str::<Texts>(text)?;
+    Ok((serde_json::from_str(text)?, text))
+}
+
+/// What is to stand in the file.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Standing {
+    /// An object into which something is put.
+    Object(BTreeMap<String, Standing>),
+    /// Anything else, as its text.
+    Text(Box<RawValue>),
+}
+
+/// `value` put into what stands there as `text`. Of an object the fields are put in, each by
+/// this same rule, and the others stay as they are.
+fn put(value: &Value, text: &str) -> serde_json::Result<Standing> {
+    let Value::Object(fields) = value else {
+        return Ok(Standing::Text(to_raw_value(value)?));
+    };
+    // Dropped: that no object stood there, such as a place that was not known.
+    let mut texts: Texts = serde_json::from_str(text).unwrap_or_default();
+    let mut all = BTreeMap::new();
+    for (name, value) in fields {
+        let before = texts.remove(name);
+        let before = before.as_ref().map_or("", |text| text.get());
+        all.insert(name.clone(), put(value, before)?);
+    }
+    all.extend(
+        texts
+            .into_iter()
+            .map(|(name, text)| (name, Standing::Text(text))),
+    );
+    Ok(Standing::Object(all))
+}
+
+/// Writes what the window changed: the fields in which `kept` differs from `before`, which
+/// the file was last given or held at the start. Every other field stays as the file has it
+/// now, inside the order and the place too. A file that is not understood is left as it is,
+/// and that is the error.
+pub fn write(file: &Path, kept: &Kept, before: &Kept) -> io::Result<()> {
+    let fields = |kept| serde_json::from_str::<Map<_, _>>(&serde_json::to_string(kept)?);
+    let (text, before) = match std::fs::read_to_string(file) {
+        Err(e) if e.kind() == ErrorKind::NotFound => ("{}".into(), Map::new()),
+        held => (held?, fields(before)?),
+    };
+    let (_, text) = understood(&text).map_err(|e| {
+        io::Error::other(format!(
+            "the file is not understood and stays as it is: {e}"
+        ))
+    })?;
+    let mut changed = fields(kept)?;
+    changed.retain(|name, value| before.get(name) != Some(value));
+    let now = put(&Value::Object(changed), text)?;
+    folders::write_whole(file, &serde_json::to_string_pretty(&now)?)
 }
 
 #[cfg(test)]

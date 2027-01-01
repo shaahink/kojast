@@ -77,7 +77,7 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::AtSignIn(on) => vec![Effect::AtSignIn(on)],
         Message::IsAtSignIn(on) => settings::is_at_sign_in(kept, on),
         Message::Placed(place) => settings::placed(kept, open, place),
-        Message::NotKept(why) => settings::not_kept(kept, &why),
+        Message::Written(written) => settings::written(kept, written),
         Message::Ending => settings::ending(kept, sought, open),
         Message::PictureWished(file) => vec![Effect::Picture(file)],
         Message::Steady => screen::steady(open),

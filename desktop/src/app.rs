@@ -231,10 +231,9 @@ impl App {
                     script.take_picture(&self.ctx, file);
                 }
             }
-            Effect::Keep(kept) => {
-                if let Err(e) = self.outside.keep(&kept) {
-                    self.send(Message::NotKept(e.to_string()));
-                }
+            Effect::Keep { kept, before } => {
+                let written = self.outside.keep(&kept, &before).map(|()| kept);
+                self.send(Message::Written(written.map_err(|e| e.to_string())));
             }
             Effect::Redraw => self.ctx.request_repaint(),
             Effect::Log(line) => self.log.line(|| line),
