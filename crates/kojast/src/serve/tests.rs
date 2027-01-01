@@ -698,6 +698,15 @@ impl StandIn {
         Ok(StandIn { folder, place })
     }
 
+    /// One whose file names two folders of its own that are not on the disk: `written` as
+    /// the root its user wrote, and `on_disk` as what the system made of it.
+    fn of(user: &system::User, written: &str, on_disk: &str) -> Fallible<Self> {
+        let folder = new_folder()?;
+        let (written, on_disk) = (folder.join(written), folder.join(on_disk));
+        let place = claim(&folder.join("run/kojast"), &written, &on_disk, 1, user)?;
+        Ok(StandIn { folder, place })
+    }
+
     /// Says `lines` to the client that comes, one after each line it sends, and gives
     /// all that the client has sent when it is gone. Or it goes first, after the last.
     fn talk(mut self, lines: Vec<Vec<u8>>, then_close: bool) -> JoinHandle<Result<String, String>> {
@@ -1074,6 +1083,34 @@ fn a_silent_engine_costs_a_client_its_deadline_and_no_more() -> Result<(), Strin
             };
             assert!(why.contains(waited_for), "case {case}: {why}");
             joined(said)??;
+        }
+        Ok(())
+    })
+}
+
+/// W39-fix. The file of an engine names its root twice: as its user wrote it, and as it is on
+/// the disk. A client that names either is led to that engine by the file alone, and the disk
+/// is asked nothing about the root. Here no such folder is there, so a question to the disk
+/// would be the error that it is missing. On a share that does not answer the same question
+/// is a wait that no deadline ends, and this is how the engine of such a root is still found.
+#[test]
+fn a_root_that_an_engine_names_is_found_without_asking_the_disk_about_it() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        for named in 0..2 {
+            let lost = StandIn::of(&me, "as written", "as on the disk")?;
+            let written = lost.folder.join("as written");
+            let on_disk = lost.folder.join("as on the disk");
+            assert!(!written.exists() && !on_disk.exists());
+            let root = [&written, &on_disk][named];
+            let client = Client::new(lost.folder.join("run/kojast"), LIMIT).root(root);
+            let lines = vec![hello(&written, &on_disk, PROTOCOL)?, b"{}\n".to_vec()];
+            let said = lost.talk(lines, false);
+            let answered = client.status(0)?;
+            assert_eq!(answered.engine().watching(), written);
+            assert_eq!(answered.engine().resolved(), on_disk);
+            assert_eq!(answered.line(), b"{}\n");
+            assert_eq!(joined(said)??, "{\"problems\":0,\"status\":true}\n");
         }
         Ok(())
     })
