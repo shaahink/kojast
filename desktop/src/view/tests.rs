@@ -36,7 +36,8 @@ fn model() -> Model {
 
 /// What the engine's thread tells, given to the update as the shell would.
 fn told(model: &mut Model, news: News) {
-    update(model, Message::News(news), Instant::now());
+    let of = model.engine.start;
+    update(model, Message::News(of, news), Instant::now());
 }
 
 /// Draws the model twice, on a screen high enough for all of the panel: what is laid out

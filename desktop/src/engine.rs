@@ -70,8 +70,9 @@ impl Asked {
 /// What the window wants of the thread.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Wish {
-    /// Let go of the engine, if there is one, and find or start the one for this.
-    Start(Start),
+    /// Let go of the engine, if there is one, and find or start the one for this. The number
+    /// goes with all the news of it.
+    Start(u64, Start),
     /// Show the list for this.
     Search(Asked),
     /// More rows of the list that is shown.
@@ -188,8 +189,8 @@ pub enum News {
 pub struct Thread {
     /// Where the window's wishes go. The thread ends when they end.
     pub wishes: Sender<Wish>,
-    /// Where the thread's news comes from.
-    pub news: Receiver<News>,
+    /// Where the thread's news comes from, each piece with the number of the start it is of.
+    pub news: Receiver<(u64, News)>,
     /// Ends an engine of Kojast's own at once.
     pub stopper: Stopper,
     /// The thread itself, or why it could not be started.
@@ -211,6 +212,7 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) ->
         roots: Box::new(move || link::served_roots(&to_look)),
         tempo: Default::default(),
         log,
+        number: 0,
     };
     let thread = std::thread::Builder::new().name("engine".into());
     Thread {

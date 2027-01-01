@@ -40,8 +40,8 @@ impl Default for Tempo {
 pub struct Worker<C> {
     /// What the window wants.
     pub wishes: Receiver<Wish>,
-    /// What the window is told.
-    pub news: Sender<News>,
+    /// What the window is told, each piece with the number of the start it is of.
+    pub news: Sender<(u64, News)>,
     /// Has the window look at the news.
     pub wake: Box<dyn Fn() + Send>,
     /// Finds or starts an engine: `link::connect`, or a test's own.
@@ -52,6 +52,8 @@ pub struct Worker<C> {
     pub tempo: Tempo,
     /// Where the timings go, if anywhere.
     pub log: std::sync::Arc<TimingLog>,
+    /// The number of the start that the thread is at; 0 before the first.
+    pub number: u64,
 }
 
 /// An engine, and what the thread knows of it.
@@ -107,7 +109,7 @@ pub(super) struct Made {
 /// What one turn of the loop has to do.
 #[derive(Default)]
 struct Turn {
-    start: Option<Start>,
+    start: Option<(u64, Start)>,
     list: Option<Cause>,
     status: bool,
     roots: bool,
@@ -117,7 +119,7 @@ impl Turn {
     /// Takes one wish into the turn. Of each kind only the last counts.
     fn take(&mut self, wish: Wish, held: &mut Held) {
         match wish {
-            Wish::Start(start) => self.start = Some(start),
+            Wish::Start(number, start) => self.start = Some((number, start)),
             Wish::Search(asked) => {
                 held.wanted = Some(Wanted {
                     asked,
@@ -257,7 +259,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         if turn.roots {
             self.tell(News::Roots((self.roots)()));
         }
-        if let Some(start) = turn.start.take() {
+        if let Some((_, start)) = turn.start.take() {
             self.start(&start, &mut turn, held);
         }
         let Some(engine) = &mut held.session else {
@@ -317,7 +319,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
     pub(super) fn tell(&self, news: News) {
         // Dropped: the error that nobody listens. Then the window has closed, and this
         // thread ends at its next look for a wish.
-        drop(self.news.send(news));
+        drop(self.news.send((self.number, news)));
         (self.wake)();
     }
 }
