@@ -23,10 +23,10 @@ differs:  none
 
 **The other places with a lock on the icon's thread,** by reading; none has the same fault. `notify` holds it while it copies the text and lets go before `Shell_NotifyIconW`. `add`, `TaskbarCreated`, `SAYS` and `WM_DESTROY` take it only through `notify`, and hung only because `menu` had it. `Tray::says` lets go before it posts. `DESK` is a `RefCell` of the one thread: lent out while the menu is open, only read by every handler, emptied after the last message. `tell` holds no lock of the icon's; it sends on a channel without a bound and asks egui for a frame, whose own lock was not read.
 
-**Not checked:** a drop by a thread that has a window itself, as Kojast's has; a restart of the shell while the menu is open; the menu by hand, on Windows 11.
+**Not checked:** a drop by a thread that has a window itself, as Kojast's has; a restart of the shell while the menu is open; the menu by hand, on Windows 11. `Tray::drop` joins the icon's thread without a limit, which is older than this task: whatever else held that thread would still hold a quit.
 
 ## Changelog
-- L-DK-F2-1, Fixed: On Windows the window no longer freezes while the menu of the icon beside the clock is open, and a quit with that menu open ends Kojast (#190).
+- L-DK-F2-1, Fixed: On Windows the window no longer freezes while the menu of the icon beside the clock is open, and the icon's thread ends at once when Kojast quits (#190). The quit of the whole program with the menu open is still to be tried by hand (#178).
 
 ## Decisions
 none
