@@ -1,6 +1,6 @@
 # Found and measured, and not yet built
 
-A ledger for planning, as of 2026-12-31 (`312d088`). **Nothing in it is in the product unless its row says "built".** It outlives the phase that began it.
+A ledger for planning, as of 2027-01-01 (`4f6d4dd`). **Nothing in it is in the product unless its row says "built".** It outlives the phase that began it.
 
 - **A row is added** by a fold, from a task's notes, with the next free number. A number is never used again.
 - **A row leaves** when a task builds it: it then moves to "Built since", at the end, and names the commit.
@@ -29,18 +29,20 @@ A ledger for planning, as of 2026-12-31 (`312d088`). **Nothing in it is in the p
 
 ### Measured in E1, "build it", no byte added to an entry (X-EX1-1)
 
+The desktop plan is `tracker/desktop/plan.md`, which is being written (K252). Until a task lands, no row here is built.
+
 | Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
 |---|---|---|---|---|---|---|---|
-| F12 | Search below one folder | `"C:\dir\" e` | No | measured, build it | 0.02 to 0.65 / 0.03 to 3.06, by the share it holds; limit 10 / 20 | `spikes/query/README.md`, "below" | What `complete` means for one folder (N1) |
+| F12 | Search below one folder | `"C:\dir\" e` | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | 0.02 to 0.65 / 0.03 to 3.06, by the share it holds; limit 10 / 20 | `spikes/query/README.md`, "below" | What `complete` means for one folder (N1) |
 | F13 | Below several folders | `<"C:\a\" \| "C:\b\"> e` | No | measured, build it | five folders, `e`: 0.43 / 0.65; limit 10 / 20 | the same | With F12 |
 | F14 | Type that folder in another case | Yes | No | measured, build it | up to 0.1 more | the same | With F12; two folders that differ only in case are both searched |
-| F15 | One ending | `ext:rs`; asked of 1.4 | No: `.rs` is found anywhere in a name | measured, build it | looked for as a word first 0.88 / 2.62; the plain way 1.62 / 6.46; limit 10 / 20 | the same, "filter" | Look for the word, then check that it ends the name |
-| F16 | Several endings | `ext:mp3;flac`; asked of 1.4 | No | measured, build it | 2.27 / 9.30, the plain way only; limit 10 / 20 | the same | The faster way of F15 was not tried for several |
+| F15 | One ending | `ext:rs`; asked of 1.4 | No: `.rs` is found anywhere in a name | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | looked for as a word first 0.88 / 2.62; the plain way 1.62 / 6.46; limit 10 / 20 | the same, "filter" | Look for the word, then check that it ends the name |
+| F16 | Several endings | `ext:mp3;flac`; asked of 1.4 | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | 2.27 / 9.30, the plain way only; limit 10 / 20 | the same | The faster way of F15 was not tried for several |
 | F17 | Only folders, or only files | `folder:`, `file:`; the first asked of 1.4 | No | measured, build it | only folders 0.48 / 1.36; only files not timed, the same look; limit 10 / 20 | the same | A look at a column |
-| F18 | By size | `size:>100mb`; asked of 1.4 | No | measured, build it | 0.68 / 2.26; limit 10 / 20 | the same | "Larger than" was tried, a range not |
-| F19 | By time of change | `dm:today`, `dm:last7days`; the first asked of 1.4 | No | measured, build it | today 0.64 / 1.79; 7 days 0.61 / 1.78; limit 10 / 20 | the same | Whose midnight "today" is: E1 took UTC |
-| F20 | A filter on top of a word | `e size:>100mb`; asked of 1.4 | No | measured, build it | 0.2 to 0.4 / 0.6 to 1.6 more than `e` alone; limit 10 / 20 for the whole | the same | With F17 to F19 |
-| F21 | First 100 rows by name or by time | `sort:name`, `sort:dm`; asked of 1.4 | No; by size is F5 | measured, build it | `e` by name 4.30 / 11.82, by time 2.31 / 8.78; limit 10 / 20 | the same, "order" | A pass that keeps the best 100 |
+| F18 | By size | `size:>100mb`; asked of 1.4 | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | 0.68 / 2.26; limit 10 / 20 | the same | "Larger than" was tried, a range not |
+| F19 | By time of change | `dm:today`, `dm:last7days`; the first asked of 1.4 | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | today 0.64 / 1.79; 7 days 0.61 / 1.78; limit 10 / 20 | the same | Whose midnight "today" is: E1 took UTC |
+| F20 | A filter on top of a word | `e size:>100mb`; asked of 1.4 | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | 0.2 to 0.4 / 0.6 to 1.6 more than `e` alone; limit 10 / 20 for the whole | the same | With F17 to F19 |
+| F21 | First 100 rows by name or by time | `sort:name`, `sort:dm`; asked of 1.4 | No; by size is F5 | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | `e` by name 4.30 / 11.82, by time 2.31 / 8.78; limit 10 / 20 | the same, "order" | A pass that keeps the best 100 |
 | F22 | Nothing new to see: where a folder ends, found by binary search | not known | `Blocks::end_of` walks the depths | measured, build it | under 0.001 against 0.65, for 1.4 million entries | X-EX1-2, **whose home is this row: no task has it** | With F12, one function |
 
 ### Measured, and dropped as designed
@@ -124,14 +126,14 @@ Two things found about 1.5:
 
 ## 3. Findings that are no capability
 
-- **On Windows the process shows about three times what the program holds,** as the system's heap keeps what was given back [measured, hosted; pull request 124, W40s-2, not landed yet, notes on its branch].
+- **On Windows the process shows about three times what the program holds,** as the system's heap keeps what was given back [measured, hosted; W40s-2, `a660d75`].
   - Our own bytes: 36 to 37 an entry over four million changes, the second million x 1.007 to x 1.010 of the first, all of it explained by longer names in the test (runs 53031243665 and 53031248539). No leak of ours was seen; one below about 0.3 bytes a change would not be.
   - The heap keeps 78 to 89 bytes an entry that nobody uses (run 53038678813).
   - Reading the feed into one buffer that is used again cut what is asked for in a million changes from 173 to 42 GiB, and the process did not shrink (run 53038970353).
   - **Not tried, and the first thing to try:** fewer copies of changed blocks for each published state (X-W40s-2-3, for W40).
 - **Three musts are missed** [measured, `TRACKER.md`, Mark 1], each with its task: 90 to 92 bytes an entry on Windows against 80 (W27b); right after a burst of 20,000 files in 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent 2.63 times what is held against 1.25 (W26d2).
-  - `cargo xtask bench-compare` names the missed ones itself since T5 (`312d088`), and apart from them the musts without a figure: `memory_after_2m_changes` and `memory_per_entry_after_500k_changes` on the code tree, which nobody saw before, and `start_from_saved_index` (F26) on both Windows trees.
-- **Issue 128, Windows:** a file saved through a short path can be missing for good under `complete` and `live` [measured]. The next task on the Windows feed after W45-2.
+  - `cargo xtask bench-compare` names the missed ones itself since T5 (`312d088`), and apart from them the musts without a figure: `memory_after_2m_changes` and `memory_per_entry_after_500k_changes` on the code tree, and `start_from_saved_index` (F26) on both Windows trees. No session has measured the first; on hosted Windows the process held x 1.17, 1.152, 1.045 and 0.994 in the second million of changes over the first, in four runs (W40s, W40s-2), where 1.05 is wanted; what the program itself holds, which the soak judges since W40s-2, x 1.007 and x 1.009.
+- **Issue 128, Windows:** a file saved through a short path can be missing for good under `complete` and `live` [measured]. Task W45-4, after W45-2.
 - **Issue 122, Linux:** a new mount with the same line in the table of mounts can be missed [code, not reproduced]. No task.
 - **`kojast --help` and `kojast search --help` are refused** as an unknown option, with exit code 2 and the usage text [measured, the build of `e0f25ad`]. No task.
 - **What agents do with files** is being studied for the owner outside the repository. It is not in this ledger until he says so.

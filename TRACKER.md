@@ -135,28 +135,30 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 | 7 | W30b the root and the reading thread | #57 and #42: repaired on the phase branch, close at the merge into `main`; #45 with W30b-2 | P2 | W26c; T1 | done: `5fd5b5e`, pull request 91; the rest is W30b-2 |
 | 7-2 | W30b-2 the rest of issue 45 | #45: repaired on the phase branch, closes at the merge into `main` | P2 | W30b | done: `9118daf`, pull request 96 |
 | 7-3 | W30b-3 a false `complete` after the folder above the root is moved away and back | #99 and #103: repaired on the phase branch, close at the merge into `main` | P2 | W30b-2 | done: `e0f25ad`, pull request 108; the swap is W30b-4 |
-| 7-4 | W30b-4 another folder at the path of the root for a moment (K237), and on Windows the root itself renamed away and back | #115; #44 on Windows | P2 | W30m, W45, W45-2 | todo |
+| 7-4 | W30b-4 another folder at the path of the root for a moment (K237), and on Windows the root itself renamed away and back | #115; #44 on Windows; X187 | P2 | W30m, W45, W45-2 | todo |
 | 8 | W26d1 a huge answer is refused early | #51: repaired on the phase branch, closes at the merge into `main`. Memory is bounded while answers are made; finished ones are held until read, up to 10 s and 32 MB each (X-W26d1-1); most of X69, X72 | P3 | V1 | done: `aa30303`, pull request 94 |
 | 8-2 | W26d1-2 an answer that waited for its turn says how old it is; what else the cold reader found there (X122, X125 to X127, X129) | #102: repaired on the phase branch, closes at the merge into `main` | P3 | W26d1 | done: `fd102a9`, pull request 105 |
 | 9 | EX1 Everything 1.5 (E0) and search below a folder, with filters (E1) | O7 | E | T1, for its measuring | done: `88e9e55`, pull request 92 |
 | 9-2 | EX1-2 Everything 1.5 on the whole drive, at Mark 1's window | O7 | E | EX1; Mark 1's window | done: in Mark 1's window, pull request 106 (X131, X132) |
 | | **Mark 1: the first measuring window, cold read, report** | | | | done: 2026-12-31, on `aa30303` |
 | 10 | W30c folders on another file system say so | #65: repaired on the phase branch, closes at the merge into `main`; #35 on Linux: repaired on the phase branch, stays open for Windows (W30f) | P1 | W30a; T4 for `mounts` | done: `4e8352c`, pull request 107 |
-| 11 | W45 the Windows feed | #36, #46 | the next free seat | its third point: W30a | doing: pull request 110, with W45-3 in it (K245); waits for its reader |
+| 11 | W45 the Windows feed | #36, #46 | the next free seat | its third point: W30a | doing: pull request 110, with W45-3 in it (K245); in its last round (K257) |
 | 11-2 | W45-2 a name with a backslash that comes by an event (K238, K243) | #37 for events | the seat of W45 | W45 | doing: pull request 117; lands after W45 |
-| 11-3 | The next task on the Windows feed, not named yet: a file saved through a short path can be missing for good (X178) | #128 | the seat of W45 | W45-2 | todo |
+| 11-3 | W45-4 a file saved through a short path can be missing for good (X178) | #128 | the seat of W45 | W45-2 | todo |
 | 12 | W30d the live rules, two points | #49, #50, #58: repaired on the phase branch, close at the merge into `main` | P2 | W30b | done: `93d0bc0`, pull request 120 |
 | 13 | W40s a small soak on the hosted machines | X15 and X73, both in part | T | T4 | done: `68e993d`, pull request 109 |
-| 13-2 | W40s-2 what grows with changes on Windows, measured (K235) | | T | W40s | doing: pull request 124 |
+| 13-2 | W40s-2 what grows with changes on Windows, measured (K235) | | T | W40s | done: `a660d75`, pull request 124 |
 | 14 | EX2 a start from a saved index (E4), the whole path, "or" and "not" (E2), the notes N1 and N2 | | E | | todo |
 | | **Mark 2** | | | | doing: cold read on 2026-12-31 at `e0f25ad`; its figures are owed, with those of Mark 3 (K250) |
 | 15 | W30m the table of mounts is watched | #34, #112: repaired on the phase branch, close at the merge into `main` | P1 | W30c | done: `5390c20`, pull request 114, with W30m-2 in it (K245) |
+| 15-2 | W30m-3 three gaps left by the mounted files | #131, #132: repaired on the phase branch, close at the merge into `main` | P1 | W30m | done: `4f6d4dd`, pull request 135 |
 | 16 | T5 the musts counted | X41, X147 | T | | done: `312d088`, pull request 127 |
 | 17 | W42a Windows: the pipe and what a client accepts | #53, #59, #60, #61, #64 | P3 | | todo |
-| 18 | W26d2 rows written as they are made | X71, the peak must, the rest of #47 | P3 | W26d1 | todo |
+| 18 | W26d2 rows written as they are made | X71, the peak must, the rest of #47 | P3 | W26d1 | doing: pull request 134 |
 | 19 | W42b Linux: the folder where engines are found | #52, X12 | a free seat | | todo |
 | 20 | W27b what the engine holds for each folder | the memory must | P2 | W30d | todo |
-| | **Mark 3, after landing 20, and then a mark after every sixth landing** | | | | todo; measured together with Mark 2 (K250) |
+| | **Mark 3, after landing 20, and then a mark after every sixth landing** | | | | doing: cold read on 2026-12-31 at `a0ab3ce` (X186); its figures are owed, with those of Mark 2 (K250) |
+| | M3-1 two tests that a planted fault left green, from Mark 3's cold read | | T | | done: `758a2e0`, pull request 133 |
 | 21 | W28a catching up after a burst | the burst must | P2 | W30b | todo |
 | 22 | EX3 wildcards (E3), what "smaller" could mean (E5) | | E | | todo |
 | 23 | W42c messages that print what they are given | #62, #63 | P3 | V1 | todo |
@@ -171,11 +173,13 @@ Status: `todo`, `doing`, `done`, `merged, must missed`, `blocked: <why>`. Worked
 
 ## For the owner
 
-**Open now: issue 128, Windows.** A file that a program saves through a short path can be missing from the index for good, while the answer says `complete` and `live`. It is older than this phase and was found by a reader, not by a user. It is the next task on the Windows feed.
+**Open now: issue 128, Windows.** A file that a program saves through a short path can be missing from the index for good, while the answer says `complete` and `live`. It is older than this phase and was found by a reader, not by a user. Its task is W45-4.
 
-**Owed: the figures of Mark 2 and Mark 3.** Two windows were disturbed by other use of the machine and decide nothing. Both marks are measured together when it is quiet (K250), so the table below is still that of Mark 1.
+**Owed: the figures of Mark 2 and Mark 3.** Two windows were disturbed by other use of the machine and decide nothing. Both have had their cold read, and are measured together when it is quiet (K250), so the table below is still that of Mark 1.
 
-**A question to you, issue 119, Linux:** a file system of a kind that Kojast does not know is taken for one that reports every change, so what other computers change there can be missed under `complete`. The other way round, every kind that is not on a list of good ones makes the answer `partial`, often for nothing. What each costs: X-W30m-3 and X-W30m-4.
+**Open by your word, to be decided later: issue 119, Linux.** What the engine cannot follow does not make the answer `partial` today: a file system of a kind that Kojast does not know, where changes from other computers can be missed, and a device, a pipe or a socket that is mounted over a file, whose time can be old. To say `partial` for all of it would do so in many containers all the time, and often for nothing elsewhere. What each costs: X-W30m-3, X-W30m-4 and X-W30m-3-1.
+
+**Your word of 2027-01-01** (K252, K253): the desktop window and the search forms of E1 are taken up, with a plan of their own; and after W45, W45-2 and W26d2 no new task of the list is started until you have had the report of their landings.
 
 Nothing here stops the run. What waits for you now is the list "Only the owner" above. What phase three left for you, with the answers you gave, is in `tracker/phase-3.md`, "For the owner".
 
@@ -209,7 +213,7 @@ Ten landings. Three sessions in one window, none in use, disturbed or failed; `b
 | Search `e`, first 100 rows | | 2.94 ms | 2.78 ms |
 | Right after a loss of events | | 7.02 s | 7.03 s |
 
-**Musts that are missed,** each with its task: held for each entry on Windows, 90 to 92 bytes against 80 (W27b); right after a burst, 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent, 2.63 times against 1.25 (W26d2). Not measured: memory after 500,000 changes and after two million (W40s).
+**Musts that are missed,** each with its task: held for each entry on Windows, 90 to 92 bytes against 80 (W27b); right after a burst, 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent, 2.63 times against 1.25 (W26d2). Not measured at this mark: memory after 500,000 changes and after two million. Of the second there are figures since: on hosted Windows the process held x 1.17, 1.152, 1.045 and 0.994 in the second million of changes over the first, in four runs (W40s, W40s-2), where 1.05 is wanted; what the program itself holds, which the soak judges since W40s-2, x 1.007 and x 1.009.
 
 1. **Three faults were found at this mark in which an answer can be wrong and say that it is right,** all by readers and none by a user. All three are repaired on the phase branch: issues 99 and 103 (the folder above the root renamed away and back; both older than this phase) since `e0f25ad`, and issue 102 (an answer that waited for its turn said `live`; new with W26d1) since `fd102a9`. What is left of the first two is issue 115 (task W30b-4).
 2. **Ten landings cost nothing in speed or memory that a limit judges:** every such row is within its limit, and the peak while all rows are sent fell by a quarter on Windows. It did not fall on Linux (X135). One figure without a limit got worse, on two samples: the first answer while a scan runs, 0.64 ms against 0.44 on the code tree (X134).

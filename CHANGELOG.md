@@ -60,6 +60,7 @@ Faults that a user can meet on this branch today. A number with # is the issue's
 - The view `tidy` goes by the system and not by the drive in whether upper and lower case count, so on some drives it hides a folder of the user's own or shows one that a tool made (#40).
 - A file with several names (hard links) that is written through one of them keeps its old size and time under the others, and the answer still says `complete` and `live` (#38).
 - On Linux, if what is mounted on a folder is unmounted and another folder of the same name is mounted there while the engine is busy, before it has read the table of mounts once, the change can be missed and the answer still says `complete` (#122). <!-- L-W30m-5 -->
+- On Linux, a device, a pipe or a socket that is mounted over a file, as containers do with `/dev/null`, is found with its kind, but its time of change is as it was last listed, and the answer still says `complete` and `live`. Its size is never given, as for every device (#132). <!-- L-W30m-3-1 -->
 
 ## 0.1.0, 2026-12-31
 
