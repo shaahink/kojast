@@ -3,7 +3,8 @@
 //!
 //! A [`Client`] is kept for as long as a program likes. It holds no connection: an engine
 //! answers one question for each connection, so each question makes its own (`reach.rs`), on
-//! the thread that asks and with one deadline for all of it.
+//! the thread that asks and with one deadline for all that it waits for from an engine. What
+//! that deadline does not end is said on [`Client::new`].
 
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -34,6 +35,13 @@ impl Client {
     /// For the engines found in `folder`: [`service_folder`](crate::service_folder) has those
     /// of this user. Each question gives up after `give_up`, counted from its beginning to the
     /// last byte of its answer.
+    ///
+    /// **That ends every wait for an engine, and not a question to the disk about the root**
+    /// ([`Client::root`]). A root that an engine names, as it was written when the engine was
+    /// started or as it is on the disk, is found without such a question. Any other root is
+    /// resolved first, on the thread that asks, and for a share that does not answer the
+    /// system takes its own time, some 20 seconds on Windows, whatever `give_up` is. Only a
+    /// thread could give up earlier, and a client starts none.
     pub fn new(folder: impl Into<PathBuf>, give_up: Duration) -> Self {
         Client {
             folder: folder.into(),

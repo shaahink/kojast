@@ -1,7 +1,13 @@
 //! Finding an engine and talking to it: the file that says where it is, the connection, the
-//! first line, and a line read whole. All of it is done on the thread that asks, and every
-//! wait ends at the deadline it is given, by the system's own calls (`serve/`). So a question
-//! that gives up leaves no thread behind, and nothing of its connection.
+//! first line, and a line read whole. All of it is done on the thread that asks, so a question
+//! that gives up leaves no thread behind, and nothing of its connection. Every wait for an
+//! engine ends at the deadline it is given, by the system's own calls (`serve/`).
+//!
+//! **One wait the deadline does not end: a question to the disk about the root.** A root that
+//! an engine names in its file, as it was written or as it is on the disk, is found by that
+//! text and the disk is not asked (`named`). Any other root is resolved first, and how long
+//! that takes is the system's: for a share that does not answer, some 20 seconds on Windows.
+//! Only a thread could give up earlier, and none is started.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -280,9 +286,40 @@ fn no_engine(
     }
 }
 
+/// The file of the one engine that names `root` as its own, as its user wrote it or as it is
+/// on the disk, and that engine's root on the disk. The disk is asked nothing about `root`:
+/// only its text is compared, made absolute. `None` if no file that is held and can be read
+/// names it, or if two do: then the root has to be resolved.
+///
+/// An engine is taken at its word here. If its root is no longer where its file says, it is
+/// the engine that gives the root up and says so in its answers, as on its own input.
+fn named(folder: &Path, root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let written = std::path::absolute(root).unwrap_or_else(|_| root.into());
+    // A folder that cannot be listed and an item that cannot be read are passed over: the
+    // way that follows resolves the root, looks at its one file and tells what is wrong.
+    let items = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut found = None;
+    for path in items.map(|item| item.path()) {
+        if path.extension() != Some(EXTENSION.as_ref()) {
+            continue;
+        }
+        let Ok(Look::Runs(engine)) = look(&path) else {
+            continue;
+        };
+        if engine.watching == written || engine.resolved == written {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((path, engine.resolved));
+        }
+    }
+    found
+}
+
 /// Connects to an engine and reads its first line. Nothing is sent before it is certain
 /// that the engine belongs to `user`, speaks our version, and serves this root. For
-/// `passed_over` see [`running`].
+/// `passed_over` see [`running`]. Of all that is waited for here, only the resolving of a
+/// root that no engine names does not end at `until`: see the head of this file.
 pub(crate) fn reach(
     folder: &Path,
     root: Option<&Path>,
@@ -290,14 +327,25 @@ pub(crate) fn reach(
     until: Instant,
     passed_over: &mut Vec<String>,
 ) -> Result<Engine, Why> {
-    let resolved = root.map(folder_on_disk).transpose();
-    let resolved = resolved.map_err(|e| failed(e.to_string()))?;
-    if !folder.exists() {
+    let is_there = folder.exists();
+    if is_there {
+        system::check(folder, user).map_err(failed)?;
+    }
+    // First by the text of the root, which asks the disk nothing about it.
+    let known = root.and_then(|root| named(folder, root));
+    let place = match (known, root) {
+        (Some(place), _) => Some(place),
+        (None, Some(root)) => {
+            let resolved = folder_on_disk(root).map_err(|e| failed(e.to_string()))?;
+            Some((engine_file(folder, &resolved), resolved))
+        }
+        (None, None) => None,
+    };
+    if !is_there {
         return Err(no_engine(folder, root, until, passed_over));
     }
-    system::check(folder, user).map_err(failed)?;
-    let path = if let Some(resolved) = &resolved {
-        engine_file(folder, resolved)
+    let (path, resolved) = if let Some((path, resolved)) = place {
+        (path, Some(resolved))
     } else {
         let mut all = running(folder, until, passed_over)?;
         match (all.pop(), all.is_empty()) {
@@ -307,7 +355,7 @@ pub(crate) fn reach(
                     served: Vec::new(),
                 });
             }
-            (Some((path, _)), true) => path,
+            (Some((path, _)), true) => (path, None),
             (Some(last), false) => {
                 all.push(last);
                 return Err(Why::WhichRoot(

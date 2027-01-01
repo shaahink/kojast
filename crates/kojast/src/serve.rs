@@ -118,7 +118,9 @@ pub(crate) struct Place {
 /// An error if another engine has the place. One that has it is asked for its status:
 /// an answer proves that it lives, and the question makes it notice if its root is gone.
 /// Then, or if a client was just looking whether the file is held, the place becomes free
-/// soon, so this tries again for a while.
+/// soon, so this tries again for a while. That while ends every wait for the other engine,
+/// and not a question to the disk about the root, which is asked again if the other's file
+/// does not name it yet (`client/reach.rs`).
 pub(crate) fn claim(
     folder: &Path,
     watching: &Path,
