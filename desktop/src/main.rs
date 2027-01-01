@@ -15,14 +15,16 @@
 //! | `health.rs` | The length of the first scan, and losses of events, told from a run of answers |
 //! | `figures.rs` | The timings of the last questions |
 //! | `format.rs` | Counts, sizes, times and names as text |
-//! | `script.rs` | A script of key presses, for measuring |
+//! | `script.rs`, `script/` | A script of key presses, for measuring and for pictures: its lines, the one that plays it, a picture as a file |
 //! | `process.rs`, `process/` | The memory and processor time of a process |
 //! | `engine.rs`, `engine/` | The engine's side: the thread that talks to it, the two ways to it, and what its lines say |
 //! | `model.rs`, `model/` | What the window holds that decides what it draws: plain data in four parts |
 //! | `message.rs` | What can happen to the window, and what it then does outside itself |
 //! | `update.rs`, `update/` | Every decision: a message changes the model and asks for effects |
 //! | `keys.rs` | The keys, in one table, and their lines on the page of help |
-//! | `window.rs`, `window/` | The window itself: a frame, the effects carried out, and what is drawn |
+//! | `view.rs`, `view/` | What is drawn: the two bars, the list and the pages in its place, the panel about the index, the page of help |
+//! | `platform.rs`, `platform/` | What the window asks of the system: a file opened, a folder shown |
+//! | `app.rs` | The window itself: a frame, and the effects carried out |
 //!
 //! Laid out by egui and drawn on the processor by `egui_cpu`, without a graphics driver.
 //! Nothing is drawn while nothing changes, and then only what changed.
@@ -31,6 +33,7 @@
 /// The version of this program, which is that of the repository (`docs/versions.md`).
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+mod app;
 mod args;
 mod engine;
 mod figures;
@@ -41,12 +44,13 @@ mod listing;
 mod message;
 mod model;
 mod pace;
+mod platform;
 mod process;
 mod query;
 mod says;
 mod script;
 mod update;
-mod window;
+mod view;
 
 fn main() -> Result<(), egui_cpu::AppError> {
     let args = args::parse(std::env::args_os().skip(1));
@@ -64,6 +68,6 @@ fn main() -> Result<(), egui_cpu::AppError> {
                 Some("the window was made twice".into()),
             )
         });
-        window::Window::new(&ctx, args, wrong)
+        app::Window::new(&ctx, args, wrong)
     })
 }

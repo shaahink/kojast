@@ -184,7 +184,7 @@ fn a_refused_search_keeps_the_last_list_and_names_it_as_the_earlier_texts() -> T
     assert_eq!((list.asked.text.as_str(), list.listing.len()), ("rep", 3));
     assert_eq!(window.model.results.picked, Some(1));
     assert_eq!(
-        bars::list_line(&window, list),
+        top::list_line(&window, list),
         "Rows of the earlier text \"rep\" \u{b7} 3 names match \u{b7} by path"
     );
 
@@ -193,7 +193,7 @@ fn a_refused_search_keeps_the_last_list_and_names_it_as_the_earlier_texts() -> T
     let list = window.model.results.list.as_deref().ok_or("no list")?;
     assert_eq!((list.asked.text.as_str(), list.listing.len()), ("rep:", 1));
     assert_eq!(
-        bars::list_line(&window, list),
+        top::list_line(&window, list),
         "1 name matches \u{b7} by path"
     );
     Ok(())
