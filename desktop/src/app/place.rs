@@ -8,15 +8,21 @@ use crate::settings::Place;
 /// The place of the window, if it is another than `before`. Nothing while it is minimized or
 /// hidden, or if the system does not say: it then has no place that one would go back to.
 /// While it fills the screen it goes back to where it was before.
-pub fn of(window: &ViewportInfo, before: Option<Place>) -> Option<Place> {
+///
+/// `zoom` is the toolkit's own (Ctrl and plus), which makes every point larger and is gone at
+/// the next start: the place is kept in points as they are without it.
+pub fn of(window: &ViewportInfo, zoom: f32, before: Option<Place>) -> Option<Place> {
     if window.minimized == Some(true) || window.visible() == Some(false) {
         return None;
     }
     let inner = window.inner_rect?;
     let is_maximized = window.maximized == Some(true) || window.fullscreen == Some(true);
+    let whole = |points: f32| points * zoom;
     let now = Place {
-        at: window.outer_rect.map(|outer| (outer.min.x, outer.min.y)),
-        size: (inner.width(), inner.height()),
+        at: window
+            .outer_rect
+            .map(|outer| (whole(outer.min.x), whole(outer.min.y))),
+        size: (whole(inner.width()), whole(inner.height())),
         scale: window.native_pixels_per_point.unwrap_or(1.0),
         is_maximized,
     };
@@ -75,8 +81,8 @@ mod tests {
             scale: 1.5,
             is_maximized: false,
         };
-        assert_eq!(of(&window, None), Some(there));
-        assert_eq!(of(&window, Some(there)), None);
+        assert_eq!(of(&window, 1.0, None), Some(there));
+        assert_eq!(of(&window, 1.0, Some(there)), None);
 
         window.maximized = Some(true);
         window.inner_rect = Some(Rect::from_min_max(pos2(0.0, 30.0), pos2(1920.0, 1040.0)));
@@ -84,13 +90,13 @@ mod tests {
             is_maximized: true,
             ..there
         };
-        assert_eq!(of(&window, Some(there)), Some(filling));
-        assert_eq!(of(&window, Some(filling)), None);
+        assert_eq!(of(&window, 1.0, Some(there)), Some(filling));
+        assert_eq!(of(&window, 1.0, Some(filling)), None);
 
         // One that is not on the screen has no place.
         window.minimized = Some(true);
-        assert_eq!(of(&window, Some(there)), None);
-        assert_eq!(of(&ViewportInfo::default(), None), None);
+        assert_eq!(of(&window, 1.0, Some(there)), None);
+        assert_eq!(of(&ViewportInfo::default(), 1.0, None), None);
     }
 
     #[test]
@@ -110,5 +116,30 @@ mod tests {
         assert_eq!(back_to(place, 1.5), [moved(), fills]);
         place.at = None;
         assert_eq!(back_to(place, 1.5), []);
+    }
+
+    /// With Ctrl and plus the toolkit makes every point larger, and says in such points
+    /// where the window is.
+    #[test]
+    fn a_place_is_the_same_pixels_whatever_the_zoom() {
+        // At 150 %, where a point without it is a pixel: the window is at 300, 150.
+        let zoomed = Rect::from_min_size(pos2(200.0, 100.0), egui::vec2(600.0, 400.0));
+        let window = ViewportInfo {
+            outer_rect: Some(zoomed),
+            inner_rect: Some(zoomed),
+            native_pixels_per_point: Some(1.0),
+            ..ViewportInfo::default()
+        };
+        let place = Place {
+            at: Some((300.0, 150.0)),
+            size: (900.0, 600.0),
+            scale: 1.0,
+            is_maximized: false,
+        };
+        assert_eq!(of(&window, 1.5, None), Some(place));
+        // Back to there while the zoom lasts, and at a start without it.
+        let moved = |x, y| [ViewportCommand::OuterPosition(pos2(x, y))];
+        assert_eq!(back_to(place, 1.5), moved(200.0, 100.0));
+        assert_eq!(back_to(place, 1.0), moved(300.0, 150.0));
     }
 }

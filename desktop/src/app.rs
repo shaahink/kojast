@@ -288,7 +288,8 @@ impl App {
         }
         let attention = Attention::of(viewport.visible(), viewport.focused);
         self.send(Message::Attention(attention));
-        if let Some(place) = place::of(&viewport, self.model.settings.kept.place) {
+        let (zoom, before) = (ui.ctx().zoom_factor(), self.model.settings.kept.place);
+        if let Some(place) = place::of(&viewport, zoom, before) {
             self.send(Message::Placed(place));
         }
         self.send(Message::FrameBegan);

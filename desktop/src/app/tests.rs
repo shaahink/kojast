@@ -447,6 +447,21 @@ fn what_became_of_a_picture_is_said_from_when_that_is_known() -> TestResult {
     Ok(())
 }
 
+/// The toolkit's own zoom (Ctrl and plus) makes every point larger, and the system's word
+/// of where the window is comes in such points: what is kept is without it.
+#[test]
+fn where_the_window_is_is_kept_without_the_zoom() {
+    let mut shown = shown();
+    shown.ctx.set_zoom_factor(1.5);
+    let zoomed = egui::Rect::from_min_size(egui::pos2(200.0, 100.0), egui::vec2(600.0, 400.0));
+    (shown.window.outer_rect, shown.window.inner_rect) = (Some(zoomed), Some(zoomed));
+    shown.frame(Vec::new());
+    shown.frame(Vec::new());
+    let place = shown.app.model.settings.kept.place;
+    let kept = place.map(|place| (place.at, place.size));
+    assert_eq!(kept, Some((Some((300.0, 150.0)), (900.0, 600.0))));
+}
+
 /// Started with `--background`, and the shell takes no icon.
 #[test]
 fn a_window_started_away_is_shown_when_there_is_no_icon() {
