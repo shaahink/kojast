@@ -175,8 +175,9 @@ impl App {
 
     /// What happened since the frame before goes to the update, in this order: what became
     /// of a script's pictures, the news of the engine, how much of the window is seen,
-    /// that a frame began, what a script asked for, and the keys.
-    fn hear(&mut self, ui: &Ui) {
+    /// that a frame began, what a script asked for, and the keys. Gives back the keys that go
+    /// by what the views say in this frame: they come after the views' own messages.
+    fn hear(&mut self, ui: &Ui) -> Vec<Message> {
         let written = self.script.as_mut().map(Player::written);
         for said in written.unwrap_or_default() {
             self.say(said);
@@ -192,9 +193,13 @@ impl App {
         }
         // While a folder is being typed, the arrows and Enter are that field's.
         let has_list = self.model.engine.phase.has_engine();
-        for message in keys::read(ui.ctx(), has_list, view::rows_of_a_page(ui)) {
+        let keys = keys::read(ui.ctx(), has_list, view::rows_of_a_page(ui));
+        let (after_the_views, now): (Vec<_>, Vec<_>) =
+            keys.into_iter().partition(keys::goes_by_the_views);
+        for message in now {
             self.send(message);
         }
+        after_the_views
     }
 
     /// One frame. It also runs while nothing of the window is seen, ten times a second at
@@ -204,10 +209,11 @@ impl App {
         self.frame_began = Instant::now();
         let ctx = ui.ctx().clone();
         self.keep_distance(&ctx);
-        self.hear(ui);
+        let after_the_views = self.hear(ui);
 
         let mut happened = Vec::new();
         view::draw(&self.model, ui, &mut happened);
+        happened.extend(after_the_views);
         // The views drew before the update runs: what the person did to them is on the
         // screen in the frame after this one, which is asked for.
         if !happened.is_empty() {

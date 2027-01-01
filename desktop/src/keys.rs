@@ -204,6 +204,13 @@ fn moved(step: &mut isize) -> Option<Message> {
     (by != 0).then_some(Message::Move(Move::By(by)))
 }
 
+/// Whether the message of a key is for the update only after those of the views of the same
+/// frame: the key for copying is the search box's while something is selected there, and the
+/// box says so when it has taken the keys of this frame itself.
+pub fn goes_by_the_views(message: &Message) -> bool {
+    matches!(message, Message::CopyPressed)
+}
+
 /// Whether Enter was pressed in this frame. For the field of one line that a folder is
 /// typed into: the key is that field's, which gives up the keyboard at it, and the page
 /// with the field then starts an engine. The one key that a view asks for.

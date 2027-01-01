@@ -23,6 +23,8 @@ struct Shown {
     wished: Receiver<Wish>,
     /// What the last frame drew.
     shapes: Vec<egui::epaint::ClippedShape>,
+    /// What the last frame gave to the clipboard, in this order.
+    copied: Vec<String>,
     frames: u32,
 }
 
@@ -38,6 +40,7 @@ fn shown() -> Shown {
         tell,
         wished,
         shapes: Vec::new(),
+        copied: Vec::new(),
         frames: 0,
     }
 }
@@ -67,6 +70,12 @@ impl Shown {
         // The fonts' texture, which a test gives to no display.
         output.textures_delta.clear();
         self.shapes = std::mem::take(&mut output.shapes);
+        let commands = std::mem::take(&mut output.platform_output.commands);
+        let copied = commands.into_iter().filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        });
+        self.copied = copied.collect();
         let root = output.viewport_output.get(&egui::ViewportId::ROOT);
         root.is_some_and(|viewport| viewport.repaint_delay.is_zero())
     }
@@ -221,6 +230,39 @@ fn a_frame_tells_the_update_the_news_the_keys_and_what_was_drawn() -> TestResult
     Ok(())
 }
 
+/// The key for copying goes by the selection of the frame it is pressed in, also when
+/// another key of the same frame makes that selection or ends it: what is copied last is
+/// what the person sees selected, and the note says what was copied.
+#[test]
+fn ctrl_c_goes_by_the_selection_of_its_own_frame() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    shown.frame(Vec::new());
+    shown.frame(vec![Event::Text("r".into())]);
+    shown.frame(key(Key::ArrowDown));
+    assert_eq!(shown.app.model.results.picked, Some(0));
+    shown.settle()?;
+
+    let select_all = Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    shown.frame(vec![select_all, Event::Copy]);
+    assert_eq!(shown.copied, ["r"]);
+    assert_eq!(shown.app.model.screen.note, None);
+
+    // The step to the right ends the selection: the key is the list's again.
+    let row = Path::new("made up").join("f00000");
+    shown.frame([key(Key::ArrowRight), vec![Event::Copy]].concat());
+    assert_eq!(shown.copied, [row.to_string_lossy()]);
+    let note = shown.app.model.screen.note.as_ref();
+    assert!(note.is_some_and(|(said, _)| said.starts_with("Copied ")));
+    Ok(())
+}
+
 /// While a folder is being typed, the keys are that field's: Enter there starts an engine.
 #[test]
 fn enter_in_the_field_of_a_folder_starts_an_engine_for_it() -> TestResult {
@@ -271,9 +313,10 @@ fn what_became_of_a_picture_is_said_from_when_that_is_known() -> TestResult {
     shown.app.script = Some(script);
     a_frame_that_began_three_seconds_ago(&mut shown.app)?;
     let app = &mut shown.app;
-    let mut output = shown
-        .ctx
-        .run_ui(egui::RawInput::default(), |ui| app.hear(ui));
+    let mut output = shown.ctx.run_ui(egui::RawInput::default(), |ui| {
+        let keys = app.hear(ui);
+        assert!(keys.is_empty());
+    });
     output.textures_delta.clear();
     shown.frame(Vec::new());
     shown.frame(Vec::new());
