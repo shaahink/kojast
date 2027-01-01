@@ -132,8 +132,8 @@ pub struct Window {
     message: Option<String>,
     attention: Attention,
     player: Option<Player>,
-    /// What the script has pressed and the next frame has not read yet.
-    pressed: Arc<Mutex<Vec<egui::Event>>>,
+    /// What the script does to the input of the frames.
+    hands: Arc<Mutex<Hands>>,
     /// What the script asked for at the beginning of this frame.
     command: Option<Command>,
     /// The pictures a script asked for, as the drawing hands them over.
@@ -144,9 +144,25 @@ pub struct Window {
     last_frame: Instant,
 }
 
+/// What a script does to the input of the frames.
+#[derive(Default)]
+struct Hands {
+    /// What the script has pressed and the next frame has not read yet.
+    pressed: Vec<egui::Event>,
+    /// The script asked for `steady`: the pointer of the system is kept out of the window.
+    /// It is wherever it happens to be, over another row in each run, and the row below
+    /// it is drawn in another colour.
+    is_alone: bool,
+}
+
 /// Gives what a script pressed to egui before it looks at the input of a frame, as if the
 /// system had sent it.
-struct Pressed(Arc<Mutex<Vec<egui::Event>>>);
+#[derive(Default)]
+struct Pressed {
+    hands: Arc<Mutex<Hands>>,
+    /// The window was told that the pointer of the system has left it.
+    has_left: bool,
+}
 
 impl egui::Plugin for Pressed {
     fn debug_name(&self) -> &'static str {
@@ -154,7 +170,26 @@ impl egui::Plugin for Pressed {
     }
 
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
-        input.events.append(&mut self.0.lock());
+        use egui::Event::{MouseMoved, MouseWheel, PointerButton, PointerGone, PointerMoved};
+        let mut hands = self.hands.lock();
+        if hands.is_alone {
+            let is_of_the_pointer = |event: &egui::Event| {
+                matches!(
+                    event,
+                    PointerMoved(_)
+                        | MouseMoved(_)
+                        | PointerButton { .. }
+                        | MouseWheel { .. }
+                        | PointerGone
+                )
+            };
+            input.events.retain(|event| !is_of_the_pointer(event));
+            // Where it was before the script said so is forgotten, once.
+            if !std::mem::replace(&mut self.has_left, true) {
+                input.events.push(PointerGone);
+            }
+        }
+        input.events.append(&mut hands.pressed);
     }
 }
 
@@ -206,9 +241,12 @@ impl Window {
                 }
             }
         });
-        let pressed = Arc::new(Mutex::new(Vec::new()));
+        let hands = Arc::new(Mutex::new(Hands::default()));
         if player.is_some() {
-            ctx.add_plugin(Pressed(Arc::clone(&pressed)));
+            ctx.add_plugin(Pressed {
+                hands: Arc::clone(&hands),
+                has_left: false,
+            });
         }
         let (wish, wishes) = channel();
         let (tell, news) = channel();
@@ -275,7 +313,7 @@ impl Window {
             message,
             attention: Attention::Focused,
             player,
-            pressed,
+            hands,
             command: None,
             pictures: channel(),
             arrived: Vec::new(),
@@ -657,7 +695,7 @@ impl Window {
             .seen
             .as_ref()
             .is_none_or(|seen| seen.report.trust.state == crate::answers::State::Scanning);
-        let (command, next) = player.play(is_settled, is_scanning, &mut self.pressed.lock());
+        let (command, next) = player.play(is_settled, is_scanning, &mut self.hands.lock().pressed);
         self.command = command;
         match next {
             Next::Frame => ctx.request_repaint(),
@@ -716,7 +754,10 @@ impl egui_cpu::App for Window {
             Some(Command::Index) => self.toggle_panel(),
             Some(Command::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Some(Command::Shot(file)) => self.take_picture(&ctx, file),
-            Some(Command::Steady) => self.steady = Steady(true),
+            Some(Command::Steady) => {
+                self.steady = Steady(true);
+                self.hands.lock().is_alone = true;
+            }
             None => {}
         }
         if keys.escape {
@@ -940,6 +981,41 @@ mod tests {
         let picked = std::path::Path::new(Steady::WORD).join("f00000");
         assert!(steady.contains(&*picked.to_string_lossy()), "{steady}");
         Ok(())
+    }
+
+    /// The pointer is over another row in each run, and that row is drawn in another colour:
+    /// a steady script sees only the pointer it moves itself.
+    #[test]
+    fn a_steady_script_keeps_the_pointer_of_the_system_out() {
+        let ctx = egui::Context::default();
+        let hands = Arc::new(Mutex::new(Hands::default()));
+        ctx.add_plugin(Pressed {
+            hands: Arc::clone(&hands),
+            has_left: false,
+        });
+        let frame = |of_the_system: egui::Pos2| {
+            let input = egui::RawInput {
+                events: vec![egui::Event::PointerMoved(of_the_system)],
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |_| {});
+            output.textures_delta.clear();
+            ctx.input(|input| input.pointer.latest_pos())
+        };
+        let (here, there) = (egui::pos2(30.0, 40.0), egui::pos2(50.0, 60.0));
+        assert_eq!(frame(here), Some(here));
+
+        // Where it was is forgotten, and where it goes is not told.
+        hands.lock().is_alone = true;
+        assert_eq!(frame(there), None);
+        assert_eq!(frame(here), None);
+
+        // The script's own pointer is the only one.
+        let of_the_script = egui::pos2(7.0, 8.0);
+        let moved = egui::Event::PointerMoved(of_the_script);
+        hands.lock().pressed.push(moved);
+        assert_eq!(frame(there), Some(of_the_script));
+        assert_eq!(frame(here), Some(of_the_script));
     }
 
     /// Tomorrow's engine refuses `c:\co` and `ext:` on the way to a good question: the list

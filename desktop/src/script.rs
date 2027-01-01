@@ -23,8 +23,9 @@
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
 //! steady          from here on, draws what differs from run to run as one fixed word (what
 //!                 something took, memory, processor time, the number of a process, the
-//!                 paths of this machine), and times in UTC: for pictures that are compared
-//!                 with those of another run
+//!                 paths of this machine), and times in UTC, and keeps the pointer of the
+//!                 system out of the window: for pictures that are compared with those of
+//!                 another run
 //! wheel X Y N     turns the wheel N lines with the pointer at X across and Y down; with
 //!                 N below zero what is there moves up, as when one reads on
 //! click X Y       clicks at X across and Y down, in points from the top left of the
