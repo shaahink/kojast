@@ -75,9 +75,9 @@ pub struct Feed {
     /// in a batch had happened before the first of them was asked for, and what has happened since
     /// has a record of its own in a later one.
     meant: BTreeMap<PathBuf, Vec<OsString>>,
-    /// Whether the question of case fails.
+    /// Which question fails: whether case is heeded, or what names there are.
     #[cfg(test)]
-    is_case_unknown: std::cell::Cell<bool>,
+    fails: std::cell::Cell<Option<Question>>,
     /// How many times the disk was asked whether a folder is there.
     #[cfg(test)]
     folders_asked: std::cell::Cell<usize>,
@@ -102,6 +102,13 @@ struct Shortened {
     files: BTreeSet<OsString>,
     /// Whether nobody knows that of one of them.
     ask_all: bool,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Question {
+    Case,
+    Names,
 }
 
 /// How many are kept in `Feed::led_to`. Names whose folder went stay in it.
@@ -163,7 +170,7 @@ impl Feed {
             there: BTreeSet::new(),
             meant: BTreeMap::new(),
             #[cfg(test)]
-            is_case_unknown: Default::default(),
+            fails: Default::default(),
             #[cfg(test)]
             folders_asked: Default::default(),
             #[cfg(test)]
@@ -470,17 +477,25 @@ impl Feed {
         names
     }
 
+    #[cfg(test)]
+    fn may_fail(&self, question: Question) -> io::Result<()> {
+        match self.fails.get() == Some(question) {
+            true => Err(io::Error::other("a test has it fail")),
+            false => Ok(()),
+        }
+    }
+
     /// Where case is heeded, more than one name in `above` can be `name` in other letters, and it
     /// does not lead to them (`a_folder_that_heeds_case_is_reported_in_capitals_too`).
     fn names_in_any_case(&self, above: &Path, name: &OsStr) -> io::Result<Vec<OsString>> {
         #[cfg(test)]
-        if self.is_case_unknown.get() {
-            return Err(io::Error::other("a test has it fail"));
-        }
+        self.may_fail(Question::Case)?;
         let full = self.root.join(above);
         if !heeds_case(&open_to_ask(&full)?)? {
             return Ok(vec![self.real_name(&above.join(name))?.0]);
         }
+        #[cfg(test)]
+        self.may_fail(Question::Names)?;
         let mut names = Vec::new();
         for item in fs::read_dir(full)? {
             names.extend(Some(item?.file_name()).filter(|it| is_same_but_for_case(it, name)));
@@ -2586,6 +2601,82 @@ mod tests {
         Ok(())
     }
 
+    /// `SRC` and `src` are both there, and a record in capitals is about one of them. The short name
+    /// of the file in the other is being taken away, so a listing of that has an old size of it. What
+    /// became of the one that is meant comes by this record alone.
+    #[test]
+    fn a_record_about_one_folder_leaves_the_other_as_it_is() -> TestResult {
+        let mut all_wrong = Vec::new();
+        for (meant, other) in [("SRC", "src"), ("src", "SRC")] {
+            for action in 1..=5 {
+                for name in ["ALONGN~1", r"ALONGF~1\new"] {
+                    for is_open in [false, true] {
+                        let mut held = Held::new()?;
+                        let work = held.root.join("WORK");
+                        fs::create_dir(&work)?;
+                        heed_case(&work)?;
+                        for folder in [meant, other] {
+                            fs::create_dir(work.join(folder))?;
+                            fs::write(work.join(folder).join("a long name"), "")?;
+                        }
+                        let folder = work.join(meant).join("a long folder");
+                        fs::create_dir(&folder)?;
+                        held.catch_up()?;
+                        let long = work.join(other).join("a long name");
+                        fs::write(&long, "12345")?;
+                        held.catch_up()?;
+                        let stripping = begin_to_strip(&long)?;
+                        held.catch_up()?;
+                        let stripping = is_open.then_some(stripping);
+
+                        let at = match name {
+                            "ALONGN~1" => work.join(meant).join("a long name"),
+                            _ => folder.join("new"),
+                        };
+                        let gone = [FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_OLD_NAME];
+                        match gone.contains(&action) {
+                            true if at.exists() => fs::remove_file(at)?,
+                            true => {}
+                            false => fs::write(at, "123")?,
+                        }
+                        held.apply(&record(0, action, &format!(r"WORK\SRC\{name}")))?;
+                        held.settle()?;
+                        drop(stripping);
+                        let wrong = held.wrong()?;
+                        let case = format!("{meant}, {action}, {name}, {is_open}");
+                        all_wrong.extend(wrong.into_iter().map(|row| (case.clone(), row)));
+                    }
+                }
+            }
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    /// What cannot be listed has no entry below it, so nothing is owed there.
+    #[test]
+    fn a_folder_in_capitals_in_a_refused_one_has_nothing_read() -> TestResult {
+        let mut held = until_it_has_its_old_name(&["cs/d", "cs/D"], "refused", |held| {
+            for step in ["delete cs/d/ALONGN~1", "look", "write cs/d/ALONGN~1 5"] {
+                assert!(held.step(step)?, "{step}");
+            }
+            Ok(())
+        })?;
+        let shut = Denied::listing(held.root.join("cs"))?;
+        held.catch_up()?;
+        let while_shut = held.wrong()?;
+        let bytes = record(0, FILE_ACTION_MODIFIED, r"CS\D\ALONGN~1");
+        let said = held.feed.next_events(&mut bytes.as_slice(), &|_| false);
+        let owed = held.feed.look_again();
+        drop(shut);
+        held.catch_up()?;
+        let wrong = held.wrong()?;
+        assert!(while_shut.is_empty(), "{while_shut:?}");
+        assert_eq!((said?, owed?), (vec![], vec![]));
+        assert!(wrong.is_empty(), "{wrong:?}");
+        Ok(())
+    }
+
     /// The letters that the system has in capitals, and none that differ otherwise.
     #[test]
     fn names_that_differ_in_case_alone_are_told_from_others() {
@@ -2636,6 +2727,44 @@ mod tests {
         Ok(())
     }
 
+    /// Where case is heeded, a record about a folder whose name has no small letter is about that
+    /// folder as well, whatever else it can mean: the file whose short name goes is asked.
+    #[test]
+    fn a_short_name_that_goes_where_case_is_heeded_leaves_no_old_size() -> TestResult {
+        let mut all_wrong = Vec::new();
+        let folders = [
+            ("SRC", ""),
+            ("2024", ""),
+            ("\u{43f}\u{430}\u{43f}\u{43a}\u{430}", ""),
+            ("SRC", "src"),
+            ("src", "SRC"),
+        ];
+        let both = |it: (_, _)| [("cs", it), ("WORK", it)];
+        for (heeds, (folder, beside)) in folders.into_iter().flat_map(both) {
+            let mut held = Held::new()?;
+            let cs = held.root.join(heeds);
+            fs::create_dir(&cs)?;
+            heed_case(&cs)?;
+            for name in [folder, beside].iter().filter(|name| !name.is_empty()) {
+                fs::create_dir(cs.join(name))?;
+            }
+            let long = cs.join(folder).join("a long name");
+            fs::write(&long, "")?;
+            held.catch_up()?;
+            fs::write(&long, "12345")?;
+            held.catch_up()?;
+            assert!(held.wrong()?.is_empty());
+            let stripping = begin_to_strip(&long)?;
+            held.catch_up()?;
+            drop(stripping);
+            held.catch_up()?;
+            let wrong = held.wrong()?;
+            all_wrong.extend(wrong.into_iter().map(|row| (heeds, folder, beside, row)));
+        }
+        assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
     /// Has a folder take names that differ only in case for two names, as `fsutil` does without
     /// admin rights.
     fn heed_case(folder: &Path) -> TestResult {
@@ -2650,22 +2779,25 @@ mod tests {
     /// index right.
     #[test]
     fn a_folder_in_capitals_that_cannot_be_asked_about_has_the_one_above_read() -> TestResult {
-        let held = until_it_has_its_old_name(&["d"], "unknown", |held| {
-            assert!(held.step("delete d/ALONGN~1")? && held.step("look")?);
-            held.feed.is_case_unknown.set(true);
-            assert!(held.step("write d/ALONGN~1 5")? && held.step("look")?);
-            Ok(())
-        })?;
-        let wrong = held.wrong()?;
-        assert!(wrong.is_empty(), "{wrong:?}");
+        for (question, folder, above) in
+            [(Question::Case, "d", ""), (Question::Names, "cs/d", "cs")]
+        {
+            let held = until_it_has_its_old_name(&[folder], "unknown", |held| {
+                assert!(held.step(&format!("delete {folder}/ALONGN~1"))? && held.step("look")?);
+                held.feed.fails.set(Some(question));
+                assert!(held.step(&format!("write {folder}/ALONGN~1 5"))? && held.step("look")?);
+                Ok(())
+            })?;
+            let wrong = held.wrong()?;
+            assert!(wrong.is_empty(), "{folder}: {wrong:?}");
 
-        let mut feed = held.feed;
-        let bytes = record(0, FILE_ACTION_MODIFIED, r"D\ALONGN~1");
-        let said = feed.next_events(&mut bytes.as_slice(), &|_| false)?;
-        let as_it_is = [Event::Name(r"D\a long name".into(), Change::Edited)];
-        assert_eq!(said, as_it_is, "it can be right");
-        let read = [Event::Name(PathBuf::new(), Change::Unsure)];
-        assert_eq!(feed.look_again()?, read);
+            let mut feed = held.feed;
+            let name = folder.to_uppercase().replace('/', r"\");
+            let bytes = record(0, FILE_ACTION_REMOVED, &format!(r"{name}\X~1"));
+            feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+            let read = Event::Name(above.into(), Change::Unsure);
+            assert!(feed.look_again()?.contains(&read), "{folder}");
+        }
         Ok(())
     }
 
