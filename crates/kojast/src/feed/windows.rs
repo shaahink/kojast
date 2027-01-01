@@ -2671,6 +2671,26 @@ mod tests {
         Ok(())
     }
 
+    /// `D` is refused, but nobody can tell that it is the one meant.
+    #[test]
+    fn a_refused_folder_does_not_stand_for_another_that_can_be_meant() -> TestResult {
+        let mut held = Held::new()?;
+        let cs = held.root.join("cs");
+        fs::create_dir(&cs)?;
+        heed_case(&cs)?;
+        for folder in ["d", "D"] {
+            fs::create_dir(cs.join(folder))?;
+            fs::write(cs.join(folder).join("a long name"), "")?;
+        }
+        let _shut = Denied::listing(cs.join("D"))?;
+        held.feed.fails.set(Some(Question::Names));
+        let bytes = record(0, FILE_ACTION_MODIFIED, r"CS\D\ALONGN~1");
+        held.feed.next_events(&mut bytes.as_slice(), &|_| false)?;
+        let read = Event::Name("cs".into(), Change::Unsure);
+        assert!(held.feed.look_again()?.contains(&read));
+        Ok(())
+    }
+
     /// The letters that the system has in capitals, and none that differ otherwise.
     #[test]
     fn names_that_differ_in_case_alone_are_told_from_others() {
