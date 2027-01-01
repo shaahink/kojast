@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::answers::State;
+use crate::engine::answers::State;
 
 /// How much the person at the machine sees of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

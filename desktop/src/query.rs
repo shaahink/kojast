@@ -220,6 +220,16 @@ pub fn hints(text: &str) -> Vec<Hint> {
     hints.into_iter().flatten().collect()
 }
 
+/// The hints for the text of an answer. An engine that says how it read a text (the field
+/// `read` of its answer) takes no sign for plain letters in silence, so of its answers the
+/// window says nothing of its own.
+pub fn plain_letters(text: &str, says_how_read: bool) -> Vec<Hint> {
+    if says_how_read {
+        return Vec::new();
+    }
+    hints(text)
+}
+
 /// The functions of Everything that are typed most, each with a colon after it there.
 #[rustfmt::skip]
 const FUNCTIONS: &[&str] = &[
@@ -377,6 +387,13 @@ mod tests {
         assert_eq!(hints("c: note:"), []);
         // A name can hold these.
         assert_eq!(hints("wow! a!b !"), []);
+    }
+
+    #[test]
+    fn an_answer_that_says_how_it_was_read_gets_no_line_about_plain_letters() {
+        assert_eq!(plain_letters("*.rs", false), [Hint::Wildcard('*')]);
+        assert_eq!(plain_letters("*.rs", true), []);
+        assert_eq!(plain_letters("a | ext:rs", true), []);
     }
 
     #[test]

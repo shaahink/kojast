@@ -2,7 +2,7 @@
 
 A native window to search the names below one folder as you type. It is a client of the engine (`kojast watch`): it holds no index and decides no match. It shows what the engine answers, and says so where it does something itself. Laid out by egui, drawn on the processor by `egui_cpu`: no web view, no browser, no local server, no graphics driver in the process.
 
-It is a workspace of its own, outside the product's workspace and its gate, with the product's lints. Its tests: `cargo test` in this folder.
+It is a workspace of its own, outside the product's workspace and its gate, with the product's lints. Its tests: `cargo test` in this folder. On hosted machines `.github/workflows/desktop.yml` runs format, lints and tests on Linux and on Windows for every pull request that changes this folder or `crates/`, and again for each of its commits.
 
 ## Build and start
 
@@ -33,13 +33,17 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 | `--script FILE` | Plays key presses, clicks and pictures from a file, to measure or check the window the same way twice; the steps are listed at the top of `src/script.rs`. A script has no step that opens a file, except `key Enter` |
 | `--timing-log FILE` | Writes one line for each list and for each time one reached the screen |
 
+**Pictures of six states.** `scripts/no-folder.script` and `scripts/six-states.script` take six pictures of the window: without a folder, with a list, with no match, with the index panel, with the help, and in the tidy view. They are played on a tree of made-up names that `tests/same_pictures.rs` makes. The step `steady` draws what differs from run to run as one fixed word (what something took, memory, processor time, the number of a process, the paths of the machine) and times in UTC, and it keeps the pointer of the system out of the window, so that the pictures of two runs are the same pixel by pixel; the same file compares two folders of them. Neither is part of a usual `cargo test`, since the first opens a window: how to run them is at the top of that file.
+
 **Its own engine** is a child that the window asks over its input and output. It ends when the window closes, also when the window is ended from outside, because its input ends. The first scan of a drive takes tens of seconds each time. **A served engine** was started by somebody else and stays when the window closes; the window then opens on a live index at once, and cannot show that engine's memory, because an engine does not say which process it is.
 
 ## What it searches
 
 Names only, as the engine does: every word must be in the name, in any order and any case; a phrase in quotes is searched with its spaces. `All` shows every entry, `Tidy` the engine's tidy view, which leaves out what tools keep for themselves and counts what it leaves out. The engine orders by path, and by size with the largest first. The other orders (name, modified, smallest first, path backwards) are arranged by the window, and only when it holds every match (at most 100,000); else the list stays by path and a line says why. The first 200 rows are loaded and more come as you scroll, by asking the same question with a larger limit.
 
-Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine, so they are searched for as plain letters and a line under the search box says so.
+Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine, so they are searched for as plain letters and a line under the search box says so. The line is there only for an answer that does not say how the engine read the text (the field `read`, which no engine sends yet): of an engine that says it, the window says nothing of its own.
+
+**A search the engine refuses** is shown by the engine's words. The rows of the earlier text stay on the screen, named as those of the earlier text, and only an answer takes their place. What the window does about a refusal it reads from the engine's `code`, never from the words: `too_large` ends the asking for more rows, and `busy` is asked again, three times at most, before it is said. A code the window does not know is an error like any other.
 
 ## The keys
 
@@ -59,7 +63,7 @@ A right click on a row offers the same. A click on a column's title orders by it
 
 **Under the search box.** How many names match, how many of them are loaded, how many the tidy view hides, and the order with who gave it. At the right, of the last search that a key asked for: `engine`, from the question being written to the first byte of the answer, as the window sees it; and `key to screen`, from the frame that read the key to the frame after the one that drew the rows. The engine does not say how long it took itself. What the system's compositor and the display add after a frame is handed over (up to one refresh) is not seen from the window.
 
-**Amber lines under it**, only when there is something to say: that the list is partial, with the engine's reasons as sentences and counts, taken from the list's own answer; that the engine has not answered for some seconds; that a question went without an answer; that no more rows can be had; that the order chosen could not be given; what of the text the engine takes as plain letters.
+**Amber lines under it**, only when there is something to say: that the list is partial, with the engine's reasons as sentences and counts, taken from the list's own answer; that the engine has not answered for some seconds; that the engine refused the search, and whose rows are still shown; that a question went without an answer; that no more rows can be had; that the order chosen could not be given; what of the text the engine takes as plain letters.
 
 **The bar at the bottom.** The state of the index as the last `status` gave it, with `complete` or `partial`, the number of entries, entries a second during the first scan, what waits, and losses of events; then the private memory of the engine and of the window. A click opens the index panel.
 
@@ -73,7 +77,7 @@ A right click on a row offers the same. A click on a column's title orders by it
 
 `partial` with `Live` is the usual state of a whole drive for an ordinary user: the folders the system refused are counted, and named in the panel. On a drive where much changes, `Catching up` with a count of losses is usual too: when the system drops events the engine lists the whole folder again, and says so until it is done.
 
-**The index panel** (Ctrl+I). Which engine answers and whose it is. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, with the most it was, and in real memory), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
+**The index panel** (Ctrl+I). Which engine answers and whose it is, with the window's version, the engine's version and the version of the protocol. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, with the most it was, and in real memory), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
 
 Measured by the window, not said by the engine, and marked so on hover: the length of the first scan (of its own engine only, from the engine's first line to between two answers), the time to recover from lost events (no finer than the questions), all memory and processor figures (read from the system), all timings.
 
@@ -89,16 +93,15 @@ Each is something the window wanted and the engine does not offer in protocol 1.
 |---|---|---|
 | The engine's own time for an answer | To tell the engine's work from the way there and back | The window shows its own round trip and says so |
 | The length and the start of the first scan in `status` | An indicator of the index | Measured by the window, of its own engine only, to within one question |
-| The engine's process id or memory in `status` | Memory of a served engine | Shown for the window's own engine only |
+| The engine's process id or memory in `status` | Memory of a served engine | Shown for the window's own engine only. The version is in `status` and is shown |
 | An offset or a continuation for a search | To load the next rows without asking for the first again | More rows are the same question with ten times the limit, up to 100,000 |
 | Orders by name and by time, and both directions | Everything has them | Arranged by the window when it holds every match; else refused with a line that says why |
 | Matching the path, wildcards, regular expressions, "or" and "not" | Everything's search | Not offered; a line says what the text is taken for |
 | Filters by extension, size, date and kind; a search below one folder | Everything's search | Not offered |
 | More than one root in one engine | A machine has several drives | One window, one root |
 | The words of a query, or the matched ranges of a name | To mark what matched exactly as the engine matched it | The window splits the text itself by the engine's documented rules (`src/query.rs`) |
-| A kind of refusal that a program can read | To tell "answer too large" from other refusals | The window looks for the engine's words |
 | The count of what a scan will find | A share done for the first scan | Entries so far and entries a second; no bar |
-| A typed client in the library, with the first line and exact paths | Not to read the protocol twice (task W39) | `src/answers.rs` reads the lines; `kojast::ask` is used for a served engine |
+| A typed client in the library, with the first line and exact paths | Not to read the protocol twice (task W39) | `src/engine/answers.rs` reads the lines; `kojast::ask` is used for a served engine |
 | Serving a saved index | To open a saved index in the window | No way: the state `saved` never reaches a window |
 
 ## The crates, each with its reason

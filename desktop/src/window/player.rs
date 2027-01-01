@@ -26,6 +26,8 @@ pub enum Command {
     Index,
     /// Write what the window draws to this file.
     Shot(PathBuf),
+    /// Draw what differs from run to run as a fixed word.
+    Steady,
     /// Close the window.
     Quit,
 }
@@ -203,6 +205,7 @@ impl Player {
                     self.waits_for_picture = true;
                     Command::Shot(file.into())
                 }
+                Step::Steady => Command::Steady,
                 Step::Quit => Command::Quit,
             };
             return (Some(command), Next::Frame);

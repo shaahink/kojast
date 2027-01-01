@@ -1,0 +1,175 @@
+//! The engine's side of the window: the thread that talks to the engine, so that the
+//! window never waits for it, and what the two say to each other.
+//!
+//! The window sends wishes and gets news. Of several searches that were wished while one
+//! was on its way, only the newest is asked. Between wishes the thread asks for the status,
+//! as often as `pace.rs` says, and asks for the list again when the status shows that the
+//! index has changed since the list was made. It ends when the window lets go of its end.
+//!
+//! | File | What |
+//! |---|---|
+//! | `answers.rs` | What the engine's lines say |
+//! | `link.rs`, `link/` | The two ways to an engine |
+//! | `worker.rs` | The thread's loop: the wishes gathered, and what a turn does |
+//! | `fetch.rs` | One list: the asking, the asking for every match, the arranging |
+//! | `status.rs` | One status |
+//! | `timing_log.rs` | The file of timings |
+
+pub mod answers;
+mod fetch;
+pub mod link;
+mod status;
+#[cfg(test)]
+pub(crate) mod tests;
+mod timing_log;
+mod worker;
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use kojast::View;
+
+pub use timing_log::TimingLog;
+pub use worker::Worker;
+
+use crate::figures::Timing;
+use crate::health::Scanned;
+use crate::listing::{Listing, Order};
+use crate::pace::Attention;
+use crate::process::Usage;
+use answers::{Refusal, Report, Trust};
+use link::{Engine, Start};
+
+/// How many paths of each list of problems the panel about the index names at first.
+pub const PROBLEMS_NAMED: usize = 200;
+
+/// How many times more a search is asked when the engine says `busy`: "a program asks again
+/// a few times at the most" (`docs/architecture.md`, section 7).
+pub const BUSY_ASKS_AGAIN: usize = 3;
+
+/// What was typed and chosen, at one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// The text in the search box.
+    pub text: String,
+    /// The view chosen.
+    pub view: View,
+    /// The order chosen.
+    pub order: Order,
+    /// The beginning of the frame that read the key.
+    pub at: Instant,
+}
+
+/// What the window wants of the thread.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wish {
+    /// Let go of the engine, if there is one, and find or start the one for this.
+    Start(Start),
+    /// Show the list for this.
+    Search(Asked),
+    /// More rows of the list that is shown.
+    More,
+    /// The same list again, now.
+    Again,
+    /// How much of the window is seen.
+    Attention(Attention),
+    /// Name so many paths of each list of problems with the status; 0 names all.
+    Problems(usize),
+}
+
+/// Why a list was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// Something was typed or chosen.
+    Key,
+    /// More rows were wanted.
+    More,
+    /// It was asked for again by hand, or a new engine was started.
+    Again,
+    /// The index had changed.
+    Renewed,
+}
+
+/// The index an answer was read from, as the engine said it with the answer.
+#[derive(Debug)]
+pub struct Source {
+    /// How far the answer can be trusted.
+    pub trust: Trust,
+    /// The root, as the engine names it.
+    pub root: PathBuf,
+    /// The last moment at which the index is known to have been right.
+    pub taken_at: i64,
+    /// Seconds since then, when the answer was made.
+    pub age_seconds: i64,
+}
+
+/// One answer to a search, ready to be shown.
+#[derive(Debug)]
+pub struct List {
+    /// Counts the lists of this window, for the timing log.
+    pub serial: u64,
+    /// What it answers.
+    pub asked: Asked,
+    /// Why it was made.
+    pub cause: Cause,
+    /// The rows.
+    pub listing: Listing,
+    /// The order the rows are in: the one asked for, or by path if more match than the
+    /// window arranges by itself.
+    pub order: Order,
+    /// How many match and are not hidden.
+    pub total: u64,
+    /// How many more match and are hidden by the view.
+    pub hidden: u64,
+    /// The limit the rows were asked with.
+    pub limit: usize,
+    /// The index it was read from.
+    pub source: Source,
+    /// What it took.
+    pub timing: Timing,
+    /// When it was ready.
+    pub made: Instant,
+    /// Whether the answer says how the engine read the text.
+    pub says_how_read: bool,
+}
+
+/// One answer to `status`, with what the processes used at that moment.
+#[derive(Debug)]
+pub struct Seen {
+    /// What the engine said.
+    pub report: Report,
+    /// How many paths of each list of problems were asked for; 0 for all.
+    pub problems: usize,
+    /// When the answer was there.
+    pub at: Instant,
+    /// What the engine's process uses, if it is the window's own.
+    pub engine: Option<Usage>,
+    /// What this process uses.
+    pub window: Option<Usage>,
+    /// How long the first scan took, once that is known; of the window's own engine only.
+    pub scanned: Option<Scanned>,
+}
+
+/// What the thread tells the window.
+#[derive(Debug)]
+pub enum News {
+    /// An engine was found or started.
+    Engine(Engine),
+    /// An answer to `status`.
+    Status(Box<Seen>),
+    /// A list.
+    List(Box<List>),
+    /// The engine did not answer this search, and says why. The list before it stays.
+    Refused {
+        /// The text that was searched for.
+        text: String,
+        /// The engine's words, and their kind if it names one.
+        refusal: Refusal,
+    },
+    /// More rows were wanted and cannot be had; the list stays as it is.
+    NoMore(String),
+    /// A question went without an answer; the engine may still be there.
+    Unanswered(String),
+    /// There is no engine any more, or none could be had.
+    Ended(String),
+}
