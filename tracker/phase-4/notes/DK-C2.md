@@ -1,17 +1,19 @@
 ```
 task:     DK-C2
-status:   stopped at green, the rest is the run of 2,000 rounds, the second reader's second look and the full gate
+status:   stopped at green, the rest is the long run on 3ffe702, the second reader's third look and the full gate
 gated:    none yet   red: none pushed on purpose; 66b39d8, hosted run 53111657469, red on Windows in one_kojast_however_often_it_is_started_and_its_engine_outlives_it
-gate:     owed: the hosted full gate runs on the head after the second look
-lines:    product none; window +3529 -271 (expected 1,350), documents +35 -8, notes +165; tests +2718 -209, the workflow +50 -2; worked in the container through the lock and on hosted machines
+gate:     owed: the hosted full gate, on the commit that brings the long run's figures
+lines:    product none; window +3616 -271 (expected 1,350), documents +38 -8; tests +2984 -209, the workflow +53 -2, all against `phase-4` at ee54f77; worked in the container through the lock and on hosted machines
 closes:   none
-differs:  the window's code is past the stop line of 2,700 and accepted by the run, since nothing was left to split off: added in `platform/` 1,357, `engine/` 565, `update/` 437, `app/` 303, `settings.rs` 185, `model/` 167, `view/` 146, `soak/` 88, the rest 281; a channel's end may be in `app/outside.rs` too, since `app.rs` had to be split for its 400 lines, and the rules test names each file with its reason; the longest pause before an engine is started again is 16 s, not 60; the long run counts its rounds and its job may take 200 minutes, not 150; a second commit for each finding of the second reader
+differs:  the window's code is past the stop line of 2,700 and was accepted by the run at about 3,530, since nothing was left to split off; the 87 lines since are the repairs of the second look and the long run's verdict; most is in `platform/` 1,350, `engine/` 544 and `update/` 420; a channel's end may be in `app/outside.rs` too, since `app.rs` had to be split for its 400 lines, and the rules test names each file with its reason; the longest pause before an engine is started again is 16 s, not 60; the long run asks for two hours and 2,000 rounds, both; a second commit for each finding of the second reader
 ```
 **What was done.** Chunk 2 of `tracker/desktop/plan.md`, "there all day": the settings are kept (DK6), the engine outlives the window and is known again by process and beginning (DK7), the window is put away beside the clock (DK8) and comes back by a key from anywhere (DK9), there is one Kojast (DK10), it can start at sign-in (DK11), and a day's use is played on a hosted machine (DK12). Before them, five repairs that chunk 1 left. Checks: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` in `desktop/`, and `desktop.yml`.
 
-- **The second reader said broken at `347d16b`,** with 13 findings; each is repaired with its test seen red. Finding, commit, line and test stand in one table in `tracker/desktop/notes/chunk-2.md`, with those of each task, the run's figures and the ten lines for the owner's hand.
+- **The second reader said broken twice:** at `347d16b` with 13 findings, at `12f6d81` for one test that a repair had made blind and nine smaller points (A to J). All are repaired, each in a commit of its own, a behaviour with its test seen red. Then the 29 guarded lines of DK7 and DK8 were taken out again one by one: 27 red, two tests repaired (`33a60cc`, `fb6e974`). Finding, commit, line and test stand in `tracker/desktop/notes/chunk-2.md`, with the ten lines for the owner's hand.
+- **The builders changed by the owner's rules:** more than one built this chunk, each handing over at the head of that file.
+- **Hosted, on `c865dca`:** `desktop.yml` 53130643663 (the window on both systems, every commit) and `ci.yml` 53130643675, green. **The long run:** 53113823257 on `347d16b` was red: 2,874 rounds, and the window moved by 1.07 MB after minute 10. The one that counts is 53133018039 on `3ffe702`; it has not ended.
 - **A slip:** four `docker` commands that only looked, before the first commit, ran without the lock. No harm was seen.
-- **Not checked:** the window in front with the keyboard, the menu, a restart of the shell, sleep, a sign-in, Wayland, and the look of it. They need a hand.
+- **Not checked:** the window in front with the keyboard, the menu, a restart of the shell, sleep, a sign-in and whether the window flashes there, Wayland, and the look of it. They need a hand.
 
 ## Changelog
 
@@ -26,10 +28,12 @@ differs:  the window's code is past the stop line of 2,700 and accepted by the r
 
 ## Findings
 
-| X-DK-C2-1 | DK-C2 | On Windows a folder named in another case of letters is another folder to a second start, which then starts the engine of it again | left: comparing as the disk does needs the system to be asked |
+| X-DK-C2-1 | DK-C2 | On Windows a folder named in another case of letters, and on Linux one named with `..` or through a link, is another folder to a second start, which then starts the engine of it again | left: comparing as the disk does needs the system to be asked |
 | X-DK-C2-2 | DK-C2 | An engine of another protocol is known only by words of the library's message; a test holds them together | DK27 |
 | X-DK-C2-3 | DK-C2 | The long run measures no icon, key, settings file or served engine, since a script has none | DK-O1, the round on a real machine |
 | X-DK-C2-4 | DK-C2 | The job for every commit runs on Linux only, so a fault of Windows alone is seen at a push and not at its commit | left: a second machine for each commit |
+| X-DK-C2-5 | DK-C2 | If Kojast ends between an engine's start and its line in the record, that engine is taken for somebody else's: it is used, and Quit leaves it | left: the moment is short, and the panel says it |
+| X-DK-C2-6 | DK-C2 | Two lines of `app/outside.rs` have no test: that the window is told when no other start can be heard and when there is no icon to have | left: what the window does then is tested |
 
 ## Bugs for GitHub
 
