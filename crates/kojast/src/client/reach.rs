@@ -3,12 +3,14 @@
 //! that gives up leaves no thread behind, and nothing of its connection. Every wait for an
 //! engine ends at the deadline it is given, by the system's own calls (`serve/`).
 //!
-//! **One wait the deadline does not end: a question to the disk about the root.** Only a root
-//! written as it is on the disk, which is how an engine's file names it (on Windows the
-//! `\\?\` form), is found by that text and the disk is not asked (`named`). Any other root is
-//! resolved first, also one written as the engine's user wrote it, and how long that takes is
-//! the system's: for a share that does not answer, some 20 seconds on Windows. Only a thread
-//! could give up earlier, and none is started.
+//! **Two waits the deadline does not end: a question to the disk about the root, and one about
+//! the folder of the engines.** Only a root written as it is on the disk, which is how an
+//! engine's file names it (on Windows the `\\?\` form), is found by that text and the disk is
+//! not asked (`named`). Any other root is resolved first, also one written as the engine's user
+//! wrote it. The folder is asked whether it is there, it is listed, and its files are opened;
+//! this user's own is on the machine itself, but a program may name any. How long the disk
+//! takes is the system's: for a share that does not answer, some 20 seconds on Windows, for
+//! the root and for the folder alike. Only a thread could give up earlier, and none is started.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -307,9 +309,9 @@ fn named(folder: &Path, root: &Path) -> Option<PathBuf> {
 
 /// Connects to an engine and reads its first line. Nothing is sent before it is certain
 /// that the engine belongs to `user`, speaks our version, and serves this root. For
-/// `passed_over` see [`running`]. Of all that is waited for here, only the resolving of a
-/// root that is not written as it is on the disk does not end at `until`: see the head of
-/// this file.
+/// `passed_over` see [`running`]. Of all that is waited for here, two things do not end at
+/// `until`: the resolving of a root that is not written as it is on the disk, and what the
+/// disk is asked about `folder`. See the head of this file.
 pub(crate) fn reach(
     folder: &Path,
     root: Option<&Path>,
@@ -317,7 +319,9 @@ pub(crate) fn reach(
     until: Instant,
     passed_over: &mut Vec<String>,
 ) -> Result<Engine, Why> {
-    let is_there = folder.exists();
+    // An error is not "no": a folder that cannot be looked at may have engines.
+    let looked = folder.try_exists();
+    let is_there = looked.map_err(|e| failed(format!("cannot look at {folder:?}: {e}")))?;
     if is_there {
         system::check(folder, user).map_err(failed)?;
     }

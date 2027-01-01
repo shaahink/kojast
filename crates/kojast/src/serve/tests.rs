@@ -1226,6 +1226,26 @@ fn a_root_whose_file_is_another_roots_is_asked_of_the_disk() -> Result<(), Strin
     })
 }
 
+/// W39-fix. A folder of engines that cannot be looked at is not a folder without engines:
+/// the client says that it could not look, and why, and not "no engine is running". The
+/// name here has a NUL in it, which neither system can be asked about. What this does not
+/// reach: an error that the system itself gives as "not found", as Windows does for a
+/// share whose machine does not answer.
+#[test]
+fn a_folder_that_cannot_be_looked_at_is_not_one_without_engines() -> Result<(), String> {
+    limited(|| {
+        let folder = new_folder()?;
+        let client = Client::new(folder.join("run/no\0name"), LIMIT);
+        let unanswered = client.status(0).map(drop).err().ok_or("answered")?;
+        let Why::Failed(why) = unanswered.why() else {
+            return Err(format!("{unanswered:?}").into());
+        };
+        assert!(why.contains("cannot look at"), "{why}");
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
 /// W39. The first rule at the client: an answer is whole only with the end of its line. The
 /// same answer is cut in five places, also where only the end is missing, and the engine is
 /// gone after it: each is an error, and the whole one is read.

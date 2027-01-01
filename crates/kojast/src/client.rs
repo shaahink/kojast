@@ -36,13 +36,14 @@ impl Client {
     /// of this user. Each question gives up after `give_up`, counted from its beginning to the
     /// last byte of its answer.
     ///
-    /// **That ends every wait for an engine, and not a question to the disk about the root**
-    /// ([`Client::root`]). Only a root written as it is on the disk, which is what
-    /// [`Hello::resolved`] of its engine gives, is found without such a question. Any other
-    /// root is resolved first, also one written as the engine's user wrote it, on the thread
-    /// that asks; and for a share that does not answer the system takes its own time, some
-    /// 20 seconds on Windows, whatever `give_up` is. Only a thread could give up earlier, and
-    /// a client starts none.
+    /// **That ends every wait for an engine, and not a question to the disk: about the root**
+    /// ([`Client::root`]) **or about `folder`.** Only a root written as it is on the disk,
+    /// which is what [`Hello::resolved`] of its engine gives (on Windows the `\\?\` form, not
+    /// `C:\...`), is found without such a question. Any other root is resolved first, also
+    /// one written as the engine's user wrote it; and `folder` is looked at and listed for
+    /// every question. All of that is done on the thread that asks, and for a share that
+    /// does not answer the system takes its own time, some 20 seconds on Windows, whatever
+    /// `give_up` is. Only a thread could give up earlier, and a client starts none.
     pub fn new(folder: impl Into<PathBuf>, give_up: Duration) -> Self {
         Client {
             folder: folder.into(),

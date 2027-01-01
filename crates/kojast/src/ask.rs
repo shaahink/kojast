@@ -67,8 +67,9 @@ pub struct Asked {
 /// The engines are looked for in `folder`. The root can be written in any way that leads
 /// to the same folder. Gives up after `give_up`, and then nothing is left behind: all of it
 /// is done on the thread that asks (`client/reach.rs`). As with
-/// [`Client::new`](crate::Client::new), that ends every wait for an engine, and not the
-/// resolving of a root that is not written as it is on the disk.
+/// [`Client::new`](crate::Client::new), that ends every wait for an engine, and not what the
+/// disk is asked: about `folder`, and about a root that is not written as it is on the disk
+/// (on Windows that is the `\\?\` form, not `C:\...`).
 pub fn ask(folder: &Path, root: Option<&Path>, request: &str, give_up: Duration) -> Asked {
     let until = Instant::now() + give_up;
     let mut passed_over = Vec::new();
