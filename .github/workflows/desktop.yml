@@ -9,7 +9,8 @@
 #   On Windows also the pictures of six states, for as long as chunk 1 of the window's plan
 #   is built.
 # - `every commit`: the same three commands on each commit of the pull request, oldest first.
-#   The first that fails is named and ends the job.
+#   The first that fails is named and ends the job. A commit titled `<task>, red: ...` that
+#   is not the head is let off its tests, named in a warning and counted apart.
 #
 # It reads the repository and nothing else: no secret, no permission to write. The names of
 # its jobs are not `linux` and `windows`, which are the required checks of `ci.yml`.
@@ -135,6 +136,7 @@ jobs:
           set -u
           commits=$(git rev-list --reverse "$BASE..$HEAD")
           count=0
+          let_off=0
           for commit in $commits; do
             count=$((count + 1))
             echo "::group::commit $count, $commit"
@@ -142,21 +144,41 @@ jobs:
             printf '%s %s\n' "$commit" "$title"
             git checkout --quiet --detach "$commit"
             green=true
-            if [[ -d desktop && $title =~ ^[A-Za-z0-9-]+,\ red:\  ]]; then
-              # A commit titled `<task>, red: ...` shows a fault before its repair. It is
-              # built and linted like any other; its tests are run and do not count.
+            warning=
+            if [[ -d desktop ]]; then
               (cd desktop && cargo fmt --check &&
                 cargo clippy --all-targets --locked -- -D warnings) || green=false
-              (cd desktop && cargo test --locked) || echo "red, as its title says"
-            elif [[ -d desktop ]]; then
-              (cd desktop && cargo fmt --check &&
-                cargo clippy --all-targets --locked -- -D warnings &&
-                cargo test --locked) || green=false
+            fi
+            # A commit titled `<task>, red: ...` shows a fault before its repair: it is built
+            # and linted like any other, and its tests are let off. Never the head of the
+            # pull request, whatever its title. It is named in a warning with the tests that
+            # fail, and counted apart from the green ones.
+            if [[ ! -d desktop || $green != true ]]; then
+              :
+            elif [[ $commit != "$HEAD" && $title =~ ^[A-Za-z0-9-]+,\ red:\  ]]; then
+              let_off=$((let_off + 1))
+              if (cd desktop && cargo test --locked) > "$RUNNER_TEMP/red.log" 2>&1; then
+                warning="commit $count, $commit, is titled red and let off: its tests pass here"
+              else
+                failing=$(grep -oE '^test [A-Za-z0-9_:]+ \.\.\. FAILED$' "$RUNNER_TEMP/red.log" |
+                  sed -E 's/^test (.*) \.\.\. FAILED$/\1/' | sort -u | tr '\n' ' ')
+                warning="commit $count, $commit, is titled red and let off: failing: ${failing:-no test is named, see its log}"
+              fi
+              cat "$RUNNER_TEMP/red.log"
+            else
+              (cd desktop && cargo test --locked) || green=false
             fi
             echo "::endgroup::"
+            if [[ -n $warning ]]; then
+              echo "::warning::$warning"
+            fi
             if [[ $green != true ]]; then
               echo "::error::the first commit that fails is number $count, $commit"
               exit 1
             fi
           done
-          echo "every commit is green: $count"
+          if [[ $let_off -gt 0 ]]; then
+            echo "every commit is green: $((count - let_off)), and $let_off let off as red"
+          else
+            echo "every commit is green: $count"
+          fi
