@@ -1,0 +1,6 @@
+# The first of the six states: the window without a folder. The others are in
+# `six-states.script`.
+steady
+wait 400
+shot 1-no-folder.png
+quit

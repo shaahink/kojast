@@ -1,20 +1,19 @@
 //! What an engine says, read from its lines: the first line, the answer to `status`, the
 //! answer to a search, and an error in place of either. No input or output.
 //!
-//! The library has no typed client yet (task W39 of phase three), so the fields are read
-//! here. A field this window does not know is passed over, and a state or reason it does
-//! not know is kept as its word and shown as that, so a newer engine of the same protocol
-//! version is not refused for saying more. A row and a problem are the library's own types,
-//! which read a path that is not Unicode exactly.
+//! The library has no typed client yet (task W39, in `tracker/desktop/plan.md`), so the
+//! fields are read here, and this is the one file of the window that reads a line. A field
+//! this window does not know is passed over, and a state or reason it does not know is kept
+//! as its word and shown as that, so a newer engine of the same protocol version is not
+//! refused for saying more. A row and a problem are the library's own types, which read a
+//! path that is not Unicode exactly. The number of the protocol is the library's,
+//! `kojast::PROTOCOL`: the window has none of its own.
 
 use std::path::PathBuf;
 
 use kojast::{Problems, Row, View};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-
-/// The version of the protocol this window speaks.
-pub const PROTOCOL: u32 = 1;
 
 /// The first line of an engine.
 #[derive(Debug, Deserialize)]
@@ -23,6 +22,17 @@ pub struct Hello {
     pub watching: Shown,
     /// The version of the protocol.
     pub protocol: u32,
+    /// The version of the engine's program, for showing. `None` from an engine before 0.2.0,
+    /// which does not say it.
+    #[serde(default, deserialize_with = "text_if_any")]
+    pub version: Option<String>,
+}
+
+/// A field that is a text in this protocol. An engine of another protocol may give it any
+/// form, and is then refused for its number, not for this field.
+fn text_if_any<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_str().map(str::to_string))
 }
 
 /// A path as the engine writes it: a string, or the system's raw numbers where the path
@@ -129,6 +139,11 @@ pub struct Report {
     pub events: u64,
     /// How many times the feed lost events, each answered by listing the root again.
     pub lost: u64,
+    /// The version of the engine's program and of its protocol, for a window that has not
+    /// seen its first line. `None` from an engine that does not say them.
+    pub version: Option<String>,
+    /// See `version`.
+    pub protocol: Option<u32>,
 }
 
 /// The answer to a search.
@@ -155,6 +170,9 @@ pub struct Found {
     pub hidden: u64,
     /// The first rows, in the order asked for.
     pub rows: Vec<Row>,
+    /// Whether the answer says how the engine read the text (its field `read`). An engine
+    /// that says it takes no sign for plain letters without saying so.
+    pub says_how_read: bool,
 }
 
 /// What a line of the engine is.
@@ -162,8 +180,46 @@ pub struct Found {
 pub enum Said<T> {
     /// What was asked for.
     Answer(T),
-    /// The engine's reason for not answering, in its words.
-    Refused(String),
+    /// The engine's error in place of an answer.
+    Refused(Refusal),
+}
+
+/// An error of the engine: its words, and what a program can read of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// The engine's words, for people. They may change from one engine to the next.
+    pub why: String,
+    /// The kind, if the engine names one that this window knows. A code it does not know is
+    /// taken as if there were none (`docs/versions.md`), and the error is shown by its words.
+    pub code: Option<Code>,
+}
+
+/// The kinds of error this window does something about (`docs/architecture.md`, section 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// The answer is over the engine's bound. Asked again it is the same.
+    TooLarge,
+    /// The answer waited for other large ones until its time ran out. Asking again can help.
+    Busy,
+}
+
+impl Refusal {
+    /// The refusal in `line`, whose words the library has read already.
+    fn of(why: String, line: &[u8]) -> Self {
+        #[derive(Deserialize)]
+        struct Coded {
+            #[serde(default)]
+            code: serde_json::Value,
+        }
+        // Dropped: why the code cannot be read. The line is an error either way.
+        let coded = serde_json::from_slice::<Coded>(line).ok();
+        let code = match coded.as_ref().and_then(|coded| coded.code.as_str()) {
+            Some("too_large") => Some(Code::TooLarge),
+            Some("busy") => Some(Code::Busy),
+            _ => None,
+        };
+        Refusal { why, code }
+    }
 }
 
 /// Reads one line of an engine: an answer of the kind `T`, or the error it holds instead.
@@ -182,7 +238,7 @@ pub fn read<T: Line>(line: &[u8]) -> Result<Said<T>, String> {
     }
     let is_object = line.trim_ascii_start().starts_with(b"{");
     match kojast::error_in(line) {
-        Ok(Some(why)) if is_object => Ok(Said::Refused(why)),
+        Ok(Some(why)) if is_object => Ok(Said::Refused(Refusal::of(why, line))),
         _ if is_object => Err(format!(
             "the line is not the answer that was expected: {wrong}"
         )),
@@ -221,6 +277,10 @@ pub struct ReportFields {
     entries: u64,
     events: u64,
     lost: u64,
+    #[serde(default, deserialize_with = "text_if_any")]
+    version: Option<String>,
+    #[serde(default)]
+    protocol: Option<u32>,
 }
 
 impl Line for Report {
@@ -240,6 +300,8 @@ impl Line for Report {
             entries: fields.entries,
             events: fields.events,
             lost: fields.lost,
+            version: fields.version,
+            protocol: fields.protocol,
         }
     }
 }
@@ -263,6 +325,9 @@ pub struct FoundFields {
     view: View,
     hidden: u64,
     results: Vec<Row>,
+    /// Passed over but for whether it is there.
+    #[serde(default)]
+    read: Option<serde::de::IgnoredAny>,
 }
 
 impl Line for Found {
@@ -288,6 +353,7 @@ impl Line for Found {
             view: fields.view,
             hidden: fields.hidden,
             rows: fields.results,
+            says_how_read: fields.read.is_some(),
         }
     }
 }
@@ -326,194 +392,5 @@ impl Trust {
     }
 }
 
-/// Whether the engine's reason for not answering is that the answer would be too large to
-/// send. The protocol has only the words (`Refusal` in `kojast`), so they are looked at.
-pub fn is_too_large(refusal: &str) -> bool {
-    refusal.starts_with("the answer would be larger than")
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    type TestResult = Result<(), String>;
-
-    const NONE: &str = r#"{"count":0,"first":[]}"#;
-
-    fn answer<T: Line>(line: &str) -> Result<T, String> {
-        match read(line.as_bytes())? {
-            Said::Answer(answer) => Ok(answer),
-            Said::Refused(why) => Err(format!("refused: {why}")),
-        }
-    }
-
-    /// The line is that of `each_answer_is_byte_for_byte_that_of_version_1` in `kojast`.
-    #[test]
-    fn a_status_of_version_1_is_read() -> TestResult {
-        let one = |path: &str, why: &str| {
-            format!(r#"{{"count":7,"first":[{{"path":"{path}","error":"{why}"}}]}}"#)
-        };
-        let line = format!(
-            r#"{{"status":"partial","state":"scanning","reasons":["scanning","degraded","denied","failed"],"pending":3,"unwatched_folders":{},"refused_folders":{},"failed_entries":{},"entries":2,"marker":"m","events":40,"lost":1}}"#,
-            one("d", "full"),
-            one("d", "no"),
-            one("e", "odd")
-        ) + "\n";
-        let report: Report = answer(&line)?;
-        assert_eq!(report.trust.completeness, Completeness::Partial);
-        assert_eq!(report.trust.state, State::Scanning);
-        assert_eq!(
-            report.trust.reasons,
-            ["scanning", "degraded", "denied", "failed"]
-        );
-        assert_eq!(report.trust.pending, Some(3));
-        assert_eq!((report.entries, report.events, report.lost), (2, 40, 1));
-        let unwatched = report.trust.unwatched.ok_or("no unwatched folders")?;
-        assert_eq!((unwatched.count, unwatched.first.len()), (7, 1));
-        assert_eq!(unwatched.first[0].path, PathBuf::from("d"));
-        assert_eq!(unwatched.first[0].error, "full");
-        assert_eq!(report.trust.refused.first[0].error, "no");
-        assert_eq!(report.trust.failed.first[0].path, PathBuf::from("e"));
-        Ok(())
-    }
-
-    #[test]
-    fn an_answer_of_version_1_is_read_with_its_rows() -> TestResult {
-        let line = format!(
-            r#"{{"status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE},"root":"r","taken_at":9,"age_seconds":0,"refused_folders":{NONE},"failed_entries":{NONE},"total":5,"truncated":true,"limit":2,"view":"tidy","hidden":3,"results":[{{"path":"a\u202e\u0001\u007f\"","kind":"file","size":5,"modified":-1}},{{"path":"b","kind":"folder","size":null,"modified":7}}]}}"#
-        ) + "\n";
-        let found: Found = answer(&line)?;
-        assert_eq!(found.trust.completeness, Completeness::Complete);
-        assert_eq!(found.trust.state, State::Live);
-        assert_eq!(found.trust.pending, Some(0));
-        assert_eq!(found.root, PathBuf::from("r"));
-        assert_eq!((found.taken_at, found.age_seconds), (9, 0));
-        assert_eq!((found.total, found.truncated, found.limit), (5, true, 2));
-        assert_eq!((found.view, found.hidden), (View::Tidy, 3));
-        assert_eq!(found.rows.len(), 2);
-        assert_eq!(found.rows[0].path, PathBuf::from("a\u{202e}\u{1}\u{7f}\""));
-        assert_eq!(found.rows[0].entry.size, Some(5));
-        assert_eq!(found.rows[0].entry.modified, -1);
-        assert_eq!(found.rows[1].entry.kind, kojast::Kind::Folder);
-        assert_eq!(found.rows[1].entry.size, None);
-        Ok(())
-    }
-
-    /// A saved index has neither: nobody follows it.
-    #[test]
-    fn an_answer_of_a_saved_index_is_read() -> TestResult {
-        let line = format!(
-            r#"{{"status":"complete","state":"saved","reasons":[],"pending":null,"unwatched_folders":null,"root":"r","taken_at":1,"age_seconds":8,"refused_folders":{NONE},"failed_entries":{NONE},"total":0,"truncated":false,"limit":1,"view":"all","hidden":0,"results":[]}}"#
-        );
-        let found: Found = answer(&line)?;
-        assert_eq!(found.trust.state, State::Saved);
-        assert_eq!((found.trust.pending, found.trust.unwatched), (None, None));
-        assert_eq!(found.age_seconds, 8);
-        Ok(())
-    }
-
-    /// A name that is not valid Unicode, as the engine of this system writes it.
-    fn odd() -> (std::ffi::OsString, &'static str) {
-        #[cfg(unix)]
-        return (
-            std::os::unix::ffi::OsStringExt::from_vec(vec![b'b', 0xFF]),
-            r#"{"bytes":[98,255]}"#,
-        );
-        #[cfg(windows)]
-        return (
-            std::os::windows::ffi::OsStringExt::from_wide(&[0x62, 0xD800]),
-            r#"{"units":[98,55296]}"#,
-        );
-    }
-
-    #[test]
-    fn a_name_that_is_not_unicode_is_read_exactly() -> TestResult {
-        let (odd, json) = odd();
-        let line = format!(
-            r#"{{"status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE},"root":{json},"taken_at":9,"age_seconds":0,"refused_folders":{NONE},"failed_entries":{NONE},"total":1,"truncated":false,"limit":0,"view":"all","hidden":0,"results":[{{"path":{json},"kind":"link","size":null,"modified":7}}]}}"#
-        );
-        let found: Found = answer(&line)?;
-        assert_eq!(found.root, PathBuf::from(&odd));
-        assert_eq!(found.rows[0].path, PathBuf::from(&odd));
-        let hello = format!(r#"{{"watching":{json},"resolved":{json},"protocol":1}}"#);
-        let hello: Hello = answer(&hello)?;
-        assert_eq!(hello.watching, Shown(PathBuf::from(&odd)));
-        Ok(())
-    }
-
-    #[test]
-    fn the_first_line_is_read() -> TestResult {
-        let line = "{\"watching\":\"made up\",\"resolved\":\"made up\",\"protocol\":2}\n";
-        let hello: Hello = answer(line)?;
-        assert_eq!(hello.watching, Shown(PathBuf::from("made up")));
-        assert_eq!(hello.protocol, 2);
-        Ok(())
-    }
-
-    /// The engine's error has one field; whatever kind of answer was expected, it is read
-    /// as the refusal it is.
-    #[test]
-    fn an_error_in_place_of_an_answer_is_a_refusal() -> TestResult {
-        let line = "{\"error\":\"the search was stopped after 5 seconds\"}\n";
-        let stopped = Said::Refused("the search was stopped after 5 seconds".to_string());
-        assert_eq!(read::<Found>(line.as_bytes())?, stopped);
-        assert_eq!(read::<Report>(line.as_bytes())?, stopped.clone_as());
-        // The key alone makes it one.
-        let said = read::<Report>(br#"{"error":null}"#)?;
-        assert_eq!(said, Said::Refused("it does not say why".into()));
-        Ok(())
-    }
-
-    impl Said<Found> {
-        fn clone_as(&self) -> Said<Report> {
-            match self {
-                Said::Refused(why) => Said::Refused(why.clone()),
-                Said::Answer(_) => Said::Refused(String::new()),
-            }
-        }
-    }
-
-    #[test]
-    fn words_and_fields_of_a_later_engine_are_kept_or_passed_over() -> TestResult {
-        let line = format!(
-            r#"{{"status":"doubtful","state":"asleep","reasons":["tired"],"pending":0,"unwatched_folders":{NONE},"refused_folders":{NONE},"failed_entries":{NONE},"entries":2,"marker":null,"events":0,"lost":0,"scan_seconds":1.5}}"#
-        );
-        let report: Report = answer(&line)?;
-        assert_eq!(
-            report.trust.completeness,
-            Completeness::Other("doubtful".into())
-        );
-        assert_eq!(report.trust.state, State::Other("asleep".into()));
-        assert_eq!(report.trust.reasons, ["tired"]);
-        Ok(())
-    }
-
-    #[test]
-    fn a_line_that_is_no_answer_is_an_error_that_says_so() {
-        for (line, part) in [
-            (&b""[..], "empty"),
-            (b"\n", "empty"),
-            (b"kojast: something on the wrong pipe\n", "not JSON"),
-            (br#"{"status":"complete""#, "not JSON"),
-            (br#"{"status":"complete"}"#, "missing field"),
-            (b"[1,2]\n", "not an answer"),
-            (b"\xff\xfe\n", "not JSON"),
-        ] {
-            let said = read::<Report>(line).map(|_| ());
-            let shown = String::from_utf8_lossy(line);
-            assert!(
-                said.as_ref().is_err_and(|why| why.contains(part)),
-                "{shown:?}: {said:?}"
-            );
-        }
-    }
-
-    /// The words are those of `Refusal::AnswerTooLarge` in `kojast`.
-    #[test]
-    fn an_answer_too_large_is_told_from_other_refusals() {
-        assert!(is_too_large(
-            "the answer would be larger than 33554432 bytes; ask for less, with limit and problems"
-        ));
-        assert!(!is_too_large("the search was stopped after 5 seconds"));
-    }
-}
+mod tests;

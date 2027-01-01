@@ -113,13 +113,20 @@ pub(crate) struct StatusRequest {
     pub problems: usize,
 }
 
+impl StatusRequest {
+    /// The status, with so many paths of each kind of problem at the most, 0 for all.
+    pub fn with(problems: usize) -> Self {
+        StatusRequest {
+            status: true,
+            problems,
+        }
+    }
+}
+
 impl Request {
     /// The status, with the usual number of problems.
     pub fn status() -> Self {
-        Request::Status(StatusRequest {
-            status: true,
-            problems: DEFAULT_PROBLEMS,
-        })
+        Request::Status(StatusRequest::with(DEFAULT_PROBLEMS))
     }
 
     /// The line that asks this, without its end. In JSON the fields are in the order of
@@ -448,8 +455,6 @@ pub struct Reply {
     pub(crate) view: View,
     pub(crate) hidden: usize,
     pub(crate) results: Vec<Row>,
-    #[serde(default)]
-    pub(crate) read: Option<HowRead>,
 }
 
 impl Reply {
@@ -483,26 +488,6 @@ impl Reply {
     pub fn rows(&self) -> &[Row] {
         &self.results
     }
-
-    /// How the engine took the text of the question. `None` from an engine that does not say.
-    pub fn read(&self) -> Option<&HowRead> {
-        self.read.as_ref()
-    }
-}
-
-/// How an engine took the text of a question.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HowRead {
-    #[serde(default)]
-    pub(crate) words: Vec<String>,
-}
-
-impl HowRead {
-    /// Every word the text named, split and in lower case as the engine looks for it, also
-    /// one that stands within another. Each stands in the name of every row.
-    pub fn words(&self) -> &[String] {
-        &self.words
-    }
 }
 
 /// The answer to `status`. Both sides read and write it here; a field that a later engine
@@ -519,12 +504,6 @@ pub struct Report {
     pub(crate) version: Option<String>,
     #[serde(default)]
     pub(crate) protocol: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) process: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) scan_began: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) scan_ms: Option<u64>,
 }
 
 impl Report {
@@ -562,23 +541,6 @@ impl Report {
     /// The version of the protocol that the engine speaks. `None` as for the version.
     pub fn protocol(&self) -> Option<u32> {
         self.protocol
-    }
-
-    /// The number of the engine's process on its system. `None` from an engine that does not
-    /// say it.
-    pub fn process(&self) -> Option<u32> {
-        self.process
-    }
-
-    /// When the engine's first scan began, in seconds since 1970 UTC. `None` as for the process.
-    pub fn scan_began(&self) -> Option<i64> {
-        self.scan_began
-    }
-
-    /// How long the first scan took, in milliseconds. `None` while it runs, and as for the
-    /// process.
-    pub fn scan_ms(&self) -> Option<u64> {
-        self.scan_ms
     }
 }
 
@@ -938,20 +900,16 @@ pub enum Code {
     /// `busy`: the answer waited for other large ones and its time ran out. Asking again can
     /// help, a few times at the most.
     Busy,
-    /// `unsupported`: the text holds something this engine has not built. In quotes it is
-    /// looked for as letters.
-    Unsupported,
 }
 
 impl Code {
-    const ALL: [Code; 3] = [Code::TooLarge, Code::Busy, Code::Unsupported];
+    const ALL: [Code; 2] = [Code::TooLarge, Code::Busy];
 
     /// As it stands in a line.
     pub(crate) fn word(self) -> &'static str {
         match self {
             Code::TooLarge => "too_large",
             Code::Busy => "busy",
-            Code::Unsupported => "unsupported",
         }
     }
 
@@ -1042,9 +1000,6 @@ mod tests {
             lost: 4,
             version: Some(VERSION.into()),
             protocol: Some(PROTOCOL),
-            process: None,
-            scan_began: None,
-            scan_ms: None,
         };
         let line = to_line(&report, usize::MAX, "")?;
         assert_eq!(error_in(&line)?, None);

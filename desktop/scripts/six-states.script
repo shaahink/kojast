@@ -1,0 +1,30 @@
+# Five of the six states whose pictures are compared from one commit to the next, played on
+# the tree of made-up names that `tests/same_pictures.rs` makes. The sixth, the window
+# without a folder, is `no-folder.script`. Each picture is taken when the answer is on the
+# screen and a moment has passed, so that nothing is still on its way.
+steady
+scanned
+type report
+answer
+wait 400
+shot 2-list.png
+clear
+type no such name
+answer
+wait 400
+shot 3-no-match.png
+clear
+answer
+index
+wait 400
+shot 4-panel.png
+index
+key F1
+wait 400
+shot 5-help.png
+key F1
+view tidy
+answer
+wait 400
+shot 6-tidy.png
+quit

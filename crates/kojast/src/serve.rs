@@ -1,5 +1,5 @@
 //! The served engine: lets other programs of the same user ask the engine. This
-//! file has what an engine does for its clients; `ask.rs` is the client's side, and the
+//! file has what an engine does for its clients; `client.rs` is the client's side, and the
 //! system's part of both is in `serve/`.
 //!
 //! **Finding each other.** For each root there is a file in a folder of the user's own,
@@ -29,8 +29,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::Error;
-use crate::ask::{EngineFile, NotAnswered, ask, engine_file, read_engine_file};
 use crate::channel::system;
+use crate::client::Why;
+use crate::client::reach::{EngineFile, engine_file, exchange, read_engine_file};
 use crate::protocol::{PROTOCOL, Refusal, Request, VERSION};
 use crate::questions::Questions;
 use crate::threads::start;
@@ -148,13 +149,23 @@ pub(crate) fn claim(
                  short name"
             )));
         }
-        match ask(folder, Some(resolved), &Request::status().line(), left).answer {
+        let (status, until) = (Request::status().line(), Instant::now() + left);
+        // Whom it has passed over does not matter here: the root is named.
+        let mut passed_over = Vec::new();
+        match exchange(
+            folder,
+            Some(resolved),
+            &status,
+            user,
+            until,
+            &mut passed_over,
+        ) {
             Ok(_) => {
                 let why = format!("an engine already serves {watching:?}");
                 return Err(Error::Service(why));
             }
-            Err(NotAnswered::NoEngine { .. }) => {}
-            Err(NotAnswered::Failed(e)) => why = e,
+            Err(Why::NoEngine { .. }) => {}
+            Err(Why::Failed(e) | Why::TimedOut(e)) => why = e,
             Err(e) => return Err(Error::Service(e.to_string())),
         }
         thread::sleep(Duration::from_millis(20));

@@ -8,7 +8,9 @@ use std::sync::Arc;
 use kojast_core::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 
 use crate::misleading::{is_misleading, write_json};
-use crate::protocol::{Answer, Problems, Reply, Request, SearchRequest, Status, Taken, Trust};
+use crate::protocol::{
+    Answer, Hello, Problems, Reply, Report, Request, SearchRequest, Status, Taken, Trust,
+};
 use crate::{Error, Index, SavedIndex};
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
@@ -120,7 +122,6 @@ impl Answer<'_> {
             view: self.view,
             hidden: self.hidden,
             results: self.results.rows().collect(),
-            read: None,
         };
         reply.to_text(sort, hints)
     }
@@ -157,8 +158,53 @@ impl Reply {
     }
 }
 
+impl Report {
+    /// The status of the index of `engine` for people: its state and how many entries it has,
+    /// whether anything may be missing and why, which folder it is of, how far the changes
+    /// are applied, and which program answers. Programs should use the JSON form.
+    pub fn to_text(&self, engine: &Hello, hints: Hints) -> String {
+        let state = format!("{:?}", self.trust.state).to_lowercase();
+        let entries = if self.entries == 1 {
+            "entry"
+        } else {
+            "entries"
+        };
+        let mut text = format!("state: {state}, {} {entries}\n", self.entries);
+        text += &problems_text(&self.trust, &engine.watching, hints.all_problems);
+        text += &format!("index of {}\n", shown(&engine.watching));
+        if engine.resolved != engine.watching {
+            text += &format!("  on the disk: {}\n", shown(&engine.resolved));
+        }
+        let waiting = self.trust.pending.unwrap_or(0);
+        text += &format!(
+            "changes: {} events applied, {waiting} folders or batches waiting, events lost {} \
+             times\n",
+            self.events, self.lost
+        );
+        if let Some(marker) = &self.marker {
+            text += &format!("  the last marker seen: {}\n", shown(Path::new(marker)));
+        }
+        let version = match self.version.as_deref().or(engine.version()) {
+            Some(version) => format!("kojast {}", version.escape_debug()),
+            None => "a kojast that does not name its version".into(),
+        };
+        let protocol = self.protocol.unwrap_or(engine.protocol);
+        text + &format!("engine: {version}, protocol {protocol}\n")
+    }
+}
+
 fn trust_text(trust: &Trust<Taken>, hint: &str) -> String {
     let root = &trust.taken.root;
+    problems_text(trust, root, hint)
+        + &format!(
+            "index of {}, taken {}\n",
+            shown(root),
+            age_text(trust.taken.age_seconds)
+        )
+}
+
+/// Whether anything may be missing, why, and the paths that are named, below `root`.
+fn problems_text<T>(trust: &Trust<T>, root: &Path, hint: &str) -> String {
     let (refused, failed) = (&trust.refused_folders, &trust.failed_entries);
     let none = Problems::default();
     let unwatched = trust.unwatched_folders.as_ref().unwrap_or(&none);
@@ -191,11 +237,7 @@ fn trust_text(trust: &Trust<Taken>, hint: &str) -> String {
             text += &format!("  {what}: {more} more{hint}\n");
         }
     }
-    text + &format!(
-        "index of {}, taken {}\n",
-        shown(root),
-        age_text(trust.taken.age_seconds)
-    )
+    text
 }
 
 /// A path on one line. A name that is not Unicode, or holds characters that mislead such

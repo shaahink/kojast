@@ -2,18 +2,25 @@
 //! itself. `kojast search` and `kojast status` ask through it.
 //!
 //! A [`Client`] is kept for as long as a program likes. It holds no connection: an engine
-//! answers one question for each connection, so each question makes its own.
+//! answers one question for each connection, so each question makes its own (`reach.rs`), on
+//! the thread that asks and with one deadline for all of it.
 
-use std::fmt;
 use std::marker::PhantomData;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kojast_core::{Query, Sort, View};
+use serde::de::DeserializeOwned;
 
 use crate::protocol::{
-    Code, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, Reply, Report, SearchRequest,
+    DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, Reply, Report, Request, SearchRequest,
+    StatusRequest, refusal_in,
 };
+
+pub(crate) mod reach;
+mod unanswered;
+
+pub use unanswered::{Refused, Unanswered, Why};
 
 /// Asks the engines that are found in one folder.
 #[derive(Clone, Debug)]
@@ -45,34 +52,46 @@ impl Client {
 
     /// Searches.
     pub fn search(&self, question: &Question) -> Result<Answered<Reply>, Unanswered> {
-        Err(self.not_built(&format!("{question:?}")))
+        self.ask(&Request::Search(question.0.clone()))
     }
 
     /// Asks how the index stands. Each list of problems names `problems` paths at the most, 0
     /// for all.
     pub fn status(&self, problems: usize) -> Result<Answered<Report>, Unanswered> {
-        Err(self.not_built(&format!("the status, {problems} problems")))
+        self.ask(&Request::Status(StatusRequest::with(problems)))
     }
 
-    fn not_built(&self, asked: &str) -> Unanswered {
-        let Client {
-            folder,
-            root,
-            give_up,
-        } = self;
-        let why = format!("not built: {asked} of {root:?} in {folder:?} within {give_up:?}");
-        Unanswered {
-            why: Why::Failed(why),
-            passed_over: Vec::new(),
+    /// One connection: the engine's first line, the request, and the line that answers it. An
+    /// error line of the engine is no answer.
+    fn ask<T>(&self, request: &Request) -> Result<Answered<T>, Unanswered> {
+        let until = Instant::now() + self.give_up;
+        let mut passed_over = Vec::new();
+        let (folder, root) = (&self.folder, self.root.as_deref());
+        let asked = reach::ask(folder, root, &request.line(), until, &mut passed_over)
+            .and_then(|(engine, line)| refused(&line).map(|()| (engine, line)));
+        match asked {
+            Ok((engine, line)) => Ok(Answered {
+                engine,
+                line,
+                passed_over,
+                holds: PhantomData,
+            }),
+            Err(why) => Err(Unanswered::new(why, passed_over)),
         }
     }
 }
 
-fn not_built() -> Unanswered {
-    Unanswered {
-        why: Why::Failed("not built".into()),
-        passed_over: Vec::new(),
+/// An error line of the engine is no answer, whatever else it holds.
+fn refused(line: &[u8]) -> Result<(), Why> {
+    match refusal_in(line) {
+        Ok(None) => Ok(()),
+        Ok(Some((words, code))) => Err(Why::Refused(Refused::new(words, code))),
+        Err(e) => Err(not_understood(&e)),
     }
+}
+
+fn not_understood(why: &serde_json::Error) -> Why {
+    Why::Failed(format!("the engine's answer is not understood: {why}"))
 }
 
 /// What to search for, and how much of it to send. Made with [`Question::new`] and changed by
@@ -157,101 +176,60 @@ impl<T> Answered<T> {
     }
 }
 
+impl<T: DeserializeOwned> Answered<T> {
+    fn read_as(&self) -> Result<T, Unanswered> {
+        let read = serde_json::from_slice(&self.line);
+        read.map_err(|e| Unanswered::new(not_understood(&e), self.passed_over.clone()))
+    }
+}
+
 impl Answered<Reply> {
     /// The answer, read. It is read when this is called, so a program that only passes the
     /// line on pays nothing for it.
     pub fn read(&self) -> Result<Reply, Unanswered> {
-        Err(not_built())
+        self.read_as()
     }
 }
 
 impl Answered<Report> {
     /// The answer, read; see [`Answered::<Reply>::read`].
     pub fn read(&self) -> Result<Report, Unanswered> {
-        Err(not_built())
+        self.read_as()
     }
 }
 
-/// A question that got no answer.
-#[derive(Debug)]
-pub struct Unanswered {
-    why: Why,
-    passed_over: Vec<String>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Unanswered {
-    /// Why there is none.
-    pub fn why(&self) -> &Why {
-        &self.why
-    }
-
-    /// As [`Answered::passed_over`].
-    pub fn passed_over(&self) -> &[String] {
-        &self.passed_over
-    }
-}
-
-impl fmt::Display for Unanswered {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.why.fmt(f)
-    }
-}
-
-impl std::error::Error for Unanswered {}
-
-/// Why a question got no answer. As text it does not say what to do about it, nor which roots
-/// are served: who shows it knows how it can be asked again.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Why {
-    /// No engine runs, or none for this root.
-    NoEngine {
-        /// The root that was asked for, if one was.
-        asked: Option<PathBuf>,
-        /// The roots that are served.
-        served: Vec<PathBuf>,
-    },
-    /// No root was named, and these are served.
-    WhichRoot(Vec<PathBuf>),
-    /// The engine gave an error in place of an answer.
-    Refused(Refused),
-    /// The time for the question ran out. The engine may have been sending its answer: what
-    /// had come of it is dropped, since a part of an answer is none.
-    TimedOut(String),
-    /// An engine is there, or may be, and this went wrong.
-    Failed(String),
-}
-
-impl fmt::Display for Why {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Why::NoEngine { asked: None, .. } => write!(f, "no engine is running"),
-            Why::NoEngine {
-                asked: Some(asked), ..
-            } => write!(f, "no engine is running for {asked:?}"),
-            Why::WhichRoot(_) => write!(f, "several engines are running"),
-            Why::Refused(refused) => write!(f, "the engine could not answer: {}", refused.words),
-            Why::TimedOut(why) | Why::Failed(why) => write!(f, "{why}"),
+    /// The key alone makes it an error, whatever its value is.
+    #[test]
+    fn an_error_that_does_not_say_why_is_still_an_error() {
+        for line in [r#"{"error":null}"#, r#"{"since":1,"error":7}"#] {
+            let refused = refused(line.as_bytes()).map_err(|why| why.to_string());
+            let expected = "the engine could not answer: it does not say why";
+            assert_eq!(refused, Err(expected.into()), "{line}");
         }
-    }
-}
-
-/// The error an engine gave in place of an answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refused {
-    words: String,
-    code: Option<Code>,
-}
-
-impl Refused {
-    /// The engine's words, for people. They can change from one engine to the next.
-    pub fn words(&self) -> &str {
-        &self.words
+        assert!(matches!(refused(b"{}\n"), Ok(())));
+        assert!(matches!(refused(b"{\"total\":"), Err(Why::Failed(_))));
     }
 
-    /// What kind of error it is, for a program. `None` if the engine names none, or one that
-    /// this program does not know.
-    pub fn code(&self) -> Option<Code> {
-        self.code
+    /// A question that gives up leaves no thread behind, because the client never starts
+    /// one: its files, and the older form over them, name no way to do it.
+    #[test]
+    fn nothing_of_the_client_starts_a_thread() {
+        let files = [
+            ("client.rs", include_str!("client.rs")),
+            ("client/reach.rs", include_str!("client/reach.rs")),
+            ("client/unanswered.rs", include_str!("client/unanswered.rs")),
+            ("ask.rs", include_str!("ask.rs")),
+        ];
+        for (file, text) in files {
+            let outside_tests = text.split("#[cfg(test)]").next().unwrap_or_default();
+            assert!(outside_tests.len() > 1000, "{file}");
+            for way in ["spawn", "threads::", "thread::Builder", "thread::scope"] {
+                assert!(!outside_tests.contains(way), "{file} names {way}");
+            }
+        }
     }
 }

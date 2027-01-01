@@ -2,8 +2,8 @@
 //! a list shows of what matches, in which order and by whom, what a state means, and why
 //! an index is partial. Text out of numbers; no input or output.
 
-use crate::answers::{State, Trust};
-use crate::format::count;
+use crate::engine::answers::{Code, Refusal, State, Trust};
+use crate::format::{count, plain};
 use crate::listing::Order;
 use crate::query::MOST_ROWS;
 
@@ -98,6 +98,33 @@ pub fn not_arranged(shown: &Shown) -> Option<String> {
     })
 }
 
+/// Whose rows a list holds while the engine has refused what is in the search box: those
+/// of the text before it, which stay until an answer takes their place.
+pub fn earlier(text: &str) -> String {
+    match text.trim() {
+        "" => "Rows of the empty search box, from before".to_string(),
+        text => format!("Rows of the earlier text \"{}\"", plain(text)),
+    }
+}
+
+/// The engine's refusal of the search for `text`, in one line: its own words, and what the
+/// window knows of their kind from the engine's code. `asked` is how many times the
+/// question was asked.
+pub fn refused(text: &str, refusal: &Refusal, asked: usize) -> String {
+    let (text, why) = (plain(text), plain(&refusal.why));
+    match refusal.code {
+        Some(Code::Busy) => format!(
+            "The engine was busy with other large answers and did not answer \"{text}\", \
+             asked {asked} times: {why}."
+        ),
+        Some(Code::TooLarge) => format!(
+            "The engine did not answer \"{text}\": {why}. The answer would have been larger \
+             than an engine sends at once; a longer text matches fewer names."
+        ),
+        None => format!("The engine did not answer \"{text}\": {why}."),
+    }
+}
+
 /// A state in a word or two, and what it means for an answer.
 pub fn state(state: &State) -> (String, &'static str) {
     let (word, meaning) = match state {
@@ -172,7 +199,7 @@ pub fn reason(word: &str, trust: &Trust) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::answers::Completeness;
+    use crate::engine::answers::Completeness;
     use crate::listing::By;
     use kojast::Problems;
 
@@ -272,6 +299,31 @@ mod tests {
         );
         assert_eq!(not_arranged(&with(newest, newest, 3412, 3412)), None);
         assert_eq!(not_arranged(&with(usual, usual, 812_344, 200)), None);
+    }
+
+    #[test]
+    fn a_refusal_is_said_in_the_engines_words_with_what_its_code_means() {
+        let refusal = |why: &str, code| Refusal {
+            why: why.into(),
+            code,
+        };
+        assert_eq!(
+            refused("c:\\co", &refusal("below a folder is not built", None), 1),
+            "The engine did not answer \"c:\\co\": below a folder is not built."
+        );
+        let busy = refused("e", &refusal("others came first", Some(Code::Busy)), 4);
+        assert_eq!(
+            busy,
+            "The engine was busy with other large answers and did not answer \"e\", asked 4 \
+             times: others came first."
+        );
+        let large = refused("e", &refusal("over the bound", Some(Code::TooLarge)), 1);
+        assert!(
+            large.starts_with("The engine did not answer \"e\": over the bound. The answer"),
+            "{large}"
+        );
+        assert_eq!(earlier("rep"), "Rows of the earlier text \"rep\"");
+        assert_eq!(earlier(" "), "Rows of the empty search box, from before");
     }
 
     #[test]

@@ -68,7 +68,8 @@ The modules of `crates/kojast/src`:
 | `misleading.rs` | Which characters of a name could mislead a reader of a terminal, and JSON with those escaped |
 | `answer.rs` | What was found together with how far it can be trusted, and the answer as text for people |
 | `serve.rs` | What an engine does for other programs |
-| `ask.rs` | The client's side of `serve.rs` |
+| `client.rs`, `client/` | The client's side of `serve.rs`, for any program: a client that is kept and connects for each question, a builder for the question, answers read by methods, and why there is none. `client/reach.rs` finds the engine and talks to it, on the thread that asks |
+| `ask.rs` | The same by a line of text, the form of 0.1.0, over `client/reach.rs` |
 | `channel.rs`, `serve/` | What both sides need from the system: a pipe on Windows, a socket on Linux, "not built" elsewhere |
 | `shadow.rs` | Shadow mode, in builds for `cargo xtask` only: has the engine hold both indexes and ends it when they differ (`docs/verification.md`, section 2) |
 | `threads.rs` | Starting a thread that nobody waits for |
@@ -78,10 +79,11 @@ The modules of `crates/kojast/src`:
 Who uses whom; `core` is `kojast-core`, which uses nothing of `kojast`. Each line uses only what stands in lines below it, so there is no circle:
 
 ```
-main      uses watch, ask, answer, walk, store
+main      uses watch, client, answer, walk, store
 watch     uses serve, console, engine, questions, snapshot, lister, feed, protocol, channel, walk, threads, core
-serve     uses ask, questions, protocol, channel, threads
-ask       uses protocol, channel, walk, threads
+serve     uses client, questions, protocol, channel, threads
+ask       uses client, channel
+client    uses protocol, channel, walk, core
 console   uses questions, protocol, threads
 questions uses engine (its messages), snapshot, answer, protocol, pool, shadow, core
 engine    uses snapshot, lister, feed, pool, shadow, walk, core
@@ -166,11 +168,15 @@ A cut answer can be `complete`: the index has the other rows. The order is by pa
 ## 7. How another program asks
 
 - **Over standard input:** a program that starts `kojast watch --root DIR` writes a line and reads a line of JSON. The engine ends with its input.
-- **Over a channel:** with `kojast watch --root DIR --serve` other programs of the same user can ask, and the engine runs until it is stopped. `kojast search` is such a client.
+- **Over a channel:** with `kojast watch --root DIR --serve` other programs of the same user can ask, and the engine runs until it is stopped. `kojast search` and `kojast status` are such clients.
 
 The channel is a named pipe on Windows and a Unix socket on Linux, which only the user who started the engine can open. There is no network port. One engine serves one root; a second for the same root is refused. Engines are found through a file per root in a folder of the user's own. One connection carries one question. The engine's first line has the root, the version of the program and the version of the protocol, 1 (`docs/versions.md`); its file and the answer to `status` have both versions too.
 
 Requests, one line each: `status`; `search TEXT`; `{"search":TEXT}` with any of `limit`, `view`, `sort` and `problems`; `{"status":true}` with `problems`. An unknown field is an error. The comment on `watch` in `watch.rs` is the reference for the lines, and `protocol.rs` for the fields; the reasons, the deadlines and the bounds are in `reports/Design note, asking the running engine.md`.
+
+**From Rust a program asks through the library's client** (`client.rs`), and writes and reads no line itself; `kojast search` and `kojast status` do. A `Client` is kept and holds no connection: each question makes its own. A `Question` is made by a builder, so a program still compiles when a question can say more. What comes back has the engine's first line, the engine's own line of the answer, which `--json` prints unchanged, and the answer read by methods when it is asked for. Why there is no answer is one of: no engine (with the roots that are served), several engines and no root named, an error of the engine with its `code`, the deadline, or what else went wrong.
+
+**Each question has one deadline, for all of it,** and nothing is left behind when it passes. The client starts no thread: it finds the engine, connects, reads the first line, sends and reads on the thread that asks, and every wait ends by the system's own call, on a pipe opened for overlapped use on Windows and on a socket that never waits on Linux (`client/reach.rs`, `serve/`). **A line without its end is never given out:** if the deadline passes while the engine still writes, the part that came is dropped, the connection is closed and the program is told that the time ran out; if the engine ends the connection first, that it ended too early. So no rows can come of a part of an answer.
 
 **An error** is a line with the field `error`, words for people. Two of them also have the field `code`, for programs, which stays when the words change; a client that knows no codes still reads an error.
 

@@ -1,0 +1,388 @@
+//! Finding an engine and talking to it: the file that says where it is, the connection, the
+//! first line, and a line read whole. All of it is done on the thread that asks, and every
+//! wait ends at the deadline it is given, by the system's own calls (`serve/`). So a question
+//! that gives up leaves no thread behind, and nothing of its connection.
+
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use kojast_core::exact_path;
+use serde::{Deserialize, Serialize};
+
+use super::Why;
+use crate::channel::system;
+use crate::protocol::{Hello, PROTOCOL, VERSION};
+use crate::walk::folder_on_disk;
+
+/// What the file of an engine says; see `serve.rs`.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct EngineFile {
+    /// First in every version, and looked at before the rest.
+    pub protocol: u32,
+    /// Of the engine's program; see [`Hello`].
+    pub version: Option<String>,
+    #[serde(with = "exact_path")]
+    pub watching: PathBuf,
+    #[serde(with = "exact_path")]
+    pub resolved: PathBuf,
+    /// On Windows the name of the pipe.
+    pub pipe: Option<String>,
+}
+
+/// What every version of a file and of a first line has.
+#[derive(Deserialize)]
+struct Version {
+    protocol: u32,
+    /// Of the program. Not in those before 0.2.0, and another protocol may give it any form.
+    #[serde(default)]
+    version: serde_json::Value,
+}
+
+impl Version {
+    /// Why this program does not ask `engine`, if the two speak different protocols. It names
+    /// both sides.
+    fn refused(&self, engine: &str) -> Option<String> {
+        let Version { protocol, version } = self;
+        let program = match version.as_str() {
+            Some(version) => format!("is kojast {}", version.escape_debug()),
+            None => "does not name its version".into(),
+        };
+        (*protocol != PROTOCOL).then(|| {
+            format!(
+                "{engine} speaks version {protocol} of the protocol and {program}; this program \
+                 speaks version {PROTOCOL} and is kojast {VERSION}; restart that engine with \
+                 this program"
+            )
+        })
+    }
+}
+
+const EXTENSION: &str = "engine";
+
+/// How long a file that is held may be empty before a client that only looks which engines
+/// there are passes it over. An engine fills it within milliseconds.
+const TO_START: Duration = Duration::from_secs(2);
+
+/// The file for this root in `folder`. The hash is FNV-1a with 64 bits, written out here
+/// because the one of the standard library may change with its version.
+pub(crate) fn engine_file(folder: &Path, resolved: &Path) -> PathBuf {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in system::bytes_of(resolved) {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    folder.join(format!("{hash:016x}.{EXTENSION}"))
+}
+
+/// `None` if nothing, or not all, is written yet. An error says why it is of no use.
+pub(crate) fn read_engine_file(path: &Path) -> Result<Option<EngineFile>, String> {
+    let text = match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        text => text.map_err(|e| format!("{path:?} cannot be read: {e}"))?,
+    };
+    let strange = |e| format!("{path:?} is held by an engine and is not understood: {e}");
+    let version: Version = match serde_json::from_slice(&text) {
+        Err(e) if e.is_eof() => return Ok(None),
+        version => version.map_err(strange)?,
+    };
+    if let Some(why) = version.refused(&format!("the engine that holds {path:?}")) {
+        return Err(why);
+    }
+    serde_json::from_slice(&text).map(Some).map_err(strange)
+}
+
+fn failed(why: impl Into<String>) -> Why {
+    Why::Failed(why.into())
+}
+
+/// The time ran out while this was waited for.
+fn late(waiting_for: &str) -> Why {
+    Why::TimedOut(format!("no answer from the engine: {waiting_for}"))
+}
+
+/// A connection to an engine, read a line at a time.
+pub(crate) struct Lines {
+    pub client: system::Client,
+    /// What has come after the end of the last line.
+    ahead: Vec<u8>,
+}
+
+impl Lines {
+    /// The next line with its end, which has to be here by `until`. Without its end the engine
+    /// has ended before it had said everything: both systems make an ordinary end of that
+    /// (`a_server_that_dies_looks_like_the_end_of_its_answer`). And a line that is not whole by
+    /// then is not given out at all: a part of an answer is none. `what` names it. After an
+    /// error the connection is of no use: what had come of the line is gone.
+    pub fn next(&mut self, until: Instant, what: &str) -> Result<Vec<u8>, Why> {
+        let ended = |how: &str| failed(format!("the engine ended the connection too early{how}"));
+        let (mut line, mut looked) = (std::mem::take(&mut self.ahead), 0);
+        let mut room = vec![0; 64 << 10];
+        loop {
+            if let Some(end) = line[looked..].iter().position(|byte| *byte == b'\n') {
+                self.ahead = line.split_off(looked + end + 1);
+                return Ok(line);
+            }
+            looked = line.len();
+            // Asked here too: an engine that always has a little more never makes one read late.
+            if Instant::now() >= until {
+                return Err(late(&format!("{what} was not whole in time")));
+            }
+            match self.client.read(&mut room, until) {
+                Ok(0) => return Err(ended("")),
+                Ok(length) => line.extend_from_slice(&room[..length]),
+                Err(e) if e.kind() == ErrorKind::TimedOut => {
+                    return Err(late(&format!("{what} was not whole in time")));
+                }
+                Err(e) => return Err(ended(&format!(": {e}"))),
+            }
+        }
+    }
+
+    /// Sends `line` and its end, by `until`.
+    pub fn send(&mut self, line: &str, until: Instant) -> io::Result<()> {
+        let line = format!("{line}\n");
+        let mut rest = line.as_bytes();
+        while !rest.is_empty() {
+            if Instant::now() >= until {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            rest = &rest[self.client.write(rest, until)?..];
+        }
+        Ok(())
+    }
+}
+
+/// An engine that has said its first line, and is the one that was looked for.
+pub(crate) struct Engine {
+    pub hello: Hello,
+    pub lines: Lines,
+}
+
+/// [`exchange`] for the user that this program runs as.
+pub(crate) fn ask(
+    folder: &Path,
+    root: Option<&Path>,
+    request: &str,
+    until: Instant,
+    passed_over: &mut Vec<String>,
+) -> Result<(Hello, Vec<u8>), Why> {
+    let user = system::this_user().map_err(|e| failed(format!("who is asking? {e}")))?;
+    exchange(folder, root, request, &user, until, passed_over)
+}
+
+/// Sends the line `request` to the engine of `root`, or to the only one if no root is named,
+/// and gives its first line and the line it answers, with its end. `user` is who the engine
+/// must belong to. For `passed_over` see [`running`].
+pub(crate) fn exchange(
+    folder: &Path,
+    root: Option<&Path>,
+    request: &str,
+    user: &system::User,
+    until: Instant,
+    passed_over: &mut Vec<String>,
+) -> Result<(Hello, Vec<u8>), Why> {
+    let mut engine = reach(folder, root, user, until, passed_over)?;
+    let sent = engine.lines.send(request, until);
+    // An engine that does not want to read all of it may still have said why.
+    let line = engine.lines.next(until, "its answer");
+    let line = line.map_err(|e| match sent {
+        Err(sent) if sent.kind() == ErrorKind::TimedOut => late("it did not take the question"),
+        Err(sent) => failed(format!("the question could not be sent: {sent}")),
+        Ok(()) => e,
+    })?;
+    Ok((engine.hello, line))
+}
+
+/// How things stand with one file.
+enum Look {
+    NoEngine,
+    /// It is held, but says nothing yet.
+    Starting,
+    Runs(EngineFile),
+}
+
+/// An error names the file.
+fn look(path: &Path) -> Result<Look, String> {
+    match system::is_held(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Look::NoEngine),
+        Err(e) => Err(format!("cannot look at {path:?}: {e}")),
+        Ok(false) => Ok(Look::NoEngine),
+        Ok(true) => Ok(read_engine_file(path)?.map_or(Look::Starting, Look::Runs)),
+    }
+}
+
+/// The files that are held, and the roots they are for, in the order of the roots. One
+/// that says nothing yet is waited for, not long. One that is of no use costs only its own
+/// engine: why is added to `passed_over`.
+fn running(
+    folder: &Path,
+    until: Instant,
+    passed_over: &mut Vec<String>,
+) -> Result<Vec<(PathBuf, PathBuf)>, Why> {
+    let broken = |e: io::Error| failed(format!("cannot list {folder:?}: {e}"));
+    let items = match fs::read_dir(folder) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        items => items.map_err(broken)?,
+    };
+    let mut all = Vec::new();
+    for item in items {
+        let path = item.map_err(broken)?.path();
+        if path.extension() != Some(EXTENSION.as_ref()) {
+            continue;
+        }
+        let until = until.min(Instant::now() + TO_START);
+        let looked = loop {
+            match look(&path) {
+                Ok(Look::Starting) if Instant::now() < until => thread::sleep(PAUSE),
+                Ok(Look::Starting) => {
+                    break Err(format!("{path:?} is held by an engine and says nothing"));
+                }
+                looked => break looked,
+            }
+        };
+        match looked {
+            Ok(Look::Runs(engine)) => all.push((engine.watching, path)),
+            Ok(_) => {}
+            Err(why) => passed_over.push(format!("passed over: {why}")),
+        }
+    }
+    all.sort();
+    Ok(all.into_iter().map(|(root, path)| (path, root)).collect())
+}
+
+/// Between two looks at what may change soon.
+const PAUSE: Duration = Duration::from_millis(5);
+
+fn wait(until: Instant, why: &str) -> Result<(), Why> {
+    if Instant::now() >= until {
+        return Err(late(why));
+    }
+    thread::sleep(PAUSE);
+    Ok(())
+}
+
+/// That no engine runs for `root`, with those that do.
+fn no_engine(
+    folder: &Path,
+    root: Option<&Path>,
+    until: Instant,
+    passed_over: &mut Vec<String>,
+) -> Why {
+    let asked = root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.into()));
+    match running(folder, until, passed_over) {
+        Ok(all) => Why::NoEngine {
+            asked,
+            served: all.into_iter().map(|(_, root)| root).collect(),
+        },
+        Err(why) => why,
+    }
+}
+
+/// Connects to an engine and reads its first line. Nothing is sent before it is certain
+/// that the engine belongs to `user`, speaks our version, and serves this root. For
+/// `passed_over` see [`running`].
+pub(crate) fn reach(
+    folder: &Path,
+    root: Option<&Path>,
+    user: &system::User,
+    until: Instant,
+    passed_over: &mut Vec<String>,
+) -> Result<Engine, Why> {
+    let resolved = root.map(folder_on_disk).transpose();
+    let resolved = resolved.map_err(|e| failed(e.to_string()))?;
+    if !folder.exists() {
+        return Err(no_engine(folder, root, until, passed_over));
+    }
+    system::check(folder, user).map_err(failed)?;
+    let path = if let Some(resolved) = &resolved {
+        engine_file(folder, resolved)
+    } else {
+        let mut all = running(folder, until, passed_over)?;
+        match (all.pop(), all.is_empty()) {
+            (None, _) => {
+                return Err(Why::NoEngine {
+                    asked: None,
+                    served: Vec::new(),
+                });
+            }
+            (Some((path, _)), true) => path,
+            (Some(last), false) => {
+                all.push(last);
+                return Err(Why::WhichRoot(
+                    all.into_iter().map(|(_, root)| root).collect(),
+                ));
+            }
+        }
+    };
+    loop {
+        let engine = match look(&path).map_err(failed)? {
+            Look::NoEngine => return Err(no_engine(folder, root, until, passed_over)),
+            Look::Starting => {
+                wait(until, "it is still starting")?;
+                continue;
+            }
+            Look::Runs(engine) => engine,
+        };
+        // Two roots with the same hash.
+        if resolved
+            .as_ref()
+            .is_some_and(|root| *root != engine.resolved)
+        {
+            return Err(no_engine(folder, root, until, passed_over));
+        }
+        let root = &engine.watching;
+        match system::open(&path, engine.pipe.as_deref()) {
+            Ok(client) => return greet(client, &engine, user, until),
+            // What the file says is still that of an engine before, or the socket is not
+            // made yet (`a_socket_whose_server_is_gone_refuses_and_its_name_stays`).
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                wait(until, "it does not listen")?;
+            }
+            Err(e) if e.kind() == ErrorKind::ResourceBusy => {
+                wait(until, "it has too many clients")?;
+            }
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+                return Err(failed(format!(
+                    "the engine of {root:?} may not be asked by this program: {e}"
+                )));
+            }
+            Err(e) => return Err(failed(format!("cannot ask the engine of {root:?}: {e}"))),
+        }
+    }
+}
+
+/// Reads the first line of the engine at the other end, if it is the right one.
+pub(crate) fn greet(
+    client: system::Client,
+    engine: &EngineFile,
+    user: &system::User,
+    until: Instant,
+) -> Result<Engine, Why> {
+    let root = &engine.watching;
+    let theirs = system::server_of(&client);
+    if theirs.map_err(|e| failed(format!("cannot tell whose engine this is: {e}")))? != *user {
+        return Err(failed(format!(
+            "what answers for {root:?} belongs to another user, so nothing was asked"
+        )));
+    }
+    let mut lines = Lines {
+        client,
+        ahead: Vec::new(),
+    };
+    let line = lines.next(until, "its first line")?;
+    let strange = |e: serde_json::Error| failed(format!("the engine's first line is strange: {e}"));
+    let version: Version = serde_json::from_slice(&line).map_err(strange)?;
+    if let Some(why) = version.refused(&format!("the engine of {root:?}")) {
+        return Err(failed(why));
+    }
+    let hello: Hello = serde_json::from_slice(&line).map_err(strange)?;
+    if hello.resolved != engine.resolved {
+        return Err(failed(format!(
+            "the engine that was found for {root:?} serves {:?}",
+            hello.watching
+        )));
+    }
+    Ok(Engine { hello, lines })
+}

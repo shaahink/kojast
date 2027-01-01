@@ -10,41 +10,50 @@ use kojast::Problems;
 
 use super::look::{self, Tone};
 use super::{Window, bars};
-use crate::answers::Completeness;
+use crate::engine::answers::Completeness;
+use crate::engine::link::Whose;
+use crate::engine::{PROBLEMS_NAMED, Seen};
 use crate::figures::{REMEMBERED, Spread};
 use crate::format;
-use crate::link::Whose;
+use crate::message::Message;
 use crate::pace;
 use crate::process::Usage;
 use crate::says;
-use crate::worker::{PROBLEMS_NAMED, Seen, Wish};
 
 /// Draws the panel.
 pub fn show(window: &mut Window, ui: &mut Ui) {
+    let mut names_all = false;
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 5.0;
             engine(window, ui);
-            let Some(seen) = window.seen.take() else {
+            let Some(seen) = window.model.engine.seen.as_deref() else {
                 ui.add_space(10.0);
-                if window.engine.is_some() {
+                if window.model.engine.which.is_some() {
                     ui.weak("The engine has not answered a status yet.");
                 }
                 timings(window, ui);
                 return;
             };
-            index(window, &seen, ui);
-            problems(window, &seen, ui);
-            memory(window, &seen, ui);
-            window.seen = Some(seen);
+            index(window, seen, ui);
+            names_all = problems(window, seen, ui);
+            memory(window, seen, ui);
             timings(window, ui);
         });
+    if names_all {
+        window.send(Message::AllProblemsWished);
+    }
 }
 
 fn title(ui: &mut Ui, text: &str) {
     ui.add_space(10.0);
     ui.strong(text);
+}
+
+/// A figure that differs from run to run, which a script can have drawn as a fixed word.
+fn measured(window: &Window, ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
+    figure(ui, name, window.model.screen.steady.figure(value), source);
 }
 
 /// One figure: its name, its value, and on hover where it comes from.
@@ -67,11 +76,12 @@ fn figure(ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
 
 fn engine(window: &Window, ui: &mut Ui) {
     ui.strong("Engine");
-    let Some(engine) = &window.engine else {
+    let Some(engine) = &window.model.engine.which else {
         ui.weak("None.");
         return;
     };
-    figure(
+    measured(
+        window,
         ui,
         "Root",
         format::plain(&engine.root.to_string_lossy()),
@@ -79,14 +89,21 @@ fn engine(window: &Window, ui: &mut Ui) {
     );
     match &engine.whose {
         Whose::Own { program, process } => {
-            figure(
+            measured(
+                window,
                 ui,
                 "Whose",
                 format!("this window's own, process {process}"),
                 "Started by this window as kojast watch, asked over its input and output. \
                  It ends when the window closes.",
             );
-            figure(ui, "Program", format::plain(&program.to_string_lossy()), "");
+            measured(
+                window,
+                ui,
+                "Program",
+                format::plain(&program.to_string_lossy()),
+                "",
+            );
         }
         Whose::Served => figure(
             ui,
@@ -97,6 +114,22 @@ fn engine(window: &Window, ui: &mut Ui) {
              which process it is, so its memory is not known here.",
         ),
     }
+    let theirs = match &engine.version {
+        Some(version) => format!("engine {}", format::plain(version)),
+        None => "the engine does not say its version".to_string(),
+    };
+    let protocol = match engine.protocol {
+        Some(protocol) => format!("protocol {protocol}"),
+        None => "it does not say its protocol".to_string(),
+    };
+    figure(
+        ui,
+        "Versions",
+        format!("window {} · {theirs} · {protocol}", crate::VERSION),
+        "This window's version is its own. The engine's version and the version of the \
+         protocol are from the engine's first line, or from its first answer to status if \
+         it was found serving. An engine of another protocol is not asked at all.",
+    );
     if let Some(note) = &engine.note {
         ui.add(Label::new(RichText::new(note.as_str()).weak()).wrap());
     }
@@ -136,11 +169,14 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
     let from_status = "From the engine's answer to status.";
     figure(ui, "Entries", format::count(report.entries), from_status);
     if let Some(rate) = window
+        .model
+        .engine
         .health
         .rate
-        .filter(|_| trust.state == crate::answers::State::Scanning)
+        .filter(|_| trust.state == crate::engine::answers::State::Scanning)
     {
-        figure(
+        measured(
+            window,
             ui,
             "Scanning",
             format!("{} entries a second", format::count(rate)),
@@ -166,8 +202,8 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
     );
     let lost = match (
         report.lost,
-        window.health.losses.recovering_since(),
-        window.health.losses.last(),
+        window.model.engine.health.losses.recovering_since(),
+        window.model.engine.health.losses.last(),
     ) {
         (0, _, _) => "none".to_string(),
         (lost, Some(since), _) => format!(
@@ -185,7 +221,8 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
             format::count(lost)
         ),
     };
-    figure(
+    measured(
+        window,
         ui,
         "Events lost",
         lost,
@@ -193,7 +230,7 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
          lists the folders again. The time to recover is measured by this window between \
          its questions, so it is no finer than they are.",
     );
-    let scanned = match (&seen.scanned, &window.engine) {
+    let scanned = match (&seen.scanned, &window.model.engine.which) {
         (Some(scanned), _) => {
             let (middle, either_way) = scanned.middle();
             format!("{} ± {}", format::span(middle), format::span(either_way))
@@ -201,10 +238,13 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
         (None, Some(engine)) if engine.whose == Whose::Served => {
             "not known: the engine ran before this window".to_string()
         }
-        (None, _) if trust.state == crate::answers::State::Scanning => "not over".to_string(),
+        (None, _) if trust.state == crate::engine::answers::State::Scanning => {
+            "not over".to_string()
+        }
         (None, _) => "not known".to_string(),
     };
-    figure(
+    measured(
+        window,
         ui,
         "First scan took",
         scanned,
@@ -212,14 +252,14 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
          between the last answer that said scanning and the first that did not. The engine \
          does not say it.",
     );
-    let every = pace::status_every(Some(&trust.state), window.attention);
+    let every = pace::status_every(Some(&trust.state), window.model.screen.attention);
     ui.add(
         Label::new(
             RichText::new(format!(
                 "Status is asked every {} while the window is {}; it costs the engine one \
                  short answer.",
                 format::span(every),
-                match window.attention {
+                match window.model.screen.attention {
                     pace::Attention::Focused => "in front",
                     pace::Attention::Background => "behind others",
                     pace::Attention::Hidden => "not seen",
@@ -232,7 +272,7 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
     );
 }
 
-fn problems(window: &mut Window, seen: &Seen, ui: &mut Ui) {
+fn problems(window: &Window, seen: &Seen, ui: &mut Ui) -> bool {
     let trust = &seen.report.trust;
     let lists: [(&str, &str, Option<&Problems>); 3] = [
         (
@@ -255,7 +295,7 @@ fn problems(window: &mut Window, seen: &Seen, ui: &mut Ui) {
         .iter()
         .all(|(_, _, list)| list.is_none_or(|list| list.count == 0))
     {
-        return;
+        return false;
     }
     title(ui, "Problems");
     let mut names_all = false;
@@ -297,18 +337,14 @@ fn problems(window: &mut Window, seen: &Seen, ui: &mut Ui) {
                 );
                 ui.horizontal(|ui| {
                     ui.weak(text);
-                    if !window.names_all_problems && seen.problems == PROBLEMS_NAMED {
+                    if !window.model.engine.names_all_problems && seen.problems == PROBLEMS_NAMED {
                         names_all |= ui.link("Name all").clicked();
                     }
                 });
             }
         });
     }
-    if names_all {
-        // Every status then carries every path, so it is asked for only by this click.
-        window.names_all_problems = true;
-        window.wish(Wish::Problems(0));
-    }
+    names_all
 }
 
 fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
@@ -342,9 +378,10 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
     };
     match &seen.engine {
         Some(usage) => {
-            figure(ui, "Engine", of(usage), source);
+            measured(window, ui, "Engine", of(usage), source);
             if let Some(each) = format::per_entry(usage.private, seen.report.entries) {
-                figure(
+                measured(
+                    window,
                     ui,
                     "For each entry",
                     format!("{} bytes", format::count(each)),
@@ -352,10 +389,11 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
                      process holds, not the index alone.",
                 );
             }
-            figure(
+            measured(
+                window,
                 ui,
                 "Engine works",
-                share(window.health.engine_share),
+                share(window.model.engine.health.engine_share),
                 "Processor time of the engine's process between the last two answers to status.",
             );
         }
@@ -368,11 +406,12 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
     }
     match &seen.window {
         Some(usage) => {
-            figure(ui, "Window", of(usage), source);
-            figure(
+            measured(window, ui, "Window", of(usage), source);
+            measured(
+                window,
                 ui,
                 "Window works",
-                share(window.health.window_share),
+                share(window.model.engine.health.window_share),
                 "Processor time of this window's process between the last two answers to status.",
             );
         }
@@ -382,19 +421,21 @@ fn memory(window: &Window, seen: &Seen, ui: &mut Ui) {
 
 fn timings(window: &Window, ui: &mut Ui) {
     title(ui, "Timing");
-    let Some(last) = window.figures.last() else {
+    let Some(last) = window.model.results.figures.last() else {
         ui.weak("No search was asked by a key yet.");
         return;
     };
     ui.weak("The last search that a key asked for:");
-    figure(
+    measured(
+        window,
         ui,
         "Before asking",
         format::span(last.waited),
         "From the frame that read the key until the question was written to the engine: \
          the window's own thread, and any question that was still being answered.",
     );
-    figure(
+    measured(
+        window,
         ui,
         "Engine",
         format::span(last.round_trip),
@@ -402,7 +443,8 @@ fn timings(window: &Window, ui: &mut Ui) {
          window sees it: the engine's work and the way there and back. The engine does not \
          say how long it took itself.",
     );
-    figure(
+    measured(
+        window,
         ui,
         "Reading",
         format!(
@@ -414,7 +456,8 @@ fn timings(window: &Window, ui: &mut Ui) {
         "Taking the rest of the answer and reading its rows, and arranging them if the \
          order is this window's.",
     );
-    figure(
+    measured(
+        window,
         ui,
         "Key to screen",
         last.to_screen.map_or("…".to_string(), format::span),
@@ -434,8 +477,20 @@ fn timings(window: &Window, ui: &mut Ui) {
     ui.add_space(4.0);
     ui.weak(format!(
         "The last {} such searches (at most {REMEMBERED}): fastest · median · slowest",
-        window.figures.count()
+        window.model.results.figures.count()
     ));
-    figure(ui, "Engine", spread(window.figures.round_trips()), "");
-    figure(ui, "Key to screen", spread(window.figures.to_screen()), "");
+    measured(
+        window,
+        ui,
+        "Engine",
+        spread(window.model.results.figures.round_trips()),
+        "",
+    );
+    measured(
+        window,
+        ui,
+        "Key to screen",
+        spread(window.model.results.figures.to_screen()),
+        "",
+    );
 }

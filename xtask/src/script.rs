@@ -184,6 +184,8 @@ const FILES: [&str; 8] = [
 ];
 
 /// The folder most changes happen in, so that they meet each other. It stays.
+/// Folders with 30 folders in each, in a tree of the usual size.
+const BULK: usize = 40;
 const BUSY: &str = "busy";
 
 /// Folders with so many files that listing one takes a while, and changes happen in
@@ -204,8 +206,9 @@ struct Writer {
 }
 
 /// The script of `seed`: a tree big enough that its first scan is still running when
-/// the changes start, and `count` changes.
-pub fn write(seed: u64, count: usize) -> Script {
+/// the changes start, and `count` changes. `tree` times as many folders make the scan longer.
+/// The three together decide everything.
+pub fn write(seed: u64, count: usize, tree: usize) -> Script {
     let mut writer = Writer {
         random: Random(seed),
         inside: BTreeMap::new(),
@@ -213,7 +216,7 @@ pub fn write(seed: u64, count: usize) -> Script {
         left: 0,
         second: 1_600_000_000,
     };
-    let before = writer.tree();
+    let before = writer.tree(tree);
     let mut ops = Vec::new();
     while ops.len() < count {
         let held = writer.names(|_, node| node == Node::Held);
@@ -233,7 +236,7 @@ pub fn write(seed: u64, count: usize) -> Script {
 }
 
 impl Writer {
-    fn tree(&mut self) -> Vec<Op> {
+    fn tree(&mut self, times: usize) -> Vec<Op> {
         let mut folders = vec![BUSY.to_string()];
         for n in 0..6 {
             folders.push(format!("{BUSY}/d{n}"));
@@ -241,7 +244,7 @@ impl Writer {
         }
         let hidden = ["node_modules", ".git", "target"];
         folders.extend(hidden.map(|name| format!("{BUSY}/{name}")));
-        for bulk in 0..40 {
+        for bulk in 0..BULK * times {
             folders.push(format!("bulk{bulk}"));
             folders.extend((0..30).map(|n| format!("bulk{bulk}/d{n}")));
         }
@@ -479,16 +482,30 @@ mod tests {
     /// then the seeds kept as tests no longer stand for the runs that went red.
     #[test]
     fn a_seed_always_gives_the_same_script() {
-        let script = write(1, 200);
+        let script = write(1, 200, 1);
         let text = text(&script.before) + &text(&script.ops);
         assert_eq!(hash(&text), 8_814_338_387_489_639_163, "{text}");
+    }
+
+    /// The gate runs the same seed again on a larger tree, and that can go red too.
+    #[test]
+    fn a_larger_tree_is_as_much_the_seed_s_as_the_usual_one() {
+        let of = |times| {
+            let script = write(2, 200, times);
+            let folders = script.before.iter();
+            let bulk = folders.filter(|op| op.to_string().starts_with("folder bulk"));
+            (bulk.count(), text(&script.before) + &text(&script.ops))
+        };
+        assert_eq!(of(1).0, 1240);
+        assert_eq!(of(4).0, 4960);
+        assert_eq!(of(4), of(4));
     }
 
     #[test]
     fn a_script_does_every_kind_of_change_and_closes_its_files() {
         let mut kinds = std::collections::BTreeSet::new();
         for seed in 1..=10 {
-            let script = write(seed, 200);
+            let script = write(seed, 200, 1);
             assert_eq!(script.ops.len(), 200);
             assert!(script.before.len() > 2500);
             let mut open = 0;

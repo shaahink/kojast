@@ -92,9 +92,6 @@ impl Snapshot {
             entries: self.index.len(),
             version: Some(VERSION.into()),
             protocol: Some(PROTOCOL),
-            process: None,
-            scan_began: None,
-            scan_ms: None,
         }
     }
 }

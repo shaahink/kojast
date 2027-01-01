@@ -1,0 +1,184 @@
+# The desktop window, `desktop/`: a workspace of its own that the product's gate does not
+# build (`ci.yml` is left as it is).
+#
+# What runs when: a pull request that changes `desktop/**`, `crates/**` or this file. The
+# window is built against the `crates/` of the same commit, so a change of the engine that
+# stops the window compiling is seen in the pull request that makes it.
+# - `window, linux` and `window, windows`: the pull request as merged into its base. Format,
+#   lints and tests of the window, and the engine built in release for the tests that start one.
+#   On Windows also the pictures of six states, for as long as chunk 1 of the window's plan
+#   is built.
+# - `every commit`: the same three commands on each commit of the pull request, oldest first.
+#   The first that fails is named and ends the job. A commit titled `<task>, red: ...` that
+#   is not the head is let off its tests, named in a warning and counted apart.
+#
+# It reads the repository and nothing else: no secret, no permission to write. The names of
+# its jobs are not `linux` and `windows`, which are the required checks of `ci.yml`.
+name: desktop
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "crates/**"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run: the new one checks every commit again.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  window:
+    name: window, ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            os: ubuntu-26.04
+          - system: windows
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The registry and the built dependencies of both workspaces, which share one folder.
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop
+          cache-bin: false
+          workspaces: |
+            . -> target
+            desktop -> ../target
+      - name: Format
+        working-directory: desktop
+        run: cargo fmt --check
+      - name: Lints
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: The engine, for the tests that start one
+        if: ${{ !cancelled() }}
+        run: cargo build --release --locked -p kojast
+      - name: Tests
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: cargo test --locked
+      # For chunk 1 of the window's plan only (its task DK5 takes this step out): six states
+      # of the window are played in a real window as the window was and as it is now, and
+      # the pictures of the two must be the same pixel by pixel. Both are played against the
+      # engine built above. On Windows only.
+      #
+      # "As it was" is the pull request's base, if the base can play the six states. While
+      # it cannot, it is the end of the task that made the script: the newest commit of the
+      # pull request whose title begins `DK-C1: DK1b`. No commit is named by its id, which a
+      # rebase changes.
+      - name: The six pictures, as they were and now
+        if: ${{ !cancelled() && matrix.system == 'windows' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          KOJAST_PICTURES: ${{ runner.temp }}/pictures/now
+          KOJAST_PICTURES_BEFORE: ${{ runner.temp }}/pictures/before
+        run: |
+          set -eu
+          git fetch --quiet --depth 200 origin "$BASE" "$HEAD"
+          if git cat-file -e "$BASE:desktop/scripts/six-states.script" 2>/dev/null; then
+            before=$BASE
+          else
+            before=$(git log --format=%H --grep='^DK-C1: DK1b' "$BASE..$HEAD" | head -n 1)
+          fi
+          if [[ -z $before ]]; then
+            echo "::error::no commit was found to compare the pictures with"
+            exit 1
+          fi
+          printf 'as it was: %s %s\n' "$before" "$(git log -1 --format=%s "$before")"
+          git worktree add --quiet --detach "$RUNNER_TEMP/as-before" "$before"
+          (cd "$RUNNER_TEMP/as-before/desktop" &&
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" KOJAST_PICTURES="$KOJAST_PICTURES_BEFORE" \
+              cargo test --locked --test same_pictures -- --ignored played)
+          cd desktop
+          cargo test --locked --test same_pictures -- --ignored played
+          cargo test --locked --test same_pictures -- --ignored are_the_same
+
+  commits:
+    name: every commit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - *cache
+      # The commits that the head has and the base has not, as the pull request lists them.
+      # A title is printed as a plain line after the commit's id, never as a command of the
+      # runner.
+      - name: Each commit, oldest first
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          commits=$(git rev-list --reverse "$BASE..$HEAD")
+          count=0
+          let_off=0
+          for commit in $commits; do
+            count=$((count + 1))
+            echo "::group::commit $count, $commit"
+            title=$(git log -1 --format=%s "$commit")
+            printf '%s %s\n' "$commit" "$title"
+            git checkout --quiet --detach "$commit"
+            green=true
+            warning=
+            if [[ -d desktop ]]; then
+              (cd desktop && cargo fmt --check &&
+                cargo clippy --all-targets --locked -- -D warnings) || green=false
+            fi
+            # A commit titled `<task>, red: ...` shows a fault before its repair: it is built
+            # and linted like any other, and its tests are let off. Never the head of the
+            # pull request, whatever its title. It is named in a warning with the tests that
+            # fail, and counted apart from the green ones.
+            if [[ ! -d desktop || $green != true ]]; then
+              :
+            elif [[ $commit != "$HEAD" && $title =~ ^[A-Za-z0-9-]+,\ red:\  ]]; then
+              let_off=$((let_off + 1))
+              if (cd desktop && cargo test --locked) > "$RUNNER_TEMP/red.log" 2>&1; then
+                warning="commit $count, $commit, is titled red and let off: its tests pass here"
+              else
+                failing=$(grep -oE '^test [A-Za-z0-9_:]+ \.\.\. FAILED$' "$RUNNER_TEMP/red.log" |
+                  sed -E 's/^test (.*) \.\.\. FAILED$/\1/' | sort -u | tr '\n' ' ')
+                warning="commit $count, $commit, is titled red and let off: failing: ${failing:-no test is named, see its log}"
+              fi
+              cat "$RUNNER_TEMP/red.log"
+            else
+              (cd desktop && cargo test --locked) || green=false
+            fi
+            echo "::endgroup::"
+            if [[ -n $warning ]]; then
+              echo "::warning::$warning"
+            fi
+            if [[ $green != true ]]; then
+              echo "::error::the first commit that fails is number $count, $commit"
+              exit 1
+            fi
+          done
+          if [[ $let_off -gt 0 ]]; then
+            echo "every commit is green: $((count - let_off)), and $let_off let off as red"
+          else
+            echo "every commit is green: $count"
+          fi

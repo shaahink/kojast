@@ -43,8 +43,8 @@ pub use kojast_core::{
     Entry, Hits, Index, Kind, Misfit, Problem, Query, Row, Sort, TooManyWords, View,
 };
 pub use protocol::{
-    Answer, Code, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, HowRead, PROTOCOL,
-    Problems, Reason, Reply, Report, State, Status, Taken, Trust, error_in,
+    Answer, Code, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, PROTOCOL, Problems, Reason,
+    Reply, Report, State, Status, Taken, Trust, error_in,
 };
 pub use serve::{Bounds, Service, service_folder};
 pub use store::{SavedIndex, load, save};

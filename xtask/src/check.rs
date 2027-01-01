@@ -45,6 +45,11 @@ pub const NEVER_QUIET: u8 = 5;
 /// here 32 on Linux (40 seeds) and 45 on Windows (20 seeds).
 const RACED_AT_LEAST: usize = 5;
 
+/// How often a step is run at most until enough changes fell into a first scan, each time with
+/// twice the folders. One change can take longer than the whole scan: on hosted Windows 2 of 100
+/// fell into it once in 443 seeds (X191).
+const ATTEMPTS: usize = 3;
+
 /// One program to run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Run {
@@ -60,6 +65,8 @@ enum Run {
         fault: Option<Fault>,
         /// With the map and the blocks side by side.
         shadow: bool,
+        /// How many times as many folders as usual.
+        tree: usize,
     },
     BenchRecords,
     /// One unit test, built with a fault that it must find.
@@ -137,7 +144,7 @@ struct Step {
     name: &'static str,
     wanted: Wanted,
     runs: Vec<Run>,
-    /// So many changes, all runs together, must have fallen into a first scan.
+    /// So many changes, all runs of one attempt together, must have fallen into a first scan.
     raced: usize,
 }
 
@@ -177,6 +184,7 @@ fn steps(quick: bool) -> Vec<Step> {
             seed,
             fault,
             shadow,
+            tree: 1,
         };
         seeds.map(run).collect()
     };
@@ -339,6 +347,38 @@ fn raced_in(output: &str) -> usize {
     lines.filter_map(|n| n.trim().parse::<usize>().ok()).sum()
 }
 
+/// Whether a step is run once more: only if nothing else is wrong with it. What is red stays red.
+fn goes_again(wanted: usize, clean: bool, raced: &[usize]) -> bool {
+    let too_few = raced.last().is_some_and(|raced| *raced < wanted);
+    clean && too_few && raced.len() < ATTEMPTS
+}
+
+/// How many changes fell into the first scans, attempt by attempt.
+fn in_scans(wanted: usize, raced: &[usize]) -> String {
+    let all: Vec<String> = raced.iter().map(ToString::to_string).collect();
+    let all = all.join(", then ");
+    let attempts = raced.len();
+    match raced {
+        [_] => format!("{all} changes in a first scan, wanted: {wanted} or more"),
+        [.., last] if attempts == ATTEMPTS && *last < wanted => format!(
+            "NOT TESTED: in {attempts} attempts, each with twice the folders, too few changes fell \
+             into a first scan: {all}, wanted of one attempt: {wanted} or more"
+        ),
+        _ => format!(
+            "REPEATED with twice the folders: {all} changes in a first scan, wanted of one \
+             attempt: {wanted} or more"
+        ),
+    }
+}
+
+/// What the last line of the gate says of steps that were run again, or nothing.
+fn said_of(repeats: usize) -> String {
+    match repeats {
+        0 => String::new(),
+        _ => format!(", and the step churn was REPEATED, {repeats} times"),
+    }
+}
+
 /// What the file holds from this byte on.
 fn written_since(output: &Path, start: u64) -> Result<String> {
     let mut file = File::open(output)?;
@@ -350,44 +390,58 @@ fn written_since(output: &Path, start: u64) -> Result<String> {
 
 fn run_steps(quick: bool, output: &Path) -> bool {
     let (mut summary, mut steps_passed, mut times) = (Vec::new(), Vec::new(), Vec::new());
+    let mut repeats = 0;
     for step in steps(quick) {
         let start = Instant::now();
-        let from = fs::metadata(output).map(|file| file.len());
-        let from = from.map_err(Box::<dyn std::error::Error>::from);
         // One build for a step and each set of features, however many seeds it has.
         let mut built = Built::new();
-        let exits: Vec<Exit> = step
-            .runs
-            .iter()
-            .map(|run| run_one(step.name, *run, &mut built))
-            .collect();
-        // An error counts as no change, and that is red where one is wanted.
-        let raced = from.and_then(|from| written_since(output, from));
-        let raced = raced.map_or(0, |text| raced_in(&text));
-        let passed = passed(step.wanted, &exits) && raced >= step.raced;
+        let (mut all, mut raced, mut runs) = (Vec::new(), Vec::new(), step.runs.clone());
+        let clean = loop {
+            let from = fs::metadata(output).map(|file| file.len());
+            let from = from.map_err(Box::<dyn std::error::Error>::from);
+            let runs_now = runs.iter();
+            let exits: Vec<Exit> = runs_now
+                .map(|run| run_one(step.name, *run, &mut built))
+                .collect();
+            // An error counts as no change, and that is red where one is wanted.
+            let text = from.and_then(|from| written_since(output, from));
+            raced.push(text.map_or(0, |text| raced_in(&text)));
+            let clean = passed(step.wanted, &exits);
+            all.extend(exits);
+            if !goes_again(step.raced, clean, &raced) {
+                break clean;
+            }
+            runs = runs.into_iter().map(Run::with_twice_the_folders).collect();
+            println!(
+                "\n== {}: AGAIN, {}",
+                step.name,
+                in_scans(step.raced, &raced)
+            );
+        };
+        let passed = clean && raced.last().is_some_and(|raced| *raced >= step.raced);
+        repeats += raced.len() - 1;
         let seconds = (start.elapsed().as_secs_f64() * 10.0).round() / 10.0;
-        times.push(json!({ "name": step.name, "seconds": seconds, "passed": passed }));
-        let found = |exit| exits.iter().filter(|code| **code == Some(exit)).count();
+        let mut time = json!({ "name": step.name, "seconds": seconds, "passed": passed });
+        let found = |exit| all.iter().filter(|code| **code == Some(exit)).count();
         let wanted = match step.wanted {
             Wanted::Clean if step.raced > 0 => {
-                format!(
-                    "  ({raced} changes in a first scan, wanted: {} or more)",
-                    step.raced
-                )
+                time["raced"] = json!(raced); // One figure for each attempt.
+                format!("  ({})", in_scans(step.raced, &raced))
             }
             Wanted::Clean => String::new(),
             Wanted::EventsMissed => {
                 format!(
                     "  (found by {} of {}, wanted: 1 or more)",
                     found(1),
-                    exits.len()
+                    all.len()
                 )
             }
             Wanted::FaultFound { at_least, exit } => {
                 format!("  (wanted: exit {exit}, {at_least} or more times)")
             }
         };
-        let codes: Vec<String> = exits.into_iter().map(said).collect();
+        times.push(time);
+        let codes: Vec<String> = all.into_iter().map(said).collect();
         summary.push(format!(
             "  {:<17} {}  {:>6.1} s  exit {}{wanted}",
             step.name,
@@ -405,12 +459,20 @@ fn run_steps(quick: bool, output: &Path) -> bool {
         skipped(&String::from_utf8_lossy(&output)).to_string()
     });
     println!(
-        "\n{} gate on {}:\n{}\nthe gate is {}, {skipped} tests said SKIPPED",
+        "\n{} gate on {}:\n{}\nthe gate is {}, {skipped} tests said SKIPPED{}",
         if quick { "quick" } else { "full" },
         std::env::consts::OS,
         summary.join("\n"),
-        if green { "GREEN" } else { "RED" }
+        if green { "GREEN" } else { "RED" },
+        said_of(repeats),
     );
+    if repeats > 0 && std::env::var_os("GITHUB_ACTIONS").is_some() {
+        // GitHub shows such a line on the page of the run, also when all is green.
+        println!(
+            "::warning title=A step was repeated::the gate{}",
+            said_of(repeats)
+        );
+    }
     green
 }
 
@@ -441,10 +503,15 @@ impl std::fmt::Display for Run {
                 seed,
                 fault,
                 shadow,
+                tree,
             } => {
                 let features = churn::features(seed, shadow, fault).join(",");
                 let shadow = if shadow { SHADOW } else { "" };
-                write!(f, "churn --seed {seed} {shadow} of kojast [{features}]")
+                write!(f, "churn --seed {seed} {shadow} of kojast [{features}]")?;
+                match tree {
+                    1 => Ok(()),
+                    _ => write!(f, ", a tree of {tree} times the folders"),
+                }
             }
             Run::BenchRecords => write!(f, "bench-report --check"),
             Run::Rule(RuleFault { feature, test, .. }) => write!(f, "{test} with {feature}"),
@@ -462,6 +529,13 @@ const SHADOW: &str = "--shadow";
 type Built = BTreeMap<&'static [&'static str], std::result::Result<PathBuf, String>>;
 
 impl Run {
+    fn with_twice_the_folders(mut self) -> Self {
+        if let Run::Churn { tree, .. } = &mut self {
+            *tree *= 2;
+        }
+        self
+    }
+
     fn start(self, built: &mut Built) -> Result<Exit> {
         let this = std::env::current_exe()?;
         let cargo = || {
@@ -495,12 +569,14 @@ impl Run {
                 seed,
                 fault,
                 shadow,
+                tree,
             } => {
                 let features = churn::features(seed, shadow, fault);
                 let build = || index_dump::build(features).map_err(|e| e.to_string());
                 let program = built.entry(features).or_insert_with(build);
                 let mut churn = Command::new(this);
-                churn.args(["churn", "--seed", &seed.to_string(), "--program"]);
+                churn.args(["churn", "--seed", &seed.to_string()]);
+                churn.args(["--tree", &tree.to_string(), "--program"]);
                 churn.arg(program.as_ref().map_err(String::clone)?);
                 exit_of(churn.args(shadow.then_some(SHADOW)))
             }
@@ -623,6 +699,44 @@ mod tests {
         assert_eq!(raced_in("nothing\n"), 0);
     }
 
+    /// Too few changes in the first scan can be chance. Anything else that is red is not.
+    #[test]
+    fn a_step_goes_again_only_if_all_is_a_match_and_too_few_changes_raced() {
+        assert!(goes_again(5, true, &[4]));
+        assert!(goes_again(5, true, &[2, 4])); // One attempt has to have them all.
+        for (clean, raced) in [
+            (true, &[5][..]),
+            (true, &[2, 5]),
+            (false, &[2]),
+            (false, &[2, 2]),
+            (true, &[2, 2, 2]),
+        ] {
+            assert!(!goes_again(5, clean, raced), "{clean} {raced:?}");
+        }
+        assert!(!goes_again(0, true, &[0]), "no other step wants any");
+        let larger = steps(true)[4].runs[0].with_twice_the_folders();
+        assert!(matches!(
+            larger,
+            Run::Churn {
+                seed: 2,
+                tree: 2,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_repeat_is_said_with_the_figure_of_each_attempt() {
+        let once = in_scans(5, &[52]);
+        assert_eq!(once, "52 changes in a first scan, wanted: 5 or more");
+        assert!(in_scans(5, &[2, 52]).starts_with("REPEATED with twice the folders: 2, then 52 "));
+        let never = in_scans(5, &[2, 1, 3]);
+        assert!(never.starts_with("NOT TESTED: in 3 attempts"), "{never}");
+        assert!(never.contains(": 2, then 1, then 3, "), "{never}");
+        assert_eq!(said_of(0), "");
+        assert!(said_of(2).contains("REPEATED, 2 times"));
+    }
+
     #[test]
     fn a_faulted_churn_that_could_not_judge_one_seed_is_red() {
         for bad in [Some(2), Some(3), Some(101), None] {
@@ -669,6 +783,7 @@ mod tests {
                 seed,
                 fault,
                 shadow,
+                tree: 1,
             };
             seeds.map(run).collect()
         };

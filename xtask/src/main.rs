@@ -26,7 +26,7 @@ use index_dump::Dump;
 const USAGE: &str = "\
 usage: cargo xtask check [--quick]
        cargo xtask compare ROOT [--with-deliberate-fault]
-       cargo xtask churn --seed N | --seeds N [--ops 200] [--shadow]
+       cargo xtask churn --seed N | --seeds N [--ops 200] [--tree 1] [--shadow]
                          [--with-deliberate-fault | --program FILE]
                          [--record DIR --note TEXT]
        cargo xtask shadow ROOT --scratch DIR [--files 20000] [--with-deliberate-fault]
@@ -41,7 +41,8 @@ check is the gate: format, lints, tests, compare, churn with seeds 2 to 10 (the 
 seed 1), and the last two again with the deliberate fault, which must be found: by compare,
 and by churn with each of seeds 1 to 3. A second fault in churn, every fiftieth event
 ignored, is run with seeds 1 to 9, of which one must find it. Of the changes that churn makes
-without a fault, some must fall into the first scan. Then churn in shadow mode with
+without a fault, some must fall into the first scan; if too few do, the step is repeated
+with twice the folders, three times in all at most, and says so. Then churn in shadow mode with
 seeds 1 to 10, and with one of two faults in the blocks, which each of 4 seeds must find. Then each rule of the live
 index is broken by itself, and the test that guards it must be red. Last comes
 bench-report --check. It goes on after a red step, prints one line per step at the end,
@@ -57,6 +58,7 @@ Everything made in ROOT is removed afterwards.
 churn does the same for `kojast watch`, on a tree in the temp folder that changes
 while it is watched: the seed decides the tree and the changes, the same ones on
 every system. It prints the changes if anything goes wrong. --seeds N runs seeds 1 to N.
+--tree N has N times as many folders, so the first scan takes longer.
 With --shadow the engine holds its index twice, as the map and as the blocks, and
 compares every entry of both after every change, and every answer.
 
@@ -241,7 +243,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     }
     let (mut root, mut with_fault, mut shadow) = (None, false, None);
     let (mut seed, mut ops, mut record, mut note) = (None, None, None, None);
-    let mut program = None;
+    let (mut program, mut tree) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg:?} needs a value"));
         let mut number = || {
@@ -260,6 +262,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
             Some("--ops") => {
                 ops = Some(usize::try_from(number()?).map_err(|_| "too many changes")?)
             }
+            Some("--tree") => {
+                let times = usize::try_from(number()?).map_err(|_| "too large a tree")?;
+                tree = Some(times.max(1));
+            }
             Some("--program") => program = Some(PathBuf::from(value()?)),
             Some("--record") => record = Some(PathBuf::from(value()?)),
             Some("--note") => note = Some(value()?.to_string_lossy().into_owned()),
@@ -271,7 +277,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
     }
     match (command.to_str(), root, seed) {
         (Some("compare"), Some(root), None)
-            if ops.is_none() && record.is_none() && shadow.is_none() && program.is_none() =>
+            if ops.is_none()
+                && tree.is_none()
+                && record.is_none()
+                && shadow.is_none()
+                && program.is_none() =>
         {
             Ok(Command::Compare { root, with_fault })
         }
@@ -284,6 +294,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> std::result::Result<Comman
             let options = churn::Options {
                 seed,
                 ops: ops.unwrap_or(200),
+                tree: tree.unwrap_or(1),
                 with_fault,
                 program,
                 shadow,
