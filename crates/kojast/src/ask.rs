@@ -3,7 +3,7 @@
 //! this is a thin layer over.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::client::{Why, reach};
 
@@ -71,7 +71,7 @@ pub struct Asked {
 /// disk is asked: about `folder`, and about a root that is not written as it is on the disk
 /// (on Windows that is the `\\?\` form, not `C:\...`).
 pub fn ask(folder: &Path, root: Option<&Path>, request: &str, give_up: Duration) -> Asked {
-    let until = Instant::now() + give_up;
+    let until = reach::deadline(give_up);
     let mut passed_over = Vec::new();
     let answer = reach::ask(folder, root, request, until, &mut passed_over)
         .map(|(_, line)| line)

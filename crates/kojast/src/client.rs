@@ -8,7 +8,7 @@
 
 use std::marker::PhantomData;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kojast_core::{Query, Sort, View};
 use serde::de::DeserializeOwned;
@@ -34,7 +34,7 @@ pub struct Client {
 impl Client {
     /// For the engines found in `folder`: [`service_folder`](crate::service_folder) has those
     /// of this user. Each question gives up after `give_up`, counted from its beginning to the
-    /// last byte of its answer.
+    /// last byte of its answer. It may be of any length: `Duration::MAX` is as good as no end.
     ///
     /// **That ends every wait for an engine, and not a question to the disk: about the root**
     /// ([`Client::root`]) **or about `folder`.** Only a root written as it is on the disk,
@@ -74,7 +74,7 @@ impl Client {
     /// One connection: the engine's first line, the request, and the line that answers it. An
     /// error line of the engine is no answer.
     fn ask<T>(&self, request: &Request) -> Result<Answered<T>, Unanswered> {
-        let until = Instant::now() + self.give_up;
+        let until = reach::deadline(self.give_up);
         let mut passed_over = Vec::new();
         let (folder, root) = (&self.folder, self.root.as_deref());
         let asked = reach::ask(folder, root, &request.line(), until, &mut passed_over)

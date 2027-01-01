@@ -923,6 +923,7 @@ fn another_version_is_refused_before_anything_is_sent() -> Result<(), String> {
 }
 
 /// As those up to the first builds of 0.2.0-dev: neither its file nor its first line has one.
+/// Those speak protocol 1 and are refused by that number; a missing version alone is no reason.
 #[test]
 fn an_engine_that_does_not_name_its_version_is_asked_all_the_same() -> Result<(), String> {
     use std::io::{Seek, SeekFrom};
@@ -1228,9 +1229,9 @@ fn a_root_whose_file_is_another_roots_is_asked_of_the_disk() -> Result<(), Strin
 
 /// W39-fix. A folder of engines that cannot be looked at is not a folder without engines:
 /// the client says that it could not look, and why, and not "no engine is running". The
-/// name here has a NUL in it, which neither system can be asked about. What this does not
-/// reach: an error that the system itself gives as "not found", as Windows does for a
-/// share whose machine does not answer.
+/// name here has a NUL in it, which neither system can be asked about. An error that the
+/// system itself gives as "not found", as Windows does for a share whose machine does not
+/// answer, has the two tests at the end of this file.
 #[test]
 fn a_folder_that_cannot_be_looked_at_is_not_one_without_engines() -> Result<(), String> {
     limited(|| {
@@ -1635,4 +1636,39 @@ fn the_only_engine_is_waited_for_while_it_starts() -> Result<(), String> {
         joined(said)??;
         Ok(())
     })
+}
+
+/// W39-3. Windows says 53 if the machine does not answer and 67 if it has no such share, and
+/// the standard library calls both "not found". The errors are made by hand: for 53 the system
+/// takes some 20 seconds.
+#[cfg(windows)]
+#[test]
+fn a_share_that_cannot_be_reached_is_not_taken_for_an_empty_place() {
+    let said = |code| {
+        let error = std::io::Error::from_raw_os_error(code);
+        crate::client::reach::on_disk::<()>("cannot look at", Path::new("the folder"), Err(error))
+    };
+    for code in [53, 67] {
+        let why = said(code);
+        let is_told = |why: &String| {
+            let parts = ["cannot reach", "the folder", "is not known"];
+            parts.iter().all(|part| why.contains(part))
+        };
+        assert!(why.as_ref().is_err_and(is_told), "{code}: {why:?}");
+    }
+    for code in [2, 3] {
+        assert_eq!(said(code), Ok(None), "nothing is there, {code}");
+    }
+}
+
+/// W39-3. The listing by itself: a client looks at the folder first, and the share can go
+/// between the two. This machine has no such share, which the system says at once.
+#[cfg(windows)]
+#[test]
+fn engines_on_a_share_that_cannot_be_reached_are_not_listed_as_none() {
+    let folder = Path::new(r"\\localhost\kojast-no-such-share\engines");
+    let listed = crate::client::reach::running(folder, Instant::now(), &mut Vec::new());
+    let why = listed.map(drop).map_err(|why| why.to_string());
+    let is_told = |why: &String| why.contains("cannot reach");
+    assert!(why.as_ref().is_err_and(is_told), "{why:?}");
 }
