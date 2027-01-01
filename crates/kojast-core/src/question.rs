@@ -25,8 +25,8 @@ pub struct HowRead {
 
 impl HowRead {
     /// Every word the text named, in lower case as it is looked for, none twice, the longest
-    /// first: also one that stands within another and is not looked for by itself. Each
-    /// stands in the name of every row, so names can be marked by this list.
+    /// first, counted in bytes of UTF-8: also one that stands within another and is not looked
+    /// for by itself. Each stands in the name of every row, so names can be marked by this list.
     pub fn words(&self) -> &[String] {
         &self.words
     }
@@ -139,7 +139,7 @@ pub(crate) fn read(text: &str) -> Result<HowRead, NotBuilt> {
         }
     }
     // All of them have to be in a name, so order and repeats change no answer. The longest
-    // are first: they are in the fewest names.
+    // in bytes are first: they are likely in the fewest names.
     words.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     words.dedup();
     Ok(HowRead { words })
