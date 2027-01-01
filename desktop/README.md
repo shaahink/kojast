@@ -101,7 +101,7 @@ Each is something the window wanted and the engine does not offer in protocol 1.
 | More than one root in one engine | A machine has several drives | One window, one root |
 | The words of a query, or the matched ranges of a name | To mark what matched exactly as the engine matched it | The window splits the text itself by the engine's documented rules (`src/query.rs`) |
 | The count of what a scan will find | A share done for the first scan | Entries so far and entries a second; no bar |
-| A typed client in the library, with the first line and exact paths | Not to read the protocol twice (task W39) | `src/answers.rs` reads the lines; `kojast::ask` is used for a served engine |
+| A typed client in the library, with the first line and exact paths | Not to read the protocol twice (task W39) | `src/engine/answers.rs` reads the lines; `kojast::ask` is used for a served engine |
 | Serving a saved index | To open a saved index in the window | No way: the state `saved` never reaches a window |
 
 ## The crates, each with its reason

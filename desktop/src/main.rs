@@ -10,16 +10,14 @@
 //! |---|---|
 //! | `args.rs` | The command line |
 //! | `query.rs` | The line of a search, how many rows are asked for, what a search marks in a name, what the engine does not do with a text |
-//! | `answers.rs` | What the engine's lines say |
 //! | `listing.rs` | The rows held, and which orders the window may give them |
 //! | `pace.rs` | How often the window asks by itself |
 //! | `health.rs` | The length of the first scan, and losses of events, told from a run of answers |
 //! | `figures.rs` | The timings of the last questions |
 //! | `format.rs` | Counts, sizes, times and names as text |
 //! | `script.rs` | A script of key presses, for measuring |
-//! | `link.rs` | The two ways to an engine |
 //! | `process.rs`, `process/` | The memory and processor time of a process |
-//! | `worker.rs` | The thread that talks to the engine |
+//! | `engine.rs`, `engine/` | The engine's side: the thread that talks to it, the two ways to it, and what its lines say |
 //! | `window.rs`, `window/` | The window itself: what is drawn, and the keys |
 //!
 //! Laid out by egui and drawn on the processor by `egui_cpu`, without a graphics driver.
@@ -29,12 +27,11 @@
 /// The version of this program, which is that of the repository (`docs/versions.md`).
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-mod answers;
 mod args;
+mod engine;
 mod figures;
 mod format;
 mod health;
-mod link;
 mod listing;
 mod pace;
 mod process;
@@ -42,7 +39,6 @@ mod query;
 mod says;
 mod script;
 mod window;
-mod worker;
 
 fn main() -> Result<(), egui_cpu::AppError> {
     let args = args::parse(std::env::args_os().skip(1));

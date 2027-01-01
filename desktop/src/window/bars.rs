@@ -7,11 +7,11 @@ use kojast::View;
 use super::look::{self, Tone};
 use super::table::Act;
 use super::{NOTE_STAYS, Phase, Window};
-use crate::answers::{Code, Completeness, State};
+use crate::engine::answers::{Code, Completeness, State};
+use crate::engine::{BUSY_ASKS_AGAIN, List};
 use crate::format;
 use crate::query;
 use crate::says::{self, More, Shown};
-use crate::worker::{BUSY_ASKS_AGAIN, List};
 
 /// After how long without an answer the window says that it waits.
 const SAYS_IT_WAITS: u128 = 400;

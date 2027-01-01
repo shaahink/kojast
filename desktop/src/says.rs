@@ -2,7 +2,7 @@
 //! a list shows of what matches, in which order and by whom, what a state means, and why
 //! an index is partial. Text out of numbers; no input or output.
 
-use crate::answers::{Code, Refusal, State, Trust};
+use crate::engine::answers::{Code, Refusal, State, Trust};
 use crate::format::{count, plain};
 use crate::listing::Order;
 use crate::query::MOST_ROWS;
@@ -199,7 +199,7 @@ pub fn reason(word: &str, trust: &Trust) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::answers::Completeness;
+    use crate::engine::answers::Completeness;
     use crate::listing::By;
     use kojast::Problems;
 

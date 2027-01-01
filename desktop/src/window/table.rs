@@ -5,10 +5,10 @@ use egui::{Align, FontId, Label, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
 use super::look::{self, ROW, TEXT};
+use crate::engine::List;
 use crate::format::{self, Steady};
 use crate::listing::By;
 use crate::query;
-use crate::worker::List;
 
 /// What can be done with a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

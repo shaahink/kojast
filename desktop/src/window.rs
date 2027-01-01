@@ -25,18 +25,18 @@ use egui::mutex::Mutex;
 use egui::{Key, Modifiers, Ui};
 use kojast::View;
 
-use crate::answers::Refusal;
 use crate::args::{Args, Connect};
+use crate::engine::answers::Refusal;
+use crate::engine::link::{self, Engine, Start, Stopper};
+use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Seen, TimingLog, Wish, Worker};
 use crate::figures::Figures;
 use crate::format::Steady;
 use crate::health::{self, Losses};
-use crate::link::{self, Engine, Start, Stopper};
 use crate::listing::{By, Order};
 use crate::pace::{self, Attention};
 use crate::process::Usage;
 use crate::query;
 use crate::script;
-use crate::worker::{Asked, Cause, List, News, PROBLEMS_NAMED, Seen, TimingLog, Wish, Worker};
 use player::{Command, Next, Player};
 use table::{Act, Scroll};
 
@@ -694,7 +694,7 @@ impl Window {
         let is_scanning = self
             .seen
             .as_ref()
-            .is_none_or(|seen| seen.report.trust.state == crate::answers::State::Scanning);
+            .is_none_or(|seen| seen.report.trust.state == crate::engine::answers::State::Scanning);
         let (command, next) = player.play(is_settled, is_scanning, &mut self.hands.lock().pressed);
         self.command = command;
         match next {
@@ -863,9 +863,9 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::link::Whose;
+    use crate::engine::tests::{list_of, seen_of};
     use crate::format;
-    use crate::link::Whose;
-    use crate::worker::tests::{list_of, seen_of};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 

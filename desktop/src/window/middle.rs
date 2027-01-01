@@ -6,8 +6,8 @@ use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 
 use super::look::{self, Tone};
 use super::{Phase, Window, table};
-use crate::answers::{self, Code};
 use crate::args::{Connect, USAGE};
+use crate::engine::answers::{self, Code};
 use crate::format;
 
 /// Draws the middle.

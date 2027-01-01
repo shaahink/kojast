@@ -74,17 +74,24 @@ jobs:
         working-directory: desktop
         run: cargo test --locked
       # For chunk 1 of the window's plan only (its task DK5 takes this step out): six states
-      # of the window are played twice in a real window, and the pictures of the two plays
-      # must be the same pixel by pixel. On Windows only.
-      - name: The six pictures, played twice
+      # of the window are played in a real window as the window was at the end of DK1b, which
+      # made the script (the commit is that of its repair, `DK1b-fix`), and as it is now, and
+      # the pictures of the two must be the same pixel by pixel. Both are played against the
+      # engine built above. On Windows only.
+      - name: The six pictures, as at DK1b and now
         if: ${{ !cancelled() && matrix.system == 'windows' }}
-        working-directory: desktop
         env:
+          BEFORE: 2437f284bcc866a1a202e530f6b70cba4291ab07
           KOJAST_PICTURES: ${{ runner.temp }}/pictures/now
           KOJAST_PICTURES_BEFORE: ${{ runner.temp }}/pictures/before
         run: |
-          KOJAST_PICTURES="$KOJAST_PICTURES_BEFORE" \
-            cargo test --locked --test same_pictures -- --ignored played
+          set -eu
+          git fetch --quiet --depth 1 origin "$BEFORE"
+          git worktree add --quiet --detach "$RUNNER_TEMP/as-before" "$BEFORE"
+          (cd "$RUNNER_TEMP/as-before/desktop" &&
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" KOJAST_PICTURES="$KOJAST_PICTURES_BEFORE" \
+              cargo test --locked --test same_pictures -- --ignored played)
+          cd desktop
           cargo test --locked --test same_pictures -- --ignored played
           cargo test --locked --test same_pictures -- --ignored are_the_same
 

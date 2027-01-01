@@ -10,14 +10,14 @@ use kojast::Problems;
 
 use super::look::{self, Tone};
 use super::{Window, bars};
-use crate::answers::Completeness;
+use crate::engine::answers::Completeness;
+use crate::engine::link::Whose;
+use crate::engine::{PROBLEMS_NAMED, Seen, Wish};
 use crate::figures::{REMEMBERED, Spread};
 use crate::format;
-use crate::link::Whose;
 use crate::pace;
 use crate::process::Usage;
 use crate::says;
-use crate::worker::{PROBLEMS_NAMED, Seen, Wish};
 
 /// Draws the panel.
 pub fn show(window: &mut Window, ui: &mut Ui) {
@@ -167,7 +167,7 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
     if let Some(rate) = window
         .health
         .rate
-        .filter(|_| trust.state == crate::answers::State::Scanning)
+        .filter(|_| trust.state == crate::engine::answers::State::Scanning)
     {
         measured(
             window,
@@ -232,7 +232,9 @@ fn index(window: &Window, seen: &Seen, ui: &mut Ui) {
         (None, Some(engine)) if engine.whose == Whose::Served => {
             "not known: the engine ran before this window".to_string()
         }
-        (None, _) if trust.state == crate::answers::State::Scanning => "not over".to_string(),
+        (None, _) if trust.state == crate::engine::answers::State::Scanning => {
+            "not over".to_string()
+        }
         (None, _) => "not known".to_string(),
     };
     measured(
