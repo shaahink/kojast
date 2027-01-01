@@ -19,6 +19,7 @@ use crate::format;
 use crate::listing::By;
 use crate::message::Message;
 use crate::model::{Model, Phase};
+use crate::platform::tray::Told;
 use crate::script::{self, Column, Pressed, Step};
 
 /// When the player wants to go on.
@@ -276,6 +277,8 @@ fn asked_by(step: Step) -> Option<Message> {
         }),
         Step::More => Message::MoreWished,
         Step::Index => Message::PanelToggled,
+        Step::Hide => Message::PutAway,
+        Step::Show => Message::Tray(Told::Show),
         Step::Shot(file) => Message::PictureWished(file.into()),
         Step::Steady => Message::Steady,
         Step::Quit => Message::Quit,

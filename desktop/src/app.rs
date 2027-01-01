@@ -32,6 +32,7 @@ use crate::pace::{self, Attention};
 use crate::platform::autostart;
 use crate::platform::instance::{First, What};
 use crate::platform::open;
+use crate::platform::tray::Told;
 use crate::script::player::Player;
 use crate::settings::{Kept, Opened};
 use crate::update::update;
@@ -140,7 +141,10 @@ impl App {
         if let Some(first) = first {
             self.outside.hold(first, &self.ctx);
         }
-        if self.script.is_none() {
+        if self.script.is_some() {
+            // A script that hides the window shows it again itself.
+            self.send(Message::Tray(Told::IsThere));
+        } else {
             let key = &self.model.settings.kept.key_from_anywhere;
             self.outside.add_tray(&self.ctx, key);
             self.look_at_sign_in();

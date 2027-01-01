@@ -100,6 +100,8 @@ pub enum Message {
     Tray(Told),
     /// The window was asked to close.
     CloseWished,
+    /// The window is to be put away.
+    PutAway,
     /// The text in the search box was selected, as `model.screen.presence` asks.
     TextSelected,
     /// A file or a folder was handed to the system.

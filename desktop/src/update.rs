@@ -69,6 +69,7 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::Tray(Told::AtSignIn) => settings::sign_in_switched(kept),
         Message::Tray(told) => window::tray(told, sought, shown, engine, open, now),
         Message::CloseWished => window::close_wished(kept, shown, open),
+        Message::PutAway => window::put_away(shown, open),
         Message::TextSelected => screen::text_selected(open),
         Message::Opened => window::opened(kept, shown, open),
         Message::StaysInTray(stays) => settings::stays_in_tray(kept, stays),

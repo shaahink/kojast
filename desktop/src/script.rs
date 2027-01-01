@@ -18,6 +18,8 @@
 //! order COLUMN    chooses a column, as a click on its title: path, name, size or modified
 //! more            asks for more rows, as scrolling to the end does
 //! index           opens or closes the panel about the index
+//! hide            puts the window away, as Escape does
+//! show            shows it again, as the icon and the key from anywhere do
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
@@ -102,6 +104,10 @@ pub enum Step {
     More,
     /// Open or close the panel about the index.
     Index,
+    /// Put the window away.
+    Hide,
+    /// Show it again.
+    Show,
     /// Start again until so many seconds have passed.
     Repeat(u64),
     /// Turn the wheel with the pointer at this place; fewer than no lines moves down.
@@ -176,6 +182,8 @@ fn step(line: &str) -> Result<Step, String> {
         })),
         "more" => alone(Step::More),
         "index" => alone(Step::Index),
+        "hide" => alone(Step::Hide),
+        "show" => alone(Step::Show),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
         "shot" => Ok(Step::Shot(text()?)),
         "steady" => alone(Step::Steady),

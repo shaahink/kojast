@@ -621,7 +621,7 @@ fn hiding_lets_go_of_rows_beyond_the_first_page() -> TestResult {
     let now = Instant::now();
     let mut model = with_tray(with_rows(5 * FIRST_ROWS)?);
     model.results.picked = Some(FIRST_ROWS);
-    assert_eq!(update(&mut model, Message::Escape, now), [Effect::Hide]);
+    assert_eq!(update(&mut model, Message::PutAway, now), [Effect::Hide]);
     let held = model.results.list.as_ref().map(|list| list.listing.len());
     assert_eq!((held, model.results.picked), (Some(FIRST_ROWS), None));
     Ok(())

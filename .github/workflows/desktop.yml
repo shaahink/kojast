@@ -12,6 +12,9 @@
 # - `every commit`: the same three commands on each commit of the pull request, oldest first.
 #   The first that fails is named and ends the job. A commit titled `<task>, red: ...` that
 #   is not the head is let off its tests, named in a warning and counted apart.
+# - `soak`: only when the newest commit of the pull request changes `desktop/soak/**`. It
+#   plays a day's use for two hours on Windows and reads the memory of the window and of its
+#   engine each minute (`desktop/soak/soak.ps1`). A newer push ends it like the rest.
 #
 # It reads the repository and nothing else: no secret, no permission to write. The names of
 # its jobs are not `linux` and `windows`, which are the required checks of `ci.yml`.
@@ -153,3 +156,41 @@ jobs:
           else
             echo "every commit is green: $count"
           fi
+
+  soak-wanted:
+    name: whether the long run is asked for
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      wanted: ${{ steps.look.outputs.wanted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: look
+        shell: bash
+        run: |
+          if git diff --quiet HEAD~1 HEAD -- desktop/soak; then wanted=false; else wanted=true; fi
+          echo "wanted=$wanted" | tee -a "$GITHUB_OUTPUT"
+
+  soak:
+    name: soak
+    needs: soak-wanted
+    if: needs.soak-wanted.outputs.wanted == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *cache
+      - name: The engine and the window, in release
+        shell: bash
+        run: |
+          cargo build --release --locked -p kojast
+          cd desktop && cargo build --release --locked
+      - name: Two hours of use
+        shell: pwsh
+        run: ./desktop/soak/soak.ps1 -Programs target/release -Root C:/ -Folder "$env:RUNNER_TEMP/soak"
