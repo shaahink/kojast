@@ -530,6 +530,40 @@ fn more_rows_are_the_same_question_with_ten_times_the_limit() -> TestResult {
     Ok(())
 }
 
+/// A question that is too long to be answered is asked once: by hand, and at each renewal, the
+/// list is asked for with as many rows as it had.
+#[test]
+fn after_more_rows_without_an_answer_the_list_is_asked_for_as_it_was() -> TestResult {
+    let (lines, asked_lines) = channel();
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open("more unanswered", SLOW, wishes, move |_| {
+        let reply = |line: &str| {
+            let (limit, total) = (limit_of(line), 50_000);
+            Some(match (line.contains("\"search\""), limit > FIRST_ROWS) {
+                // What cannot be read is no answer, as one that did not come.
+                (true, true) => "no answer".to_string(),
+                (true, false) => found_line(limit, total, limit),
+                (false, _) => status_line(0),
+            })
+        };
+        fake(reply, lines.clone())
+    })?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    window.wish(Wish::More)?;
+    window.next(|news| matches!(news, News::Unanswered(_)).then_some(()))?;
+    window.wish(Wish::Again)?;
+    let limit = window.next(|news| match news {
+        News::List(list) => Some(Some(list.limit)),
+        News::Unanswered(_) => Some(None),
+        _ => None,
+    })?;
+    assert_eq!(limit, Some(FIRST_ROWS));
+    let searches = searches(&asked_lines);
+    let limits: Vec<usize> = searches.iter().map(|line| limit_of(line)).collect();
+    assert_eq!(limits, [FIRST_ROWS, 2000, FIRST_ROWS]);
+    Ok(())
+}
+
 #[test]
 fn an_order_of_the_windows_own_is_given_only_over_every_match() -> TestResult {
     let (lines, asked_lines) = channel();

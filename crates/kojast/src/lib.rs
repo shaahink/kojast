@@ -51,3 +51,8 @@ pub use serve::{Bounds, Service, service_folder};
 pub use store::{SavedIndex, load, save};
 pub use walk::{unix_seconds, walk};
 pub use watch::{watch, watch_and_serve};
+
+/// What a program that uses the library cannot write; read by `cargo test` alone.
+#[cfg(doctest)]
+#[doc = include_str!("../tests/closed.md")]
+struct Closed;

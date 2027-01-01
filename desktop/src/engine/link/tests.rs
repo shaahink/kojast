@@ -66,19 +66,18 @@ fn an_engine_that_answers_is_used_and_where_there_is_none_one_that_stays_is_star
             );
         }
     }
-    // Beside one that holds the folder and does not answer, ours cannot serve it.
+}
+
+/// The window asks only an engine that serves, and beside one that holds the folder and does
+/// not answer no other can serve it.
+#[test]
+fn beside_an_engine_that_does_not_answer_none_is_started() {
     let then = what_to_do(Found::Silent(WHY.into()), false, Connect::Auto);
-    assert!(
-        matches!(
-            then,
-            Then::Start {
-                ends_other: false,
-                stays: false,
-                note: Some(_)
-            }
-        ),
-        "{then:?}"
+    let is_named = matches!(
+        &then,
+        Then::Refuse(why) if why.starts_with(WHY) && why.contains("end it where it was started")
     );
+    assert!(is_named, "{then:?}");
 }
 
 /// A program of the system that waits for a line, in place of an engine. Its input is held

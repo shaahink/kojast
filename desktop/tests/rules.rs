@@ -194,31 +194,17 @@ fn the_window_has_no_protocol_number_of_its_own() -> TestResult {
     Ok(())
 }
 
-/// Whether `path` is the file `name` below `desktop/src`, such as `engine/answers.rs`.
-fn is_file(path: &Path, name: &str) -> bool {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    path.strip_prefix(source)
-        .is_ok_and(|below| below == Path::new(name))
-}
-
 /// Rule 3 of section 4: a struct with more than twelve fields holds more than one thing,
 /// and is taken apart.
-///
-/// One struct is passed over, by its name: `FoundFields` in `engine/answers.rs` has the
-/// fields of the engine's answer to a search, which are the engine's to count. It goes
-/// with task DK27 of `tracker/desktop/plan.md`, when the library gives out the typed
-/// client, and this exception goes with it.
 #[test]
 fn no_struct_has_over_twelve_fields() -> TestResult {
     const MOST: usize = 12;
     let mut wrong = Vec::new();
     let mut seen = 0;
     for (path, text) in &sources()? {
-        let is_answers = is_file(path, "engine/answers.rs");
         for (name, fields) in structs(text) {
             seen += 1;
-            let is_the_engines_line = is_answers && name == "FoundFields";
-            if fields > MOST && !is_the_engines_line {
+            if fields > MOST {
                 wrong.push(format!("{}: {name} has {fields}", path.display()));
             }
         }
@@ -334,9 +320,9 @@ impl Apart {
     }
 }
 
-/// Rules 4, 6, 7 and 9 of section 4, and B1 and B5 to B7 of section 5. The exceptions of
-/// section 5 are the `but` of B5, B6 and B7, each with the task that takes it away.
-const APART: [Apart; 14] = [
+/// Rules 4, 6, 7 and 9 of section 4, and B1 and B6 of section 5. The exceptions of section 5
+/// are the `but` of B6, each with the task that takes it away.
+const APART: [Apart; 12] = [
     Apart {
         rule: "4: the model and the update know no toolkit, file, process, network, channel or clock",
         of: &["model", "update", "message.rs"],
@@ -492,57 +478,62 @@ const APART: [Apart; 14] = [
         fault: ("engine/fetch.rs", "use kojast_core::Index;"),
     },
     Apart {
-        rule: "B5, B6: the window writes no line of the protocol and takes no question apart",
+        rule: "B6: the window takes no question apart and arranges no rows",
         of: &[],
-        no: &[
-            "r#\"{",
-            "{\\\"",
-            "kojast::request",
-            "fn words",
-            "fn hints",
-            "fn arranged",
-        ],
-        // The status line is written by hand and the search line is the library's, until
-        // the typed client (DK27). The text is taken apart in `query.rs` until the engine
-        // says how it read it (DK25). The orders the engine lacks are given in `listing.rs`
-        // and asked for in `engine/fetch.rs` until the engine has them (DK26).
-        but: &[
-            "engine/status.rs",
-            "query.rs",
-            "listing.rs",
-            "engine/fetch.rs",
-        ],
+        no: &["fn words", "fn hints", "fn arranged"],
+        // The text is taken apart in `query.rs` until the engine says how it read it (DK25).
+        // The orders the engine lacks are given in `listing.rs` and asked for in
+        // `engine/fetch.rs` until the engine has them (DK26).
+        but: &["query.rs", "listing.rs", "engine/fetch.rs"],
         fault: ("view/top.rs", "fn words(text: &str) -> Vec<String> {"),
     },
+];
+
+/// B5 and B7 of section 5: whatever is asked of an engine goes through the library's typed
+/// client, so the window writes no line of the protocol and reads none.
+const THROUGH_THE_CLIENT: [Apart; 3] = [
     Apart {
-        rule: "B7: one file reads the lines of the engine",
+        rule: "B5: the window writes no line of the protocol",
         of: &[],
-        no: &["Deserialize", "serde_json"],
-        // `answers.rs` until the typed client of the library (DK27). `settings.rs` and
-        // `started.rs` read files of the window's own, and no line of the engine.
-        but: &["engine/answers.rs", "settings.rs", "engine/link/started.rs"],
+        no: &["r#\"{", "{\\\"", "kojast::request", "kojast::ask"],
+        but: &[],
         fault: (
-            "engine/fetch.rs",
-            "    let found: Found = serde_json::from_slice(&line)?;",
+            "engine/status.rs",
+            "    let answer = kojast::ask(folder, root, \"status\", TO_FIND);",
         ),
     },
     Apart {
-        rule: "B7: who asks the engine reads its answer through answers.rs, and nobody else does",
+        rule: "B7: the window reads no line of the engine",
         of: &[],
-        no: &["answers::read", "read::<"],
-        // Until the typed client of the library (DK27).
-        but: &[
-            "engine/fetch.rs",
-            "engine/status.rs",
-            "engine/link.rs",
-            "engine/link/own.rs",
-        ],
+        no: &["Deserialize", "serde_json", "kojast::error_in"],
+        // They read files of the window's own, and no line of the engine.
+        but: &["settings.rs", "engine/link/started.rs"],
         fault: (
-            "platform/open.rs",
-            "    let hello = answers::read::<Hello>(&line)?;",
+            "engine/fetch.rs",
+            "    let reply: Reply = serde_json::from_slice(&line)?;",
+        ),
+    },
+    Apart {
+        rule: "B7: the window holds neither the input nor the output of the engine's process",
+        of: &[],
+        no: &["ChildStdin", "ChildStdout", "stdin.take", "stdout.take"],
+        but: &[],
+        fault: (
+            "engine/link/own.rs",
+            "    let (input, output) = (child.stdin.take(), child.stdout.take());",
         ),
     },
 ];
+
+/// The other half of B5: a question is the library's `Question`, made by its methods, and no
+/// `Query` whose fields the window would have to name one by one.
+const BY_THE_BUILDER: [Apart; 1] = [Apart {
+    rule: "B5: a question is made by the builder",
+    of: &[],
+    no: &["Query"],
+    but: &[],
+    fault: ("query.rs", "        kojast::Query {"),
+}];
 
 /// The forms of a fault that the second reader of chunk 1 found green, each beside the file it
 /// stands in. What no reading of texts can see is a line of the engine that is taken apart by
@@ -583,17 +574,14 @@ const OTHER_FORMS: [(&str, &str); 17] = [
     ),
 ];
 
-/// The four kinds of code are kept apart, and the window from the engine (section 4, rules
-/// 4, 6, 7 and 9; section 5, B1 and B5 to B7). Each rule is shown its made-up fault, in a
-/// file it holds for; every place it names is a file of the window; and every exception
-/// still names what it is let off for, so that the list of exceptions only shrinks.
-#[test]
-fn the_kinds_of_code_are_kept_apart() -> TestResult {
-    let code = code()?;
+/// Fails if a file breaks one of `rules`. Each rule is shown its made-up fault, in a file it
+/// holds for; every place it names is a file of the window; and every exception still names
+/// what it is let off for, so that the list of exceptions only shrinks.
+fn they_hold(rules: &[Apart], code: &[(String, String)]) {
     assert!(code.len() > 40, "only {} files were found", code.len());
     let mut wrong = Vec::new();
-    for rule in &APART {
-        for (name, text) in &code {
+    for rule in rules {
+        for (name, text) in code {
             let broken = rule.broken_by(name, text);
             wrong.extend(
                 broken
@@ -619,11 +607,37 @@ fn the_kinds_of_code_are_kept_apart() -> TestResult {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// B5 and B7: all that an engine is asked goes through the library's client.
+#[test]
+fn the_window_writes_no_line_of_the_protocol() -> TestResult {
+    they_hold(&THROUGH_THE_CLIENT, &code()?);
+    Ok(())
+}
+
+/// B5: so that the window compiles when a question can say more.
+#[test]
+fn a_question_is_made_by_the_builder() -> TestResult {
+    let code = code()?;
+    they_hold(&BY_THE_BUILDER, &code);
+    let builds = |(_, text): &(String, String)| text.contains("Question::new(");
+    assert!(code.iter().any(builds), "no file makes a question");
+    Ok(())
+}
+
+/// The four kinds of code are kept apart, and the window from the engine (section 4, rules
+/// 4, 6, 7 and 9; section 5, B1 and B6).
+#[test]
+fn the_kinds_of_code_are_kept_apart() -> TestResult {
+    let code = code()?;
+    they_hold(&APART, &code);
 
     for (file, text) in OTHER_FORMS {
         let text = outside_tests(text);
         let is_seen = |rule: &Apart| !rule.broken_by(file, &text).is_empty();
-        assert!(APART.iter().any(is_seen), "{file}: {text}");
+        let mut rules = APART.iter().chain(&THROUGH_THE_CLIENT);
+        assert!(rules.any(is_seen), "{file}: {text}");
     }
     // One `App`, and not a second in the file that may have one.
     let app = code.iter().find(|(name, _)| name == "app.rs");
