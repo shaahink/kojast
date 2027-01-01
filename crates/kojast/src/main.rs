@@ -13,13 +13,13 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use kojast::{
-    Bounds, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, NotAnswered, OUTPUT_BUFFER,
-    PROTOCOL, Query, Reply, Service, Sort, View, ask, error_in, load, request, save, search,
+    Answered, Bounds, Client, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hints, OUTPUT_BUFFER,
+    PROTOCOL, Query, Question, Service, Sort, Unanswered, View, Why, load, save, search,
     service_folder, status_text, unix_seconds, walk, watch, watch_and_serve,
 };
 use kojast_core::fault;
 
-/// How long a search waits for the engine.
+/// How long a search or a status waits for the engine.
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// How to get what a text answer leaves out.
@@ -41,6 +41,7 @@ fn usage() -> String {
 usage: kojast index --root DIR [--index-file FILE]
        kojast search QUERY [--root DIR | --saved | --index-file FILE] [--json]
                      [--sort path|size] [--limit N] [--view all|tidy] [--problems N]
+       kojast status [--root DIR] [--json] [--problems N]
        kojast watch --root DIR [--serve] [--record-feed FILE]
        kojast --version
 
@@ -58,10 +59,14 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
         caches; --view all hides nothing; without it, {default_view}
         --problems N names at most N folders of each kind that could not be read or are
         not watched, 0 names all; without it, {DEFAULT_PROBLEMS}; they are always counted
+status  asks the running engine how its index stands: its state, how many entries it
+        has, whether anything may be missing and why, and which program it is; the one
+        for DIR if there are several; exit codes as for search; --json prints the
+        engine's own line
 watch   indexes DIR in memory and keeps up with its changes until its input ends;
         answers each input line with one line of JSON; a line is status, search QUERY
         or, to give a limit or a view, {{\"search\":\"QUERY\",\"limit\":N,\"view\":\"tidy\"}}
-        with --serve, kojast search can ask it, and only you; it then goes on when its
+        with --serve, kojast search and kojast status can ask it, and only you; it then goes on when its
         input ends, until it is stopped
         --record-feed also writes the raw bytes of the change feed to a new FILE,
         which must not be inside DIR
@@ -104,6 +109,11 @@ enum Command {
         problems: usize,
         source: Source,
     },
+    Status {
+        root: Option<PathBuf>,
+        json: bool,
+        problems: usize,
+    },
     Watch {
         root: PathBuf,
         record: Option<PathBuf>,
@@ -140,8 +150,8 @@ fn main() -> ExitCode {
                 eprintln!("kojast: {e}");
                 return ExitCode::from(4);
             }
-            let (more, code) = match e.downcast_ref() {
-                Some(NotAnswered::NoEngine { served, .. }) => {
+            let (more, code) = match e.downcast_ref().map(Unanswered::why) {
+                Some(Why::NoEngine { served, .. }) => {
                     let start = "; start one with: kojast watch --root DIR --serve, or search \
                                  the saved index with --saved";
                     let running = match &served[..] {
@@ -150,10 +160,10 @@ fn main() -> ExitCode {
                     };
                     (format!("{start}{running}"), 3)
                 }
-                Some(NotAnswered::WhichRoot(roots)) => {
+                Some(Why::WhichRoot(roots)) => {
                     (format!("; say which with --root:{}", list(roots)), 2)
                 }
-                Some(NotAnswered::Failed(_)) | None => (String::new(), 1),
+                _ => (String::new(), 1),
             };
             eprintln!("kojast: {e}{more}");
             ExitCode::from(code)
@@ -230,8 +240,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     if view.is_some() && command != "search" {
         return Err("only search takes --view".into());
     }
-    if problems.is_some() && command != "search" {
-        return Err("only search takes --problems".into());
+    if problems.is_some() && command != "search" && command != "status" {
+        return Err("only search and status take --problems".into());
     }
     if saved && command != "search" {
         return Err("only search takes --saved".into());
@@ -261,6 +271,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             },
         }),
         (Some("search"), ..) => Err("search takes one QUERY".into()),
+        (Some("status"), root, None) if sort.is_none() && file.is_none() => Ok(Command::Status {
+            root,
+            json,
+            problems: problems.unwrap_or(DEFAULT_PROBLEMS),
+        }),
+        (Some("status"), ..) => Err("status takes --root DIR, --json and --problems only".into()),
         (Some("watch"), Some(root), None) if !json && sort.is_none() && file.is_none() => {
             Ok(Command::Watch {
                 root,
@@ -312,7 +328,14 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             };
             let file = match source {
                 Source::Engine(root) => {
-                    out.write_all(&ask_engine(root.as_deref(), &query, json)?)?;
+                    let question = Question::new(query.text).sort(sort).limit(limit);
+                    let question = question.view(view).problems(problems);
+                    let answered = told(client(root)?.search(&question))?;
+                    if json {
+                        out.write_all(answered.line())?;
+                    } else {
+                        write!(out, "{}", answered.read()?.to_text(sort, HINTS))?;
+                    }
                     return Ok(out.flush()?);
                 }
                 Source::Saved(file) => file.map_or_else(default_index_file, Ok)?,
@@ -328,6 +351,19 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 write!(out, "{}", answer.to_text(sort, HINTS))?;
             }
             out.flush()?;
+        }
+        Command::Status {
+            root,
+            json,
+            problems,
+        } => {
+            let answered = told(client(root)?.status(problems))?;
+            if json {
+                out.write_all(answered.line())?;
+            } else {
+                let report = answered.read()?;
+                write!(out, "{}", report.to_text(answered.engine(), HINTS))?;
+            }
         }
         Command::Watch {
             root,
@@ -384,25 +420,26 @@ fn refuse_inside(root: &Path, record: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The answer of a running engine: its own line of JSON, or the text for people.
-fn ask_engine(root: Option<&Path>, query: &Query, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
-    let asked = ask(&service_folder()?, root, &request(query), PATIENCE);
-    for engine in asked.passed_over {
-        eprintln!("kojast: {engine}");
-    }
-    shown(asked.answer?, query.sort, json)
+/// The client for the engine of `root`, or for the only one.
+fn client(root: Option<PathBuf>) -> Result<Client, Box<dyn Error>> {
+    let client = Client::new(service_folder()?, PATIENCE);
+    Ok(match root {
+        Some(root) => client.root(root),
+        None => client,
+    })
 }
 
-/// What is printed of the line of an engine; an error if it says one.
-fn shown(line: Vec<u8>, sort: Sort, json: bool) -> Result<Vec<u8>, Box<dyn Error>> {
-    if let Some(why) = error_in(&line)? {
-        return Err(format!("the engine could not answer: {why}").into());
+/// What came of a question, as it was given: the engines that were passed over on the way
+/// are told first, answered or not.
+fn told<T>(asked: Result<Answered<T>, Unanswered>) -> Result<Answered<T>, Unanswered> {
+    let passed_over = match &asked {
+        Ok(answered) => answered.passed_over(),
+        Err(unanswered) => unanswered.passed_over(),
+    };
+    for engine in passed_over {
+        eprintln!("kojast: {engine}");
     }
-    if json {
-        return Ok(line);
-    }
-    let reply: Reply = serde_json::from_slice(&line)?;
-    Ok(reply.to_text(sort, HINTS).into_bytes())
+    asked
 }
 
 /// One index per user, in the system's place for files that can be rebuilt.
@@ -470,17 +507,5 @@ mod tests {
         let all: Vec<String> = own.chain(fault::FEATURES.iter().map(switch)).collect();
         assert_eq!(all, features_in(include_str!("../Cargo.toml")));
         assert!(all.len() > 10, "{all:?}");
-    }
-
-    /// The key alone makes it an error, whatever its value is.
-    #[test]
-    fn an_error_that_does_not_say_why_is_still_an_error() {
-        for line in [r#"{"error":null}"#, r#"{"since":1,"error":7}"#] {
-            for json in [true, false] {
-                let shown = shown(line.into(), Sort::Path, json).map_err(|e| e.to_string());
-                let expected = "the engine could not answer: it does not say why";
-                assert_eq!(shown, Err(expected.into()), "{line}, json: {json}");
-            }
-        }
     }
 }

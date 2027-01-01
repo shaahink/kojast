@@ -73,11 +73,7 @@ impl Client {
                 let line = request.line();
                 reach::exchange(folder, root, &line, &user, until, &mut passed_over)
             })
-            .and_then(|(engine, line)| match refusal_in(&line) {
-                Ok(None) => Ok((engine, line)),
-                Ok(Some((words, code))) => Err(Why::Refused(Refused { words, code })),
-                Err(e) => Err(not_understood(&e)),
-            });
+            .and_then(|(engine, line)| refused(&line).map(|()| (engine, line)));
         match asked {
             Ok((engine, line)) => Ok(Answered {
                 engine,
@@ -87,6 +83,15 @@ impl Client {
             }),
             Err(why) => Err(Unanswered { why, passed_over }),
         }
+    }
+}
+
+/// An error line of the engine is no answer, whatever else it holds.
+fn refused(line: &[u8]) -> Result<(), Why> {
+    match refusal_in(line) {
+        Ok(None) => Ok(()),
+        Ok(Some((words, code))) => Err(Why::Refused(Refused { words, code })),
+        Err(e) => Err(not_understood(&e)),
     }
 }
 
@@ -283,5 +288,22 @@ impl Refused {
     /// this program does not know.
     pub fn code(&self) -> Option<Code> {
         self.code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key alone makes it an error, whatever its value is.
+    #[test]
+    fn an_error_that_does_not_say_why_is_still_an_error() {
+        for line in [r#"{"error":null}"#, r#"{"since":1,"error":7}"#] {
+            let refused = refused(line.as_bytes()).map_err(|why| why.to_string());
+            let expected = "the engine could not answer: it does not say why";
+            assert_eq!(refused, Err(expected.into()), "{line}");
+        }
+        assert!(matches!(refused(b"{}\n"), Ok(())));
+        assert!(matches!(refused(b"{\"total\":"), Err(Why::Failed(_))));
     }
 }
