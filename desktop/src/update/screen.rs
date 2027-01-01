@@ -1,12 +1,12 @@
 //! What is open on the screen: the panel, the help, the note, and what Escape closes.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::search;
 use crate::engine::{PROBLEMS_NAMED, Wish};
 use crate::format::Steady;
 use crate::message::Effect;
-use crate::model::{Engine, NOTE_STAYS, Results, Screen, Search};
+use crate::model::{Engine, Results, Screen, Search};
 use crate::pace::Attention;
 
 /// How much of the window is seen: the engine's thread is told when that changes.
@@ -77,10 +77,10 @@ pub fn all_problems_wished(engine: &mut Engine) -> Vec<Effect> {
     vec![Effect::Ask(Wish::Problems(0))]
 }
 
-/// Says something in the bar at the bottom, for a while.
+/// Says something in the bar at the bottom, for a while: `Model::changes_at` has the end.
 pub fn said(open: &mut Screen, text: String, now: Instant) -> Vec<Effect> {
     open.note = Some((text, now));
-    vec![Effect::RedrawAfter(NOTE_STAYS + Duration::from_millis(50))]
+    Vec::new()
 }
 
 /// Something is selected in the search box, or no longer.

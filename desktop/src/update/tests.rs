@@ -310,7 +310,7 @@ fn a_list_is_on_the_screen_one_frame_after_the_frame_that_drew_it() -> TestResul
 
     // The frame that drew it asks for one more.
     let again = update(&mut model, Message::FrameDrawn, key_at);
-    assert_eq!(again, [Effect::RedrawAfter(Duration::ZERO)]);
+    assert_eq!(again, [Effect::Redraw]);
     assert_eq!(model.results.waiting.drawn, Some((serial, key_at)));
     assert_eq!(update(&mut model, Message::FrameDrawn, key_at), []);
 
@@ -518,10 +518,9 @@ fn a_row_is_opened_by_the_shell_and_what_is_copied_is_said() -> TestResult {
     assert_eq!(revealed, [Effect::Reveal(path.clone())]);
     assert_eq!(model.screen.note, None);
 
-    let stays = Effect::RedrawAfter(NOTE_STAYS + Duration::from_millis(50));
     let whole = path.to_string_lossy().into_owned();
     let copied = update(&mut model, Message::Act(Act::CopyPath, None), now);
-    assert_eq!(copied, [Effect::Copy(whole.clone()), stays]);
+    assert_eq!(copied, [Effect::Copy(whole.clone())]);
     assert_eq!(model.screen.note, Some((format!("Copied {whole}"), now)));
 
     // From the menu of a row, which is then the picked one.
@@ -645,10 +644,10 @@ fn what_was_done_outside_is_said_for_a_while() {
     let now = Instant::now();
     let mut model = model();
     let said = update(&mut model, Message::Said("Not opened: made up".into()), now);
-    assert_eq!(
-        said,
-        [Effect::RedrawAfter(NOTE_STAYS + Duration::from_millis(50))]
-    );
+    assert_eq!(said, []);
+    // The frame that leaves it out is a little after its time.
+    let ends = now + NOTE_STAYS + Duration::from_millis(50);
+    assert_eq!(model.changes_at(), Some(ends));
     assert_eq!(
         model.screen.note,
         Some(("Not opened: made up".to_string(), now))

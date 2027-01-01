@@ -2,7 +2,7 @@
 //! are asked for, and when a list has reached the display.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::engine::Wish;
 use crate::format;
@@ -33,7 +33,7 @@ pub fn frame_drawn(shown: &mut Results) -> Vec<Effect> {
         return Vec::new();
     };
     shown.waiting.drawn = Some(first);
-    vec![Effect::RedrawAfter(Duration::ZERO)]
+    vec![Effect::Redraw]
 }
 
 /// More rows are asked for, whatever is in view: a script does so.

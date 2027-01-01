@@ -141,8 +141,7 @@ impl App {
                     script.take_picture(&self.ctx, file);
                 }
             }
-            Effect::RedrawAfter(wait) if wait.is_zero() => self.ctx.request_repaint(),
-            Effect::RedrawAfter(wait) => self.ctx.request_repaint_after(wait),
+            Effect::Redraw => self.ctx.request_repaint(),
             Effect::Log(line) => self.log.line(|| line),
         }
     }
@@ -227,6 +226,10 @@ impl App {
             // The line under the search box says how long the engine has not answered.
             let waited = since.elapsed().as_millis() as u64;
             ctx.request_repaint_after(Duration::from_millis(1000 - waited % 1000));
+        }
+        let now = Instant::now();
+        if let Some(at) = self.model.changes_at().filter(|at| *at > now) {
+            ctx.request_repaint_after(at - now);
         }
         self.send(Message::FrameDrawn);
         if let Some(script) = &mut self.script {

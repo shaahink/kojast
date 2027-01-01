@@ -5,7 +5,6 @@
 //! left for the shell to do, since the update does no input and no output itself.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use kojast::View;
 
@@ -120,8 +119,8 @@ pub enum Effect {
     Close,
     /// Write what the window draws to this file.
     Picture(PathBuf),
-    /// Draw again after so long, though nothing has happened.
-    RedrawAfter(Duration),
+    /// Draw another frame at once, though nothing has happened.
+    Redraw,
     /// Write this line to the file of timings, if there is one.
     Log(String),
 }

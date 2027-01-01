@@ -11,7 +11,7 @@ use super::*;
 use crate::engine::link::{Engine, Whose};
 use crate::engine::tests::list_of;
 use crate::engine::{Cause, PROBLEMS_NAMED};
-use crate::model::{Phase, Scroll};
+use crate::model::{NOTE_STAYS, Phase, Scroll};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -26,6 +26,8 @@ struct Shown {
     /// What the last frame gave to the clipboard, in this order.
     copied: Vec<String>,
     frames: u32,
+    /// After how long the last frame asked for the next one.
+    next: Duration,
 }
 
 fn shown() -> Shown {
@@ -42,6 +44,7 @@ fn shown() -> Shown {
         shapes: Vec::new(),
         copied: Vec::new(),
         frames: 0,
+        next: Duration::ZERO,
     }
 }
 
@@ -77,7 +80,8 @@ impl Shown {
         });
         self.copied = copied.collect();
         let root = output.viewport_output.get(&egui::ViewportId::ROOT);
-        root.is_some_and(|viewport| viewport.repaint_delay.is_zero())
+        self.next = root.map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+        self.next.is_zero()
     }
 
     /// Frames with no events, until one asks for no other: the first ones lay out what is
@@ -277,6 +281,32 @@ fn enter_in_the_field_of_a_folder_starts_an_engine_for_it() -> TestResult {
     let starts =
         |wish: &Wish| matches!(wish, Wish::Start(start) if start.root.ends_with("made up"));
     assert!(shown.wished().iter().any(starts));
+    Ok(())
+}
+
+/// A note is taken away when its time is over, though nobody touches the window. The frame
+/// of the key asks for another at once, for which egui forgets what is asked for later: so
+/// every frame asks for the one that ends the note, and it is the last request that stays.
+#[test]
+fn a_note_has_the_frame_that_ends_it() -> TestResult {
+    let mut shown = shown();
+    shown.with_rows()?;
+    shown.frame(key(Key::ArrowDown));
+    shown.settle()?;
+    assert!(shown.next > Duration::from_secs(60), "{:?}", shown.next);
+
+    shown.frame(vec![Event::Copy]);
+    shown.settle()?;
+    assert!(shown.app.model.screen.note.is_some());
+    let after = NOTE_STAYS + Duration::from_millis(50);
+    assert!(shown.next <= after, "{:?}", shown.next);
+
+    // With its time over, nothing more is asked for.
+    let long_ago = Instant::now().checked_sub(after);
+    let long_ago = long_ago.ok_or("this machine has run for under three seconds")?;
+    shown.app.model.screen.note = Some(("Copied".into(), long_ago));
+    shown.settle()?;
+    assert!(shown.next > Duration::from_secs(60), "{:?}", shown.next);
     Ok(())
 }
 

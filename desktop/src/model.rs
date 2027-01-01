@@ -13,6 +13,8 @@
 //! | Notes in the bar at the bottom | `screen.note` | 1 | each takes the place of the one before |
 //! | Paths of the engine's problems | `engine.seen` | 200 of each kind | `engine::PROBLEMS_NAMED`, until every path is asked for by a click: then as many as the engine names |
 
+use std::time::{Duration, Instant};
+
 pub mod engine;
 pub mod results;
 pub mod screen;
@@ -48,5 +50,14 @@ impl Model {
                 ..Screen::default()
             },
         }
+    }
+
+    /// When something on the screen is next due to change though nothing happens: a note has
+    /// stayed its time. The shell asks for a frame then, at the end of each frame: egui
+    /// forgets a frame asked for later when one is asked for at once, as after every key.
+    pub fn changes_at(&self) -> Option<Instant> {
+        let note = self.screen.note.as_ref();
+        // A little after its time, so that the frame is not too early to leave it out.
+        note.map(|(_, said)| *said + NOTE_STAYS + Duration::from_millis(50))
     }
 }
