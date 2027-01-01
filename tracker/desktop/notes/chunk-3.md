@@ -19,14 +19,14 @@ of work in progress, and a last one that holds what was not checked yet. Before 
 |---|---|
 | The client (`client.rs`, `client/reach.rs`, `client/unanswered.rs`), no thread in it | Written. Ran green on Windows, locally, before the last changes: `tests/client.rs` 6 of 6, `serve::` in the crate 32 of 32 with the 4 new ones, `tests/serve.rs` 14 of 14, `tests/serve_facts.rs` 10 of 10 with the new fact |
 | `kojast status`, and `kojast search` through the client (`main.rs`, `answer.rs`) | Written. `status_prints_the_state_the_entries_and_the_version` was green on Windows, locally, before the last changes |
-| The last changes: one `Question` in `main.rs` for the engine and the saved index; `reach::ask`; `client/unanswered.rs` cut out of `client.rs`; the documents and the README | **Not checked.** They were formatted; a run of the linter and of all tests on Windows was started and its result was not read. Run it again first |
+| The last changes: one `Question` in `main.rs` for the engine and the saved index; `reach::ask`; `client/unanswered.rs` cut out of `client.rs`; the documents and the README | Checked on Windows, locally, after this head was first written: the run that had been started ended with the format check, the linter over the workspace and all tests of `kojast` and `xtask` green (the library 187, `tests/client.rs` 6, `tests/serve.rs` 14, `tests/serve_facts.rs` 10, the rules 10, the citations 4). It ran the code of commit `2d57fa6`; only these notes changed after it began. No hosted run has seen it |
 | Linux | **Nothing of W39 has run on Linux**, not even the linter (only the red branch was linted in the container). `serve/linux.rs` connects by `rustix` with a socket that never waits; the fact test `a_socket_that_never_waits_is_told_at_once_that_the_queue_is_full` has never run, and its count of 2 in the queue is what the kernel's code says, not yet seen |
 | The new tests 20 times in a row on each system | Not done |
 | The lines against the 600 expected | Not counted. `git diff --stat 8e30bea -- crates/kojast/src ':!crates/kojast/src/serve/tests.rs'` is the place to begin; `ask.rs` lost some 310 |
 | The draft pull request of `task/dk-c3` | Not opened: nothing is pushed there |
 | The W39 part of these notes, and the block in `tracker/phase-4/notes/DK-C3.md` | Not written beyond this head |
 
-**Next, in order:** (1) lint and all tests on Windows through `tools/slot.ps1`; (2) the same for
+**Next, in order:** (1) lint and all tests on Windows through `tools/slot.ps1`, again if anything was changed; (2) the same for
 Linux in the gate's container (`tools/gate.ps1 -System linux -Quick`), and repair what the fact
 test shows; (3) the tests of `rules.rs` and `citations.rs` in `xtask`: comments name fact tests in
 backticks, and `tests/client.rs` is on the list of files with a cfg; (4) the new tests 20 times on
