@@ -24,9 +24,14 @@ use crate::engine::answers::{self, Report, Said};
 use crate::format;
 use crate::process::Usage;
 
-/// How long a question to an engine that serves may take. The engine gives a search up
-/// after 5 seconds, its wait for other large answers included, and gives a client 5 to ask
-/// and 10 to read the answer (`SEARCH_PATIENCE` and `Bounds` in `kojast`).
+/// How long the window waits for the answer of an engine that serves. The engine gives a
+/// client 5 seconds to ask, and gives a search up when 5 seconds have passed before the
+/// first byte of its answer, its wait for other large answers included. Then it sends the
+/// rows as it makes them, and in all waits 10 seconds for a client that is not reading
+/// (`SEARCH_PATIENCE` in `questions.rs` and `Bounds` in `serve.rs` of `kojast`). The making
+/// of the rows has no bound of the engine's, so this one is the window's own: what takes
+/// longer is said to have gone without an answer, and can be asked again. An answer
+/// without the end of its line is none, and the library says so.
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// How long the first look for an engine that serves may take.

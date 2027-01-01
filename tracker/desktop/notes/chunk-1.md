@@ -15,7 +15,9 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 | DK1a | committed, pushed, hosted green |
 | DK1b | committed, pushed; repaired by the commit `DK1b-fix` (below); hosted green from the repair on |
 | DK2 | committed, pushed, hosted green: the six pictures equal to those of the repair's commit |
-| DK3 | committed with this file. **Still owed for `DK-C1`:** the rebase over `phase-4` (which has moved: W26d2 and W45), the hosted full gate on the last code commit (`gh workflow run ci.yml --ref task/dk-c1 -f run=full-gate`), `tracker/phase-4/notes/DK-C1.md`, the dry landing (`pwsh tools\land.ps1 -Task DK-C1 -DryRun` from the main checkout), the check-point report to the coordinator |
+| DK3 | committed, pushed, hosted green: the six pictures equal to those of the repair's commit. All nine of its tests that were tried with a fault planted went red |
+| the rebase | done over `phase-4` at the fold after W26d2 and W45; the commit `DK1a-fix` makes one comment true of the engine as W26d2 left it (below) |
+| **Still owed for `DK-C1`** | the hosted full gate on the last code commit (`gh workflow run ci.yml --ref task/dk-c1 -f run=full-gate`), then `tracker/phase-4/notes/DK-C1.md` with its run, the dry landing (`pwsh tools\land.ps1 -Task DK-C1 -DryRun` from the main checkout), the check-point report to the coordinator. If `tracker/phase-4/notes/DK-C1.md` is on the branch, these are done and it says how they ended |
 | DK4, DK5 | not begun |
 
 **What a newcomer would get wrong:**
@@ -73,6 +75,7 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 - **Differs from the plan:** nothing in what it does; four times the expected lines (tests 520, workflow 117, code and documents about 300 against 220).
 - **Tests:** `the_version_of_the_first_line_is_kept`, `a_refusal_is_told_by_its_code_whatever_its_words`, `an_error_with_a_code_it_does_not_know_is_shown_by_its_words`, `an_answer_says_whether_it_tells_how_it_was_read` (`engine/answers/tests.rs`); `an_engine_of_another_protocol_is_refused_with_both_numbers` (`engine/link/own.rs`); `a_busy_answer_is_asked_again_and_then_said`, `a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words` (`engine/tests.rs`); `an_answer_that_says_how_it_was_read_gets_no_line_about_plain_letters` (`query.rs`); `the_window_has_no_protocol_number_of_its_own` (`tests/rules.rs`). All seen red with a fault planted.
 - **One test and its line:** `a_busy_answer_is_asked_again_and_then_said` guards the arm `Some(Code::Busy)` of `ask_until_shown` in `engine/fetch.rs`.
+- **After W26d2** (rows are written as they are made; the protocol's number stays 1): the window needed no change of code. It already takes a line without its end for no answer (`engine/link/talk.rs` for its own engine; the library's client for one that serves), and `too_large` and `busy` mean what they did. What changed is the engine's bound: 5 s to the first byte, then the rows as they are made, with 10 s in all of waiting for the client. So the 20 s the window waits for a served engine (`PATIENCE` in `engine/link.rs`) are no longer the sum of the engine's bounds but the window's own; the comment there says so (`DK1a-fix`). **Not known:** whether a largest answer of a served engine can take over 20 s to make; nothing was timed.
 
 ### DK1b: pictures of six states, by the script
 
