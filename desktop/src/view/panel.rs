@@ -44,7 +44,8 @@ fn title(ui: &mut Ui, text: &str) {
     ui.strong(text);
 }
 
-/// A figure that differs from run to run, which a script can have drawn as a fixed word.
+/// A figure that differs from run to run, or from one version of the program to the next,
+/// which a script can have drawn as a fixed word.
 fn measured(model: &Model, ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
     figure(ui, name, model.screen.steady.figure(value), source);
 }
@@ -116,7 +117,8 @@ fn engine(model: &Model, ui: &mut Ui) {
         Some(protocol) => format!("protocol {protocol}"),
         None => "it does not say its protocol".to_string(),
     };
-    figure(
+    measured(
+        model,
         ui,
         "Versions",
         format!("window {} · {theirs} · {protocol}", crate::VERSION),

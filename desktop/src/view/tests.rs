@@ -111,6 +111,8 @@ fn steady_draws_a_fixed_word_for_what_changes() -> TestResult {
     let mut changing: Vec<String> = took.into_iter().map(format::span).collect();
     changing.extend([usage.private, usage.resident, 59 << 20].map(format::size));
     changing.extend(["made-up-root", "made-up-program", "424242"].map(String::from));
+    // The recorded picture of the panel is not to be recorded again for each version.
+    changing.push(format!("window {}", crate::VERSION));
     let local = format::when(1000, &format::local());
     let utc = format::when(1000, &chrono::Utc);
 
