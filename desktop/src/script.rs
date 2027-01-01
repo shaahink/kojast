@@ -1,5 +1,5 @@
 //! A script of key presses, to measure the window in the same way twice. This file reads
-//! one; `window.rs` plays it. No input or output here.
+//! one; `script/player.rs` plays it. No input or output here.
 //!
 //! One step to a line; an empty line and one that begins with `#` are passed over:
 //!
@@ -32,6 +32,9 @@
 //!                 window; rightclick X Y does it with the right button
 //! quit            closes the window
 //! ```
+
+pub mod picture;
+pub mod player;
 
 /// A key that a script can press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

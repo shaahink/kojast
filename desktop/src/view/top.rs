@@ -1,17 +1,15 @@
-//! The bar at the top, with the search box and what the answer under it is; the bar at
-//! the bottom, with the state of the index in one line; and the page of help.
+//! The bar at the top: the search box, the view, and what the answer under them is.
 
 use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 use kojast::View;
 
-use super::Window;
 use super::look::{self, Tone};
-use crate::engine::answers::{Code, Completeness, State};
+use crate::app::Window;
+use crate::engine::answers::{Code, Completeness};
 use crate::engine::{BUSY_ASKS_AGAIN, List};
 use crate::format;
-use crate::keys;
 use crate::message::{Act, Message};
-use crate::model::{NOTE_STAYS, Phase};
+use crate::model::Phase;
 use crate::query;
 use crate::says::{self, More, Shown};
 
@@ -120,7 +118,7 @@ fn shown<'a>(window: &Window, list: &'a List) -> Shown<'a> {
 
 /// How many match and in which order. Of a list that is still shown because the engine
 /// refused the text after it, also whose rows they are.
-pub(super) fn list_line(window: &Window, list: &List) -> String {
+pub(crate) fn list_line(window: &Window, list: &List) -> String {
     let shown = shown(window, list);
     let text = format!("{} · {}", says::counts(&shown), says::order(&shown));
     if window.model.results.refused.is_some() && !window.model.search.is_answered_by(list) {
@@ -263,195 +261,5 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
         .is_some_and(|list| list.says_how_read);
     for hint in query::plain_letters(&window.model.search.text, says_how_read) {
         ui.add(Label::new(RichText::new(hint.says()).color(warn)).truncate());
-    }
-}
-
-/// The colour of a state.
-pub fn tone_of(state: &State, completeness: &Completeness) -> Tone {
-    match (state, completeness) {
-        (State::Live, Completeness::Complete) => Tone::Good,
-        (State::Saved, Completeness::Complete) => Tone::Quiet,
-        (State::Other(_), _) => Tone::Quiet,
-        (_, _) => Tone::Warn,
-    }
-}
-
-/// One line about the index; a click on it opens the panel with the rest.
-pub fn bottom(window: &mut Window, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let mut clicked = false;
-        match (&window.model.engine.phase, &window.model.engine.seen) {
-            (Phase::Asking, _) => {
-                look::dot(ui, Tone::Quiet);
-                ui.weak("No folder yet");
-            }
-            (Phase::Ended(_), _) => {
-                look::dot(ui, Tone::Bad);
-                ui.colored_label(look::tone(ui, Tone::Bad), "No engine");
-            }
-            (Phase::Connecting, _) | (Phase::Running, None) => {
-                look::dot(ui, Tone::Quiet);
-                ui.weak("Waiting for the engine");
-            }
-            (Phase::Running, Some(seen)) => {
-                let report = &seen.report;
-                let trust = &report.trust;
-                let tone = tone_of(&trust.state, &trust.completeness);
-                look::dot(ui, tone);
-                let (word, meaning) = says::state(&trust.state);
-                let mut said = vec![word];
-                match &trust.completeness {
-                    Completeness::Complete => said.push("complete".into()),
-                    Completeness::Partial => said.push("partial".into()),
-                    Completeness::Other(word) => said.push(word.clone()),
-                }
-                said.push(format!("{} entries", format::count(report.entries)));
-                if let (State::Scanning, Some(rate)) =
-                    (&trust.state, window.model.engine.health.rate)
-                {
-                    said.push(format!("{} a second", format::count(rate)));
-                }
-                if let Some(pending) = trust.pending.filter(|pending| *pending > 0) {
-                    said.push(format!("{} waiting", format::count(pending)));
-                }
-                if report.lost > 0 {
-                    said.push(format!("{} losses of events", format::count(report.lost)));
-                }
-                let line = Label::new(RichText::new(said.join(" · ")).color(look::tone(ui, tone)))
-                    .sense(egui::Sense::click());
-                let hover = format!("{meaning}\n\nClick for the index panel (Ctrl+I).");
-                clicked |= ui.add(line).on_hover_text(hover).clicked();
-                let memory = |usage: Option<crate::process::Usage>| match usage {
-                    Some(usage) => window
-                        .model
-                        .screen
-                        .steady
-                        .figure(format::size(usage.private)),
-                    None => "?".to_string(),
-                };
-                let text = format!(
-                    "engine {} · window {}",
-                    memory(seen.engine),
-                    memory(seen.window)
-                );
-                let label = Label::new(RichText::new(text).weak()).sense(egui::Sense::click());
-                clicked |= ui
-                    .add(label)
-                    .on_hover_text(
-                        "Memory that is the process's alone (private bytes), read when the \
-                         status was last asked. ? : the engine is not this window's own, \
-                         and does not say what it uses.",
-                    )
-                    .clicked();
-            }
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let index = ui
-                .selectable_label(window.model.screen.is_panel_open, "Index")
-                .on_hover_text("Everything about the index and the timings (Ctrl+I)");
-            clicked |= index.clicked();
-            // A note stays for a time: whether a picture has it differs from run to run.
-            let stays = |at: &std::time::Instant| {
-                !window.model.screen.steady.0 && at.elapsed() < NOTE_STAYS
-            };
-            let note = window
-                .model
-                .screen
-                .note
-                .as_ref()
-                .filter(|(_, at)| stays(at));
-            match (note, &window.model.results.list) {
-                (Some((note, _)), _) => {
-                    ui.add(Label::new(note.as_str()).truncate());
-                }
-                (None, Some(list)) => {
-                    let text = picked_line(window, list);
-                    ui.add(Label::new(RichText::new(text).weak()).truncate());
-                }
-                (None, None) => {}
-            }
-        });
-        if clicked {
-            window.send(Message::PanelToggled);
-        }
-    });
-}
-
-/// The whole path of the row that is picked, or how old the list is.
-fn picked_line(window: &Window, list: &List) -> String {
-    let picked = window
-        .model
-        .results
-        .picked
-        .and_then(|at| list.listing.row(at));
-    match picked {
-        Some(row) => {
-            // The root is a path of this machine; what is below it is the row's own.
-            let root = window
-                .model
-                .screen
-                .steady
-                .figure(list.source.root.to_string_lossy());
-            let path = std::path::Path::new(&root).join(&row.path);
-            format::plain(&path.to_string_lossy()).into_owned()
-        }
-        None => {
-            let age = list.source.age_seconds + list.made.elapsed().as_secs() as i64;
-            let when = format!(
-                "{} ({})",
-                format::clock(list.source.taken_at, &format::local()),
-                format::ago(age)
-            );
-            format!(
-                "index right as of {}",
-                window.model.screen.steady.figure(when)
-            )
-        }
-    }
-}
-
-const SEARCHES: &str = "\
-The engine looks at names only: the last part of a path, never the folders above it.
-
-words          every word must be in the name, in any order: report 2024
-\"a phrase\"     the words together, with the space: \"annual report\"
-case           letters match whatever their case
-All / Tidy     Tidy leaves out what tools make and keep for themselves (histories,
-               installed packages, build output, caches) and counts what it
-               leaves out; it does not look at hidden attributes or ignore files
-order          the engine orders by path, and by size with the largest first
-
-The other orders (name, modified, smallest first) are arranged by this window, and
-only when it holds every match; else the list stays by path and says so.";
-
-const NOT_YET: &str = "\
-Not in the engine yet, so not in this window: matching the path, wildcards (* ?),
-regular expressions, or / not, filters by extension, size, date or kind, searching
-below one folder, more than one root. Such signs are searched for as plain letters,
-and the window says so under the search box.";
-
-/// What the window searches and does not, and its keys.
-pub fn help(window: &mut Window, ctx: &egui::Context) {
-    let mut is_open = true;
-    egui::Window::new("What this window searches")
-        .open(&mut is_open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            let keys = keys::help();
-            for (title, text) in [
-                ("Searching", SEARCHES),
-                ("Not yet", NOT_YET),
-                ("Keys", keys.as_str()),
-            ] {
-                ui.strong(title);
-                ui.add(Label::new(RichText::new(text).monospace().size(12.0)).extend());
-                ui.add_space(8.0);
-            }
-        });
-    if !is_open {
-        window.send(Message::HelpClosed);
     }
 }

@@ -1,20 +1,12 @@
 //! The window itself: the model, the ends of the channels to the thread that talks to the
 //! engine, and a frame. In a frame, what happened goes to the update as messages, what
 //! the update asks for is carried out here, and the parts are drawn, in the files below
-//! `window/`. Nothing is decided here.
+//! `view/`. Nothing is decided here.
 //!
 //! Nothing here waits for the engine: a frame takes what has arrived and draws it. A frame
 //! is drawn when a key or the pointer did something, when news arrived, or when something
 //! on the screen is due to change; else the window sleeps.
 
-mod bars;
-mod look;
-mod middle;
-mod open;
-mod panel;
-mod picture;
-mod player;
-mod table;
 #[cfg(test)]
 mod tests;
 
@@ -37,14 +29,16 @@ use crate::keys;
 use crate::message::{Effect, Message};
 use crate::model::{Model, Phase, Search};
 use crate::pace::{self, Attention};
-use crate::script;
+use crate::platform::open;
+use crate::script::player::{Command, Next, Player};
+use crate::script::{self, picture};
 use crate::update::update;
-use player::{Command, Next, Player};
+use crate::view::{help, look, pages, panel, status_bar, top};
 
 /// The window: the model, and what reaches outside it.
 pub struct Window {
     /// Everything that decides what is drawn. Only the update changes it.
-    model: Model,
+    pub(crate) model: Model,
     ctx: egui::Context,
     wishes: Sender<Wish>,
     news: Receiver<News>,
@@ -231,7 +225,7 @@ impl Window {
 
     /// What happened goes to the update, and what the update asks for is carried out. The
     /// update is told the beginning of the frame: that is when a key or a click was read.
-    fn send(&mut self, message: Message) {
+    pub(crate) fn send(&mut self, message: Message) {
         self.send_at(message, self.frame_began);
     }
 
@@ -404,10 +398,10 @@ impl Window {
         };
         egui::Panel::top("top")
             .frame(bar(ui, 10))
-            .show(ui, |ui| bars::top(self, ui, copies));
+            .show(ui, |ui| top::top(self, ui, copies));
         egui::Panel::bottom("bottom")
             .frame(bar(ui, 5))
-            .show(ui, |ui| bars::bottom(self, ui));
+            .show(ui, |ui| status_bar::bottom(self, ui));
         if self.model.screen.is_panel_open {
             // The table keeps room for its columns beside the panel.
             let widest = (ui.available_width() - 520.0).clamp(320.0, 640.0);
@@ -425,9 +419,9 @@ impl Window {
                     .fill(fill)
                     .inner_margin(egui::Margin::symmetric(4, 0)),
             )
-            .show(ui, |ui| middle::show(self, ui));
+            .show(ui, |ui| pages::show(self, ui));
         if self.model.screen.is_help_open {
-            bars::help(self, &ctx);
+            help::help(self, &ctx);
         }
     }
 }

@@ -4,8 +4,9 @@
 
 use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 
+use super::list as table;
 use super::look::{self, Tone};
-use super::{Window, table};
+use crate::app::Window;
 use crate::args::{Connect, USAGE};
 use crate::engine::answers::{self, Code};
 use crate::format;
