@@ -376,7 +376,7 @@ impl Questions {
                     Written::Stopped => return Ok(Written::Stopped),
                 }
             }
-            drop(turn.take());
+            *turn = None;
             send_line(&answer, to).map(Written::Whole)
         };
         let made = thread::scope(|scope| {
@@ -986,6 +986,45 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// The engine's own input and output. The second answer is made when the first is written,
+    /// so it knows of what came while nobody read; and the end is told after the last one.
+    #[test]
+    fn a_line_is_answered_when_the_answer_before_it_is_written() -> Fallible<()> {
+        let (questions, _messages) = questions()?;
+        let (asked, first) = channel();
+        questions
+            .amid_question
+            .set(move || assert!(asked.send(()).is_ok()));
+        let questions = Arc::new(questions);
+        let (send_out, later_out) = channel();
+        let (end, ended) = channel();
+        let (mut answers, out) = std::io::pipe()?;
+        let commands = io::Cursor::new("search file\nsearch file\n");
+        crate::console::converse(
+            commands,
+            later_out,
+            &questions,
+            Path::new("r"),
+            move |how| {
+                assert!(end.send(how.is_ok()).is_ok());
+            },
+        )?;
+        first.recv_timeout(LIMIT)?;
+        // A mistake would come to light here, and nothing else waits for this time.
+        assert!(ended.recv_timeout(Duration::from_millis(200)).is_err());
+        questions.latest.raise();
+        send_out.send(out)?;
+        let mut said = String::new();
+        io::Read::read_to_string(&mut answers, &mut said)?;
+        assert!(ended.recv_timeout(LIMIT)?);
+        let states: Vec<Value> = said
+            .lines()
+            .map(|line| Ok(serde_json::from_str::<Value>(line)?["state"].take()))
+            .collect::<Fallible<_>>()?;
+        assert_eq!(states, ["live", "behind"]);
         Ok(())
     }
 
