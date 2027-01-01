@@ -20,7 +20,10 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use calls::{Changes, begin_to_strip, heeds_case, id_of, no_case_if_unknown, open_to_ask, path_of};
+use calls::{
+    Changes, begin_to_strip, delete_by, heeds_case, id_of, no_case_if_unknown, open_to_ask,
+    path_of, rename_by, strip_by, to_rename_by,
+};
 use denied::Denied;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -1237,34 +1240,52 @@ fn a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capital
     Ok(())
 }
 
-/// When the handle that made such a file deletes it, the one record of that is in capitals too,
-/// and under the short name.
+/// When the handle that made such a file deletes or renames it, the one record that the name went
+/// is in capitals too, and has the short name. The new name, and that the handle takes the short
+/// name away, are reported with the folders as they are.
 #[test]
 fn a_file_made_anew_that_its_own_handle_deletes_is_reported_in_capitals_alone() -> TestResult {
-    use std::os::windows::fs::OpenOptionsExt;
-    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
     let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("d")))?;
     let d = path_of(&open_to_ask(&probe.at("d"))?)?;
     let (short, long) = (d.join("ALONGN~1"), d.join("a long name"));
-    for _ in 0..50 {
-        fs::write(&long, "x")?;
-        fs::remove_file(&short)?;
-        let mut making = OpenOptions::new();
-        making.write(true).create_new(true);
-        let made = making.custom_flags(DELETE_ON_CLOSE).open(&short)?;
-        let has_old_name = path_of(&open_to_ask(&short)?)? == long;
-        probe.all()?;
-        drop(made);
-        let seen = probe.all()?;
-        if has_old_name {
-            assert!(!long.exists());
-            let below = |(_, name): &&Seen| name.to_string_lossy().contains('\\');
-            let below = Vec::from_iter(seen.iter().filter(below));
-            assert_eq!(below, [&(Removed, r"D\ALONGN~1".into())], "{seen:?}");
-            return Ok(());
+    for (goes, expected) in [
+        ("deleted", &[(Removed, r"D\ALONGN~1")][..]),
+        ("renamed", &[(OldName, r"D\ALONGN~1"), (NewName, r"d\new")]),
+        ("stripped", &[(Removed, r"d\ALONGN~1")]),
+    ] {
+        let mut is_seen = false;
+        // Else the system has forgotten the old name.
+        for _ in 0..50 {
+            fs::write(&long, "x")?;
+            fs::remove_file(&short)?;
+            let made = to_rename_by().create_new(true).open(&short)?;
+            is_seen = path_of(&open_to_ask(&short)?)? == long;
+            probe.all()?;
+            match goes {
+                "deleted" => delete_by(&made)?,
+                "renamed" => rename_by(&made, &d.join("new"))?,
+                _ => strip_by(&made)?,
+            }
+            drop(made);
+            let seen = probe.all()?;
+            for name in ["new", "a long name", "ALONGN~1"] {
+                if d.join(name).exists() {
+                    fs::remove_file(d.join(name))?;
+                }
+            }
+            probe.all()?;
+            if is_seen {
+                let is_below =
+                    |(did, name): &&Seen| *did != Modified && name.to_string_lossy().contains('\\');
+                let below = Vec::from_iter(seen.iter().filter(is_below).cloned());
+                let expected = expected.iter().map(|(did, name)| (*did, name.into()));
+                assert_eq!(below, Vec::from_iter(expected), "{goes}");
+                break;
+            }
         }
+        assert!(is_seen, "{goes}: the system never gave the old name back");
     }
-    Err("the system never gave the old name back".into())
+    Ok(())
 }
 
 /// Where a folder heeds case, `d` and `D` in it are two, and the record does not say which.

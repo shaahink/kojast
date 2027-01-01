@@ -231,18 +231,86 @@ pub fn path_of(file: &File) -> io::Result<PathBuf> {
 /// closed. `fsutil` does the same and closes at once. Only tests need it.
 #[cfg(test)]
 pub fn begin_to_strip(path: &Path) -> io::Result<File> {
+    let file = to_rename_by().open(path)?;
+    strip_by(&file)?;
+    Ok(file)
+}
+
+/// How a file is opened for the two below.
+#[cfg(test)]
+pub fn to_rename_by() -> OpenOptions {
     use windows_sys::Win32::Foundation::GENERIC_WRITE;
-    use windows_sys::Win32::Storage::FileSystem::{DELETE, SetFileShortNameW};
-    let file = OpenOptions::new()
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
         .access_mode(GENERIC_WRITE | DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path)?;
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    options
+}
+
+/// Takes the short name of `file` away.
+#[cfg(test)]
+pub fn strip_by(file: &File) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::SetFileShortNameW;
     let none = [0_u16];
     // SAFETY: `file` is open until this returns. `none` is a text that ends with a zero, and a
     // local that outlives the call, which only reads it.
     let accepted = unsafe { SetFileShortNameW(file.as_raw_handle(), none.as_ptr()) };
     match accepted {
         0 => Err(io::Error::last_os_error()),
-        _ => Ok(file),
+        _ => Ok(()),
+    }
+}
+
+/// Renames `file` to the full path `to`, as no function of the standard library does by a handle.
+#[cfg(test)]
+pub fn rename_by(file: &File, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::FileRenameInfo;
+    /// `FILE_RENAME_INFO` with room for a name.
+    #[repr(C)]
+    struct Rename {
+        replace: u32,
+        folder: *mut std::ffi::c_void,
+        length: u32,
+        name: [u16; 512],
+    }
+    let mut rename = Rename {
+        replace: 0,
+        folder: ptr::null_mut(),
+        length: 0,
+        name: [0; 512],
+    };
+    let units: Vec<u16> = to.as_os_str().encode_wide().collect();
+    let room = rename.name.get_mut(..units.len());
+    room.ok_or_else(|| io::Error::other("too long a name"))?
+        .copy_from_slice(&units);
+    rename.length = u32::try_from(2 * units.len()).map_err(io::Error::other)?;
+    set_by(file, FileRenameInfo, &rename)
+}
+
+/// Deletes `file`, which goes when it is closed.
+#[cfg(test)]
+pub fn delete_by(file: &File) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo};
+    let mut delete = FILE_DISPOSITION_INFO::default();
+    delete.DeleteFile = !delete.DeleteFile;
+    set_by(file, FileDispositionInfo, &delete)
+}
+
+/// `to` is what the system takes for `what`.
+#[cfg(test)]
+fn set_by<T>(file: &File, what: i32, to: &T) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::SetFileInformationByHandle;
+    let size = u32::try_from(size_of_val(to)).map_err(io::Error::other)?;
+    // SAFETY: `file` is open until this returns, and `to` outlives the call, which only reads it
+    // and no more of it than `size`.
+    let accepted = unsafe {
+        SetFileInformationByHandle(file.as_raw_handle(), what, ptr::from_ref(to).cast(), size)
+    };
+    match accepted {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
     }
 }
