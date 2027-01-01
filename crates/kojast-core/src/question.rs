@@ -137,7 +137,7 @@ pub(crate) fn read(text: &str) -> Result<HowRead, NotBuilt> {
 /// - One that begins with `"` goes on to the next `"`, spaces included, or to the end if
 ///   there is none.
 /// - Any other `"` is a letter like the rest; between quotes it is written twice.
-fn terms(text: &str) -> Vec<(Cow<'_, str>, bool)> {
+pub(crate) fn terms(text: &str) -> Vec<(Cow<'_, str>, bool)> {
     let mut terms = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {

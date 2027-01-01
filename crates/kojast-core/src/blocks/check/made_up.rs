@@ -8,7 +8,7 @@ use std::path::{MAIN_SEPARATOR, PathBuf};
 use super::super::path::{name_bytes, odd_names};
 use super::super::random::Random;
 use super::TEXTS;
-use crate::{Entry, Kind, Query, Sort, View};
+use crate::{Entry, Kind, Query, Sort, View, question};
 
 /// Names that the view `tidy` knows.
 const KNOWN: [&str; 12] = [
@@ -246,6 +246,16 @@ pub fn fixed_questions(random: &mut Random) -> Vec<Question> {
     all
 }
 
+/// `letters` as one term in quotes. Two backslashes at its beginning make a full path, which
+/// quotes do not make letters, so it begins at the last of them. That is the one thing left
+/// out: a text that is refused for any other reason ends the check.
+fn in_quotes(mut letters: &str) -> String {
+    while letters.starts_with(r"\\") {
+        letters = &letters[1..];
+    }
+    format!("\"{}\"", letters.replace('"', "\"\""))
+}
+
 /// Texts that some names have, that two neighbours have only together, or that none has.
 pub fn some_text(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> String {
     let skip = random.below(entries.len().max(1));
@@ -259,10 +269,7 @@ pub fn some_text(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> Str
     if name.is_empty() {
         return "e".into();
     }
-    let quoted = |letters: &[char]| {
-        let text: String = letters.iter().collect();
-        format!("\"{}\"", text.replace('"', "\"\""))
-    };
+    let quoted = |letters: &[char]| in_quotes(&letters.iter().collect::<String>());
     match random.below(4) {
         0 => {
             let from = name.len() - 1 - random.below(name.len().min(3));
@@ -281,11 +288,34 @@ pub fn some_text(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> Str
             let from = random.below(name.len());
             let part = &name[from..(from + 1 + random.below(4)).min(name.len())];
             let part = part.iter().collect::<String>().to_uppercase();
-            // A part with a sign in it is refused as it stands, and looked for in quotes.
-            match crate::question::read(&part) {
+            // A part with a sign in it is refused as it stands: the same words in quotes.
+            match question::read(&part) {
                 Ok(_) => part,
-                Err(_) => quoted(&part.chars().collect::<Vec<_>>()),
+                Err(_) => {
+                    let words = question::terms(&part).into_iter();
+                    let words = words.map(|(word, _)| in_quotes(&word));
+                    words.collect::<Vec<_>>().join(" ")
+                }
             }
         }
     }
+}
+
+/// On Linux a backslash is a letter of a name, and two of them can come together.
+#[cfg(unix)]
+#[test]
+fn every_made_up_text_can_be_asked_for() {
+    let names = [r"\\:", r"\\\", r"ab\", r"\:x", r"a\\:b", "a !", "x"];
+    let entries = names.map(|name| (name.into(), folder())).into();
+    let mut random = Random(1);
+    let mut with_backslash = 0;
+    for _ in 0..2000 {
+        let text = some_text(&mut random, &entries);
+        let read = question::read(&text).map_err(|why| why.to_string());
+        let words = read.as_ref().map(|read| read.words());
+        assert!(words.is_ok(), "{text}: {words:?}");
+        let begins_so = |word: &String| word.starts_with('\\');
+        with_backslash += usize::from(words.is_ok_and(|words| words.iter().any(begins_so)));
+    }
+    assert!(with_backslash > 100, "{with_backslash}");
 }
