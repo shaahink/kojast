@@ -1,8 +1,8 @@
 ```
 task:     DK-C1b
-status:   stopped at green, the hosted gate of this head is owed
-gated:    owed   red: none pushed; each task names one test and the line it guards, below
-gate:     owed
+status:   done
+gated:    fdf2a17   red: none pushed; each task names one test and the line it guards, below
+gate:     hosted full gate, run 53100403313: windows GREEN, linux GREEN
 lines:    product none; window +2251 -2833 with a move in DK4 (+769 -501) and 1,094 lines of tests moved out of eight files in DK5 (expected 550 and 250); tests +2353 -225 with those 1,094, of them `tests/rules.rs` +470; the workflow +26 -62; worked on hosted machines and through the lock, on Linux in the gate's container
 closes:   none
 differs:  the list's state has two recorded pictures, one for each separator of paths, and the other five are compared on both systems (not the plan's fallback, Linux only); the rough figure of DK4 is from hosted debug builds; DK5 stopped at green past twice its lines: four tests of old faults in the engine's thread are left (X-DK-C1b-2)
@@ -14,7 +14,7 @@ differs:  the list's state has two recorded pictures, one for each separator of 
 - **The rough figure of DK4** [measured, rough: hosted Windows, debug builds, the script of the six states five times each, 105 lists each; run 53098702684]: from key to screen the median was 17.5 ms before DK4 and 14.7 ms after it, the fastest tenth 7.1 ms and 4.4 ms. Not worse. Nothing was timed on the owner's machine.
 - **DK5, one commit and one repair.** `desktop/clippy.toml` and the lint: a function has at most 60 lines, and the four that had more are split (`Player::step`, `script::step`, two tests). The tests of eight files of over 250 lines stand beside them, unchanged (1,094 lines moved). `tests/rules.rs` has the rules of sections 4 and 5 in seven tests, each with a made-up fault; `&mut crate::model::Model` under `update/` is refused by whatever path. The two steps of chunk 1 left `desktop.yml`, so no hosted machine opens a window any more. The README has "How the code is arranged", with each rule and what fails, and the named exceptions with their tasks.
 - **One test and its line, DK5:** `the_kinds_of_code_are_kept_apart` (`tests/rules.rs`) guards `|| names(&short, what)` in `Apart::found_in`: without it a view that takes `&mut model::Model` passes. Against the files themselves 22 faults were planted one at a time and each was red (the table is in the chunk's notes); two were green at first, and one of those was a hole: code after a module of tests was read by no rule. Repaired before the push.
-- **Checked.** `desktop.yml` and `ci.yml` green on the head with DK4 whole (`desktop` 53098702684, all three jobs, six commits; `ci` 53098702710). The runs of the last head are owed. On Linux in the gate's container before each push: format, lints, all tests. Not checked: nothing was built or run on Windows on this machine, and no window was opened; B2 (the product does not know the window) was shown its fault on a made-up line only, since the files to plant it in are not this task's.
+- **Checked.** `desktop.yml` and `ci.yml` green on the head with DK4 whole (`desktop` 53098702684, all three jobs, six commits; `ci` 53098702710). On the gated commit, which has DK5, its repair and the chunk's notes: `desktop` 53100397488 green in all three jobs (on Windows 140 tests, the 7 rule tests and the pictures; nine commits each by itself), `ci` 53100397366 green, and the full gate above. On Linux in the gate's container before each push: format, lints, all tests. Not checked: nothing was built or run on Windows on this machine, and no window was opened; B2 (the product does not know the window) was shown its fault on a made-up line only, since the files to plant it in are not this task's.
 
 ## Changelog
 
