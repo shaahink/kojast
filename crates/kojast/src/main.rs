@@ -66,8 +66,8 @@ status  asks the running engine how its index stands: its state, how many entrie
 watch   indexes DIR in memory and keeps up with its changes until its input ends;
         answers each input line with one line of JSON; a line is status, search QUERY
         or, to give a limit or a view, {{\"search\":\"QUERY\",\"limit\":N,\"view\":\"tidy\"}}
-        with --serve, kojast search and kojast status can ask it, and only you; it then goes on when its
-        input ends, until it is stopped
+        with --serve, kojast search and kojast status can ask it, and only you; it
+        then goes on when its input ends, until it is stopped
         --record-feed also writes the raw bytes of the change feed to a new FILE,
         which must not be inside DIR
 --version prints the version of this program and of the protocol it speaks
@@ -134,6 +134,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Only a search can be answered from a saved index.
+    let or_saved = if matches!(command, Command::Search { .. }) {
+        ", or search the saved index with --saved"
+    } else {
+        ""
+    };
     match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -148,13 +154,12 @@ fn main() -> ExitCode {
             }
             let (more, code) = match e.downcast_ref().map(Unanswered::why) {
                 Some(Why::NoEngine { served, .. }) => {
-                    let start = "; start one with: kojast watch --root DIR --serve, or search \
-                                 the saved index with --saved";
+                    let start = "; start one with: kojast watch --root DIR --serve";
                     let running = match &served[..] {
                         [] => String::new(),
                         served => format!("\nengines are running for:{}", list(served)),
                     };
-                    (format!("{start}{running}"), 3)
+                    (format!("{start}{or_saved}{running}"), 3)
                 }
                 Some(Why::WhichRoot(roots)) => {
                     (format!("; say which with --root:{}", list(roots)), 2)

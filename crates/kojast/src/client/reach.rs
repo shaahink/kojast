@@ -371,7 +371,14 @@ pub(crate) fn greet(
         client,
         ahead: Vec::new(),
     };
-    let line = lines.next(until, "its first line")?;
+    // On Linux a client too many is taken into the engine's queue and waits here for a place;
+    // on Windows it is told so when it connects.
+    let line = lines
+        .next(until, "its first line")
+        .map_err(|why| match why {
+            Why::TimedOut(why) => Why::TimedOut(format!("{why}; perhaps it has too many clients")),
+            other => other,
+        })?;
     let strange = |e: serde_json::Error| failed(format!("the engine's first line is strange: {e}"));
     let version: Version = serde_json::from_slice(&line).map_err(strange)?;
     if let Some(why) = version.refused(&format!("the engine of {root:?}")) {

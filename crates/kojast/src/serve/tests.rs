@@ -509,6 +509,9 @@ fn a_client_too_many_waits_and_gives_up_by_itself() -> Result<(), String> {
             return Err(format!("{refused:?}").into());
         };
         assert!(why.contains("no answer"), "{why}");
+        // On Windows it is told so when it connects. On Linux it is in the queue and waits
+        // for a first line, which can have other causes: so there it is "perhaps".
+        assert!(why.contains("too many clients"), "{why}");
         drop(first);
         assert_eq!(engine.ask("status")?["state"], "live");
         Ok(())
@@ -1039,6 +1042,62 @@ fn a_deadline_that_passes_while_the_engine_still_writes_is_an_error_and_no_answe
     })
 }
 
+/// W39-fix. The look at the clock between two reads (`Lines::next`): when the time has
+/// passed, nothing more is read, also if something is there to be read. Without that look
+/// an engine that always has a little more, and never the end of the line, would hold its
+/// client for as long as it likes: no single read is ever late. Here the part of an answer
+/// lies ready, the time has passed before the client asks for the line, and afterwards
+/// all of the part is still in the connection. No engine that drips is used: that its next
+/// byte is always there before the client looks cannot be had without a clock.
+#[test]
+fn a_client_whose_time_has_passed_reads_no_more_though_more_is_there() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let ready = StandIn::new(&me)?;
+        let (run, root) = ready.places();
+        let part = br#"{"status":"complete","state":"live","total":2,"results":[{"path":"a""#;
+        let lines = vec![ready.hello(PROTOCOL)?, part.to_vec()];
+        let (rests, at_rest) = channel();
+        let said = ready.held(lines, rests);
+        let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+        engine.lines.send("search a", soon())?;
+        at_rest.recv_timeout(LIMIT)?;
+        let late = engine.lines.next(Instant::now(), "its answer");
+        assert!(matches!(late, Err(Why::TimedOut(_))), "{late:?}");
+        let mut unread = vec![0; 2 * part.len()];
+        let length = engine.lines.client.read(&mut unread, soon())?;
+        assert_eq!(
+            unread[..length],
+            part[..],
+            "something was read after the time"
+        );
+        drop(engine);
+        assert_eq!(joined(said)??, "search a\n");
+        Ok(())
+    })
+}
+
+/// W39-fix. The same look before each write (`Lines::send`): when the time has passed,
+/// nothing is sent, also to an engine that would take it at once. The stand-in waits for
+/// a line and gets none.
+#[test]
+fn a_client_whose_time_has_passed_sends_nothing() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let willing = StandIn::new(&me)?;
+        let (run, root) = willing.places();
+        let lines = vec![willing.hello(PROTOCOL)?];
+        let said = willing.talk(lines, false);
+        let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+        let sent = engine.lines.send("status", Instant::now());
+        let late = sent.map_err(|e| e.kind());
+        assert_eq!(late, Err(std::io::ErrorKind::TimedOut));
+        drop(engine);
+        assert_eq!(joined(said)??, "");
+        Ok(())
+    })
+}
+
 /// W39. An engine that never says its first line, one that says half of it, and one that
 /// never answers. Each costs the client its time and no more, and is told as that.
 #[test]
@@ -1061,7 +1120,8 @@ fn a_silent_engine_costs_a_client_its_deadline_and_no_more() -> Result<(), Strin
                 let client = system::open(&file, engine.pipe.as_deref())?;
                 at_rest.recv_timeout(LIMIT)?;
                 let greeted = greet(client, &engine, &me, Instant::now() + SHORT);
-                (greeted.map(drop), "its first line")
+                let first_line = "its first line was not whole in time; perhaps it has too many";
+                (greeted.map(drop), first_line)
             } else {
                 let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
                 engine.lines.send("status", soon())?;
@@ -1073,6 +1133,8 @@ fn a_silent_engine_costs_a_client_its_deadline_and_no_more() -> Result<(), Strin
                 return Err(format!("case {case}: {late:?}").into());
             };
             assert!(why.contains(waited_for), "case {case}: {why}");
+            // Who has a place and is not answered is not told of too many clients.
+            assert_eq!(why.contains("too many"), case < 2, "case {case}: {why}");
             joined(said)??;
         }
         Ok(())

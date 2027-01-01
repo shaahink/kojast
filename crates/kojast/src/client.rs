@@ -200,6 +200,8 @@ impl Answered<Report> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     /// The key alone makes it an error, whatever its value is.
@@ -214,22 +216,79 @@ mod tests {
         assert!(matches!(refused(b"{\"total\":"), Err(Why::Failed(_))));
     }
 
-    /// A question that gives up leaves no thread behind, because the client never starts
-    /// one: its files, and the older form over them, name no way to do it.
-    #[test]
-    fn nothing_of_the_client_starts_a_thread() {
-        let files = [
-            ("client.rs", include_str!("client.rs")),
-            ("client/reach.rs", include_str!("client/reach.rs")),
-            ("client/unanswered.rs", include_str!("client/unanswered.rs")),
-            ("ask.rs", include_str!("ask.rs")),
-        ];
-        for (file, text) in files {
-            let outside_tests = text.split("#[cfg(test)]").next().unwrap_or_default();
-            assert!(outside_tests.len() > 1000, "{file}");
-            for way in ["spawn", "threads::", "thread::Builder", "thread::scope"] {
-                assert!(!outside_tests.contains(way), "{file} names {way}");
+    /// Every file below `folder`, and below the folders in it.
+    fn files_below(folder: &Path, all: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for item in std::fs::read_dir(folder)? {
+            let path = item?.path();
+            if path.is_dir() {
+                files_below(&path, all)?;
+            } else {
+                all.push(path);
             }
         }
+        Ok(())
+    }
+
+    /// The lines of `text` that are code and name a thread in any way but the two that start
+    /// none: the module itself, and a sleep of the thread that runs. A module of this crate
+    /// that starts threads is named by the same letters, under whatever name it is used.
+    fn naming_a_thread(text: &str) -> Vec<&str> {
+        let is_code = |line: &&str| !line.trim_start().starts_with("//");
+        let names_one = |line: &&str| {
+            let rest = line.replace("use std::thread;", "");
+            let rest = rest.replace("thread::sleep(", "");
+            rest.contains("thread") || rest.contains("spawn")
+        };
+        text.lines().filter(is_code).filter(names_one).collect()
+    }
+
+    /// A question that gives up leaves no thread behind, because nothing that a question goes
+    /// through starts one: this file, all that is under `client/`, the older form over them,
+    /// the system's part of the channel for every system, and the one function of `walk.rs`
+    /// that resolves a root. They are read here, the folders by listing them, so a new file
+    /// is read too.
+    #[test]
+    fn nothing_of_the_client_starts_a_thread() -> Result<(), Box<dyn std::error::Error>> {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        for file in ["client.rs", "ask.rs", "channel.rs"] {
+            files.push(src.join(file));
+        }
+        files_below(&src.join("client"), &mut files)?;
+        files_below(&src.join("serve"), &mut files)?;
+        // The tests of both sides, which start threads for their engines.
+        files.retain(|file| !file.ends_with("serve/tests.rs"));
+        for name in [
+            "reach.rs",
+            "unanswered.rs",
+            "windows.rs",
+            "windows_calls.rs",
+            "linux.rs",
+        ] {
+            assert!(files.iter().any(|file| file.ends_with(name)), "{name}");
+        }
+        for file in files {
+            let text = std::fs::read_to_string(&file)?.replace("\r\n", "\n");
+            // Not the tests at the end of a file: these here name what they look for.
+            let product = text
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or_default();
+            assert_eq!(naming_a_thread(product), [""; 0], "{file:?}");
+        }
+        let walk = std::fs::read_to_string(src.join("walk.rs"))?.replace("\r\n", "\n");
+        let from = walk
+            .find("pub fn folder_on_disk(")
+            .ok_or("no such function")?;
+        let length = walk[from..].find("\n}\n").ok_or("it has no end")?;
+        let resolving = &walk[from..from + length];
+        assert!(resolving.contains("fs::canonicalize(root)"), "{resolving}");
+        assert_eq!(naming_a_thread(resolving), [""; 0], "walk.rs");
+        // The check itself sees what it is for.
+        let started = "    crate::threads::start(work);\n    t::start(work);\n    // a thread";
+        assert_eq!(naming_a_thread(started).len(), 1, "{started}");
+        let aliased = "use crate::threads as t;\nstd::thread::scope(|s| s.run());\nx.spawn(y);";
+        assert_eq!(naming_a_thread(aliased).len(), 3, "{aliased}");
+        Ok(())
     }
 }

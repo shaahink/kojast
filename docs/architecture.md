@@ -82,7 +82,7 @@ Who uses whom; `core` is `kojast-core`, which uses nothing of `kojast`. Each lin
 main      uses watch, client, answer, walk, store
 watch     uses serve, console, engine, questions, snapshot, lister, feed, protocol, channel, walk, threads, core
 serve     uses client, questions, protocol, channel, threads
-ask       uses client, channel
+ask       uses client
 client    uses protocol, channel, walk, core
 console   uses questions, protocol, threads
 questions uses engine (its messages), snapshot, answer, protocol, pool, shadow, core

@@ -536,14 +536,22 @@ fn status_prints_the_state_the_entries_and_the_version() -> TestResult {
     let (one, two) = (home.path("one"), home.path("two"));
     let none = home.status(None, &[])?;
     assert_said(&none, 3, &["no engine is running", "--serve"]);
+    // What it advises, it takes: a saved index has no status to ask for.
+    let advice = String::from_utf8_lossy(&none.stderr).into_owned();
+    assert!(!advice.contains("--saved"), "{advice}");
+    let searched = home.search("file", None, &[])?;
+    assert_said(
+        &searched,
+        3,
+        &["no engine is running", "--serve", "--saved"],
+    );
     let mut engine = home.serve(&one)?;
     engine.assert_serves();
     engine.settle(&one)?;
-    assert_said(
-        &home.status(Some(&two), &[])?,
-        3,
-        &["no engine", &quoted(&one)?],
-    );
+    let other = home.status(Some(&two), &[])?;
+    assert_said(&other, 3, &["no engine", &quoted(&one)?]);
+    let advice = String::from_utf8_lossy(&other.stderr).into_owned();
+    assert!(!advice.contains("--saved"), "{advice}");
 
     // A folder, a file and the marker.
     let version = concat!("kojast ", env!("CARGO_PKG_VERSION"));
