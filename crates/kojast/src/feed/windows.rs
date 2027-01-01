@@ -727,10 +727,13 @@ impl Record {
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
     use kojast_core::live::{Live, Work};
+
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
 
     use super::calls::begin_to_strip;
     use super::*;
@@ -2477,44 +2480,99 @@ mod tests {
         Ok(())
     }
 
-    /// The short name of another file in the folder is being taken away, so a listing has an old
-    /// size of that. What was made anew has left its short name when it is looked at.
+    /// The short name of another file is being taken away, so a listing of `d` has an old size of
+    /// that. What was made anew, or the folder it is in, has left when it is looked at; or the
+    /// handle that made it deletes it, and then the record of that is in capitals too and the only
+    /// one.
     #[test]
     fn a_file_made_anew_that_has_left_has_its_folder_not_listed() -> TestResult {
         let mut all_wrong = Vec::new();
-        'goes: for goes in ["renamed", "deleted"] {
-            // Windows can forget the old name, see `until_it_has_its_old_name`.
+        for (folder, by, goes) in [
+            ("d", "d", "renamed"),
+            ("d", "d", "deleted"),
+            (r"d\a long folder", r"d\ALONGF~1", "its folder renamed"),
+            (r"d\a long folder", r"d\ALONGF~1", "its folder deleted"),
+            ("d", "d", "deleted by its own handle"),
+            ("d", "d", "deleted by its own handle when looked at"),
+        ] {
+            let mut is_seen = false;
+            // Windows can forget the old name, and then there is nothing to see.
             for _ in 0..50 {
                 let mut held = Held::new()?;
-                let d = held.root.join("d");
-                fs::create_dir(&d)?;
-                let (long, other) = (d.join("a long name"), d.join("some other name"));
+                let (folder, by) = (held.root.join(folder), held.root.join(by));
+                fs::create_dir_all(&folder)?;
+                let (long, other) = (
+                    folder.join("a long name"),
+                    held.root.join(r"d\some other name"),
+                );
                 fs::write(&long, "")?;
                 fs::write(&other, "")?;
                 held.catch_up()?;
                 fs::write(&other, "12345")?;
-                fs::remove_file(d.join("ALONGN~1"))?;
+                fs::remove_file(by.join("ALONGN~1"))?;
                 held.catch_up()?;
                 assert!(held.wrong()?.is_empty());
                 let stripping = begin_to_strip(&other)?;
                 held.catch_up()?;
 
-                fs::write(d.join("ALONGN~1"), "123")?;
-                if !long.exists() {
-                    continue;
+                let mut making = fs::OpenOptions::new();
+                making.write(true).create_new(true);
+                if goes.contains("own handle") {
+                    making.custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
                 }
+                let mut made = making.open(by.join("ALONGN~1"))?;
+                io::Write::write_all(&mut made, b"123")?;
+                is_seen = long.exists();
+                if goes.ends_with("looked at") {
+                    held.catch_up()?;
+                }
+                drop(made);
                 match goes {
-                    "renamed" => fs::rename(&long, d.join("backup of it"))?,
-                    _ => fs::remove_file(&long)?,
+                    _ if !is_seen => continue,
+                    "renamed" => fs::rename(&long, folder.join("backup of it"))?,
+                    "deleted" => fs::remove_file(&long)?,
+                    "its folder renamed" => fs::rename(&folder, held.root.join("e"))?,
+                    "its folder deleted" => fs::remove_dir_all(&folder)?,
+                    _ => assert!(!long.exists()),
                 }
                 held.catch_up()?;
                 drop(stripping);
-                all_wrong.extend(held.wrong()?.into_iter().map(|row| (goes, row)));
-                continue 'goes;
+                let wrong = held.wrong()?.into_iter();
+                all_wrong.extend(wrong.map(|row| (goes, row)));
+                break;
             }
-            return Err(format!("{goes}: Windows never gave the old name back").into());
+            assert!(is_seen, "{goes}: Windows never gave the old name back");
         }
         assert!(all_wrong.is_empty(), "{all_wrong:?}");
+        Ok(())
+    }
+
+    /// The record means `D`, which has left, and case is not heeded any more: `d` has that name.
+    #[test]
+    fn a_folder_that_heeds_case_no_more_is_not_listed_for_one_that_has_left() -> TestResult {
+        let mut held = Held::new()?;
+        let sw = held.root.join("sw");
+        fs::create_dir(&sw)?;
+        heed_case(&sw)?;
+        for folder in ["d", "D"] {
+            fs::create_dir(sw.join(folder))?;
+        }
+        let other = sw.join("d").join("some other name");
+        fs::write(&other, "")?;
+        held.catch_up()?;
+        fs::write(&other, "12345")?;
+        held.catch_up()?;
+        assert!(held.wrong()?.is_empty());
+        let stripping = begin_to_strip(&other)?;
+        held.catch_up()?;
+        fs::remove_dir(sw.join("D"))?;
+        set_case(&sw, "disable")?;
+        // By hand, as the system gives it only while it remembers the old name.
+        held.apply(&record(0, FILE_ACTION_MODIFIED, r"SW\D\ALONGN~1"))?;
+        held.catch_up()?;
+        drop(stripping);
+        let wrong = held.wrong()?;
+        assert!(wrong.is_empty(), "{wrong:?}");
         Ok(())
     }
 
@@ -2643,9 +2701,13 @@ mod tests {
     /// Has a folder take names that differ only in case for two names, as `fsutil` does without
     /// admin rights.
     fn heed_case(folder: &Path) -> TestResult {
+        set_case(folder, "enable")
+    }
+
+    fn set_case(folder: &Path, to: &str) -> TestResult {
         let mut fsutil = std::process::Command::new("fsutil");
         let set = fsutil.args(["file", "setCaseSensitiveInfo"]).arg(folder);
-        let output = set.arg("enable").output()?;
+        let output = set.arg(to).output()?;
         assert!(output.status.success(), "{output:?}");
         Ok(())
     }

@@ -1237,6 +1237,36 @@ fn a_file_made_anew_under_its_short_name_is_reported_with_its_folders_in_capital
     Ok(())
 }
 
+/// When the handle that made such a file deletes it, the one record of that is in capitals too,
+/// and under the short name.
+#[test]
+fn a_file_made_anew_that_its_own_handle_deletes_is_reported_in_capitals_alone() -> TestResult {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let mut probe = Probe::started(ROOM, |root| fs::create_dir(root.join("d")))?;
+    let d = path_of(&open_to_ask(&probe.at("d"))?)?;
+    let (short, long) = (d.join("ALONGN~1"), d.join("a long name"));
+    for _ in 0..50 {
+        fs::write(&long, "x")?;
+        fs::remove_file(&short)?;
+        let mut making = OpenOptions::new();
+        making.write(true).create_new(true);
+        let made = making.custom_flags(DELETE_ON_CLOSE).open(&short)?;
+        let has_old_name = path_of(&open_to_ask(&short)?)? == long;
+        probe.all()?;
+        drop(made);
+        let seen = probe.all()?;
+        if has_old_name {
+            assert!(!long.exists());
+            let below = |(_, name): &&Seen| name.to_string_lossy().contains('\\');
+            let below = Vec::from_iter(seen.iter().filter(below));
+            assert_eq!(below, [&(Removed, r"D\ALONGN~1".into())], "{seen:?}");
+            return Ok(());
+        }
+    }
+    Err("the system never gave the old name back".into())
+}
+
 /// Where a folder heeds case, `d` and `D` in it are two, and the record does not say which.
 #[test]
 fn a_folder_that_heeds_case_is_reported_in_capitals_too() -> TestResult {
