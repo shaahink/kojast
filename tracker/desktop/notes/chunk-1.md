@@ -6,8 +6,8 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 
 **The chunk is split in two** (the coordinator's decision, after DK1a came to four times its expected lines):
 
-- **`DK-C1`** = DK1a, DK1b, DK2, DK3. Branch `task/dk-c1`, draft pull request 140. Its landing notes: `tracker/phase-4/notes/DK-C1.md`.
-- **`DK-C1b`** = DK4, DK5. Branch `task/dk-c1b`, made from the head of `task/dk-c1` (`git worktree add .claude/worktrees/dk-c1b -b task/dk-c1b task/dk-c1`), commit titles `DK-C1b: DK4, ...`, draft pull request 147 with `task/dk-c1` as its base (when 140 has landed: rebase over `phase-4` and give it that base), its own landing notes `tracker/phase-4/notes/DK-C1b.md`. This file goes on for both.
+- **`DK-C1`** = DK1a, DK1b, DK2, DK3. Landed on `phase-4` as one commit (pull request 140). Its landing notes: `tracker/phase-4/notes/DK-C1.md`.
+- **`DK-C1b`** = DK4, DK5. Branch `task/dk-c1b`, rebased once over `phase-4` when `DK-C1` had landed; commit titles `DK-C1b: DK4, ...`; draft pull request 147 into `phase-4`; its own landing notes `tracker/phase-4/notes/DK-C1b.md`, which also name the hosted runs of its last heads. This file goes on for both.
 
 | Task | State |
 |---|---|
@@ -19,22 +19,25 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 | the rebase | done over `phase-4` at the fold after W26d2 and W45; the commit `DK1a-fix` makes one comment true of the engine as W26d2 left it (below) |
 | the check point | reported; the coordinator's answers are in this file where they belong (the exception of rule 3, the table of bounds, the sizes, the 20 s) |
 | the second reader | said **holds** at its second look; at the first, **broken** for one thing, a note that could be over before it was drawn (under DK3 below): repaired, red first. The reader's comment is on pull request 140. What of it is done here, and what is left for DK4, DK5 and DK27, is in "What the second reader found" below |
-| `DK-C1` | with the coordinator, who lands it (`tools/land.ps1 -Task DK-C1`). When it has landed, `task/dk-c1b` is rebased over `phase-4` once (`git rebase --onto origin/phase-4 <the last head of task/dk-c1> task/dk-c1b`) and pull request 147 gets that base |
-| DK4 | three commits on `task/dk-c1b`, pushed: the files where the plan has them (a move); the views in the form `fn(&Model, &mut Ui, &mut Vec<Message>)` with the shell as `app.rs` and tests that run frames; the six recorded pictures, drawn without a window. The third was checked on Linux in the gate's container before the push (format, lints, and the picture test green, and red with a label changed); its hosted run is named under DK4 below once it has ended. The branch `task/dk-c1b-wip` is what the builder before left and is no longer needed |
-| DK5 | **begun, not pushed:** `desktop/clippy.toml` and the lint are written in the worktree. Next: the functions the lint names are split; the tests of files over 250 lines go beside them; `tests/rules.rs` gets the rules of sections 4 and 5; the two steps of chunk 1 leave `desktop.yml`; the README gets "How the code is arranged". What it must do beyond the plan is under "What the second reader found" and "Left undone" |
+| `DK-C1` | landed |
+| DK4 | done, three commits: the files where the plan has them (a move); the views in the form `fn(&Model, &mut Ui, &mut Vec<Message>)` with the shell as `app.rs` and tests that run frames; the six recorded pictures, drawn without a window. Hosted green on both systems and for every commit (`desktop` 53098702684, `ci` 53098702710), with the six pictures of the script equal to the base's for the last time |
+| DK5 | done as the plan lists it, one commit and one repair (`DK5-fix`, a test of `process.rs` that depended on timing). **Stopped there for its size:** left are four tests of old faults in the engine's thread and the line "Versions" of the panel's picture (under "Left undone") |
 
 **What a newcomer would get wrong:**
 
-1. **The size rule, as the coordinator restated it:** the stop is at twice the expected lines of *code and documents*, without tests and without the workflow. Tests and the workflow are reported beside it and do not stop the work.
+1. **The size rule.** For `DK-C1` the coordinator counted code and documents, without tests and without the workflow; for `DK-C1b` tests were counted in. Ask which holds before the first commit, and count at each commit: the plan's sizes for chunk 1 were low by two to four times in every task.
 2. **The plan's lists of files leave things out.** Expect, in every task: the workflow (`.github/workflows/desktop.yml`), `desktop/README.md`, `desktop/tests/rules.rs`, the scripts under `desktop/scripts/`, and test helpers in `engine/tests.rs`. DK1a's list did not name `worker.rs`, `window.rs`, `window/bars.rs`, `middle.rs`, `panel.rs`, `says.rs` and `query.rs`, all of which a refusal by its code had to reach.
-3. **A repair of a pushed commit is a new commit** (`DK-C1: DK1b-fix, ...`), never a rewrite. A commit whose hosted run is red on purpose is titled `DK-C1, red: ...`, and the job `every commit` of `desktop.yml` knows such a title: it builds and lints the commit and lets it off its tests, names it in a warning with the tests that fail (or "its tests pass here"), and counts it apart in its last line. The head of a pull request is never let off, whatever its title. No file names a commit of the branch by its id: a rebase and the landing change the ids. **No later commit may have a title that begins `DK-C1: DK1b`:** the pictures' other side is found by that title (below), and such a commit would hide whatever DK2 and DK3 changed. A repair is named after the newest task it touches.
+3. **A repair of a pushed commit is a new commit** (`DK-C1b: DK5-fix, ...`), never a rewrite, and it is named after the newest task it touches. A commit whose hosted run is red on purpose is titled `<task>, red: ...`, and the job `every commit` of `desktop.yml` knows such a title: it builds and lints the commit and lets it off its tests, names it in a warning with the tests that fail (or "its tests pass here"), and counts it apart in its last line. The head of a pull request is never let off, whatever its title. No file names a commit of the branch by its id: a rebase and the landing change the ids.
 4. **Each push of the branch cancels the `desktop.yml` run before it** (its concurrency group). Let a run end before the next push if its result is wanted.
-5. **Builds on the owner's machine go through `tools/slot.ps1`** and wait in a queue; nothing under `desktop/src` may be edited while a check of it waits or runs, since `tests/rules.rs` reads the files when it runs. No window is opened on the owner's screen: the pictures are played on the hosted Windows machine only.
+5. **Builds on the owner's machine go through `tools/slot.ps1`** and wait in a queue; nothing under `desktop/` may be edited while a check of it waits or runs, since `tests/rules.rs` reads the files when it runs. No window is opened on the owner's screen, and since DK5 none on a hosted machine either: the views are checked by the recorded pictures, which need no window.
 6. **The window's lints deny `unwrap`, `expect`, `panic` in tests too:** tests return `Result` and use `assert!`.
 7. **egui follows every frame that is asked for at once with one more of its own** (`request_repaint` counts two). A test that says "the frame after asked for no other" is wrong by one frame; `app/tests.rs` steps over it by name.
-8. **One build folder serves both worktrees:** `CARGO_TARGET_DIR` set to the `target` of `dk-c1` when `dk-c1b` is checked, for the disk's sake.
+8. **The window is checked on Linux in the gate's container,** where the build is warm and the owner's Windows session is left alone: the image `ifs-bench:tools`, the worktree mounted read-only at `/src`, the volume `ifs-build` with a build folder for the worktree (`CARGO_TARGET_DIR`), as `tools/gate.ps1` starts it, and `cargo fmt --check`, clippy and `cargo test` in `/src/desktop`. `cargo fmt` itself runs on the host. Windows is checked by the hosted job. A fault is planted by changing a file on the host and running the built test program in the container again; `tests/rules.rs` needs no rebuild for that, since it reads the files when it runs.
+9. **The rules test reads text.** A forbidden name in a comment at the end of a line of code turns it red; say it another way. Code that stands after a module of tests in the same file is read like any other. An exception that is needed no more turns it red too: take its entry out of `APART` and its row out of the README.
 
-## How the hosted pictures are played
+## How the script's pictures are played
+
+**Since DK5 no step of `desktop.yml` plays them:** the views are checked by the recorded pictures (under DK4). What follows is how the script was played from DK1b to DK4, and how it is played by hand for what only a real window shows. Its step of the workflow is in the history of `desktop.yml`, before the commit of DK5.
 
 - `desktop/tests/same_pictures.rs` has two tests that a usual run leaves out (`--ignored`): `the_six_states_are_played` makes a tree of made-up names with fixed times in a temporary folder, starts the built window twice with `--script` (`scripts/no-folder.script`, then `scripts/six-states.script` with an engine of its own) and writes six PNG files into the folder named by `KOJAST_PICTURES`; `the_pictures_of_the_two_folders_are_the_same` compares that folder with `KOJAST_PICTURES_BEFORE` pixel by pixel and says where the first difference is.
 - **The hosted Windows machine opens a window** and plays all six in about seven seconds. The Linux job does not play them (no display was tried).
@@ -57,7 +60,7 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 | `move_by`, `act`, `ask_for_more`, the timing of a list's first frame | `update/results.rs` |
 | `toggle_panel`, Esc's ladder, the note, the attention | `update/screen.rs` |
 | `keys`, and the keys' text on the help page | `keys.rs` |
-| the tests of `window.rs` | `window/tests.rs`, since DK4 `app/tests.rs` (frames of the whole window) and `view/tests.rs` (what the views draw and say) |
+| the tests of `window.rs` | `window/tests.rs`, since DK4 `app/tests.rs` (frames of the whole window) and `view/tests.rs` (what the views draw and say, and the recorded pictures) |
 | **DK4:** `window.rs` | `app.rs` |
 | `window/bars.rs` | `view/top.rs` (the search box's bar), `view/status_bar.rs`, `view/help.rs` |
 | `window/middle.rs` | `view/pages.rs` (what stands in the list's place) |
@@ -69,18 +72,20 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 | `Window::draw` | `view::draw` in `view.rs` |
 | the thread's start and its end in `Window::new` and `on_exit` | `engine::start`, `engine::wait_for` |
 | `table::Act`, `table::Scroll` | `message::Act`, `model::Scroll` |
+| **DK5:** the tests inside `query.rs`, `listing.rs`, `format.rs`, `says.rs`, `keys.rs`, `script.rs`, `view/list.rs`, `engine/link/own.rs` | beside each, in `query/tests.rs` and so on, unchanged |
+| `Player::step` (120 lines) | `Player::step`, `Player::waits`, and the functions `hands_of` and `asked_by` in `script/player.rs` |
 
 `app.rs` is the shell: it holds the model, the ends of the channels, the script's player, and a frame (`App::frame`: `hear`, then `view::draw`, then the views' messages to the update). A view has the form `fn(&Model, &mut Ui, &mut Vec<Message>)`: it reads `model...` and pushes what the person did into `out`. The table of modules is in the head of `main.rs`; the README has none (DK5 adds "How the code is arranged" there).
 
 ## How to add
 
-**A message.** (1) A variant of `Message` in `message.rs`, named for what happened. (2) An arm in `update.rs` that hands it to a function under `update/`, which takes the parts of the model it changes by name and returns `Vec<Effect>`. (3) A test in `update/tests.rs`: a model made by hand (`model()`, `with_rows(n)`), the message, then what the model holds and which effects came back. (4) Whoever saw it happen says it: a view pushes it into `out`, `keys.rs` gives it as a row's message, the shell sends it in `App::hear`. (4a) A view that says something in every frame keeps the window from sleeping: say it once, and let the model hold that it was said (as `Results.in_view` does for `RowsInView`, and `Screen.box_selects` for `BoxSelects`); `the_list_says_what_it_drew_once_and_no_view_speaks_in_a_quiet_frame` is red otherwise. (5) `tests/rules.rs` is red if the function takes `&mut Model`.
+**A message.** (1) A variant of `Message` in `message.rs`, named for what happened. (2) An arm in `update.rs` that hands it to a function under `update/`, which takes the parts of the model it changes by name and returns `Vec<Effect>`. (3) A test in `update/tests.rs`: a model made by hand (`model()`, `with_rows(n)`), the message, then what the model holds and which effects came back. (4) Whoever saw it happen says it: a view pushes it into `out`, `keys.rs` gives it as a row's message, the shell sends it in `App::hear`. (4a) A view that says something in every frame keeps the window from sleeping: say it once, and let the model hold that it was said (as `Results.in_view` does for `RowsInView`, and `Screen.box_selects` for `BoxSelects`); `the_list_says_what_it_drew_once_and_no_view_speaks_in_a_quiet_frame` is red otherwise. (5) `tests/rules.rs` is red if the function names the type `Model` at all, and if no test in `update/tests.rs` names `Message::<the variant>`.
 
 **An effect.** (1) A variant of `Effect` in `message.rs`: something done outside, with what it needs. (2) An arm in `App::carry_out` (`app.rs`) that does it. (3) If it can fail, the failure comes back as a message through `App::say`, which gives it the moment it is known (as `handed` does for a file that could not be opened). (4) The update's test compares the returned effects, so `Effect` stays `PartialEq`. (5) No effect reads the model.
 
 **A key.** (1) A row of `KEYS` in `keys.rs`: the chord, whether it needs a list, what it does (a message or steps), and its two texts for the help page. (2) If its entry is new on the page, its keys as written go into `LINES`, on the line they share. (3) Rows are looked for in the table's order, a key with something held down before the same key alone. (4) `every_key_has_its_line_in_the_help_and_no_key_is_bound_twice` is red otherwise. (5) The README's table of keys is by hand, still.
 
-**A picture of the script** (DK4's third commit records six in the repository, drawn without a window; DK5 takes the script's step out of the workflow). (1) A `shot NAME.png` in `desktop/scripts/six-states.script`, after `answer` and `wait 400`. (2) Its name in `PICTURES` of `tests/same_pictures.rs`. (3) Only made-up names in it: the tree is `FILES` in that file. (4) The hosted Windows job plays it. (5) Two plays must give the same pixels, so see "what made two plays differ" above.
+**A picture.** (1) A state in `states()` of `view/tests.rs`, reached by what an engine tells (`list_from`, `seen_from`, with lines as the engine writes them) and by messages, after `Message::Steady`. (2) Its name there; only made-up names in it (`TREE`). (3) `KOJAST_RECORD_PICTURES=DIR cargo test each_designed_state` writes what is drawn into `DIR`: look at it, then put it into `desktop/tests/pictures/`. A picture that shows a path joined by the system needs one for each separator, as the list's has (`LISTS`): the second is recorded on the other system, and the gate's container is the Linux one. (4) The test is red for a picture in the folder that no state draws. (5) What a real window alone shows (the pointer, the focus, a fade) is a `shot` in `desktop/scripts/six-states.script`, played by hand.
 
 ## Each task
 
@@ -164,8 +169,61 @@ Three commits. The first is a move only (the table above; the six pictures of th
   - **Seven pictures for six states** (the coordinator's decision): five are the same pixels on Linux as on Windows and are compared on both. The list's is recorded twice, `2-list-backslash.png` and `2-list-slash.png`, each compared only where that separator is the system's (`LIST` in `view/tests.rs`). The reason is in a view: the bottom bar shows the whole path of the picked row, and `picked_line` in `view/status_bar.rs` joins the root and the row with `Path::join`, so the separator is the system's and no text of the test's model. The two differ in 266 pixels, all in that path. Not the plan's fallback of comparing on Linux only.
   - **To record:** `KOJAST_RECORD_PICTURES=DIR cargo test each_designed_state` writes what is drawn into `DIR` and compares nothing. The Windows pictures were recorded by the builder before, on Windows; `2-list-slash.png` in the gate's container (`ifs-bench:tools`, the build folder `target-dk-c1b-desktop` of the volume `ifs-build`, the worktree mounted read-only and a folder outside the repository for the pictures). The five others drawn there were byte for byte the recorded files. All seven were looked at: made-up names only.
   - **Seen red:** without `2-list-slash.png` in the folder, on Linux, for that reason alone; and with "Index." for "Index" in the bottom bar, in all six pictures of that system (233 to 1,267 pixels each, all in the bottom bar).
-  - **The panel's picture shows the program's version** ("window 0.2.0-dev ..."), so it must be recorded again at every change of version, unless DK5 makes that line a steady figure (below, under DK5).
-  - **The rough figure** is taken by a step of `desktop.yml` on the hosted Windows machine ("Key to screen, as it was and now"): the script of the six states is played five times as the window was at the pull request's base and five times as it is, both in debug builds, each play with `--timing-log` (`KOJAST_TIMING_LOG` of `tests/same_pictures.rs`), and the lines `shown` are gathered. Nothing is timed on the owner's machine. DK5 takes the step out. The figures are below once the run has ended.
+  - **The panel's picture shows the program's version** ("window 0.2.0-dev ..."), so `4-panel.png` must be recorded again at every change of version. Not changed here ("Left undone").
+  - **The rough figure** [measured, rough]. A step of `desktop.yml` on the hosted Windows machine played the script of the six states five times as the window was at the pull request's base (`phase-4` with DK1a to DK3) and five times with DK4, both in debug builds, each play with `--timing-log` (`KOJAST_TIMING_LOG` of `tests/same_pictures.rs`), and gathered the lines `shown`: 105 lists on each side, run 53098702684. Nothing was timed on the owner's machine. DK5 took the step out.
+
+    | From key to screen | Before DK4 | With DK4 |
+    |---|---|---|
+    | The tenth fastest of 105 | 7.1 ms | 4.4 ms |
+    | The quarter | 9.1 ms | 6.3 ms |
+    | The median | 17.5 ms | 14.7 ms |
+    | The slowest | 87 ms | 78 ms |
+
+    Not worse, so no cause had to be named. What it does not say: anything of a release build, of the owner's machine, or of one side against the other to within a few milliseconds; the side "before" was played first.
+  - **One test and its line, for the pictures:** `each_designed_state_draws_its_recorded_picture` guards every line a view draws; the one tried was the label `"Index"` in `show` of `view/status_bar.rs`.
+  - **The size of DK4:** code and documents +2,040 -1,609 (of that the first commit, a move, +769 -501), tests +764 -182, against 550 expected.
+
+### DK5: the rules, checked
+
+- **The lint.** `desktop/clippy.toml` sets 60 lines and `Cargo.toml` denies `clippy::too_many_lines`. It named four functions, each seen red by it before its split: `Player::step` (120 lines; now `step`, `waits`, `hands_of`, `asked_by`), `script::step` (65; the steps with numbers of a place are `pointed`), and two tests (`a_real_engine_answers_the_windows_questions`, whose searches are `the_searches_are_answered`; `steady_draws_a_fixed_word_for_what_changes`, whose model is `with_figures`). What a script does is unchanged; the tests of `script.rs` and of the player are as they were.
+- **The tests beside.** Rule 1 is read as: a file of over 250 lines in all holds no tests. Eight files had them (the table of files above); 1,094 lines moved, unchanged but for their indent.
+- **`tests/rules.rs`, seven tests.** Each shows its rule a made-up fault beside what it finds in the files.
+
+  | Test | Rules |
+  |---|---|
+  | `the_kinds_of_code_are_kept_apart` | One table, `APART`, of what the files of a kind may not name: rules 4, 6, 7 and 9, B1, B5 to B7. A name is looked for with and without its path, so `&mut crate::model::Model` is `&mut Model`. Under `update/` the type `Model` may not be named at all (the old test `no_function_under_update_takes_the_whole_model` is this row now). The exceptions of section 5 are the `but` of a row |
+  | `no_file_is_long_and_a_long_one_has_its_tests_beside_it` | Rule 1 |
+  | `no_struct_has_over_twelve_fields` | Rule 3, from DK3 |
+  | `every_message_is_named_in_a_test_of_the_update` | Rule 5: each variant of `Message` is named in `update/tests.rs` |
+  | `what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds` | Rule 8, as the coordinator asked: a field of the model that is a `Vec`, a map, a set or a queue has a row in the table of `model.rs`; every row names a field that exists, and a constant that exists if it names one |
+  | `the_manifests_keep_the_window_and_the_product_apart` | Rule 2's lint is denied with its threshold; rule 10, a crate has its row in the README; B1, the one crate by path is `kojast`; B2, the root manifest and `crates/` do not name `desktop` |
+  | `the_window_has_no_protocol_number_of_its_own` | From DK1a |
+
+  Rule 11 is the picture test. B5's "the search line is the library's" and B8 are tests that were there: `a_question_is_the_line_of_version_1`, `every_place_of_every_word_is_marked_once` (`query/tests.rs`), `rows_as_sent_keep_their_order` (`listing/tests.rs`). The README's "How the code is arranged" has every rule with what fails, and the exceptions with their tasks.
+- **Decided:**
+  - An exception that is needed no more is red (the file no longer names what it is let off for), and so is a place in the table that is no file. So the list only shrinks, as the plan wants.
+  - B6 looks for the definitions `fn words`, `fn hints` and `fn arranged` outside `query.rs`, `listing.rs` and `engine/fetch.rs`. Not for `parts` and `quoted`: `format.rs` has functions of those names that take a path apart, not a question. DK25 and DK26 take the exceptions out; then the row has no `but`.
+  - Rule 7 is read as: nothing under `update` names a version or `PROTOCOL`. That the window applies no filter and fakes no form cannot be read from text.
+  - The names the model and the update may not use are spelled both ways (`std::fs` and `fs::`, `std::process` and `Command`), since `use std::{fs}` hides the first.
+- **Each rule shown its fault in the files** (on Linux in the gate's container: one fault planted in the worktree, the built test program run again, the file put back). Every row was red in the test named, and the first row green:
+
+  | Planted | Red |
+  |---|---|
+  | nothing | none, 7 of 7 green |
+  | a new file of 401 lines; 251 lines in `pace.rs`, which holds its tests | `no_file_is_long_and_a_long_one_has_its_tests_beside_it` |
+  | a struct of 13 fields in `model/screen.rs` | `no_struct_has_over_twelve_fields` |
+  | a view that takes `&mut Model` (`view/help.rs`); a second `impl egui_cpu::App` (`view.rs`); `use kojast_core::Index;` and a second reader of the engine's lines (`engine/fetch.rs`); `model: &mut crate::model::Model` under `update/`; the clock read in `update/results.rs`; a version read in `update/news.rs`; a key read in `view/pages.rs`; `Wish` and a channel in `view/top.rs`; `unsafe` in `process.rs`; the status line no longer written by hand in `engine/status.rs`, which makes its exception stale | `the_kinds_of_code_are_kept_apart` |
+  | a message `MadeUp` with no test | `every_message_is_named_in_a_test_of_the_update` |
+  | a field `history: Vec<String>` in `model/screen.rs`; a row of the table that names `screen.notes` | `what_the_model_holds_many_of_has_a_row_in_the_table_of_bounds` |
+  | a crate `image` without a row; `kojast-core` taken by its path; the lint set to `allow` | `the_manifests_keep_the_window_and_the_product_apart` |
+  | `const PROTOCOL: u32 = 1;` in `engine/link.rs` | `the_window_has_no_protocol_number_of_its_own` |
+  | a function of over 60 lines (the four that were there) | the lint |
+
+  **Two were green at first.** The struct was planted without the line that closes it: a fault of the planting. The `unsafe` was planted at the end of `process.rs`, after its module of tests, and the rules read a file only up to such a module: **a hole, repaired before the push** (`outside_tests` takes the module out and keeps what follows; the made-up fault is in the test of rule 1). **Not planted in the files:** B2, since the root manifest and `crates/` are not this task's; it sees `"desktop"` in a made-up line of members.
+- **One test and its line:** `the_kinds_of_code_are_kept_apart` guards `|| names(&short, what)` in `Apart::found_in` (`tests/rules.rs`): without it the made-up view that takes `&mut model::Model` passes. In the code itself any row of the table above does.
+- **`DK5-fix`: a test of `process.rs` that depended on timing.** `this_process_and_a_child_say_what_they_use` asked the system about a child at the moment it was started, and was red 3 times of 6 in the gate's container (0 bytes resident, 0 private); never on a hosted machine. Now the child says a line first (`sh -c "echo ready; read line"`, `cmd /c "echo ready& set /p line="`) and is asked then: 20 of 20 green in the container. Why a process just started reads as 0 there was not followed further than that.
+- **Differs from the plan:** nothing in what it does. The step of DK1b left `desktop.yml` together with the step of the rough figure. `tests/same_pictures.rs` and the scripts stay, played by hand.
+- **The size of DK5:** code and documents +211 -1,224, tests +1,589 -43 with 1,094 of them moved (so 495 new, 470 of them `tests/rules.rs`), the workflow +2 -62, against 250 expected. Past twice with the tests counted in, so it stopped at this green state.
 
 ## What the second reader found
 
@@ -184,7 +242,7 @@ Their comment on pull request 140 says it whole. **Sound, by the reader:** DK2 i
   | a start keeps the refusal | `a_start_after_an_engine_that_refused_and_ended_has_no_refusal` |
 
 - **For DK4** (the coordinator's decision), **done there:** **a test that runs a frame.** Before it `Window::ui` could lose the news, the keys, `FrameBegan` or `FrameDrawn`, or read the keys as if there were always a list, and a view could leave out `TextChanged` or `RowsInView`, and every local test stayed green. The hosted pictures would catch lost news, lost typing and a lost F1; not Enter, Ctrl+C, the arrows, a missing `RowsInView` or the timing messages, which the script does not use.
-- **For DK5:** the rule on the whole model looks for the text `&mut Model`, and `model: &mut crate::model::Model` passes: look for the type's name after `&mut`, whatever its path. And the faults outside `update/` that stay green: `busy` asked again though a newer search waits (`engine/fetch.rs`); a line without its end accepted from the window's own engine (`engine/link/talk.rs`); in the worker, what is known of the last list lost after a refusal, early wishes not taken first, `More` beside a search.
+- **For DK5, done there:** the rule on the whole model looked for the text `&mut Model`, and `model: &mut crate::model::Model` passed: now no file under `update/` may name the type at all, by whatever path. **And the faults outside `update/` that stayed green:** a line without its end accepted from the window's own engine (`engine/link/talk.rs`) has its test, `a_line_without_its_end_is_no_answer`, seen red with that check taken out of `Talk::line` (a cut line was then given as an answer). **Four have none yet,** for no reason but the size of DK5: `busy` asked again though a newer search waits (`is_overtaken` in `engine/fetch.rs`); and in `engine/worker.rs` what is known of the last list lost after a refusal (`now.or(held.made.take())`), early wishes not taken first (the first arm of `gather`), `More` beside a search (`self.list.is_none()` in `Turn::take`). Each is a test of some thirty lines with `fake` of `engine/tests.rs`.
 - **Two things a newcomer stumbled on, both gone with DK4:** whether the key for copying was pressed goes round the messages as a flag (`copies`, from `keys::read` into the views); and `window/middle.rs` reads Enter for the folder's field, while `keys.rs` says no key is read elsewhere (rule 6).
 - **Two differences of DK3 that were not named before** (neither can hurt, says the reader): Ctrl+Shift+C with Enter or Ctrl+Enter in one frame both act (before, only the opening); a search is wished at each change and not once after the drawing, so two changes in one frame give two wishes (the thread keeps the newest), and `More` can follow a `Search` where it came before it.
 
@@ -196,9 +254,10 @@ Their comment on pull request 140 says it whole. **Sound, by the reader:** DK2 i
 
 - **The deadline of a question to a served engine goes to the typed client.** Today the window waits 20 s (`PATIENCE` in `engine/link.rs`) and says "a question went without an answer" when that runs out. Since W26d2 the engine has no bound on the making of rows after the first byte, so 20 s is the window's own figure and no longer the sum of the engine's. Whatever the client does then: what the window shows when a served answer takes longer than it waits must be an honest error, never something that looks whole. The figure is not to be changed before that (the coordinator's decision).
 
-## Left undone, and for DK4 and DK5
+## Left undone
 
-- Functions over 60 lines: `Player::step` (`script/player.rs`, about 128) and `script::step`; DK5 sets the threshold in `desktop/clippy.toml`, splits them and whatever else the lint then names. No file under `desktop/src` has over 400 lines outside its tests any more. Files of over 250 lines that still have their tests inside (`format.rs`, `listing.rs`, `query.rs`, `says.rs`, `keys.rs`, `script.rs`, and whatever else DK5's rule then names): DK5 moves those tests beside.
+- **Four tests of old faults in the engine's thread** (above, "For DK5"; X-DK-C1b-2 in `tracker/phase-4/notes/DK-C1b.md`).
+- **The line "Versions" of the panel** shows the program's version, so `4-panel.png` is recorded again at every change of version, or the picture test is red. Proposed: make the line a steady figure (`measured` in `view/panel.rs`) and record the picture once more.
 - The views still read the clock in four places (whether a note still stays, the line "has not answered for n s", the age of the list, how long the engine has been recovering): each is steady under `Steady`, so the recorded pictures do not need the time; a view that is told the time is not built.
-- The README has no table of modules (it is in the head of `main.rs`, rewritten by DK4); DK5 adds "How the code is arranged". The README's table of keys is by hand.
-- The row menu in `view/list.rs` writes the names of keys itself ("Ctrl+Enter"): DK15 builds the menu from one table.
+- The README's table of keys is by hand. The row menu in `view/list.rs` writes the names of keys itself ("Ctrl+Enter"): DK15 builds the menu from one table.
+- `tests/same_pictures.rs` and the two scripts are run by nobody now. They are kept for what only a real window shows; a later chunk that changes what the script can do should play them once on a hosted Windows machine.
