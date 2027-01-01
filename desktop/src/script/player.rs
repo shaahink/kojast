@@ -40,6 +40,8 @@ pub struct Player {
     steps: Vec<Step>,
     at: usize,
     began: Instant,
+    /// How often it was started again by its rounds.
+    rounds: u64,
     /// What is left of a text that is typed a character at a time.
     typing: VecDeque<char>,
     waits_until: Option<Instant>,
@@ -69,6 +71,7 @@ impl Player {
             steps,
             at: 0,
             began: Instant::now(),
+            rounds: 0,
             typing: VecDeque::new(),
             waits_until: None,
             waits_for_answer: false,
@@ -169,6 +172,12 @@ impl Player {
                 }
                 Step::Repeat(seconds) => {
                     if self.began.elapsed() < Duration::from_secs(seconds) {
+                        self.at = 0;
+                    }
+                }
+                Step::Rounds(most) => {
+                    self.rounds += 1;
+                    if self.rounds < most {
                         self.at = 0;
                     }
                 }
@@ -337,3 +346,6 @@ fn with_ctrl() -> Modifiers {
         ..Modifiers::NONE
     }
 }
+
+#[cfg(test)]
+mod tests;

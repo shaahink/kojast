@@ -22,6 +22,8 @@
 //! show            shows it again, as the icon and the key from anywhere do
 //! repeat SECONDS  starts again from the first line, until so many seconds have passed
 //!                 since the script began; then goes on with the next line
+//! rounds N        starts again from the first line, until the script was played N times;
+//!                 then goes on with the next line
 //! shot FILE       writes what the window draws to FILE, as a PNG picture
 //! steady          from here on, draws what differs from run to run as one fixed word (what
 //!                 something took, memory, processor time, the number of a process, the
@@ -110,6 +112,8 @@ pub enum Step {
     Show,
     /// Start again until so many seconds have passed.
     Repeat(u64),
+    /// Start again until the script was played so many times.
+    Rounds(u64),
     /// Turn the wheel with the pointer at this place; fewer than no lines moves down.
     Wheel {
         /// Across and down.
@@ -185,6 +189,7 @@ fn step(line: &str) -> Result<Step, String> {
         "hide" => alone(Step::Hide),
         "show" => alone(Step::Show),
         "repeat" => Ok(Step::Repeat(number("seconds")?)),
+        "rounds" => Ok(Step::Rounds(number("rounds")?)),
         "shot" => Ok(Step::Shot(text()?)),
         "steady" => alone(Step::Steady),
         "wheel" | "click" | "rightclick" => pointed(word, value),
