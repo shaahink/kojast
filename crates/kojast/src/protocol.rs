@@ -504,6 +504,12 @@ pub struct Report {
     pub(crate) version: Option<String>,
     #[serde(default)]
     pub(crate) protocol: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) process: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scan_began: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scan_ms: Option<u64>,
 }
 
 impl Report {
@@ -541,6 +547,24 @@ impl Report {
     /// The version of the protocol that the engine speaks. `None` as for the version.
     pub fn protocol(&self) -> Option<u32> {
         self.protocol
+    }
+
+    /// The number of the engine's process on its system. `None` from an engine that does not
+    /// say it: those before DK-E6.
+    pub fn process(&self) -> Option<u32> {
+        self.process
+    }
+
+    /// When the engine began its first scan, in seconds since 1970 UTC. `None` as for the
+    /// process, and in the first moment of an engine, before it has published a state.
+    pub fn scan_began(&self) -> Option<i64> {
+        self.scan_began
+    }
+
+    /// How long the first scan took, in milliseconds: until the first state in which
+    /// everything was listed. `None` while it runs, and as for the process.
+    pub fn scan_ms(&self) -> Option<u64> {
+        self.scan_ms
     }
 }
 
@@ -1000,6 +1024,9 @@ mod tests {
             lost: 4,
             version: Some(VERSION.into()),
             protocol: Some(PROTOCOL),
+            process: None,
+            scan_began: None,
+            scan_ms: None,
         };
         let line = to_line(&report, usize::MAX, "")?;
         assert_eq!(error_in(&line)?, None);

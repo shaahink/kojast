@@ -592,6 +592,37 @@ fn status_prints_the_state_the_entries_and_the_version() -> TestResult {
     Ok(())
 }
 
+fn unix_now() -> Fallible<i64> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    Ok(i64::try_from(now.as_secs())?)
+}
+
+/// DK-E6. The process is the one this test started.
+#[test]
+fn status_names_the_engines_process_and_the_times_of_its_scan() -> TestResult {
+    let home = Home::new()?;
+    let one = home.path("one");
+    let before = unix_now()?;
+    let mut engine = home.serve(&one)?;
+    engine.assert_serves();
+    engine.settle(&one)?;
+    let process = engine.child.id();
+    let output = home.status(Some(&one), &["--json"])?;
+    assert_said(&output, 0, &[]);
+    let theirs: Value = serde_json::from_slice(&output.stdout)?;
+    for status in [&theirs, &engine.tell("status")?] {
+        assert_eq!(status["process"], process, "{status}");
+        let began = status["scan_began"].as_i64().ok_or("no scan_began")?;
+        assert!((before..=unix_now()?).contains(&began), "{status}");
+        let took = status["scan_ms"].as_u64().ok_or("no scan_ms")?;
+        assert!(took < 60_000, "{status}");
+    }
+    let output = home.status(Some(&one), &[])?;
+    let named = format!("process {process}");
+    assert_said(&output, 0, &[&named, "first scan: began ", ", took "]);
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn without_a_folder_of_the_user_nobody_serves_or_asks() -> TestResult {

@@ -4,6 +4,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kojast_core::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 
@@ -161,7 +162,8 @@ impl Reply {
 impl Report {
     /// The status of the index of `engine` for people: its state and how many entries it has,
     /// whether anything may be missing and why, which folder it is of, how far the changes
-    /// are applied, and which program answers. Programs should use the JSON form.
+    /// are applied, and which program answers: its version, its process, and when its first
+    /// scan began, as an age by this machine's clock. Programs should use the JSON form.
     pub fn to_text(&self, engine: &Hello, hints: Hints) -> String {
         let state = format!("{:?}", self.trust.state).to_lowercase();
         let entries = if self.entries == 1 {
@@ -189,7 +191,23 @@ impl Report {
             None => "a kojast that does not name its version".into(),
         };
         let protocol = self.protocol.unwrap_or(engine.protocol);
-        text + &format!("engine: {version}, protocol {protocol}\n")
+        text += &format!("engine: {version}, protocol {protocol}");
+        if let Some(id) = self.process {
+            text += &format!(", process {id}");
+        }
+        text += "\n";
+        if let Some(began) = self.scan_began {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = now.map_or(0, |now| i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+            let age = age_text(now.saturating_sub(began));
+            text += &format!("  first scan: began {age}");
+            // While it runs nothing is said of its length: the state says `scanning`.
+            if let Some(ms) = self.scan_ms {
+                text += &format!(", took {ms} ms");
+            }
+            text += "\n";
+        }
+        text
     }
 }
 

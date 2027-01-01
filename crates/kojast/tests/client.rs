@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use denied::Denied;
 use kojast::{
@@ -187,6 +187,11 @@ fn long_names(count: usize) -> Vec<String> {
     (0..count)
         .map(|n| format!("{n}{}", "n".repeat(230)))
         .collect()
+}
+
+fn now() -> Fallible<i64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(i64::try_from(now.as_secs())?)
 }
 
 /// The builder, the first line of the engine, every method of an answer, and the line itself.
@@ -438,6 +443,24 @@ fn nine_clients_at_once_are_all_answered() -> Result<(), String> {
             let rows = rows.map_err(|_| "a client panicked")??;
             assert_eq!(rows, 10 * (301 + 301));
         }
+        Ok(())
+    })
+}
+
+/// DK-E6. The engine runs in this process.
+#[test]
+fn the_status_names_the_engines_process_and_the_times_of_its_scan() -> Result<(), String> {
+    limited(|| {
+        let home = Home::new()?;
+        let root = home.root("root", &names(3, "file"))?;
+        let before = now()?;
+        let _engine = Engine::serve(&home, &root, Bounds::default())?;
+        let report = home.client().status(0)?.read()?;
+        assert_eq!(report.process(), Some(std::process::id()));
+        let began = report.scan_began().ok_or("it does not say when")?;
+        assert!((before..=now()?).contains(&began), "{began}");
+        let took = report.scan_ms().ok_or("it does not say how long")?;
+        assert!(took < 60_000, "{took} ms for three files");
         Ok(())
     })
 }

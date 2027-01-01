@@ -15,7 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kojast_core::fault;
 use kojast_core::live::{Event, Listing, Live, Look, Work};
@@ -126,6 +126,9 @@ pub(crate) struct Watcher {
     /// How many of the changes counted in `latest` are applied and not published yet.
     applied: usize,
     published_at: Instant,
+    /// When the first scan began, by both clocks, and how long it took, in milliseconds, once
+    /// a state with everything listed was published. For `status`.
+    scan: (Option<i64>, Instant, Option<u64>),
     /// Since when the root is left alone, or when it was last asked for since then.
     root_alone_since: Option<Instant>,
     /// For what is asked of both indexes.
@@ -155,6 +158,10 @@ impl Watcher {
         let live = Live::new();
         #[cfg(feature = "shadow-mode")]
         let live = shadow::live()?;
+        // Dropped: a clock that is set before 1970. Then `status` names no time.
+        let began = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+        // Dropped: seconds beyond what the number holds, with the same end.
+        let began = began.and_then(|began| i64::try_from(began.as_secs()).ok());
         Ok(Watcher {
             root,
             feed,
@@ -164,6 +171,7 @@ impl Watcher {
             latest,
             applied: 0,
             published_at: Instant::now(),
+            scan: (began, Instant::now(), None),
             root_alone_since: None,
             #[cfg(feature = "shadow-mode")]
             searchers: Pool::new(crate::lister::usual_count())?,
@@ -261,7 +269,13 @@ impl Watcher {
         }
         self.holder.held = None;
         let applied = std::mem::take(&mut self.applied);
-        let goes_on = self.latest.publish(Snapshot::of(&self.live), applied);
+        let mut snapshot = Snapshot::of(&self.live);
+        if self.live.scanned && self.scan.2.is_none() {
+            let took = self.scan.1.elapsed().as_millis();
+            self.scan.2 = Some(u64::try_from(took).unwrap_or(u64::MAX));
+        }
+        snapshot.scan = (self.scan.0, self.scan.2);
+        let goes_on = self.latest.publish(snapshot, applied);
         self.published_at = Instant::now();
         if !goes_on {
             self.check_root()?; // If that is why, not many messages later.
@@ -2770,7 +2784,9 @@ mod tests {
         );
 
         let taken = Taken::at(Path::new("r"), 1, 9);
-        let snapshot = Snapshot::of(&live);
+        let mut snapshot = Snapshot::of(&live);
+        // Since DK-E6 a status names the process and the times of the scan, after the rest.
+        snapshot.scan = (Some(5), Some(6));
         let trust = snapshot.trust(2, query.problems, taken);
         let answer = answer_of(&live, trust, &query)?;
         let line = String::from_utf8(to_line(&answer, usize::MAX, "")?)?;
@@ -2788,8 +2804,9 @@ mod tests {
 
         let line = String::from_utf8(to_line(&snapshot.report(2, 1), usize::MAX, "")?)?;
         let expected = format!(
-            r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0,"version":"{}","protocol":1}}"#,
-            env!("CARGO_PKG_VERSION")
+            r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0,"version":"{}","protocol":1,"process":{},"scan_began":5,"scan_ms":6}}"#,
+            env!("CARGO_PKG_VERSION"),
+            std::process::id()
         );
         assert_eq!(line, expected + "\n");
 
@@ -2874,8 +2891,9 @@ mod tests {
 
         let line = String::from_utf8(to_line(&snapshot.report(0, 0), usize::MAX, "")?)?;
         let expected = format!(
-            r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0,"version":"{}","protocol":1}}"#,
-            env!("CARGO_PKG_VERSION")
+            r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0,"version":"{}","protocol":1,"process":{}}}"#,
+            env!("CARGO_PKG_VERSION"),
+            std::process::id()
         );
         assert_eq!(line, expected + "\n");
 
