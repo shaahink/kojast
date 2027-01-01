@@ -35,6 +35,8 @@ pub fn take(
         News::NoMore(why) => shown.no_more = Some(why),
         News::Unanswered(why) => {
             (shown.unanswered, shown.waiting.since) = (Some(why), None);
+            let list = shown.list.as_ref();
+            shown.is_left = list.is_some_and(|list| !sought.is_answered_by(list));
         }
         // An engine that was replaced, or that Quit ended, is no news.
         News::Ended(_) if engine.phase != Phase::Running => {}
@@ -108,6 +110,6 @@ fn list(sought: &Search, shown: &mut Results, list: Box<List>) {
         shown.waiting.since = None;
     }
     shown.words = query::words(&list.asked.text);
-    (shown.refused, shown.unanswered) = (None, None);
+    (shown.refused, shown.unanswered, shown.is_left) = (None, None, false);
     shown.list = Some(list);
 }

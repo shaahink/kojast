@@ -1,8 +1,8 @@
-//! What an engine says, read from its lines: the first line, the answer to `status`, the
-//! answer to a search, and an error in place of either. No input or output.
+//! What an engine says, read from its lines: the answer to `status`, the answer to a search,
+//! and an error in place of either. No input or output.
 //!
-//! The library has no typed client yet (task W39, in `tracker/desktop/plan.md`), so the
-//! fields are read here, and this is the one file of the window that reads a line. A field
+//! The library's client brings the line and could read it too; until the window holds the
+//! types of the library (DK27's second part), this is the one file that reads a line. A field
 //! this window does not know is passed over, and a state or reason it does not know is kept
 //! as its word and shown as that, so a newer engine of the same protocol version is not
 //! refused for saying more. A row and a problem are the library's own types, which read a
@@ -14,19 +14,6 @@ use std::path::PathBuf;
 use kojast::{Problems, Row, View};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-
-/// The first line of an engine.
-#[derive(Debug, Deserialize)]
-pub struct Hello {
-    /// The root as its user wrote it, made absolute.
-    pub watching: Shown,
-    /// The version of the protocol.
-    pub protocol: u32,
-    /// The version of the engine's program, for showing. `None` from an engine before 0.2.0,
-    /// which does not say it.
-    #[serde(default, deserialize_with = "text_if_any")]
-    pub version: Option<String>,
-}
 
 /// A field that is a text in this protocol. An engine of another protocol may give it any
 /// form, and is then refused for its number, not for this field.
@@ -249,14 +236,6 @@ pub trait Line: Sized {
     type Fields: DeserializeOwned;
     /// The line, from its fields.
     fn of(fields: Self::Fields) -> Self;
-}
-
-impl Line for Hello {
-    type Fields = Hello;
-
-    fn of(fields: Hello) -> Self {
-        fields
-    }
 }
 
 /// The fields of the answer to `status` that this window reads. The seven of `Trust` are

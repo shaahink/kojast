@@ -124,7 +124,13 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         let mut asked_again = 0;
         loop {
             let refusal = match self.ask_once(engine, want, cost)? {
-                None => return Ok(None),
+                None => {
+                    // A question that is too long to be answered is not asked again.
+                    if cause == Cause::More {
+                        wanted.limit = wanted.limit_before;
+                    }
+                    return Ok(None);
+                }
                 Some(Said::Answer(found)) => {
                     match settle(wanted.asked.order, found.rows.len(), found.total) {
                         Step::Show => return Ok(Some((found, false))),
@@ -177,7 +183,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         cost: &mut Cost,
     ) -> Result<Option<Said<Found>>, String> {
         let sent = Instant::now();
-        let answer = match engine.link.ask(&want.line()) {
+        let answer = match engine.link.search(&want.question()) {
             Ok(answer) => answer,
             Err(Lost::Ended(why)) => return Err(why),
             Err(Lost::NotNow(why)) => {

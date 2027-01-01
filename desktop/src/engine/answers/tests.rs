@@ -108,36 +108,13 @@ fn a_name_that_is_not_unicode_is_read_exactly() -> TestResult {
     let found: Found = answer(&line)?;
     assert_eq!(found.root, PathBuf::from(&odd));
     assert_eq!(found.rows[0].path, PathBuf::from(&odd));
-    let hello = format!(r#"{{"watching":{json},"resolved":{json},"protocol":1}}"#);
-    let hello: Hello = answer(&hello)?;
-    assert_eq!(hello.watching, Shown(PathBuf::from(&odd)));
     Ok(())
 }
 
+/// An engine since 0.2.0 names its version in its status; one before does not, and is read all
+/// the same.
 #[test]
-fn the_first_line_is_read() -> TestResult {
-    let line = "{\"watching\":\"made up\",\"resolved\":\"made up\",\"protocol\":2}\n";
-    let hello: Hello = answer(line)?;
-    assert_eq!(hello.watching, Shown(PathBuf::from("made up")));
-    assert_eq!(hello.protocol, 2);
-    Ok(())
-}
-
-/// An engine since 0.2.0 names its version in its first line and in its status; one
-/// before does not, and is read all the same. Another protocol may give the field any
-/// form: its number must still be read, to refuse it by that.
-#[test]
-fn the_version_of_the_first_line_is_kept() -> TestResult {
-    let line = |version: &str| {
-        format!(r#"{{"watching":"made up","resolved":"made up","protocol":1{version}}}"#)
-    };
-    let hello: Hello = answer(&line(r#","version":"0.2.0-dev""#))?;
-    assert_eq!(hello.version.as_deref(), Some("0.2.0-dev"));
-    let older: Hello = answer(&line(""))?;
-    assert_eq!((older.version, older.protocol), (None, 1));
-    let other: Hello = answer(&line(r#","version":{"major":3}"#))?;
-    assert_eq!((other.version, other.protocol), (None, 1));
-
+fn the_version_in_a_status_is_kept() -> TestResult {
     let status = |versions: &str| {
         format!(
             r#"{{"status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE},"refused_folders":{NONE},"failed_entries":{NONE},"entries":2,"marker":null,"events":0,"lost":0{versions}}}"#

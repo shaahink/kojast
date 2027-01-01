@@ -1,4 +1,4 @@
-//! What the window asks of the engine: the line of a search, how many rows it asks for and
+//! What the window asks of the engine: the question of a search, how many rows it asks for and
 //! when it asks for more, and which parts of a name a search marks. No input or output.
 //!
 //! The engine has no way to send rows from a place onward, so "more rows" is the same
@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use kojast::{Query, Sort, View};
+use kojast::{Question, Sort, View};
 
 /// The rows of a first answer: some screens of them, in under a millisecond of reading.
 pub const FIRST_ROWS: usize = 200;
@@ -33,17 +33,14 @@ pub struct Want {
 }
 
 impl Want {
-    /// The line that asks this, without its end: the bytes `kojast search` sends. It asks
-    /// for one path of each list of problems, since their counts are always there and the
-    /// lists have a question of their own.
-    pub fn line(&self) -> String {
-        kojast::request(&Query {
-            text: &self.text,
-            sort: self.sort,
-            limit: self.limit,
-            view: self.view,
-            problems: 1,
-        })
+    /// What the library's client asks. It asks for one path of each list of problems, since
+    /// their counts are always there and the lists have a question of their own.
+    pub fn question(&self) -> Question {
+        Question::new(&*self.text)
+            .sort(self.sort)
+            .limit(self.limit)
+            .view(self.view)
+            .problems(1)
     }
 }
 

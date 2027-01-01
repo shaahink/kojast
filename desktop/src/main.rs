@@ -9,7 +9,7 @@
 //! | Module | Does |
 //! |---|---|
 //! | `args.rs` | The command line |
-//! | `query.rs` | The line of a search, how many rows are asked for, what a search marks in a name, what the engine does not do with a text |
+//! | `query.rs` | The question of a search, how many rows are asked for, what a search marks in a name, what the engine does not do with a text |
 //! | `listing.rs` | The rows held, and which orders the window may give them |
 //! | `pace.rs` | How often the window asks by itself |
 //! | `health.rs` | The length of the first scan, and losses of events, told from a run of answers |
@@ -17,7 +17,7 @@
 //! | `format.rs` | Counts, sizes, times and names as text |
 //! | `script.rs`, `script/` | A script of key presses, for measuring and for pictures: its lines, the one that plays it, a picture as a file |
 //! | `process.rs`, `process/` | The memory and processor time of a process |
-//! | `engine.rs`, `engine/` | The engine's side: the thread that talks to it, the two ways to it, and what its lines say |
+//! | `engine.rs`, `engine/` | The engine's side: the thread that asks it, the way to it, and what its lines say |
 //! | `settings.rs` | What is kept from one start to the next, and its file |
 //! | `model.rs`, `model/` | What the window holds that decides what it draws: plain data in five parts |
 //! | `message.rs` | What can happen to the window, and what it then does outside itself |
