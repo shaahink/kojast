@@ -43,7 +43,7 @@ Write a drive as `C:\` without quotes: in `"C:\"` Windows takes the backslash an
 
 **What ends an engine.** Only one that Kojast started is ever ended, and it goes on through everything but these:
 
-- Quit, in the window or in the icon's menu, and `--quit` from another start. Where no window runs, `--quit` ends every engine that `engines.json` names and that still runs, and says which.
+- Quit, in the window or in the icon's menu, and `--quit` from another start. Where no window runs, `--quit` ends every engine that `engines.json` names and that still runs, and says which. That can fail: it ends with 1 if an engine still runs after it, or if it could not find out whether a window runs (then it ends nothing), and says so; else with 0. Where a window runs, 0 says only that the window was told.
 - Another folder, or another way to use an engine, chosen in the window: the engine of the one before ends, also if it was still starting.
 - "Start the engine again" in the panel: the new one takes its place.
 - Another protocol: a window that needs another version of it replaces the engine that it finds.
