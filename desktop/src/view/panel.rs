@@ -11,45 +11,42 @@ mod timings;
 use egui::{Label, RichText, Ui};
 
 use super::look;
-use crate::app::Window;
 use crate::engine::link::Whose;
 use crate::format;
 use crate::message::Message;
+use crate::model::Model;
 
 /// Draws the panel.
-pub fn show(window: &mut Window, ui: &mut Ui) {
-    let mut names_all = false;
+pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 5.0;
-            engine(window, ui);
-            let Some(seen) = window.model.engine.seen.as_deref() else {
+            engine(model, ui);
+            let Some(seen) = model.engine.seen.as_deref() else {
                 ui.add_space(10.0);
-                if window.model.engine.which.is_some() {
+                if model.engine.which.is_some() {
                     ui.weak("The engine has not answered a status yet.");
                 }
-                timings::timings(window, ui);
+                timings::show(model, ui);
                 return;
             };
-            index::index(window, seen, ui);
-            names_all = problems::problems(window, seen, ui);
-            memory::memory(window, seen, ui);
-            timings::timings(window, ui);
+            index::show(model, seen, ui);
+            problems::show(model, seen, ui, out);
+            memory::show(model, seen, ui);
+            timings::show(model, ui);
         });
-    if names_all {
-        window.send(Message::AllProblemsWished);
-    }
 }
 
+/// The title of a part of the panel.
 fn title(ui: &mut Ui, text: &str) {
     ui.add_space(10.0);
     ui.strong(text);
 }
 
 /// A figure that differs from run to run, which a script can have drawn as a fixed word.
-fn measured(window: &Window, ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
-    figure(ui, name, window.model.screen.steady.figure(value), source);
+fn measured(model: &Model, ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
+    figure(ui, name, model.screen.steady.figure(value), source);
 }
 
 /// One figure: its name, its value, and on hover where it comes from.
@@ -70,14 +67,15 @@ fn figure(ui: &mut Ui, name: &str, value: impl Into<String>, source: &str) {
     });
 }
 
-fn engine(window: &Window, ui: &mut Ui) {
+/// Which engine answers, and whose it is.
+fn engine(model: &Model, ui: &mut Ui) {
     ui.strong("Engine");
-    let Some(engine) = &window.model.engine.which else {
+    let Some(engine) = &model.engine.which else {
         ui.weak("None.");
         return;
     };
     measured(
-        window,
+        model,
         ui,
         "Root",
         format::plain(&engine.root.to_string_lossy()),
@@ -86,7 +84,7 @@ fn engine(window: &Window, ui: &mut Ui) {
     match &engine.whose {
         Whose::Own { program, process } => {
             measured(
-                window,
+                model,
                 ui,
                 "Whose",
                 format!("this window's own, process {process}"),
@@ -94,7 +92,7 @@ fn engine(window: &Window, ui: &mut Ui) {
                  It ends when the window closes.",
             );
             measured(
-                window,
+                model,
                 ui,
                 "Program",
                 format::plain(&program.to_string_lossy()),

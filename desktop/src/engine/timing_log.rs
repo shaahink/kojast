@@ -18,6 +18,14 @@ impl TimingLog {
         Ok(TimingLog(Some(Mutex::new(File::create_new(path)?))))
     }
 
+    /// The file that the command line asks for, or one that writes nothing; or why the
+    /// file cannot be made.
+    pub fn at(path: Option<&Path>) -> Result<Self, String> {
+        let log = path.map(TimingLog::create).transpose();
+        let log = log.map_err(|e| format!("the timing log cannot be made: {e}"))?;
+        Ok(log.unwrap_or_default())
+    }
+
     /// Writes one line; `text` is made only if there is a file.
     pub fn line(&self, text: impl FnOnce() -> String) {
         let Some(file) = &self.0 else { return };

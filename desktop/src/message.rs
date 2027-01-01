@@ -72,7 +72,12 @@ pub enum Message {
     Picked(usize),
     /// Something is to be done with the row at this place, or with the picked one.
     Act(Act, Option<usize>),
-    /// The table drew its rows, down to this one.
+    /// The key for copying was pressed, without Shift.
+    CopyPressed,
+    /// Whether something is selected in the search box has changed.
+    BoxSelects(bool),
+    /// The table drew another list, or its rows down to another one than before, or it
+    /// scrolled to where it was asked to: the last row it laid out.
     RowsInView(Option<usize>),
     /// The line between name and folder was dragged: the name's new share of their width.
     NameShare(f32),

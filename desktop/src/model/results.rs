@@ -46,6 +46,9 @@ pub struct Results {
     pub picked: Option<usize>,
     /// Where the table goes before it is drawn next.
     pub scroll: Scroll,
+    /// What the table last said it drew: the number of its list, and the last row laid
+    /// out. The table says so again only when one of the two is another.
+    pub in_view: Option<(u64, Option<usize>)>,
     /// The list for which more rows were asked for, so that they are asked for once.
     pub more_wished: Option<u64>,
     /// What is on its way.

@@ -1,10 +1,10 @@
 //! The page of help: what the window searches and does not, and its keys.
 
-use egui::{Label, RichText};
+use egui::{Label, RichText, Ui};
 
-use crate::app::Window;
 use crate::keys;
 use crate::message::Message;
+use crate::model::Model;
 
 const SEARCHES: &str = "\
 The engine looks at names only: the last part of a path, never the folders above it.
@@ -26,15 +26,19 @@ regular expressions, or / not, filters by extension, size, date or kind, searchi
 below one folder, more than one root. Such signs are searched for as plain letters,
 and the window says so under the search box.";
 
-/// What the window searches and does not, and its keys.
-pub fn help(window: &mut Window, ctx: &egui::Context) {
+/// What the window searches and does not, and its keys: over everything else, while it
+/// is open.
+pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
+    if !model.screen.is_help_open {
+        return;
+    }
     let mut is_open = true;
     egui::Window::new("What this window searches")
         .open(&mut is_open)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
+        .show(ui.ctx(), |ui| {
             let keys = keys::help();
             for (title, text) in [
                 ("Searching", SEARCHES),
@@ -47,6 +51,6 @@ pub fn help(window: &mut Window, ctx: &egui::Context) {
             }
         });
     if !is_open {
-        window.send(Message::HelpClosed);
+        out.push(Message::HelpClosed);
     }
 }

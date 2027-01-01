@@ -7,7 +7,7 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 **The chunk is split in two** (the coordinator's decision, after DK1a came to four times its expected lines):
 
 - **`DK-C1`** = DK1a, DK1b, DK2, DK3. Branch `task/dk-c1`, draft pull request 140. Its landing notes: `tracker/phase-4/notes/DK-C1.md`.
-- **`DK-C1b`** = DK4, DK5. Branch `task/dk-c1b`, made from the head of `task/dk-c1` (`git worktree add .claude/worktrees/dk-c1b -b task/dk-c1b task/dk-c1`), commit titles `DK-C1b: DK4, ...`, its own draft pull request once `DK-C1` has landed and the branch is rebased over `phase-4`, its own landing notes `tracker/phase-4/notes/DK-C1b.md`. This file goes on for both.
+- **`DK-C1b`** = DK4, DK5. Branch `task/dk-c1b`, made from the head of `task/dk-c1` (`git worktree add .claude/worktrees/dk-c1b -b task/dk-c1b task/dk-c1`), commit titles `DK-C1b: DK4, ...`, draft pull request 147 with `task/dk-c1` as its base (when 140 has landed: rebase over `phase-4` and give it that base), its own landing notes `tracker/phase-4/notes/DK-C1b.md`. This file goes on for both.
 
 | Task | State |
 |---|---|
@@ -20,7 +20,8 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 | the check point | reported; the coordinator's answers are in this file where they belong (the exception of rule 3, the table of bounds, the sizes, the 20 s) |
 | the second reader | said **holds** at its second look; at the first, **broken** for one thing, a note that could be over before it was drawn (under DK3 below): repaired, red first. The reader's comment is on pull request 140. What of it is done here, and what is left for DK4, DK5 and DK27, is in "What the second reader found" below |
 | **Still owed for `DK-C1`** | **It cannot land yet:** a flaky step of the gate (`churn`) is repaired first, by another worker (T3-2). When that has landed on `phase-4`: rebase `task/dk-c1` over it, the hosted full gate on the last code commit (`gh workflow run ci.yml --ref task/dk-c1 -f run=full-gate`), its run into the block of `tracker/phase-4/notes/DK-C1.md`, the dry landing (`pwsh tools\land.ps1 -Task DK-C1 -DryRun` from the main checkout). After the gated commit only that notes file may change |
-| DK4, DK5 | not begun |
+| DK4 | two commits of three, pushed: the files where the plan has them (a move), and the views in the form `fn(&Model, &mut Ui, &mut Vec<Message>)` with the shell as `app.rs` and tests that run frames. **Next:** the six recorded pictures without a window (under DK4 below, "Still to do") |
+| DK5 | not begun; what it must do beyond the plan is under "What the second reader found" and "Left undone" |
 
 **What a newcomer would get wrong:**
 
@@ -30,6 +31,8 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 4. **Each push of the branch cancels the `desktop.yml` run before it** (its concurrency group). Let a run end before the next push if its result is wanted.
 5. **Builds on the owner's machine go through `tools/slot.ps1`** and wait in a queue; nothing under `desktop/src` may be edited while a check of it waits or runs, since `tests/rules.rs` reads the files when it runs. No window is opened on the owner's screen: the pictures are played on the hosted Windows machine only.
 6. **The window's lints deny `unwrap`, `expect`, `panic` in tests too:** tests return `Result` and use `assert!`.
+7. **egui follows every frame that is asked for at once with one more of its own** (`request_repaint` counts two). A test that says "the frame after asked for no other" is wrong by one frame; `app/tests.rs` steps over it by name.
+8. **One build folder serves both worktrees:** `CARGO_TARGET_DIR` set to the `target` of `dk-c1` when `dk-c1b` is checked, for the disk's sake.
 
 ## How the hosted pictures are played
 
@@ -38,8 +41,8 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 - The step of `desktop.yml` ("The six pictures, as they were and now", Windows only) makes a worktree of the other side under the runner's temporary folder, plays the six states there into the folder "before" with the build folder of the checkout (`CARGO_TARGET_DIR`), plays them at the pull request's own commit into "now", and compares.
 - **The other side is found, not named** (the coordinator's decision: the plan's "DK2's commit writes the id of DK1b's commit into the step" does not survive a rebase or the landing, which squashes). It is the pull request's base, if the base has `desktop/scripts/six-states.script`; while it has not, it is the newest commit of the pull request whose title begins `DK-C1: DK1b`, which is the repair `DK1b-fix`. So a later repair of DK1b that changes a picture on purpose becomes the other side by its title. **For `DK-C1b`** the base has the script once `DK-C1` has landed, and nothing need change. DK5 takes the step out.
 - **Seen red for a picture that differs:** the commit `DK-C1, red: ...` writes "Index." for "Index" in the bottom bar on purpose, and its hosted run (53080867431) is red in this step: the other side was found by its title, and each of the six pictures differs in 233 to 1,267 pixels, all in the bottom bar. The commit after it puts the label back.
-- **What made two plays of one commit differ** (found on the hosted machine, not by reading): the row under the system's pointer is drawn lighter, and each new window opens at another place under the pointer. From the step `steady` on, the window is told nothing of the system's pointer (`Pressed::input_hook` in `window.rs`). A note in the bottom bar stays for 2.5 s by the clock, so `steady` leaves notes out too. If a later task adds anything that is timed by the clock, moves by itself, or depends on where the window is, `steady` must cover it.
-- The text cursor does not blink (set in `window/look.rs`); the help window fades in, so the scripts wait 400 ms before a picture.
+- **What made two plays of one commit differ** (found on the hosted machine, not by reading): the row under the system's pointer is drawn lighter, and each new window opens at another place under the pointer. From the step `steady` on, the window is told nothing of the system's pointer (`Pressed::input_hook`, since DK4 in `script/hands.rs`). A note in the bottom bar stays for 2.5 s by the clock, so `steady` leaves notes out too. If a later task adds anything that is timed by the clock, moves by itself, or depends on where the window is, `steady` must cover it.
+- The text cursor does not blink (set in `view/look.rs`); the help window fades in, so the scripts wait 400 ms before a picture.
 
 ## Where each old file went
 
@@ -54,20 +57,30 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
 | `move_by`, `act`, `ask_for_more`, the timing of a list's first frame | `update/results.rs` |
 | `toggle_panel`, Esc's ladder, the note, the attention | `update/screen.rs` |
 | `keys`, and the keys' text on the help page | `keys.rs` |
-| the tests of `window.rs` | `window/tests.rs` |
+| the tests of `window.rs` | `window/tests.rs`, since DK4 `app/tests.rs` (frames of the whole window) and `view/tests.rs` (what the views draw and say) |
+| **DK4:** `window.rs` | `app.rs` |
+| `window/bars.rs` | `view/top.rs` (the search box's bar), `view/status_bar.rs`, `view/help.rs` |
+| `window/middle.rs` | `view/pages.rs` (what stands in the list's place) |
+| `window/table.rs` | `view/list.rs` |
+| `window/panel.rs` | `view/panel.rs`, `view/panel/index.rs`, `problems.rs`, `memory.rs`, `timings.rs` |
+| `window/look.rs` | `view/look.rs` |
+| `window/open.rs` | `platform/open.rs` |
+| `window/player.rs`, `window/picture.rs` | `script/player.rs`, `script/picture.rs`; the pointer kept out of a steady script: `script/hands.rs` |
+| `Window::draw` | `view::draw` in `view.rs` |
+| the thread's start and its end in `Window::new` and `on_exit` | `engine::start`, `engine::wait_for` |
 | `table::Act`, `table::Scroll` | `message::Act`, `model::Scroll` |
 
-`window.rs` is the shell: it holds the model, the ends of the channels, the script's things, and a frame. DK4 makes it `app.rs` and gives the views the form `fn(&Model, &mut Ui, &mut Vec<Message>)`; until then a view takes `&mut Window`, reads `window.model...` and calls `window.send(Message::...)`.
+`app.rs` is the shell: it holds the model, the ends of the channels, the script's player, and a frame (`App::frame`: `hear`, then `view::draw`, then the views' messages to the update). A view has the form `fn(&Model, &mut Ui, &mut Vec<Message>)`: it reads `model...` and pushes what the person did into `out`. The table of modules is in the head of `main.rs`; the README has none (DK5 adds "How the code is arranged" there).
 
 ## How to add
 
-**A message.** (1) A variant of `Message` in `message.rs`, named for what happened. (2) An arm in `update.rs` that hands it to a function under `update/`, which takes the parts of the model it changes by name and returns `Vec<Effect>`. (3) A test in `update/tests.rs`: a model made by hand (`model()`, `with_rows(n)`), the message, then what the model holds and which effects came back. (4) Whoever saw it happen sends it: a view, `keys.rs`, or the shell. (5) `tests/rules.rs` is red if the function takes `&mut Model`.
+**A message.** (1) A variant of `Message` in `message.rs`, named for what happened. (2) An arm in `update.rs` that hands it to a function under `update/`, which takes the parts of the model it changes by name and returns `Vec<Effect>`. (3) A test in `update/tests.rs`: a model made by hand (`model()`, `with_rows(n)`), the message, then what the model holds and which effects came back. (4) Whoever saw it happen says it: a view pushes it into `out`, `keys.rs` gives it as a row's message, the shell sends it in `App::hear`. (4a) A view that says something in every frame keeps the window from sleeping: say it once, and let the model hold that it was said (as `Results.in_view` does for `RowsInView`, and `Screen.box_selects` for `BoxSelects`); `the_list_says_what_it_drew_once_and_no_view_speaks_in_a_quiet_frame` is red otherwise. (5) `tests/rules.rs` is red if the function takes `&mut Model`.
 
-**An effect.** (1) A variant of `Effect` in `message.rs`: something done outside, with what it needs. (2) An arm in `Window::carry_out` (`window.rs`) that does it. (3) If it can fail, the failure comes back as a message (as `hand_over` sends `Message::Said`). (4) The update's test compares the returned effects, so `Effect` stays `PartialEq`. (5) No effect reads the model.
+**An effect.** (1) A variant of `Effect` in `message.rs`: something done outside, with what it needs. (2) An arm in `App::carry_out` (`app.rs`) that does it. (3) If it can fail, the failure comes back as a message through `App::say`, which gives it the moment it is known (as `handed` does for a file that could not be opened). (4) The update's test compares the returned effects, so `Effect` stays `PartialEq`. (5) No effect reads the model.
 
-**A key.** (1) A row of `KEYS` in `keys.rs`: the chord, whether it needs a list, what it does (a message, steps, or the copying), and its two texts for the help page. (2) If its entry is new on the page, its keys as written go into `LINES`, on the line they share. (3) Rows are looked for in the table's order, a key with something held down before the same key alone. (4) `every_key_has_its_line_in_the_help_and_no_key_is_bound_twice` is red otherwise. (5) The README's table of keys is by hand, still.
+**A key.** (1) A row of `KEYS` in `keys.rs`: the chord, whether it needs a list, what it does (a message or steps), and its two texts for the help page. (2) If its entry is new on the page, its keys as written go into `LINES`, on the line they share. (3) Rows are looked for in the table's order, a key with something held down before the same key alone. (4) `every_key_has_its_line_in_the_help_and_no_key_is_bound_twice` is red otherwise. (5) The README's table of keys is by hand, still.
 
-**A picture** (until DK4 records them in the repository). (1) A `shot NAME.png` in `desktop/scripts/six-states.script`, after `answer` and `wait 400`. (2) Its name in `PICTURES` of `tests/same_pictures.rs`. (3) Only made-up names in it: the tree is `FILES` in that file. (4) The hosted Windows job plays it. (5) Two plays must give the same pixels, so see "what made two plays differ" above.
+**A picture of the script** (DK4's third commit records six in the repository, drawn without a window; DK5 takes the script's step out of the workflow). (1) A `shot NAME.png` in `desktop/scripts/six-states.script`, after `answer` and `wait 400`. (2) Its name in `PICTURES` of `tests/same_pictures.rs`. (3) Only made-up names in it: the tree is `FILES` in that file. (4) The hosted Windows job plays it. (5) Two plays must give the same pixels, so see "what made two plays differ" above.
 
 ## Each task
 
@@ -125,6 +138,29 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first; this file s
   | the scroll | no instant: a wish that the table ends | the same, ended by `RowsInView` | equal |
   | the distance between frames, the script's waits | their own clocks in the shell | the same | equal |
 
+### DK4: views that read the model and return messages
+
+Three commits. The first is a move only (the table above; the six pictures of the script equal to the base's on the hosted machine). The second is this:
+
+- **The form:** every function under `view/` that draws takes `&Model`, and what the person did goes into `out: &mut Vec<Message>`; none takes the shell, none changes anything. `view::draw(model, ui, out)` draws the whole window. `App::frame` (`app.rs`, 245 lines) is: `hear` (what became of pictures, the news, the attention, `FrameBegan`, a script's message, the keys, each to the update), `view::draw`, then the views' messages to the update and **one more frame asked for**, since the views drew before the update ran; then `FrameDrawn`, then the script's next step.
+- **Decided:**
+  - **The key for copying is a message, `CopyPressed`,** a row of `KEYS` as every other key; the flag `copies` that went from `keys::read` into the views is gone. Whether the search box has something selected (then the key is the box's) is the model's: `Screen.box_selects`, which the box says by `BoxSelects` when it changes. `update/results.rs`, `copy_pressed`.
+  - **Enter in the field of a folder is asked through `keys::entered(ui)`,** the one key a view asks for, and it is in `keys.rs`: so rule 6 can be checked as "no key is read outside `keys.rs` and `script/`" (DK5).
+  - **The list says `RowsInView` once,** for each list (by its serial) and each last row, and while a wish to scroll is open: `Results.in_view` holds what was said. Before, it was said in every frame, which was harmless while a view sent straight to the update; now a view's message asks for a frame, so a view that always speaks would keep the window drawing for ever.
+  - **A script's commands are messages** (the plan): `Player::play(&Model, &Context)` reads the model and leaves at most one message, which `App::hear` takes in the next frame (`Player::asked`). The enum `Command` is gone. The pictures a script asks for are behind one type, `script::picture::Pictures`.
+  - **The thread of the engine is started and ended in `engine.rs`** (`engine::start` gives a `Thread` with the two ends, the stopper and the handle; `engine::wait_for`), so that `app.rs` stays under 250 lines and a test can put its own ends in their place.
+  - `TimingLog::at` gives a `Result`, and what was wrong with the file is said in the bottom bar as before. `platform/open.rs` looks at the path itself before it hands it over (`looked_at`); the shell only says what came of it.
+  - `Phase::has_engine` (`model/engine.rs`) is what decides whether the arrows and Enter are the list's.
+- **Not in the plan's list of files:** `script/hands.rs` (the plugin that keeps the system's pointer out of a steady script; it was in `window.rs`, is no view and no part of the shell); `platform.rs`; `app/tests.rs`; `engine.rs`, `engine/link.rs`, `engine/timing_log.rs`, `pace.rs` (`pace::presses`), `model/results.rs`, `model/screen.rs`, `model/engine.rs`, `message.rs`, `update.rs`, `update/results.rs`, `update/screen.rs`, `keys.rs`.
+- **Differs from today in what it does:** what a click or a typed letter does is on the screen one frame later than before (a view sent straight to the update and the views after it drew the new model; now all views draw one model, and the frame after is asked for at once); Ctrl+C in the very frame in which a selection in the box begins or ends goes by the selection of the frame before.
+- **Tests:**
+  - `app/tests.rs` runs whole frames of `App` in a context that no system shows, with the keys, clicks and news a system and an engine would give; the test holds the thread's ends of the two channels, so nothing reaches an engine. `a_click_is_seen_in_the_frame_after_it` (the plan's), `a_frame_tells_the_update_the_news_the_keys_and_what_was_drawn` (the reader's: news, `FrameBegan`, `FrameDrawn`, `RowsInView`, the arrows, typing, the frame's beginning as the time of a search), `enter_in_the_field_of_a_folder_starts_an_engine_for_it`, and the two of the notes' time.
+  - `view/tests.rs`: `the_list_says_what_it_drew_once_and_no_view_speaks_in_a_quiet_frame`, and the two that were in `window/tests.rs`.
+  - `update/tests.rs`: `the_key_for_copying_is_the_search_boxs_while_something_is_selected_there`, `what_the_table_drew_is_kept_with_the_number_of_its_list` (28 messages now, each with a test).
+  - **Sixteen faults planted one at a time, each seen by the test named for it:** in the shell, `FrameDrawn` not sent, `FrameBegan` not sent, the news dropped, the keys dropped, the frame's beginning not taken, the keys read as if there were always a list, no frame asked for after the views spoke, the views' messages dropped, a note given the frame's beginning; in the views, `TextChanged` not said, `RootChanged` not said, `RowsInView` never said, `RowsInView` always said, `BoxSelects` always said; in the update, Ctrl+C not left to the box, `in_view` not kept.
+- **One test and its line:** `a_click_is_seen_in_the_frame_after_it` guards `for message in happened { self.send(message); }` in `App::frame`.
+- **Still to do (the third commit):** the six designed states drawn without a window and compared with pictures recorded under `desktop/tests/pictures/` (`each_designed_state_draws_its_recorded_picture` in `view/tests.rs`): models made by hand from a tree of made-up names, `view::draw` three times into a plain buffer through `egui_cpu::Renderer`. To see on the hosted run: whether Linux and Windows draw the same pixels (else compared on Linux only, and the README says so). The panel's picture shows the program's version, so it is recorded again when the version changes. And the rough figure from key to screen, before and after, from a hosted timing log.
+
 ## What the second reader found
 
 Their comment on pull request 140 says it whole. **Sound, by the reader:** DK2 is a move (1,654 lines unchanged, the rest followed by hand); the pattern is real (`update` does no input or output, reads no clock, knows no egui); no new dependency; nothing in `crates/`; `desktop.yml` is safe and names no id; a served answer past 20 s gives an honest error.
@@ -141,9 +177,9 @@ Their comment on pull request 140 says it whole. **Sound, by the reader:** DK2 i
   | a start keeps the health | `a_start_forgets_what_was_worked_out_of_the_engine_before` |
   | a start keeps the refusal | `a_start_after_an_engine_that_refused_and_ended_has_no_refusal` |
 
-- **For DK4** (the coordinator's decision): **a test that runs a frame.** Today `Window::ui` can lose the news, the keys, `FrameBegan` or `FrameDrawn`, or read the keys as if there were always a list, and a view can leave out `TextChanged` or `RowsInView`, and every local test stays green. The hosted pictures would catch lost news, lost typing and a lost F1; not Enter, Ctrl+C, the arrows, a missing `RowsInView` or the timing messages, which the script does not use.
+- **For DK4** (the coordinator's decision), **done there:** **a test that runs a frame.** Before it `Window::ui` could lose the news, the keys, `FrameBegan` or `FrameDrawn`, or read the keys as if there were always a list, and a view could leave out `TextChanged` or `RowsInView`, and every local test stayed green. The hosted pictures would catch lost news, lost typing and a lost F1; not Enter, Ctrl+C, the arrows, a missing `RowsInView` or the timing messages, which the script does not use.
 - **For DK5:** the rule on the whole model looks for the text `&mut Model`, and `model: &mut crate::model::Model` passes: look for the type's name after `&mut`, whatever its path. And the faults outside `update/` that stay green: `busy` asked again though a newer search waits (`engine/fetch.rs`); a line without its end accepted from the window's own engine (`engine/link/talk.rs`); in the worker, what is known of the last list lost after a refusal, early wishes not taken first, `More` beside a search.
-- **For DK4 or DK5, two things a newcomer stumbles on:** whether the key for copying was pressed goes round the messages as a flag (`copies`, from `keys::read` into the views); and `window/middle.rs` reads Enter for the folder's field, while `keys.rs` says no key is read elsewhere (rule 6).
+- **Two things a newcomer stumbled on, both gone with DK4:** whether the key for copying was pressed goes round the messages as a flag (`copies`, from `keys::read` into the views); and `window/middle.rs` reads Enter for the folder's field, while `keys.rs` says no key is read elsewhere (rule 6).
 - **Two differences of DK3 that were not named before** (neither can hurt, says the reader): Ctrl+Shift+C with Enter or Ctrl+Enter in one frame both act (before, only the opening); a search is wished at each change and not once after the drawing, so two changes in one frame give two wishes (the thread keeps the newest), and `More` can follow a `Search` where it came before it.
 
 ## For chunk 3 (the typed client, DK27)
@@ -156,7 +192,7 @@ Their comment on pull request 140 says it whole. **Sound, by the reader:** DK2 i
 
 ## Left undone, and for DK4 and DK5
 
-- Functions over 60 lines remain in the views (`panel::index` 134, `table::show` 113, `middle::list`, `bars::bottom`, `player::play` 128, and others) and files over 400 lines (`window.rs`, `window/bars.rs`, `window/panel.rs`): DK4 takes the views apart, DK5 checks.
-- The views still read the clock in three places (`NOTE_STAYS`, the line "has not answered for n s", the age of the list): DK4's pictures without a window need them steady or told the time.
-- The README's table of modules is DK4's; its table of keys is by hand.
-- The row menu in `window/table.rs` writes the names of keys itself ("Ctrl+Enter"): DK15 builds the menu from one table.
+- Functions over 60 lines: `Player::step` (`script/player.rs`, about 128) and `script::step`; DK5 sets the threshold in `desktop/clippy.toml`, splits them and whatever else the lint then names. No file under `desktop/src` has over 400 lines outside its tests any more. Files of over 250 lines that still have their tests inside (`format.rs`, `listing.rs`, `query.rs`, `says.rs`, `keys.rs`, `script.rs`, and whatever else DK5's rule then names): DK5 moves those tests beside.
+- The views still read the clock in four places (whether a note still stays, the line "has not answered for n s", the age of the list, how long the engine has been recovering): each is steady under `Steady`, so the recorded pictures do not need the time; a view that is told the time is not built.
+- The README has no table of modules (it is in the head of `main.rs`, rewritten by DK4); DK5 adds "How the code is arranged". The README's table of keys is by hand.
+- The row menu in `view/list.rs` writes the names of keys itself ("Ctrl+Enter"): DK15 builds the menu from one table.

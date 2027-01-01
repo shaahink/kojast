@@ -1,5 +1,6 @@
 //! The keys of the window, in one table: each key, what it does, and its words on the page
-//! of help. No key is read anywhere else.
+//! of help. No key is read anywhere else: the one that a view asks for, Enter in the field
+//! of a folder, it asks for here ([`entered`]).
 //!
 //! The keys are taken out of the input before the search box sees them: else the arrows
 //! would move its cursor, and Enter would do nothing.
@@ -33,9 +34,6 @@ pub enum Does {
         /// Pages down.
         pages: isize,
     },
-    /// Copies what is selected in the search box, which the box does itself; with nothing
-    /// selected there, the path of the picked row, which the bar with the box sees to.
-    Copies,
 }
 
 /// One key of the window.
@@ -145,7 +143,7 @@ pub const KEYS: [Binding; 15] = [
     ),
     in_a_list(
         Chord::Copy { with_shift: false },
-        Does::Copies,
+        Does::Sends(|| Message::CopyPressed),
         ("Ctrl+C", "copy the path"),
     ),
 ];
@@ -187,15 +185,6 @@ pub fn help() -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// What the keys of one frame ask for.
-#[derive(Debug, Default)]
-pub struct Pressed {
-    /// In the order of the table; the steps together are one move.
-    pub messages: Vec<Message>,
-    /// The key for copying came, without Shift ([`Does::Copies`]).
-    pub copies: bool,
-}
-
 /// How often a chord came in this frame. A key is taken out of the input; the key for
 /// copying is left there for the search box.
 fn times(input: &mut InputState, chord: Chord) -> usize {
@@ -215,9 +204,17 @@ fn moved(step: &mut isize) -> Option<Message> {
     (by != 0).then_some(Message::Move(Move::By(by)))
 }
 
-/// Takes the window's keys out of the input of this frame. `has_list`: there is a list,
-/// or there will be; `page` is how many rows a page has.
-pub fn read(ctx: &egui::Context, has_list: bool, page: isize) -> Pressed {
+/// Whether Enter was pressed in this frame. For the field of one line that a folder is
+/// typed into: the key is that field's, which gives up the keyboard at it, and the page
+/// with the field then starts an engine. The one key that a view asks for.
+pub fn entered(ui: &egui::Ui) -> bool {
+    ui.input(|input| input.key_pressed(Key::Enter))
+}
+
+/// Takes the window's keys out of the input of this frame, as messages in the order of
+/// the table; the steps together are one move. `has_list`: there is a list, or there will
+/// be; `page` is how many rows a page has.
+pub fn read(ctx: &egui::Context, has_list: bool, page: isize) -> Vec<Message> {
     // A menu that is open closes on Escape, and keeps the key.
     let escape = key(Modifiers::NONE, Key::Escape);
     let kept_by_a_menu = |chord: Chord| chord == escape && ctx.any_popup_open();
@@ -225,21 +222,20 @@ pub fn read(ctx: &egui::Context, has_list: bool, page: isize) -> Pressed {
         |binding: &&Binding| (has_list || !binding.needs_list) && !kept_by_a_menu(binding.chord);
     let bindings: Vec<&Binding> = KEYS.iter().filter(looked_for).collect();
     ctx.input_mut(|input| {
-        let mut pressed = Pressed::default();
+        let mut pressed = Vec::new();
         let mut step = 0;
         for binding in bindings {
             let came = times(input, binding.chord);
             match binding.does {
                 Does::Steps { rows, pages } => step += came as isize * (rows + pages * page),
                 Does::Sends(message) if came > 0 => {
-                    pressed.messages.extend(moved(&mut step));
-                    pressed.messages.push(message());
+                    pressed.extend(moved(&mut step));
+                    pressed.push(message());
                 }
                 Does::Sends(_) => {}
-                Does::Copies => pressed.copies |= came > 0,
             }
         }
-        pressed.messages.extend(moved(&mut step));
+        pressed.extend(moved(&mut step));
         pressed
     })
 }
@@ -289,9 +285,8 @@ F1               this page             right click  the same for a row";
         assert_eq!(help(), by_hand);
     }
 
-    /// The keys of one frame, as the messages they send and whether the plain key for
-    /// copying came.
-    fn frame(events: &[egui::Event], shift: bool, has_list: bool) -> (String, bool) {
+    /// The keys of one frame, as the messages they send.
+    fn frame(events: &[egui::Event], shift: bool, has_list: bool) -> String {
         let ctx = egui::Context::default();
         // What is held down comes first, as the system tells it.
         let held = egui::Event::ModifiersChanged(Modifiers {
@@ -304,10 +299,10 @@ F1               this page             right click  the same for a row";
                 .collect(),
             ..egui::RawInput::default()
         };
-        let mut pressed = Pressed::default();
+        let mut pressed = Vec::new();
         let mut output = ctx.run_ui(input, |ui| pressed = read(ui.ctx(), has_list, 10));
         output.textures_delta.clear();
-        (format!("{:?}", pressed.messages), pressed.copies)
+        format!("{pressed:?}")
     }
 
     #[test]
@@ -333,21 +328,17 @@ F1               this page             right click  the same for a row";
             key(Key::ArrowUp, Modifiers::NONE),
         ];
         let moved_then_done = "[Move(By(11)), HelpToggled, Act(Reveal, None)]";
-        assert_eq!(frame(&events, false, true), (moved_then_done.into(), false));
+        assert_eq!(frame(&events, false, true), moved_then_done);
         // While a folder is typed, the arrows and Enter are that field's.
-        assert_eq!(
-            frame(&events, false, false),
-            ("[HelpToggled]".into(), false)
-        );
+        assert_eq!(frame(&events, false, false), "[HelpToggled]");
     }
 
     #[test]
     fn the_key_for_copying_is_told_apart_by_shift() {
         let copy = [egui::Event::Copy];
-        assert_eq!(frame(&copy, false, true), ("[]".into(), true));
-        let name = "[Act(CopyName, None)]";
-        assert_eq!(frame(&copy, true, true), (name.into(), false));
-        assert_eq!(frame(&copy, false, false), ("[]".into(), false));
-        assert_eq!(frame(&[], false, true), ("[]".into(), false));
+        assert_eq!(frame(&copy, false, true), "[CopyPressed]");
+        assert_eq!(frame(&copy, true, true), "[Act(CopyName, None)]");
+        assert_eq!(frame(&copy, false, false), "[]");
+        assert_eq!(frame(&[], false, true), "[]");
     }
 }
