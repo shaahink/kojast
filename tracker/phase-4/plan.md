@@ -427,13 +427,13 @@ Each keeps the rules above: a test red first, the gate, a second reader where th
 | W26d2 rows written as they are made | `questions.rs`, `protocol.rs`, `talk` in `serve.rs`, `console.rs`, the tests in `engine.rs` that call `answer` | Rows go out through one buffer of 256 KB. A client has 10 seconds for a whole answer today; the task keeps a deadline for the whole answer, or sets a least rate, so that a reader that takes a byte a second cannot hold a place and a snapshot without end. Reader, by running: exactly that reader; a client that leaves in the middle |
 | W42b Linux: the folder where engines are found | `serve/linux.rs`, `serve/tests.rs` | The runtime folder is opened once and what is in it is opened relative to it, following no link. Reader: a link swapped between the check and the use |
 | W27b what the engine holds for each folder | `live.rs` after W30d; a count in `timing.rs` | Measure first what `open`, the side tables and the allocator hold. Then `open` as compact state, as the design note has it. Reader, by running: the old and the new `Live` under the same random sequences, as for X44, which was this structure and cost 12% of a scan |
-| W28a catching up after a burst | `engine.rs` after W30b | Measure first: batches, events in each, looks at the disk, the time in looks (`w26c.md` says "60,000 batches of one event each", with no record). Then one look for each path that several waiting events name, since an event is a hint to look. Reader, by running: events joined in the wrong order across a loss |
+| W28a catching up after a burst | `engine.rs` after W30b | Measure first: batches, events in each, looks at the disk, the time in looks (`w26c.md` says "60,000 batches of one event each", with no record). Then one look for each path that several waiting events name, since an event is a hint to look. Reader, by running: events joined in the wrong order across a loss. Near it: #161, a busy whole drive that loses events again and again |
 | W42c messages that print what they are given | `parse` in `main.rs` after V1, `answer.rs` (`shown`), error lines in `protocol.rs` | X6, S10 |
 | W39 a typed client | `ask.rs`, the types in `protocol.rs` | `Client::connect`, `Client::search`; the desktop window reads the lines by hand |
 | W47 eight clients at once | `pool.rs`; the choosing of threads in `questions.rs` | Measure first: the slowest 1% with 1, 2, 4 and 8 askers against the helpers each may take. Then the smallest repair the figures point to; over 120 lines it is a finding with figures and no code |
 | W30f Windows: a volume or network path in a folder | the Windows part of `lister.rs`; one call in `feed/windows_calls.rs` | Marked as in W30c, if a fact test shows that it brings no event |
 | W27c Linux: one table of folders | `feed/linux.rs` after W30m | P2: each folder's path is held three times |
-| W26e; W28b | `index.rs`, `index/map.rs`; `lister.rs` | As in `tracker/phase-3/plan.md`, W26d and W28 |
+| W26e; W28b | `index.rs`, `index/map.rs`; `lister.rs` | As in `tracker/phase-3/plan.md`, W26d and W28. W28b: see #161 too |
 
 ## 9. The experiments
 
@@ -534,7 +534,7 @@ Where each idea, issue and listed point goes is in `carried.md`. Left out of thi
 | The saved index in the product (W31) | N2; `README.md`, "What it cannot do yet" |
 | Folders that were given up or cannot be followed, looked at again on a timer (issue 48, C21) | R15; the issue; for the owner |
 | Issues 40, 41 and 44 | `carried.md`, table 2; the issues |
-| The full soak with ten million entries (the rest of W40); the VPS as a place for it | `tracker/phase-3/plan.md`, W40; W40s's notes; section 2, "Only the owner" |
+| The full soak with ten million entries (the rest of W40); the VPS as a place for it | #166; `tracker/phase-3/plan.md`, W40; W40s's notes; section 2, "Only the owner" |
 | A release, a tag, an installer | Section 2, "Only the owner"; `docs/versions.md` |
 | Waiting until caught up (C6); a move as one event; each distinct name stored once; `.gitignore`; "this project" as a scope; folder totals; `CONTRIBUTING.md` | `tracker/phase-3/plan.md`, "Next phase" |
 | `é` in the product (K105) | E6 measures; N1 |

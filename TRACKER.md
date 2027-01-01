@@ -195,10 +195,10 @@ Rows 30 to 36 are in `tracker/desktop/plan.md`, section 7.
 **Open issues without a task** (K285; what each needs is in the issue):
 
 - Answers that can be wrong: 154 (a name with a backslash stays hidden until its folder is listed again), 162 (`kojast index` follows a link that takes a folder's place), 170 (a file saved through a short path, if the look for its folder fails; near W45-7), 174 (a folder refused through a short name keeps its entries).
-- The engine behind, slow or unclear: 153 (many short-lived folders in a big folder), 161 (a busy whole drive loses events again and again; W28a and W28b should name it), 171 (a question for a root on a silent share waits 21 s; for DK-O1), 172 (the engines' folder on a silent share is told as "no engine"), 173 (losses told as an error each time, X206).
-- The window: 167 ("Live" for up to 30 s after its engine has ended).
+- The engine behind, slow or unclear: 153 (many short-lived folders in a big folder), 161 (a busy whole drive loses events again and again; named in W28a and W28b), 171 (a question for a root on a silent share waits 21 s; for DK-O1), 172 (the engines' folder on a silent share is told as "no engine"), 173 (losses told as an error each time, X206).
+- The window: 167 ("Live" for up to 30 s after its engine has ended; named at DK7 in the desktop plan).
 - Checks: 163 (four kinds of fault that hardly any check would notice), 175 (checks of this phase that cannot see a fault; its point 1 is T2-3's), 177 (open findings of this phase, each with a proposal).
-- Documents, figures and wishes: 164 (eight limits for "Known"), 165 (never measured), 168 (views asked for), 169 (four planned pages, one stale section).
+- Documents, figures and wishes: 164 (limits for "Known": seven are in, one needs a try), 165 (never measured), 168 (views and questions asked for; rows F48 to F52 of `tracker/found-not-built.md`), 169 (four planned pages).
 
 **Who owns which file** is in the plan's section 8, under that heading, with six crossings settled there. A worker changes only the files its task owns. The point that crossing 3 left open is settled: `crates/kojast-core/src/problems.rs` has its form since `0427487` (W26c, pull request 71). The lists of problems are balanced trees whose nodes are shared with the snapshots, so a change after a snapshot copies the way to its place and not the whole list (K146). W30b has the file first, then W30d.
 

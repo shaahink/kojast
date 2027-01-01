@@ -225,10 +225,12 @@ Sketches, not commitments. The section is that of the proposal.
 - The seven crates (5)
 - The `Source` trait and its events, and a source chosen by volume (6)
 - Base, delta and merge: replaced, see section 10 (7)
-- Folder totals and search below a folder (7)
+- Folder totals (7)
 - A log of changes, and `changes` (7, 9)
 - `why`, and the index checking itself against the disk (8)
 - An offline root that keeps its entries (6, 13)
 - The continuation token, scopes for clients, `aggregate`, `subscribe`, `health` (9)
 - The MCP server (9)
 - The Everything bridge (3, 12, 15)
+
+To be built, by K252: a search below a folder, by ending, by size and by date, and in order of name and time.
