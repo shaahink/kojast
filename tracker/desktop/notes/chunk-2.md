@@ -4,19 +4,25 @@ Kept current with each commit. Read `tracker/desktop/plan.md` first, then `chunk
 
 ## For the next agent: where it stands
 
-Branch `task/dk-c2`, draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`.
+Draft pull request 156 into `phase-4`, commit titles `DK-C2: DK6, ...`, landing notes `tracker/phase-4/notes/DK-C2.md`. DK6 to DK12 are built. **The second reader said broken twice (`347d16b`, `12f6d81`), so another builder goes on from here.** Both comments are on the pull request; the second is the work list.
 
-| Task | State |
-|---|---|
-| five repairs carried in from chunk 1 | done, hosted green |
-| DK6 settings | done, hosted green but for a test that named a home folder (repaired by `DK6-fix`) |
-| DK7 an engine that stays | done, hosted green |
-| DK8 put away, the icon, Esc, Enter | done, hosted green; the hosted Windows machine took the icon |
-| DK9 a key from anywhere | done, hosted green; **the check point**: 2,516 lines added (code 2,433, documents and notes 83), 270 removed, against 1,350 expected and 2,700 at most |
-| DK10 one Kojast | done, hosted green: on both systems with the built programs |
-| DK11 there after sign-in | done, hosted green |
-| DK12 the long run | done; the figures are under "The long run" |
-| The second reader's 13 findings at `347d16b` (**broken**) | repaired, one table below |
+- **First:** A, `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too` is blind since the repair of finding 5 (`let_go` ends what is held): look at the process after `hold` and before `let_go`. Then the sentence of the README (C), and B, D, E and the rest of that comment as the run rules. None of these is begun.
+- **`task/dk-c2`:** pushed at `347d16b`. Push nothing there while the long run 53113823257 goes: a push cancels it.
+- **`task/dk-c2-wip`:** the repairs of the 13 findings and these notes.
+- **Only on this disk:** one commit on top, in the worktree `dk-c2`, "DK12-fix, 2,000 rounds, an engine not found is not judged": `desktop/soak/`, its lines in `desktop/README.md` and the job's limit. Not tried, and its limits (200 minutes for the job, 163 in `soak.ps1`) are guesses to be replaced.
+- **Not tried on a hosted machine:** everything after `347d16b`. The Windows code was linted only, and `tests/there_all_day.rs` with its new waits and its `--quit` with no window was never run. On `347d16b` the other jobs of `desktop.yml` and `ci` 53113823264 were green.
+
+**The long run 53113823257** is on `347d16b`, so with finding 1 in it. It began at 08:34 UTC and ends at about 10:45. Its figures are in the log of its job `soak` (`gh run view 53113823257 --log`): a line for each minute, then `ended with ... after N rounds`, then the smallest and largest of each process. **The pace:** N divided by the minutes after the first scan, 120 less about 9; the engine's memory in the lines of the first minutes should show when the scan was over. Known so far, from the 12 minutes: 9 for the scan, then 92 rounds of about 2.6 s, by which 2,000 rounds take about 96 minutes with the scan. The job's limit is to be what 2,000 rounds need and a fifth, with the builds before them, 360 minutes at most; the pace goes into "The long run".
+
+**The pushes as planned:** (1) when the run has ended, its figures into these notes; (2) the repairs to `task/dk-c2`, then `desktop.yml` and `ci.yml` green on both systems; (3) the soak commit alone, newest and last, which starts the run that counts, and nothing pushed until it is over; (4) its figures, the landing notes, the hosted full gate, `land.ps1 -DryRun`.
+
+**The checks in the Linux container,** from PowerShell (the first clippy is for the Windows code). Format first with `cargo fmt` on the host, through the lock too:
+
+```
+$w = '<the worktree>'
+$in = 'cd /src/desktop && cargo fmt --check && cargo clippy --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked --no-fail-fast'
+pwsh C:\Code\kojast\tools\slot.ps1 -- docker run --rm -v "${w}:/src:ro" -v ifs-build:/build -v /tmp/kojast ifs-bench:tools bash -c "chmod 777 /tmp/kojast; exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/build/kojast-user CARGO_HOME=/build/kojast-user/cargo RUSTUP_HOME=/build/kojast-user/rustup CARGO_TARGET_DIR=/build/kojast-user/target-dk-c2-desktop TMPDIR=/tmp/kojast bash -c '$in'"
+```
 
 ## The repairs after the second reader
 
@@ -75,7 +81,7 @@ For each fault the line was changed by hand, the test named was red, and the lin
 | | `model/engine.rs`, `< MOST_STARTS` | `after_five_starts_in_ten_minutes_it_stops_and_says_so` |
 | | `platform/process/unix.rs`, `if !process.lives()` in `end` | `a_process_is_ended_by_its_number_and_the_moment_it_began` |
 | | `update/news.rs`, `if engine.phase != Phase::Running` | `the_end_of_an_engine_that_was_replaced_is_no_news` |
-| | `engine/link/stopper.rs`, `if state.is_over` in `hold` | `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too` |
+| | `engine/link/stopper.rs`, `if state.is_over` in `hold` | `an_engine_that_was_on_its_way_when_kojast_quit_is_ended_too`: **blind since the repair of finding 5**, see the head |
 | **DK8** | `update/window.rs`, `presence.is_quitting` in `close_wished` | `a_close_with_the_tray_hides_and_cancels` |
 | | `update/results.rs`, `is_answered` in `act` | `enter_opens_nothing_while_the_list_is_of_an_earlier_text` |
 | | `update/window.rs`, `keep_first(FIRST_ROWS)` | `hiding_lets_go_of_rows_beyond_the_first_page` |
