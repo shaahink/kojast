@@ -183,7 +183,11 @@ pub fn heeds_case(folder: &File) -> io::Result<bool> {
     if accepted != 0 {
         return Ok(about.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0);
     }
-    let error = io::Error::last_os_error();
+    no_case_if_unknown(io::Error::last_os_error())
+}
+
+/// What an error of that question means. By itself, as no handle at hand gives any.
+pub fn no_case_if_unknown(error: io::Error) -> io::Result<bool> {
     let unknown = [
         ERROR_INVALID_PARAMETER,
         ERROR_NOT_SUPPORTED,
