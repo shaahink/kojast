@@ -424,17 +424,14 @@ impl Feed {
         }
         let folders = parts.len() - 1;
         let mut path = self.root.clone();
-        for (n, part) in parts
-            .iter_mut()
-            .enumerate()
-            .take(folders.min(last_short + 1))
-        {
+        for part in parts.iter_mut().take(folders.min(last_short + 1)) {
             // Dropped: why the disk does not say. Then all is as if it had not been asked.
-            if heeds_case(&open_to_ask(&path).ok()?).ok()? {
+            let heeds = open_to_ask(&path).and_then(|folder| heeds_case(&folder));
+            if heeds.ok()? {
                 return None;
             }
             path.push(&*part);
-            if n < last_short && !self.is_perhaps_short(part) {
+            if !self.is_perhaps_short(part) {
                 *part = self.real_name(&path).ok()?.0;
             }
         }
@@ -2615,18 +2612,25 @@ mod tests {
     #[test]
     fn a_record_is_as_it_came_where_case_is_heeded_or_nobody_can_tell() -> TestResult {
         let mut held = Held::new()?;
-        for folder in ["cs", "shut", "open"] {
+        for folder in ["cs", "a shut folder", "open"] {
             fs::create_dir(held.root.join(folder))?;
         }
         heed_case(&held.root.join("cs"))?;
         for folder in [
-            "cs/d", "cs/SRC", "cs/2024", "cs/d/in", "cs/a~1", "cs/set", "shut/in", "open/in",
+            "cs/d",
+            "cs/SRC",
+            "cs/2024",
+            "cs/d/in",
+            "cs/a~1",
+            "cs/set",
+            "a shut folder/in",
+            "open/in",
             "open/set",
         ] {
             fs::create_dir(held.root.join(folder))?;
         }
         held.feed.known_short.insert("SET".into());
-        let _shut = Denied::rights(held.root.join("shut"), "F")?;
+        let _shut = Denied::rights(held.root.join("a shut folder"), "F")?;
         for (name, expected) in [
             (r"OPEN\IN\ALONGN~1", Some(r"open\in\ALONGN~1")),
             (r"CS\ALONGN~1", Some(r"cs\ALONGN~1")),
@@ -2641,21 +2645,25 @@ mod tests {
             (r"CS\SET\ALONGN~1", None),
             (r"OPEN\SET\ALONGN~1", Some(r"open\SET\ALONGN~1")),
             // Nobody may ask whether it is, and then the folder itself would say its name.
-            (r"SHUT\IN\ALONGN~1", None),
+            (r"ASHUTF~1\IN\ALONGN~1", None),
             // It has gone.
             (r"OPEN\GONE\ALONGN~1", None),
             // These are spelled as they are, or nobody knows (issue 157).
             (r"open\in\ALONGN~1", None),
             (r"OPEN\IN", None),
+            // Another spelling could lead to `in`, which is not what has this name.
+            (r"OPEN\IN.\ALONGN~1", None),
+            (r"OPEN\IN \ALONGN~1", None),
             // There is nothing to correct.
             (r"ALONGF~1\ALONGN~1", None),
         ] {
             let found = held.feed.with_its_folders(name.as_ref());
             assert_eq!(found.as_deref(), expected.map(OsStr::new), "{name}");
         }
-        let asked = open_to_ask(&held.root.join("shut"));
+        let asked = open_to_ask(&held.root.join("ASHUTF~1"));
         assert!(asked.is_err(), "the question is refused");
-        assert_eq!(held.feed.real_name(r"SHUT\IN".as_ref())?.0, "in");
+        let itself = held.feed.real_name(r"ASHUTF~1\IN".as_ref())?;
+        assert_eq!(itself.0, "in");
         Ok(())
     }
 
