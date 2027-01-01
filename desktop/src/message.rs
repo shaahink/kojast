@@ -157,6 +157,8 @@ pub enum Effect {
     Minimize,
     /// Show the window and give it the keyboard.
     Show,
+    /// Bring the window to where it was the last time.
+    BackTo(Place),
     /// What the icon says.
     TraySays(String),
     /// Have Kojast started at sign-in, or no longer.

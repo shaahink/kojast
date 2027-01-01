@@ -36,7 +36,7 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
             window::news_taken(shown, open);
             effects
         }
-        Message::FrameBegan => window::frame_began(sought, shown, engine, now),
+        Message::FrameBegan => window::frame_began(sought, shown, engine, open, now),
         Message::EngineAgain => window::engine_again(sought, shown, engine, now),
         Message::FrameDrawn => {
             let mut effects = results::frame_drawn(shown);
@@ -76,7 +76,7 @@ pub fn update(model: &mut Model, message: Message, now: Instant) -> Vec<Effect> 
         Message::LeavesAfterOpening(leaves) => settings::leaves_after_opening(kept, leaves),
         Message::AtSignIn(on) => vec![Effect::AtSignIn(on)],
         Message::IsAtSignIn(on) => settings::is_at_sign_in(kept, on),
-        Message::Placed(place) => settings::placed(kept, place),
+        Message::Placed(place) => settings::placed(kept, open, place),
         Message::NotKept(why) => settings::not_kept(kept, &why),
         Message::Ending => settings::ending(kept, sought, open),
         Message::PictureWished(file) => vec![Effect::Picture(file)],

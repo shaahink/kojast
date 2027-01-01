@@ -7,14 +7,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use crate::platform::hotkey;
 use crate::platform::instance::First;
 use crate::platform::tray::{Told, Tray};
-use crate::settings::{self, Kept, Place};
+use crate::settings::{self, Kept};
 
 /// The window's side of the desktop.
 pub struct Outside {
     /// Where the settings are written, if anywhere.
     settings_file: Option<PathBuf>,
-    /// Where the window was the last time, until it is brought back to there.
-    pub goes_to: Option<Place>,
     tray: Option<Tray>,
     /// That this is the one Kojast with these settings, if it is.
     first: Option<First>,
@@ -24,11 +22,10 @@ pub struct Outside {
 }
 
 impl Outside {
-    pub fn new(settings_file: Option<PathBuf>, goes_to: Option<Place>) -> Self {
+    pub fn new(settings_file: Option<PathBuf>) -> Self {
         let (tell, told) = channel();
         Outside {
             settings_file,
-            goes_to,
             tray: None,
             first: None,
             told,

@@ -1258,6 +1258,48 @@ fn where_the_window_is_is_kept_and_a_file_that_cannot_be_written_is_said() {
     assert_eq!(said, "The settings could not be written: made up.");
 }
 
+/// On Windows a hidden window that is moved, or made to fill the screen, is seen for a
+/// moment: one that starts away would be, at every sign-in.
+#[test]
+fn a_window_goes_back_to_its_place_when_it_is_first_shown_and_not_while_away() {
+    let now = Instant::now();
+    let place = Place {
+        at: Some((40.0, 20.0)),
+        size: (900.0, 500.0),
+        scale: 1.5,
+        is_maximized: true,
+    };
+    let elsewhere = Place {
+        at: Some((0.0, 0.0)),
+        ..place
+    };
+    let mut model = with_tray(model());
+    // As the shell starts it with `--background`.
+    let presence = &mut model.screen.presence;
+    (presence.is_away, presence.goes_to) = (true, Some(place));
+    model.settings.kept.place = Some(place);
+    for _ in 0..2 {
+        assert_eq!(update(&mut model, Message::FrameBegan, now), []);
+        // Where the system has put it meanwhile is no place to keep.
+        assert_eq!(update(&mut model, Message::Placed(elsewhere), now), []);
+        assert_eq!(model.settings.kept.place, Some(place));
+    }
+    let shown = update(&mut model, Message::Tray(Told::Show), now);
+    assert_eq!(shown.first(), Some(&Effect::Show));
+    let back = update(&mut model, Message::FrameBegan, now);
+    assert_eq!(back, [Effect::BackTo(place)]);
+    // Once; from then on the place that the system says is kept.
+    assert_eq!(update(&mut model, Message::FrameBegan, now), []);
+    update(&mut model, Message::Placed(elsewhere), now);
+    assert_eq!(model.settings.kept.place, Some(elsewhere));
+
+    // One that starts on the screen goes back in its first frame.
+    let mut model = self::model();
+    model.screen.presence.goes_to = Some(place);
+    let back = update(&mut model, Message::FrameBegan, now);
+    assert_eq!(back, [Effect::BackTo(place)]);
+}
+
 /// The engine that answers, and whose it is.
 fn answering(whose: Whose) -> Model {
     let mut model = model();

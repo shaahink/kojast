@@ -111,7 +111,8 @@ impl App {
         let search = sought(args, &settings.kept);
         let starts = !search.root_text.is_empty() && message.is_none();
         let opens_panel = settings.kept.is_panel_open;
-        let outside = Outside::new(settings.file.clone(), settings.kept.place);
+        let outside = Outside::new(settings.file.clone());
+        let goes_to = settings.kept.place;
         let now = Instant::now();
         let mut app = App {
             model: Model::restored(search, message, settings),
@@ -127,7 +128,8 @@ impl App {
             frame_began: now,
             last_frame: now,
         };
-        app.model.screen.presence.is_away = is_away;
+        let presence = &mut app.model.screen.presence;
+        (presence.is_away, presence.goes_to) = (is_away, goes_to);
         if opens_panel {
             app.send(Message::PanelToggled);
         }
@@ -186,6 +188,7 @@ impl App {
 
     fn carry_out(&mut self, effect: Effect) {
         use egui::ViewportCommand::{CancelClose, Close, Focus, Minimized, Title, Visible};
+        let ctx = &self.ctx;
         match effect {
             // Dropped: the error that the thread has ended. It ends only with the window.
             Effect::Ask(wish) => drop(self.wishes.send(wish)),
@@ -212,6 +215,9 @@ impl App {
                     self.ctx.send_viewport_cmd(command);
                 }
             }
+            Effect::BackTo(place) => place::back_to(place, ctx.pixels_per_point())
+                .into_iter()
+                .for_each(|command| ctx.send_viewport_cmd(command)),
             Effect::TraySays(line) => self.outside.says(&line),
             Effect::AtSignIn(on) => {
                 if let Err(e) = autostart::set(on) {
@@ -282,12 +288,7 @@ impl App {
         }
         let attention = Attention::of(viewport.visible(), viewport.focused);
         self.send(Message::Attention(attention));
-        if let Some(place) = self.outside.goes_to.take() {
-            // Where the system put the window is no place to keep.
-            for command in place::back_to(place, ui.ctx().pixels_per_point()) {
-                ui.ctx().send_viewport_cmd(command);
-            }
-        } else if let Some(place) = place::of(&viewport, self.model.settings.kept.place) {
+        if let Some(place) = place::of(&viewport, self.model.settings.kept.place) {
             self.send(Message::Placed(place));
         }
         self.send(Message::FrameBegan);

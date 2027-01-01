@@ -15,20 +15,34 @@ use crate::platform::tray::Told;
 use crate::query::FIRST_ROWS;
 use crate::says;
 
-/// A frame began: what the one before it drew is on the screen, and an engine that ended is started again if that is due.
+/// A frame began: what the one before it drew is on the screen, the window goes back to
+/// where it was the last time, and an engine that ended is started again if that is due.
 pub fn frame_began(
     sought: &Search,
     shown: &mut Results,
     engine: &mut Engine,
+    open: &mut Screen,
     now: Instant,
 ) -> Vec<Effect> {
     let mut effects = results::frame_began(shown, now);
+    effects.extend(back(open));
     if let Some(start) = &sought.started
         && engine.restarts.take_due(now)
     {
         effects.extend(search::begin(start.clone(), sought, shown, engine, now));
     }
     effects
+}
+
+/// The window goes back to where it was the last time, once, and not while it is away: to
+/// move a hidden window, or to have it fill the screen, Windows shows it for a moment, and a
+/// window that starts away does so at every sign-in. It goes back when it is first shown.
+fn back(open: &mut Screen) -> Option<Effect> {
+    let presence = &mut open.presence;
+    if presence.is_away {
+        return None;
+    }
+    presence.goes_to.take().map(Effect::BackTo)
 }
 
 /// The engine is wished for again by hand: the one that runs is ended, if it is Kojast's.

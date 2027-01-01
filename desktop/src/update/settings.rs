@@ -70,9 +70,12 @@ pub fn leaves_after_opening(settings: &mut Settings, leaves: bool) -> Vec<Effect
     Vec::new()
 }
 
-/// The window is at another place, or has another size.
-pub fn placed(settings: &mut Settings, place: Place) -> Vec<Effect> {
-    settings.kept.place = Some(place);
+/// The window is at another place, or has another size. Where the system put it is no place
+/// to keep while it has yet to go back to where it was the last time.
+pub fn placed(settings: &mut Settings, open: &Screen, place: Place) -> Vec<Effect> {
+    if open.presence.goes_to.is_none() {
+        settings.kept.place = Some(place);
+    }
     Vec::new()
 }
 

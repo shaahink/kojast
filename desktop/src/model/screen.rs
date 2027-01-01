@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::format::Steady;
 use crate::pace::Attention;
+use crate::settings::Place;
 
 /// How long a note about something just done stays in the bar at the bottom.
 pub const NOTE_STAYS: Duration = Duration::from_millis(2500);
@@ -46,6 +47,8 @@ pub struct Presence {
     pub no_key: Option<String>,
     /// What the icon was last given to say.
     pub tray_says: String,
+    /// Where the window was the last time, until it has gone back to there.
+    pub goes_to: Option<Place>,
 }
 
 impl Default for Screen {
