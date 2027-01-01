@@ -8,8 +8,9 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use super::answers::State;
-use super::link::{Connected, Link, Start};
+use kojast::State;
+
+use super::link::{Connected, Link, Start, Whose};
 use super::{Asked, Cause, News, TimingLog, Wish};
 use crate::health::ScanClock;
 use crate::pace::{self, Attention, Change};
@@ -61,13 +62,13 @@ pub(super) struct Session {
     /// What the last status said, to tell whether the index has changed since.
     pub(super) marker: Option<Marker>,
     pub(super) next_status: Instant,
-    /// For an engine of the window's own, which began with its first line.
+    /// For an engine of the window's own, which began when it first answered.
     pub(super) clock: Option<ScanClock>,
 }
 
 /// Events applied, entries held, and the state: if none of the three differs, no list
 /// can have changed.
-type Marker = (u64, u64, State);
+type Marker = (u64, usize, State);
 
 /// The list that is wanted.
 pub(super) struct Wanted {
@@ -231,7 +232,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         match (self.connect)(start) {
             Ok(Connected { link, engine }) => {
                 let now = Instant::now();
-                let is_own = matches!(link, Link::Own(_));
+                let is_own = matches!(engine.whose, Whose::Own { .. });
                 held.session = Some(Session {
                     link,
                     state: None,

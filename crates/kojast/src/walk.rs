@@ -285,14 +285,18 @@ pub fn not_seen(error: &io::Error) -> Look {
 
 /// The path is not there, or something on the way to it is no longer a folder
 /// (`a_path_that_leads_nowhere_is_not_found_or_not_a_folder`). A network share that cannot be
-/// reached now is not gone, though Rust gives it the same kind
-/// (`a_share_that_cannot_be_reached_has_the_kind_of_a_name_that_is_not_there`): Windows says 53 if
-/// the server does not answer, and 67 if it has no such share. Elsewhere these numbers never have
-/// this kind.
+/// reached now is not gone: see [`is_unreached`].
 pub fn is_gone(error: &io::Error) -> bool {
-    let is_unreached = matches!(error.raw_os_error(), Some(53 | 67));
     let kind = error.kind();
-    !is_unreached && matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+    !is_unreached(error) && matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+}
+
+/// A network share that cannot be reached now, though Rust gives it the kind of a name that is
+/// not there (`a_share_that_cannot_be_reached_has_the_kind_of_a_name_that_is_not_there`):
+/// Windows says 53 if the server does not answer, and 67 if it has no such share. Elsewhere
+/// these numbers never have this kind.
+pub fn is_unreached(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound && matches!(error.raw_os_error(), Some(53 | 67))
 }
 
 /// Whole seconds since 1970 UTC, rounded down, so half a second before 1970 is -1. Files

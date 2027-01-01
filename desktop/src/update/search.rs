@@ -81,6 +81,7 @@ pub fn begin(
     engine.phase = Phase::Connecting;
     (engine.which, engine.seen) = (None, None);
     (shown.list, shown.refused, shown.unanswered) = (None, None, None);
+    shown.is_left = false;
     engine.health = Health::default();
     // An engine of our own that does not answer is ended first, since the thread may be
     // waiting for it.

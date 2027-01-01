@@ -83,7 +83,7 @@ fn engine(model: &Model, ui: &mut Ui) {
         ui,
         "Root",
         format::plain(&engine.root.to_string_lossy()),
-        "The engine's first line, or the folder that was asked for.",
+        "The engine's first answer, or the folder that was asked for.",
     );
     whose(model, &engine.whose, ui);
     let theirs = match &engine.version {
@@ -123,12 +123,12 @@ fn whose(model: &Model, whose: &Whose, ui: &mut Ui) {
                 format!("this window's own, process {process}"),
                 match stays {
                     true => {
-                        "Started by this window as kojast watch --serve, asked over its input \
-                         and output. Others can ask it too. Quit ends it."
+                        "Started by this window as kojast watch --serve. Others can ask it too. \
+                         Quit ends it."
                     }
                     false => {
-                        "Started by this window as kojast watch, asked over its input and \
-                         output. It ends when the window closes."
+                        "Started by this window as kojast watch --serve. Others can ask it too. \
+                         The window ends it when it closes."
                     }
                 },
             );

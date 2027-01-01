@@ -1,16 +1,16 @@
 //! The tests of the thread: a worker on a thread of its own, with an engine that is a
 //! thread too, made up or the library's own.
 
-use super::answers::{self, Code, Found, Said, State};
-use super::link::talk::Talk;
-use super::link::{Connected, Link, Own, Whose};
+use super::link::{Answer, Asks, Connected, Lost, Whose};
 use super::worker::Tempo;
 use super::*;
 use crate::args::Connect;
 use crate::listing::By;
 use crate::pace::{self, Change};
 use crate::query::{FIRST_ROWS, MOST_ROWS};
-use std::io::{BufRead, BufReader, Write};
+use kojast::{Client, Question, Reply, State, Status};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -160,31 +160,68 @@ fn limit_of(line: &str) -> usize {
     value["limit"].as_u64().unwrap_or(0) as usize
 }
 
-/// An engine that is a thread: it says its first line, then answers each line with
-/// what `reply` makes of it, and ends when that is `None` or its input ends. Every
-/// line it was asked goes to `lines`.
+/// What an engine that is made up answers to a line.
+type Replies = Box<dyn FnMut(&str) -> Option<String> + Send>;
+
+/// An engine that is made up: it answers each question with what `reply` makes of its line,
+/// and ends when that is `None`. Every line it was asked goes to `lines`. What it answers is
+/// read as the library reads it, and what cannot be read is no answer.
+struct Fake {
+    reply: Replies,
+    lines: Sender<String>,
+}
+
+impl Fake {
+    fn answer<T: DeserializeOwned>(&mut self, question: &Value) -> Result<Answer<T>, Lost> {
+        let line = question.to_string();
+        // Dropped: nothing. A test that does not read them has let go.
+        drop(self.lines.send(line.clone()));
+        let ended = || Lost::Ended("The engine ended: its output ended.".into());
+        let answer = (self.reply)(&line).ok_or_else(ended)?;
+        let came = Instant::now();
+        let not_now = |e: serde_json::Error| Lost::NotNow(e.to_string());
+        let said: Value = serde_json::from_str(&answer).map_err(not_now)?;
+        if let Some(why) = said["error"].as_str() {
+            let code = match said["code"].as_str() {
+                Some("too_large") => Some(Code::TooLarge),
+                Some("busy") => Some(Code::Busy),
+                Some("unsupported") => Some(Code::Unsupported),
+                _ => None,
+            };
+            let why = why.into();
+            return Err(Lost::Refused(Refusal { why, code }));
+        }
+        let holds = serde_json::from_str(&answer).map_err(not_now)?;
+        let bytes = answer.len();
+        Ok(Answer { holds, bytes, came })
+    }
+}
+
+impl Asks for Fake {
+    fn search(&mut self, question: &Question) -> Result<Answer<Reply>, Lost> {
+        let asked = question.query();
+        self.answer(&json!({
+            "search": asked.text, "limit": asked.limit, "view": asked.view,
+            "sort": asked.sort, "problems": asked.problems,
+        }))
+    }
+
+    fn status(&mut self, problems: usize) -> Result<Answer<Report>, Lost> {
+        self.answer(&json!({"status": true, "problems": problems}))
+    }
+
+    fn usage(&self) -> Option<Usage> {
+        None
+    }
+}
+
 fn fake(
-    mut reply: impl FnMut(&str) -> Option<String> + Send + 'static,
+    reply: impl FnMut(&str) -> Option<String> + Send + 'static,
     lines: Sender<String>,
 ) -> Result<Connected, String> {
-    let io = |e: std::io::Error| e.to_string();
-    let (their_input, our_end) = std::io::pipe().map_err(io)?;
-    let (our_output, mut their_output) = std::io::pipe().map_err(io)?;
-    let engine = move || -> std::io::Result<()> {
-        for line in BufReader::new(their_input).lines() {
-            let line = line?;
-            // Dropped: nothing. A test that does not read them has let go.
-            drop(lines.send(line.clone()));
-            let Some(answer) = reply(&line) else { break };
-            their_output.write_all(format!("{answer}\n").as_bytes())?;
-        }
-        Ok(())
-    };
-    // Dropped: how it ended. A test sees what it needs in the news.
-    let spawned = thread::Builder::new().spawn(move || drop(engine()));
-    spawned.map_err(io)?;
+    let reply = Box::new(reply);
     Ok(Connected {
-        link: Link::Own(Own::without_process(Talk::over(our_end, our_output))),
+        link: Box::new(Fake { reply, lines }),
         engine: Engine {
             root: "made up".into(),
             whose: Whose::Served,
@@ -212,36 +249,6 @@ fn scanning() -> String {
     )
 }
 
-/// The library's engine on a thread, over a folder of made-up files.
-fn real(root: &Path) -> Result<Connected, String> {
-    let io = |e: std::io::Error| e.to_string();
-    let (their_input, our_end) = std::io::pipe().map_err(io)?;
-    let (our_output, their_output) = std::io::pipe().map_err(io)?;
-    let watched = root.to_path_buf();
-    let spawned = thread::Builder::new().spawn(move || {
-        // Dropped: how it ended. It ends when the worker lets go of its input.
-        drop(kojast::watch(
-            &watched,
-            None,
-            BufReader::new(their_input),
-            their_output,
-        ));
-    });
-    spawned.map_err(io)?;
-    let mut own = Own::without_process(Talk::over(our_end, our_output));
-    let hello = own.greet(Path::new("the library"))?;
-    Ok(Connected {
-        link: Link::Own(own),
-        engine: Engine {
-            root: hello.watching.0,
-            whose: Whose::Served,
-            note: None,
-            version: hello.version,
-            protocol: Some(hello.protocol),
-        },
-    })
-}
-
 /// A folder of its own for one test, removed when the test is over.
 struct Folder(PathBuf);
 
@@ -252,6 +259,12 @@ impl Folder {
         // Dropped: the error that there is none, left over from a run before.
         drop(std::fs::remove_dir_all(&path));
         std::fs::create_dir_all(&path)?;
+        // The library serves only in a folder that nobody else can enter.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+        }
         Ok(Folder(path))
     }
 }
@@ -263,12 +276,11 @@ impl Drop for Folder {
     }
 }
 
-/// The lines the window writes are understood by the engine as it is today, and the
-/// lines the engine writes are understood by the window.
+/// The library's engine, asked over its channel as the window asks every engine.
 #[test]
 fn a_real_engine_answers_the_windows_questions() -> TestResult {
     let folder = Folder::new("real")?;
-    let root = folder.0.clone();
+    let (root, service) = (folder.0.join("root"), folder.0.join("s"));
     for file in [
         "alpha.txt",
         "Beta Report.txt",
@@ -283,7 +295,16 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
         root: root.clone(),
         ..start()
     })];
-    let window = Window::open("real", FAST, wishes, move |start| real(&start.root))?;
+    let window = Window::open("real", FAST, wishes, move |start| {
+        let mut connected = serves(&start.root, &service, kojast::Bounds::default())?;
+        // As one that this window started: the length of its first scan is measured.
+        connected.engine.whose = Whose::Own {
+            program: start.program.clone(),
+            process: std::process::id(),
+            stays: false,
+        };
+        Ok(connected)
+    })?;
     let engine = window.next(|news| match news {
         News::Engine(engine) => Some(engine),
         _ => None,
@@ -294,16 +315,13 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     assert_eq!(engine.protocol, Some(kojast::PROTOCOL));
     // The six entries are there once the engine is live.
     let seen = window.next(|news| match news {
-        News::Status(seen) if seen.report.trust.state == State::Live => Some(seen),
+        News::Status(seen) if seen.report.trust().state == State::Live => Some(seen),
         _ => None,
     })?;
-    assert_eq!(seen.report.entries, 6);
-    assert_eq!(seen.report.version.as_deref(), Some(crate::VERSION));
-    assert_eq!(seen.report.protocol, Some(kojast::PROTOCOL));
-    assert_eq!(
-        seen.report.trust.completeness,
-        answers::Completeness::Complete
-    );
+    assert_eq!(seen.report.entries(), 6);
+    assert_eq!(seen.report.version(), Some(crate::VERSION));
+    assert_eq!(seen.report.protocol(), Some(kojast::PROTOCOL));
+    assert_eq!(seen.report.trust().status, Status::Complete);
     assert!(seen.scanned.is_some());
     assert!(seen.window.is_some_and(|usage| usage.resident > 0));
     the_searches_are_answered(&window, &root)
@@ -323,8 +341,8 @@ fn the_searches_are_answered(window: &Window, root: &Path) -> TestResult {
     })?;
     assert_eq!(names(&list), ["Beta Report.txt", "gamma report.rs"]);
     assert_eq!((list.total, list.hidden, list.order), (2, 0, Order::USUAL));
-    assert_eq!(list.source.root, std::path::absolute(root)?);
-    assert_eq!(list.source.trust.state, State::Live);
+    assert_eq!(list.source.taken.root, std::path::absolute(root)?);
+    assert_eq!(list.source.state, State::Live);
 
     // A phrase.
     window.wish(Wish::Search(asked("\"a rep\"", Order::USUAL)))?;
@@ -530,6 +548,40 @@ fn more_rows_are_the_same_question_with_ten_times_the_limit() -> TestResult {
     Ok(())
 }
 
+/// A question that is too long to be answered is asked once: by hand, and at each renewal, the
+/// list is asked for with as many rows as it had.
+#[test]
+fn after_more_rows_without_an_answer_the_list_is_asked_for_as_it_was() -> TestResult {
+    let (lines, asked_lines) = channel();
+    let wishes = vec![Wish::Start(start()), Wish::Search(asked("f", Order::USUAL))];
+    let window = Window::open("more unanswered", SLOW, wishes, move |_| {
+        let reply = |line: &str| {
+            let (limit, total) = (limit_of(line), 50_000);
+            Some(match (line.contains("\"search\""), limit > FIRST_ROWS) {
+                // What cannot be read is no answer, as one that did not come.
+                (true, true) => "no answer".to_string(),
+                (true, false) => found_line(limit, total, limit),
+                (false, _) => status_line(0),
+            })
+        };
+        fake(reply, lines.clone())
+    })?;
+    assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
+    window.wish(Wish::More)?;
+    window.next(|news| matches!(news, News::Unanswered(_)).then_some(()))?;
+    window.wish(Wish::Again)?;
+    let limit = window.next(|news| match news {
+        News::List(list) => Some(Some(list.limit)),
+        News::Unanswered(_) => Some(None),
+        _ => None,
+    })?;
+    assert_eq!(limit, Some(FIRST_ROWS));
+    let searches = searches(&asked_lines);
+    let limits: Vec<usize> = searches.iter().map(|line| limit_of(line)).collect();
+    assert_eq!(limits, [FIRST_ROWS, 2000, FIRST_ROWS]);
+    Ok(())
+}
+
 #[test]
 fn an_order_of_the_windows_own_is_given_only_over_every_match() -> TestResult {
     let (lines, asked_lines) = channel();
@@ -672,11 +724,11 @@ fn a_list_of_the_first_scan_is_renewed_when_the_scan_is_over() -> TestResult {
         fake(engine, lines.clone())
     })?;
     let first = window.list()?;
-    assert_eq!(first.source.trust.state, State::Scanning);
+    assert_eq!(first.source.state, State::Scanning);
     assert_eq!(first.listing.len(), 1);
     let renewed = window.list()?;
     assert_eq!(renewed.cause, Cause::Renewed);
-    assert_eq!(renewed.source.trust.state, State::Live);
+    assert_eq!(renewed.source.state, State::Live);
     assert_eq!(renewed.listing.len(), 3);
     let after = renewed.made.saturating_duration_since(first.made);
     assert!(
@@ -846,7 +898,9 @@ fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestRe
     let window = Window::open("later", SLOW, wishes, move |_| {
         let reply = |line: &str| {
             Some(match line.contains("\"search\"") {
-                true => r#"{"error":"endings are not built","code":"unsupported"}"#.to_string(),
+                true => {
+                    r#"{"error":"endings are not built","code":"of_a_later_engine"}"#.to_string()
+                }
                 false => status_line(0),
             })
         };
@@ -871,12 +925,17 @@ pub(crate) fn seen_of(usage: Usage) -> Result<Box<Seen>, String> {
     seen_from(&status_line(0), usage)
 }
 
+/// A status as the thread would tell it: the engine has lost events so many times and is in
+/// `state`.
+pub(crate) fn seen_after_losses(lost: u64, state: State) -> Result<Box<Seen>, String> {
+    let mut line: Value = serde_json::from_str(&status_line(0)).map_err(|e| e.to_string())?;
+    (line["lost"], line["state"]) = (json!(lost), json!(state));
+    seen_from(&line.to_string(), Usage::default())
+}
+
 /// A status as the thread would tell it, read from `line` as the engine would write it.
 pub(crate) fn seen_from(line: &str, usage: Usage) -> Result<Box<Seen>, String> {
-    let report = match answers::read::<Report>(line.as_bytes())? {
-        Said::Answer(report) => report,
-        Said::Refused(refusal) => return Err(refusal.why),
-    };
+    let report = serde_json::from_str(line).map_err(|e| e.to_string())?;
     Ok(Box::new(Seen {
         report,
         problems: PROBLEMS_NAMED,
@@ -899,90 +958,78 @@ pub(crate) fn list_of(text: &str, rows: usize, total: usize) -> Result<Box<List>
 /// A list as the thread would tell it, read from `line` as the engine would write it: it
 /// answers `text`, and a key asked for it.
 pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
-    let found = match answers::read::<Found>(line.as_bytes())? {
-        Said::Answer(found) => found,
-        Said::Refused(refusal) => return Err(refusal.why),
-    };
+    let reply: Reply = serde_json::from_str(line).map_err(|e| e.to_string())?;
     let timing = Timing {
         waited: Duration::ZERO,
         round_trip: Duration::ZERO,
         read: Duration::ZERO,
         bytes: line.len(),
-        rows: found.rows.len(),
+        rows: reply.rows().len(),
         to_screen: None,
     };
     Ok(Box::new(List {
         serial: 1,
         asked: asked(text, Order::USUAL),
         cause: Cause::Key,
-        listing: Listing::as_sent(found.rows),
         order: Order::USUAL,
-        total: found.total,
-        hidden: found.hidden,
+        total: reply.total() as u64,
+        hidden: reply.hidden() as u64,
         limit: FIRST_ROWS,
-        source: Source {
-            trust: found.trust,
-            root: found.root,
-            taken_at: found.taken_at,
-            age_seconds: found.age_seconds,
-        },
+        source: reply.trust().clone(),
+        listing: Listing::as_sent(reply),
         timing,
         made: Instant::now(),
     }))
 }
 
-/// The library's engine on a thread, which serves `root` and is found in `folder`. It ends
-/// when its root goes.
-fn serves(root: &Path, folder: &Path) -> Result<Connected, String> {
-    let io = |e: std::io::Error| e.to_string();
-    let (their_input, our_end) = std::io::pipe().map_err(io)?;
-    let (our_output, their_output) = std::io::pipe().map_err(io)?;
+/// The library's engine on a thread, which serves `root` and is found in `folder`, once it can
+/// be asked. It ends when its root goes.
+fn serves(root: &Path, folder: &Path, bounds: kojast::Bounds) -> Result<Connected, String> {
     let service = kojast::Service {
         folder: folder.to_path_buf(),
-        bounds: kojast::Bounds::default(),
+        bounds,
         or_else: String::new(),
     };
     let watched = root.to_path_buf();
     let spawned = thread::Builder::new().spawn(move || {
+        let (input, output) = (std::io::empty(), std::io::sink());
         // Dropped: how it ended. The test sees what it needs in the news.
         drop(kojast::watch_and_serve(
             &watched,
             None,
-            Some(Box::new(BufReader::new(their_input))),
-            their_output,
+            Some(Box::new(input)),
+            output,
             &service,
             std::io::sink(),
         ));
     });
-    spawned.map_err(io)?;
-    let mut own = Own::without_process(Talk::over(our_end, our_output));
-    let hello = own.greet(Path::new("the library"))?;
-    Ok(Connected {
-        link: Link::Own(own),
-        engine: Engine {
-            root: hello.watching.0,
-            whose: Whose::Served,
-            note: None,
-            version: hello.version,
-            protocol: Some(hello.protocol),
-        },
-    })
+    spawned.map_err(|e| e.to_string())?;
+    let places = Places {
+        service: Ok(folder.to_path_buf()),
+        record: None,
+    };
+    let there = Start {
+        root: root.to_path_buf(),
+        program: "none is started".into(),
+        connect: Connect::Running,
+    };
+    let until = Instant::now() + LIMIT;
+    loop {
+        match link::connect(&there, &places, &Stopper::default()) {
+            Err(_) if Instant::now() < until => thread::sleep(Duration::from_millis(5)),
+            connected => return connected,
+        }
+    }
 }
 
 /// Twenty times in a row, since what is looked for is a race: while the window asks its
-/// engine over its input, others ask it over its channel, and a second window takes it in
+/// engine others ask it too, and a second window takes it in
 /// place of starting one of its own.
 #[test]
 fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResult {
     for round in 0..20 {
         let folder = Folder::new(&format!("shared-{round}"))?;
         let (root, service) = (folder.0.join("root"), folder.0.join("s"));
-        // The library serves only in a folder that nobody else can enter.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
-        }
         std::fs::create_dir(&root)?;
         std::fs::write(root.join("alpha.txt"), "one")?;
         let places = Places {
@@ -992,12 +1039,12 @@ fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResul
         assert_eq!(link::served_roots(&places), Vec::<PathBuf>::new());
 
         let wishes = vec![Wish::Start(start()), Wish::Search(asked("a", Order::USUAL))];
-        let mut connected = Some(serves(&root, &service)?);
+        let mut connected = Some(serves(&root, &service, kojast::Bounds::default())?);
         let connect = move |_: &Start| connected.take().ok_or("started twice".into());
         let window = Window::open("shared", FAST, wishes, connect)?;
         window.next(|news| matches!(news, News::Engine(_)).then_some(()))?;
         for _ in 0..5 {
-            let answer = kojast::ask(&service, Some(&root), "status", LIMIT).answer;
+            let answer = Client::new(&service, LIMIT).root(&root).status(1);
             assert!(answer.is_ok(), "{round}: {answer:?}");
             window.status()?;
         }
@@ -1012,8 +1059,63 @@ fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResul
         let connected = link::connect(&second, &places, &Stopper::default())?;
         assert_eq!(connected.engine.whose, Whose::Served);
         assert_eq!(connected.engine.protocol, Some(kojast::PROTOCOL));
-        assert!(matches!(connected.link, Link::Served(_)));
     }
+    Ok(())
+}
+
+/// An answer that is larger than an engine sends is refused by the window's own engine too, by
+/// the code for it. That the rows before it stay is seen in the tests of the views.
+#[test]
+fn an_answer_over_the_engines_bound_is_told_as_too_large() -> TestResult {
+    let folder = Folder::new("too-large")?;
+    let (root, service) = (folder.0.join("root"), folder.0.join("s"));
+    std::fs::create_dir(&root)?;
+    for at in 0..40 {
+        std::fs::write(root.join(format!("report {at:02}.txt")), "")?;
+    }
+    let bounds = kojast::Bounds {
+        answer: 2000,
+        ..kojast::Bounds::default()
+    };
+    let wishes = vec![
+        Wish::Start(Start { root, ..start() }),
+        Wish::Search(asked("report", Order::USUAL)),
+    ];
+    let window = Window::open("too large", FAST, wishes, move |start| {
+        serves(&start.root, &service, bounds)
+    })?;
+    let code = window.next(|news| match news {
+        News::Refused { refusal, .. } => Some(refusal.code),
+        _ => None,
+    })?;
+    assert_eq!(code, Some(Code::TooLarge));
+    // The engine is there, and a narrower search is answered.
+    window.wish(Wish::Search(asked("report 07", Order::USUAL)))?;
+    let list = window.next(|news| match news {
+        News::List(list) if list.asked.text == "report 07" => Some(list),
+        _ => None,
+    })?;
+    assert_eq!(list.listing.len(), 1);
+    Ok(())
+}
+
+/// Each question has a deadline of its own, also one to an engine that the window started:
+/// with no time at all there is no answer, at once, and the engine is not taken for gone.
+#[test]
+fn a_question_ends_at_its_deadline_and_the_next_is_answered() -> TestResult {
+    let folder = Folder::new("deadline")?;
+    let (root, service) = (folder.0.join("root"), folder.0.join("s"));
+    std::fs::create_dir(&root)?;
+    let _engine = serves(&root, &service, kojast::Bounds::default())?;
+    let question = Question::new("");
+    let mut late = link::Served::new(&service, &root, Duration::ZERO);
+    let began = Instant::now();
+    for lost in [late.search(&question).err(), late.status(1).err()] {
+        assert!(matches!(lost, Some(Lost::NotNow(_))), "{lost:?}");
+    }
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let mut in_time = link::Served::new(&service, &root, LIMIT);
+    assert!(in_time.search(&question).is_ok() && in_time.status(1).is_ok());
     Ok(())
 }
 
@@ -1035,12 +1137,10 @@ fn the_folders_that_are_served_are_told_when_they_are_wished_for() -> TestResult
 #[test]
 #[cfg(target_os = "linux")]
 fn an_engine_of_another_protocol_is_known_by_the_librarys_own_words() -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
     let folder = Folder::new("another-protocol")?;
-    std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
     let (root, service) = (folder.0.join("root"), folder.0.join("s"));
     std::fs::create_dir(&root)?;
-    let _engine = serves(&root, &service)?;
+    let _engine = serves(&root, &service, kojast::Bounds::default())?;
     let file = std::fs::read_dir(&service)?
         .filter_map(|item| Some(item.ok()?.path()))
         .find(|path| path.extension().is_some_and(|ending| ending == "engine"))

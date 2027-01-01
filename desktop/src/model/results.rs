@@ -3,8 +3,7 @@
 
 use std::time::Instant;
 
-use crate::engine::List;
-use crate::engine::answers::Refusal;
+use crate::engine::{List, Refusal};
 use crate::figures::Figures;
 
 /// Where the table is to be scrolled to before it is drawn.
@@ -42,6 +41,9 @@ pub struct Results {
     pub no_more: Option<String>,
     /// A question that went without an answer.
     pub unanswered: Option<String>,
+    /// The search in the box is one that got no answer: the rows stay those of the one before
+    /// it, until a list comes.
+    pub is_left: bool,
     /// The row that is picked.
     pub picked: Option<usize>,
     /// Where the table goes before it is drawn next.

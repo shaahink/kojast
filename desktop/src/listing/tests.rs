@@ -1,34 +1,33 @@
 //! The tests of `listing.rs`.
 
-use super::*;
-use kojast::{Entry, Kind};
+use std::path::PathBuf;
 
-fn row(path: &str, size: Option<u64>, modified: i64) -> Row {
-    let kind = if size.is_some() {
-        Kind::File
-    } else {
-        Kind::Folder
-    };
-    Row {
-        path: path.replace('/', std::path::MAIN_SEPARATOR_STR).into(),
-        entry: Entry {
-            kind,
-            size,
-            modified,
-        },
-    }
+use super::*;
+use serde_json::json;
+
+fn path(text: &str) -> PathBuf {
+    text.replace('/', std::path::MAIN_SEPARATOR_STR).into()
+}
+
+/// As an engine writes it: only the library makes a row out of its parts. One that could not
+/// be read would be missing from every order below.
+fn row(text: &str, size: Option<u64>, modified: i64) -> Option<Row> {
+    let kind = if size.is_some() { "file" } else { "folder" };
+    let row = json!({ "path": path(text), "kind": kind, "size": size, "modified": modified });
+    serde_json::from_value(row).ok()
 }
 
 /// In the order of their paths, as the engine sends them.
 fn rows() -> Vec<Row> {
-    vec![
+    let rows = [
         row("a", None, 50),
         row("a/Zeta.txt", Some(10), 30),
         row("a/alpha.txt", Some(300), 10),
         row("b", None, 20),
         row("b/Alpha.txt", Some(10), 30),
         row("b/beta.txt", Some(0), 40),
-    ]
+    ];
+    rows.into_iter().flatten().collect()
 }
 
 fn shown(listing: &Listing) -> Vec<String> {
@@ -161,7 +160,6 @@ fn by_path_backwards_is_the_engines_order_turned_round() {
 
 #[test]
 fn a_row_is_found_again_by_its_path() {
-    let path = |text: &str| row(text, None, 0).path;
     let listing = Listing::arranged(rows(), order(By::Name, false));
     assert_eq!(listing.place_of(&path("b/Alpha.txt")), Some(2));
     assert_eq!(listing.place_of(&path("gone")), None);

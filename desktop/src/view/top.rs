@@ -2,10 +2,9 @@
 
 use egui::text::CCursorRange;
 use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
-use kojast::View;
+use kojast::{Code, Status, View};
 
 use super::look::{self, Tone};
-use crate::engine::answers::{Code, Completeness};
 use crate::engine::{BUSY_ASKS_AGAIN, List};
 use crate::format;
 use crate::message::Message;
@@ -117,8 +116,9 @@ fn search_box(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
 /// What can still be loaded of a list.
 fn more_of(model: &Model, list: &List) -> More {
     let held = list.listing.len();
-    // Of rows that stay after a refusal none is asked for, and the next of a list only once.
-    let is_still = model.results.refused.is_some()
+    // Of rows that stay after a refusal, or after a search without an answer, none is asked
+    // for, and the next of a list only once.
+    let is_still = has_earlier_rows(model)
         && (!model.search.is_answered_by(list) || model.results.more_wished == Some(list.serial));
     if held as u64 >= list.total {
         More::AllHeld
@@ -131,6 +131,12 @@ fn more_of(model: &Model, list: &List) -> More {
     } else {
         More::AsScrolled
     }
+}
+
+/// Whether the last search brought no rows: the engine refused it, or did not answer. Those
+/// that are shown are then of a search before it, unless it asked for the same.
+fn has_earlier_rows(model: &Model) -> bool {
+    model.results.refused.is_some() || model.results.is_left
 }
 
 /// What is on the screen of a list, for the sentences about it.
@@ -147,12 +153,12 @@ fn shown<'a>(model: &Model, list: &'a List) -> Shown<'a> {
 }
 
 /// How many match and in which order. Of a list that is still shown because the engine
-/// refused the text after it, also whose rows they are.
+/// refused the text after it, or did not answer, also whose rows they are.
 pub(super) fn list_line(model: &Model, list: &List) -> String {
     let shown = shown(model, list);
     let text = format!("{} · {}", says::counts(&shown), says::order(&shown));
     let whose = says::whose(&list.asked, &model.search);
-    match whose.filter(|_| model.results.refused.is_some()) {
+    match whose.filter(|_| has_earlier_rows(model)) {
         Some(whose) => format!("{whose} · {text}"),
         None => text,
     }
@@ -265,14 +271,14 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
 /// click on the line opens the panel.
 fn partial(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     let list = model.results.list.as_ref();
-    let Some(trust) = list.map(|list| &list.source.trust) else {
+    let Some(trust) = list.map(|list| &list.source) else {
         return;
     };
-    if trust.completeness == Completeness::Complete {
+    if trust.status == Status::Complete {
         return;
     }
     let reasons = trust.reasons.iter();
-    let reasons: Vec<String> = reasons.map(|word| says::reason(word, trust)).collect();
+    let reasons: Vec<String> = reasons.map(|why| says::reason(*why, trust)).collect();
     let text = format!("This list is partial. {}", reasons.join(" "));
     let label = Label::new(RichText::new(text).color(look::tone(ui, Tone::Warn)))
         .truncate()

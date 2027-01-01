@@ -520,6 +520,58 @@ fn an_engine_that_serves_outlives_its_input() -> TestResult {
     Ok(())
 }
 
+/// W39-3. The user's folder is on a share that this machine does not have. To start an engine,
+/// which exit code 3 advises, would be wrong: one may be running.
+#[cfg(windows)]
+#[test]
+fn a_user_folder_that_cannot_be_reached_is_told_and_not_as_no_engine() -> TestResult {
+    let home = Home::new()?;
+    for command in [&["status"][..], &["search", "file"]] {
+        let output = home
+            .command()
+            .env(PLACE, r"\\localhost\kojast-no-such-share")
+            .args(command)
+            .output()?;
+        assert_said(&output, 1, &["cannot reach", "is not known"]);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!said.contains("--serve"), "{said}");
+    }
+    Ok(())
+}
+
+/// As an engine holds its file; what it says is that of 0.1.0.
+fn held_by_an_older_engine(path: &Path) -> Fallible<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1); // Only to read.
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
+    file.write_all(br#"{"protocol":1,"watching":"a","resolved":"a","pipe":null}"#)?;
+    Ok(file)
+}
+
+/// W39-3. After an update an engine of the version before still runs. It is to be restarted,
+/// and that is all that is said: not also that no engine runs and that one is to be started.
+#[test]
+fn an_engine_of_another_version_is_told_and_not_as_no_engine() -> TestResult {
+    let home = Home::new()?;
+    let run = home.path("run/kojast");
+    fs::create_dir(&run)?;
+    #[cfg(unix)]
+    set_mode(&run, 0o700)?;
+    let held = held_by_an_older_engine(&run.join("1.engine"))?;
+    for output in [home.status(None, &[])?, home.search("file", None, &[])?] {
+        assert_said(&output, 1, &["speaks version 1 ", "restart that engine"]);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!said.contains("no engine is running"), "{said}");
+        assert_eq!(said.matches("kojast: ").count(), 1, "{said}");
+    }
+    drop(held);
+    Ok(())
+}
+
 #[test]
 fn the_first_line_says_the_root_both_ways_and_the_version() -> TestResult {
     let home = Home::new()?;

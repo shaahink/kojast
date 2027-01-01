@@ -163,11 +163,11 @@ fn one_row(row: &mut TableRow<'_, '_>, model: &Model, list: &List, done: &mut Do
         ui.add(Label::new(marked(ui, &name, &model.results.words)).truncate());
     });
     row.col(|ui| {
-        let shown = format::folder(&list.source.root, &folder);
+        let shown = format::folder(&list.source.taken.root, &folder);
         let label = ui.add(Label::new(RichText::new(shown).weak()).truncate());
         // Made only when the pointer is on it: the whole path.
         label.on_hover_ui(|ui| {
-            let whole = list.source.root.join(&folder);
+            let whole = list.source.taken.root.join(&folder);
             ui.label(format::plain(&whole.to_string_lossy()));
         });
     });

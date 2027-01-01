@@ -8,14 +8,12 @@
 //!
 //! | File | What |
 //! |---|---|
-//! | `answers.rs` | What the engine's lines say |
-//! | `link.rs`, `link/` | The two ways to an engine |
+//! | `link.rs`, `link/` | The way to an engine, through the library's client |
 //! | `worker.rs` | The thread's loop: the wishes gathered, and what a turn does |
 //! | `fetch.rs` | One list: the asking, the asking for every match, the arranging |
 //! | `status.rs` | One status |
 //! | `timing_log.rs` | The file of timings |
 
-pub mod answers;
 mod fetch;
 pub mod link;
 mod status;
@@ -30,7 +28,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use kojast::View;
+use kojast::{Code, Report, Taken, Trust, View};
 
 pub use timing_log::TimingLog;
 pub use worker::Worker;
@@ -40,7 +38,6 @@ use crate::health::Scanned;
 use crate::listing::{Listing, Order};
 use crate::pace::Attention;
 use crate::process::Usage;
-use answers::{Refusal, Report, Trust};
 use link::{Engine, Places, Start, Stopper};
 
 /// How many paths of each list of problems the panel about the index names at first.
@@ -104,17 +101,13 @@ pub enum Cause {
     Renewed,
 }
 
-/// The index an answer was read from, as the engine said it with the answer.
-#[derive(Debug)]
-pub struct Source {
-    /// How far the answer can be trusted.
-    pub trust: Trust,
-    /// The root, as the engine names it.
-    pub root: PathBuf,
-    /// The last moment at which the index is known to have been right.
-    pub taken_at: i64,
-    /// Seconds since then, when the answer was made.
-    pub age_seconds: i64,
+/// Why the engine gives no answer to a question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// Its own words, for people.
+    pub why: String,
+    /// What kind of refusal it is, if the engine names one that the library knows.
+    pub code: Option<Code>,
 }
 
 /// One answer to a search, ready to be shown.
@@ -137,8 +130,9 @@ pub struct List {
     pub hidden: u64,
     /// The limit the rows were asked with.
     pub limit: usize,
-    /// The index it was read from.
-    pub source: Source,
+    /// The index it was read from, as the engine said it with the answer: how far it can be
+    /// trusted, its root, and as of when.
+    pub source: Trust<Taken>,
     /// What it took.
     pub timing: Timing,
     /// When it was ready.
@@ -228,9 +222,9 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) ->
 }
 
 /// Waits for the thread when the window closes and its wishes have ended. An engine that is
-/// to end with the window ends by itself when its input ends; one that does not is ended
-/// after a while. One that stays is left alone, and so is a thread that still waits for its
-/// answer, or for one of an engine that is not Kojast's.
+/// to end with the window is ended by the thread, or from here if that waits for an answer.
+/// One that stays is left alone, and so is a thread that still waits for its answer, or for
+/// one of an engine that is not Kojast's.
 pub fn wait_for(thread: JoinHandle<()>, stopper: &Stopper) {
     wait_at_most(Duration::from_secs(3), thread, stopper);
 }

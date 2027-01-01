@@ -14,7 +14,8 @@ use kojast::View;
 
 use super::hands::{Hands, Pressed as Hook};
 use super::picture::Pictures;
-use crate::engine::answers::State;
+use kojast::State;
+
 use crate::format;
 use crate::listing::By;
 use crate::message::Message;
@@ -126,7 +127,7 @@ impl Player {
             return;
         };
         let seen = model.engine.seen.as_ref();
-        let is_scanning = seen.is_none_or(|seen| seen.report.trust.state == State::Scanning);
+        let is_scanning = seen.is_none_or(|seen| seen.report.trust().state == State::Scanning);
         let hands = Arc::clone(&self.hands);
         let mut hands = hands.lock();
         let (asked, next) = self.step(is_settled, is_scanning, &mut hands.pressed);

@@ -3,12 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use kojast::{Row, Sort};
+use kojast::{Code, Reply, Sort};
 
-use super::answers::{self, Code, Found, Said};
 use super::link::{Connected, Lost, Start};
 use super::worker::{Made, Session, Wanted, Worker};
-use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Source, Wish};
+use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Refusal, Wish};
 use crate::figures::Timing;
 use crate::listing::{Listing, Order, Step, settle};
 use crate::query::{MOST_ROWS, Want, one_line};
@@ -38,7 +37,7 @@ impl Cost {
 /// The rows in the order asked for, and the order they are then in: the engine's own
 /// orders as sent; another one arranged here, unless there were too many matches to ask
 /// for them all, which stay by path.
-fn arranged(rows: Vec<Row>, order: Order, too_many: bool) -> (Listing, Order) {
+fn arranged(rows: Reply, order: Order, too_many: bool) -> (Listing, Order) {
     match (order.of_engine(), too_many) {
         (None, false) => (Listing::arranged(rows, order), order),
         (None, true) => (Listing::as_sent(rows), Order::USUAL),
@@ -90,7 +89,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         };
         let mut cost = Cost::default();
         let answered = self.ask_until_shown(engine, wanted, &mut want, cause, &mut cost, early)?;
-        let Some((found, too_many)) = answered else {
+        let Some((reply, too_many)) = answered else {
             return Ok(None);
         };
         wanted.is_refused = false;
@@ -101,7 +100,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             waited,
         };
         Ok(Some(self.tell_list(
-            engine, found, too_many, &question, want.limit, cost,
+            engine, reply, too_many, &question, want.limit, cost,
         )))
     }
 
@@ -117,27 +116,34 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         cause: Cause,
         cost: &mut Cost,
         early: &mut Vec<Wish>,
-    ) -> Result<Option<(Found, bool)>, String> {
+    ) -> Result<Option<(Reply, bool)>, String> {
         // The answer to the first question, kept in case every match is asked for next
         // and cannot be had.
-        let mut cut: Option<Found> = None;
+        let mut cut: Option<Reply> = None;
         let mut asked_again = 0;
         loop {
             let refusal = match self.ask_once(engine, want, cost)? {
-                None => return Ok(None),
-                Some(Said::Answer(found)) => {
-                    match settle(wanted.asked.order, found.rows.len(), found.total) {
-                        Step::Show => return Ok(Some((found, false))),
-                        Step::TooMany => return Ok(Some((found, true))),
-                        Step::AskAll if want.limit >= MOST_ROWS => return Ok(Some((found, true))),
+                None => {
+                    // A question that is too long to be answered is not asked again.
+                    if cause == Cause::More {
+                        wanted.limit = wanted.limit_before;
+                    }
+                    return Ok(None);
+                }
+                Some(Ok(reply)) => {
+                    let (held, total) = (reply.rows().len(), reply.total() as u64);
+                    match settle(wanted.asked.order, held, total) {
+                        Step::Show => return Ok(Some((reply, false))),
+                        Step::TooMany => return Ok(Some((reply, true))),
+                        Step::AskAll if want.limit >= MOST_ROWS => return Ok(Some((reply, true))),
                         Step::AskAll => {
                             want.limit = MOST_ROWS;
-                            cut = Some(found);
+                            cut = Some(reply);
                             continue;
                         }
                     }
                 }
-                Some(Said::Refused(refusal)) => refusal,
+                Some(Err(refusal)) => refusal,
             };
             // What is done about a refusal is read from its code, never from its words.
             match (refusal.code, cut.take()) {
@@ -167,7 +173,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         }
     }
 
-    /// Asks one question and reads what the engine says to it. `None`: nothing that can be
+    /// Asks one question and gives the answer or the refusal. `None`: nothing that can be
     /// read came this time, and the window has been told. The error is that the engine is
     /// gone.
     fn ask_once(
@@ -175,33 +181,26 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         engine: &mut Session,
         want: &Want,
         cost: &mut Cost,
-    ) -> Result<Option<Said<Found>>, String> {
+    ) -> Result<Option<Result<Reply, Refusal>>, String> {
         let sent = Instant::now();
-        let answer = match engine.link.ask(&want.line()) {
-            Ok(answer) => answer,
-            Err(Lost::Ended(why)) => return Err(why),
-            Err(Lost::NotNow(why)) => {
-                self.tell(News::Unanswered(format!(
-                    "No answer from the engine: {why}"
-                )));
-                return Ok(None);
-            }
-        };
-        let answered = Instant::now();
-        cost.round_trip += answered - sent;
-        cost.bytes += answer.len();
-        let said = answers::read::<Found>(&answer);
-        drop(answer);
-        cost.read += answered.elapsed();
-        match said {
-            Ok(said) => {
-                if let (Said::Answer(found), Some(clock)) = (&said, &mut engine.clock) {
-                    clock.saw(&found.trust.state, sent, answered);
+        let heard = engine.link.search(&want.question());
+        let came = heard
+            .as_ref()
+            .map_or_else(|_| Instant::now(), |answer| answer.came);
+        cost.round_trip += came - sent;
+        match heard {
+            Ok(answer) => {
+                cost.bytes += answer.bytes;
+                cost.read += came.elapsed();
+                if let Some(clock) = &mut engine.clock {
+                    clock.saw(&answer.holds.trust().state, sent, came);
                 }
-                Ok(Some(said))
+                Ok(Some(Ok(answer.holds)))
             }
-            Err(why) => {
-                let news = format!("The engine's answer was not understood: {why}");
+            Err(Lost::Refused(refusal)) => Ok(Some(Err(refusal))),
+            Err(Lost::Ended(why)) => Err(why),
+            Err(Lost::NotNow(why)) => {
+                let news = format!("No answer from the engine: {why}");
                 self.tell(News::Unanswered(news));
                 Ok(None)
             }
@@ -212,28 +211,20 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
     fn tell_list(
         &self,
         engine: &mut Session,
-        found: Found,
+        reply: Reply,
         too_many: bool,
         question: &Question,
         limit: usize,
         mut cost: Cost,
     ) -> Made {
         let arranging = Instant::now();
-        let Found {
-            trust,
-            root,
-            taken_at,
-            age_seconds,
-            total,
-            hidden,
-            rows,
-            ..
-        } = found;
-        let held = rows.len();
-        let (listing, order) = arranged(rows, question.asked.order, too_many);
+        let source = reply.trust().clone();
+        let (total, hidden) = (reply.total() as u64, reply.hidden() as u64);
+        let held = reply.rows().len();
+        let (listing, order) = arranged(reply, question.asked.order, too_many);
         cost.read += arranging.elapsed();
-        let state = trust.state.clone();
-        engine.state = Some(state.clone());
+        let state = source.state;
+        engine.state = Some(state);
         let timing = cost.timing(question.waited, held);
         let made = Instant::now();
         self.log_list(question, limit, total, &timing);
@@ -246,19 +237,14 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             total,
             hidden,
             limit,
-            source: Source {
-                trust,
-                root,
-                taken_at,
-                age_seconds,
-            },
+            source,
             timing,
             made,
         })));
         Made {
             asked: question.asked.clone(),
             state,
-            marker: engine.marker.clone(),
+            marker: engine.marker,
             at: made,
             cost: cost.round_trip + cost.read,
             held,

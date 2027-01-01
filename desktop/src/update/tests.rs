@@ -4,14 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kojast::View;
+use kojast::{Code, Row, State, View};
 
 use super::update;
 use crate::args::Connect;
-use crate::engine::answers::{Code, Refusal, State};
 use crate::engine::link::{self, Start, Whose};
-use crate::engine::tests::{list_of, seen_of};
-use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Wish};
+use crate::engine::tests::{list_of, seen_after_losses, seen_of};
+use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Refusal, Wish};
 use crate::format::Steady;
 use crate::health::Recovery;
 use crate::listing::{By, Listing, Order};
@@ -59,7 +58,7 @@ fn with_rows(rows: usize) -> Result<Model, String> {
 fn list_in(order: Order, text: &str, rows: usize, total: usize) -> Result<Box<List>, String> {
     let mut list = list_of(text, rows, total)?;
     let sent = (0..rows).filter_map(|at| list.listing.row(at).cloned());
-    list.listing = Listing::arranged(sent.collect(), order);
+    list.listing = Listing::arranged(sent.collect::<Vec<Row>>(), order);
     (list.order, list.asked.order) = (order, order);
     Ok(list)
 }
@@ -1010,8 +1009,8 @@ fn a_script_has_its_pictures_its_fixed_word_and_its_end() {
 
 /// A status of the made-up engine that came at `at`.
 fn status(lost: u64, state: State, at: Instant) -> Result<Message, String> {
-    let mut seen = seen_of(Usage::default())?;
-    (seen.report.lost, seen.report.trust.state, seen.at) = (lost, state, at);
+    let mut seen = seen_after_losses(lost, state)?;
+    seen.at = at;
     Ok(Message::News(News::Status(seen)))
 }
 
@@ -1203,6 +1202,12 @@ fn what_the_table_drew_is_kept_with_the_number_of_its_list() -> TestResult {
     Ok(())
 }
 
+/// The shell wrote what the settings are now, and no line about them comes or goes.
+fn is_written(model: &mut Model, now: Instant) {
+    let written = Message::Written(Ok(Box::new(model.settings.kept.clone())));
+    assert_eq!(update(model, written, now), []);
+}
+
 /// What is chosen goes to the file after the frame that shows it: once a second at most,
 /// however often it changes, and at the end whatever the time.
 #[test]
@@ -1215,10 +1220,11 @@ fn what_is_chosen_is_kept_once_a_second_and_at_the_end() {
     model.search.root_text = "half a na".into();
 
     let kept = |effects: Vec<Effect>| match effects.as_slice() {
-        [Effect::Keep(kept)] => Some((kept.root.clone(), kept.is_tidy, kept.name_share)),
+        [Effect::Keep { kept, .. }] => Some((kept.root.clone(), kept.is_tidy, kept.name_share)),
         _ => None,
     };
     let first = kept(update(&mut model, Message::FrameDrawn, now));
+    is_written(&mut model, now);
     assert_eq!(first, Some(("made up".to_string(), false, 0.5)));
     assert_eq!(update(&mut model, Message::FrameDrawn, now), []);
     assert_eq!(model.changes_at(), None);
@@ -1229,10 +1235,12 @@ fn what_is_chosen_is_kept_once_a_second_and_at_the_end() {
     let later = now + Duration::from_secs(1);
     assert_eq!(model.changes_at(), Some(later));
     let second = kept(update(&mut model, Message::FrameDrawn, later));
+    is_written(&mut model, later);
     assert_eq!(second, Some(("made up".to_string(), false, 0.25)));
 
     update(&mut model, Message::ViewToggled, later);
     let last = kept(update(&mut model, Message::Ending, later));
+    is_written(&mut model, later);
     assert_eq!(last, Some(("made up".to_string(), true, 0.25)));
     assert_eq!(update(&mut model, Message::Ending, later), []);
 }
@@ -1250,12 +1258,25 @@ fn where_the_window_is_is_kept_and_a_file_that_cannot_be_written_is_said() {
     };
     assert_eq!(update(&mut model, Message::Placed(place), now), []);
     let effects = update(&mut model, Message::FrameDrawn, now);
-    assert!(matches!(effects.as_slice(), [Effect::Keep(kept)] if kept.place == Some(place)));
+    assert!(matches!(effects.as_slice(), [Effect::Keep { kept, before }]
+        if kept.place == Some(place) && before.place.is_none()));
 
-    let why = Message::NotKept("made up".into());
-    assert_eq!(update(&mut model, why, now), []);
-    let said = model.settings.wrong.unwrap_or_default();
+    let failed = || Message::Written(Err("made up".into()));
+    assert_eq!(update(&mut model, failed(), now), [Effect::Redraw]);
+    let said = model.settings.wrong.clone().unwrap_or_default();
     assert_eq!(said, "The settings could not be written: made up.");
+    // Tried again by a frame a second later, for which the window does not wake by itself.
+    assert_eq!(model.changes_at(), None);
+    assert_eq!(update(&mut model, Message::FrameDrawn, now), []);
+    let later = now + Duration::from_secs(1);
+    assert_eq!(update(&mut model, Message::FrameDrawn, later), effects);
+    assert_eq!(update(&mut model, failed(), later), []);
+    // And at the end. Once it is written, the line goes.
+    assert_eq!(update(&mut model, Message::Ending, later), effects);
+    let written = Message::Written(Ok(Box::new(model.settings.kept.clone())));
+    assert_eq!(update(&mut model, written, later), [Effect::Redraw]);
+    assert_eq!(model.settings.wrong, None);
+    assert_eq!(update(&mut model, Message::Ending, later), []);
 }
 
 /// On Windows a hidden window that is moved, or made to fill the screen, is seen for a

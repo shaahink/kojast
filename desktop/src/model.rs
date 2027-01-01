@@ -79,13 +79,15 @@ impl Model {
     }
 
     /// When something is next due though nothing happens: a note has stayed its time, the
-    /// settings may be written again, or an engine is started again. The shell asks for a frame then, at the end of each frame: egui
+    /// settings may be written again (after a write that failed the next frame tries it, and
+    /// none is asked for: the disk may stay full all day), or an engine is started again. The shell asks for a frame then, at the end of each frame: egui
     /// forgets a frame asked for later when one is asked for at once, as after every key.
     pub fn changes_at(&self) -> Option<Instant> {
         let note = self.screen.note.as_ref();
         // A little after its time, so that the frame is not too early to leave it out.
         let note = note.map(|(_, said)| *said + NOTE_STAYS + Duration::from_millis(50));
-        let keeps = self.settings.not_before.filter(|_| self.settings.is_due());
+        let waits = self.settings.is_due() && self.settings.wrong.is_none();
+        let keeps = self.settings.not_before.filter(|_| waits);
         let starts = self.engine.restarts.due;
         [note, keeps, starts].into_iter().flatten().min()
     }

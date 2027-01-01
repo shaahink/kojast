@@ -7,10 +7,9 @@ use std::time::{Duration, Instant};
 
 use super::{look, top};
 use crate::args::Connect;
-use crate::engine::answers::{Code, Refusal};
 use crate::engine::link::{Engine, Start, Whose};
 use crate::engine::tests::{list_from, list_of, seen_from, seen_of};
-use crate::engine::{Cause, News};
+use crate::engine::{Cause, News, Refusal};
 use crate::format::{self, Steady};
 use crate::listing::By;
 use crate::message::Message;
@@ -18,7 +17,7 @@ use crate::model::{Model, Phase, Search};
 use crate::process::Usage;
 use crate::script::picture;
 use crate::update::update;
-use kojast::View;
+use kojast::{Code, View};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -294,8 +293,8 @@ fn found(keeps: impl Fn(&str) -> bool, view: View, hidden: usize, is_whole: bool
         })
         .collect();
     let view = match view {
-        View::All => "all",
         View::Tidy => "tidy",
+        _ => "all",
     };
     format!(
         r#"{{{},"root":"made up","taken_at":{TAKEN_AT},"age_seconds":0,"total":{},"truncated":false,"limit":200,"view":"{view}","hidden":{hidden},"results":[{}]}}"#,
@@ -510,6 +509,60 @@ fn with_rep(rows: usize, total: usize) -> Result<Model, String> {
 fn said_of_the_rows(model: &Model) -> Result<(String, &'static str), &'static str> {
     let list = model.results.list.as_deref().ok_or("no list")?;
     Ok((top::list_line(model, list), top::hover(model, list)))
+}
+
+/// As after a refusal: also once the engine answers a status again, and until a list comes.
+#[test]
+fn rows_after_a_search_without_an_answer_are_named_as_the_earlier_texts() -> TestResult {
+    let mut model = with_rep(200, 1000)?;
+    model.search.text = "repo".into();
+    // While the answer is on its way the line stays as it is.
+    let (line, _) = said_of_the_rows(&model)?;
+    assert!(!line.contains("earlier"), "{line}");
+
+    let usage = Usage {
+        private: 1,
+        resident: 1,
+        peak_private: None,
+        peak_resident: None,
+        busy: Duration::ZERO,
+    };
+    let unanswered = News::Unanswered("No answer from the engine: it took too long".into());
+    for news in [unanswered, News::Status(seen_of(usage)?)] {
+        told(&mut model, news);
+        let (line, _) = said_of_the_rows(&model)?;
+        assert_eq!(
+            line,
+            "Rows of the earlier text \"rep\" \u{b7} 1,000 names match \u{b7} the first 200 \
+             are loaded, and scrolling brings no more \u{b7} by path"
+        );
+    }
+    told(&mut model, News::List(list_of("repo", 3, 3)?));
+    let (line, _) = said_of_the_rows(&model)?;
+    assert_eq!(line, "3 names match \u{b7} by path");
+    Ok(())
+}
+
+/// An answer over the engine's bound: the rows before it stay, and the line says what to do.
+#[test]
+fn an_answer_that_is_too_large_leaves_the_rows_and_advises_a_longer_text() -> TestResult {
+    let mut model = with_rep(200, 1000)?;
+    model.search.text = "r".into();
+    refuse(&mut model, "r", Some(Code::TooLarge));
+    let (texts, _) = drawn(&egui::Context::default(), &model);
+    for part in [
+        "a made-up refusal",
+        "a longer text matches fewer names",
+        "f00001",
+    ] {
+        assert!(texts.contains(part), "{part}:\n{texts}");
+    }
+    assert!(
+        said_of_the_rows(&model)?
+            .0
+            .starts_with("Rows of the earlier text")
+    );
+    Ok(())
 }
 
 /// No row comes by scrolling the rows that stay, so none is promised.

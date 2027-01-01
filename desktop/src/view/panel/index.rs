@@ -1,10 +1,10 @@
 //! The panel's part about the index: its state, why it is partial, and its figures.
 
 use egui::{Label, RichText, Ui};
+use kojast::{Report, State, Status, Trust};
 
 use super::{figure, measured, title};
 use crate::engine::Seen;
-use crate::engine::answers::{Completeness, Report, State, Trust};
 use crate::engine::link::Whose;
 use crate::format;
 use crate::model::Model;
@@ -17,7 +17,7 @@ use crate::view::status_bar;
 pub(super) fn show(model: &Model, seen: &Seen, ui: &mut Ui) {
     let report = &seen.report;
     title(ui, "Index");
-    state(&report.trust, ui);
+    state(report.trust(), ui);
     figures(model, report, ui);
     measured(
         model,
@@ -33,31 +33,27 @@ pub(super) fn show(model: &Model, seen: &Seen, ui: &mut Ui) {
         ui,
         "First scan took",
         scanned(model, seen),
-        "Measured by this window, of its own engine only: from the engine's first line to \
+        "Measured by this window, of its own engine only: from the engine's first answer to \
          between the last answer that said scanning and the first that did not. The engine \
          does not say it.",
     );
-    asked_every(model, &report.trust, ui);
+    asked_every(model, report.trust(), ui);
 }
 
 /// The state in a word, what it means, and why the index is partial if it is.
-fn state(trust: &Trust, ui: &mut Ui) {
-    let (word, meaning) = says::state(&trust.state);
+fn state(trust: &Trust<()>, ui: &mut Ui) {
+    let (word, meaning) = says::state(trust.state);
     ui.horizontal(|ui| {
-        look::dot(ui, status_bar::tone_of(&trust.state, &trust.completeness));
+        look::dot(ui, status_bar::tone_of(trust.state, trust.status));
         ui.label(RichText::new(word).strong());
-        ui.label(match &trust.completeness {
-            Completeness::Complete => "complete",
-            Completeness::Partial => "partial",
-            Completeness::Other(word) => word.as_str(),
-        });
+        ui.label(says::status(trust.status));
     });
     ui.add(Label::new(RichText::new(meaning).weak()).wrap());
-    for word in &trust.reasons {
-        let text = says::reason(word, trust);
+    for why in &trust.reasons {
+        let text = says::reason(*why, trust);
         ui.add(Label::new(RichText::new(text).color(look::tone(ui, Tone::Warn))).wrap());
     }
-    if trust.completeness == Completeness::Complete {
+    if trust.status == Status::Complete {
         let text = "Complete: the engine knows of no folder it could not list or watch, \
                     and of nothing that waits.";
         ui.add(Label::new(RichText::new(text).weak()).wrap());
@@ -66,9 +62,10 @@ fn state(trust: &Trust, ui: &mut Ui) {
 
 /// What the engine counts: entries, what waits, and the events it applied.
 fn figures(model: &Model, report: &Report, ui: &mut Ui) {
-    let trust = &report.trust;
+    let trust = report.trust();
     let from_status = "From the engine's answer to status.";
-    figure(ui, "Entries", format::count(report.entries), from_status);
+    let entries = format::count(report.entries() as u64);
+    figure(ui, "Entries", entries, from_status);
     let rate = model.engine.health.rate;
     if let Some(rate) = rate.filter(|_| trust.state == State::Scanning) {
         measured(
@@ -84,7 +81,7 @@ fn figures(model: &Model, report: &Report, ui: &mut Ui) {
         figure(
             ui,
             "Waiting",
-            format::count(pending),
+            format::count(pending as u64),
             "Folders to be listed again and batches of events not yet applied, from the \
              engine's answer.",
         );
@@ -92,7 +89,7 @@ fn figures(model: &Model, report: &Report, ui: &mut Ui) {
     figure(
         ui,
         "Events applied",
-        format::count(report.events),
+        format::count(report.events()),
         "Changes the system reported and the engine applied since it started, from its \
          answer.",
     );
@@ -101,7 +98,7 @@ fn figures(model: &Model, report: &Report, ui: &mut Ui) {
 /// How often events were lost, and how the engine recovered.
 fn lost(model: &Model, report: &Report) -> String {
     let losses = &model.engine.health.losses;
-    match (report.lost, losses.recovering_since(), losses.last()) {
+    match (report.lost(), losses.recovering_since(), losses.last()) {
         (0, _, _) => "none".to_string(),
         (lost, Some(since), _) => format!(
             "{}; recovering for {}",
@@ -130,13 +127,13 @@ fn scanned(model: &Model, seen: &Seen) -> String {
         (None, Some(engine)) if engine.whose == Whose::Served => {
             "not known: the engine ran before this window".to_string()
         }
-        (None, _) if seen.report.trust.state == State::Scanning => "not over".to_string(),
+        (None, _) if seen.report.trust().state == State::Scanning => "not over".to_string(),
         (None, _) => "not known".to_string(),
     }
 }
 
 /// How often the status is asked for, which depends on how much of the window is seen.
-fn asked_every(model: &Model, trust: &Trust, ui: &mut Ui) {
+fn asked_every(model: &Model, trust: &Trust<()>, ui: &mut Ui) {
     let attention = model.screen.attention;
     let every = pace::status_every(Some(&trust.state), attention);
     let text = format!(

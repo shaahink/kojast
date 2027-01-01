@@ -3,12 +3,12 @@
 //! search, or that nothing matches.
 
 use egui::{Label, RichText, TextEdit, Ui};
+use kojast::{Code, Status};
 
 use super::list;
 use super::look::{self, Tone};
 use crate::args::{Connect, USAGE};
-use crate::engine::List;
-use crate::engine::answers::{Code, Completeness, Refusal};
+use crate::engine::{List, Refusal};
 use crate::format;
 use crate::keys;
 use crate::message::Message;
@@ -142,7 +142,7 @@ fn refused(text: &str, refusal: &Refusal, ui: &mut Ui) {
                      asked. F5 asks again.",
                 );
             }
-            None => {}
+            _ => {}
         }
         ui.weak(format!("Searched for: {}", format::plain(text)));
     });
@@ -178,7 +178,7 @@ fn nothing(list: &List, ui: &mut Ui) {
             format::count(list.hidden)
         )
     });
-    let partial = list.source.trust.completeness != Completeness::Complete;
+    let partial = list.source.status != Status::Complete;
     page(ui, |ui| {
         ui.heading(nothing);
         if let Some(hidden) = hidden {

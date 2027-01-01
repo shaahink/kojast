@@ -19,7 +19,7 @@ impl std::fmt::Display for TooManyWords {
 }
 
 /// Those of `named` that are looked for: none within another, since a name that has the
-/// longer has the shorter too. `named` has the longest first, and so has this: the first is
+/// longer has the shorter too. `named` has the longest in bytes first, and so has this: the first is
 /// likely in the fewest names, and is looked for in all names at once.
 pub(crate) fn looked_for(named: &[String]) -> Result<Vec<String>, TooManyWords> {
     let mut kept: Vec<String> = Vec::new();
