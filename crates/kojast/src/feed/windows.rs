@@ -418,20 +418,22 @@ impl Feed {
         let mut parts = Vec::from_iter(parts.map(OsString::from_wide));
         let last_short = parts.iter().rposition(|part| self.is_perhaps_short(part))?;
         let above_it = &parts[..last_short];
-        let can_be_told = above_it.iter().all(|it| is_one_name(it) && !has_small(it));
-        if !can_be_told || above_it.iter().all(|it| self.is_perhaps_short(it)) {
+        if above_it.iter().any(|it| has_small(it))
+            || above_it.iter().all(|it| self.is_perhaps_short(it))
+        {
             return None;
         }
         let folders = parts.len() - 1;
         let mut path = self.root.clone();
         for part in parts.iter_mut().take(folders.min(last_short + 1)) {
-            // Dropped: why the disk does not say. Then all is as if it had not been asked.
             let heeds = open_to_ask(&path).and_then(|folder| heeds_case(&folder));
+            // Dropped: why the disk does not say. Then all is as if it had not been asked.
             if heeds.ok()? {
                 return None;
             }
             path.push(&*part);
             if !self.is_perhaps_short(part) {
+                // Dropped: the same.
                 *part = self.real_name(&path).ok()?.0;
             }
         }
