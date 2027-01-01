@@ -709,10 +709,8 @@ fn is_same_but_for_case(one: &OsStr, other: &OsStr) -> bool {
         // Dropped: nothing. Half a pair is no letter, and has no case.
         let letter = |unit: u16| char::from_u32(unit.into());
         let letters = letter(one).zip(letter(other));
-        let is_one_letter = letters.is_some_and(|(one, other)| {
-            one.to_lowercase().eq(other.to_lowercase())
-                || one.to_uppercase().eq(other.to_uppercase())
-        });
+        let is_one_letter =
+            letters.is_some_and(|(one, other)| one.to_uppercase().eq(other.to_uppercase()));
         one == other || is_one_letter
     };
     one.encode_wide().count() == other.encode_wide().count()
