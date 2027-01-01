@@ -194,31 +194,17 @@ fn the_window_has_no_protocol_number_of_its_own() -> TestResult {
     Ok(())
 }
 
-/// Whether `path` is the file `name` below `desktop/src`, such as `engine/answers.rs`.
-fn is_file(path: &Path, name: &str) -> bool {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    path.strip_prefix(source)
-        .is_ok_and(|below| below == Path::new(name))
-}
-
 /// Rule 3 of section 4: a struct with more than twelve fields holds more than one thing,
 /// and is taken apart.
-///
-/// One struct is passed over, by its name: `FoundFields` in `engine/answers.rs` has the
-/// fields of the engine's answer to a search, which are the engine's to count. It goes when
-/// the window holds the types of the library (DK27, its second part), and this exception
-/// goes with it.
 #[test]
 fn no_struct_has_over_twelve_fields() -> TestResult {
     const MOST: usize = 12;
     let mut wrong = Vec::new();
     let mut seen = 0;
     for (path, text) in &sources()? {
-        let is_answers = is_file(path, "engine/answers.rs");
         for (name, fields) in structs(text) {
             seen += 1;
-            let is_the_engines_line = is_answers && name == "FoundFields";
-            if fields > MOST && !is_the_engines_line {
+            if fields > MOST {
                 wrong.push(format!("{}: {name} has {fields}", path.display()));
             }
         }
@@ -505,7 +491,7 @@ const APART: [Apart; 12] = [
 
 /// B5 and B7 of section 5: whatever is asked of an engine goes through the library's typed
 /// client, so the window writes no line of the protocol and reads none.
-const THROUGH_THE_CLIENT: [Apart; 4] = [
+const THROUGH_THE_CLIENT: [Apart; 3] = [
     Apart {
         rule: "B5: the window writes no line of the protocol",
         of: &[],
@@ -517,27 +503,14 @@ const THROUGH_THE_CLIENT: [Apart; 4] = [
         ),
     },
     Apart {
-        rule: "B7: one file reads the lines of the engine",
+        rule: "B7: the window reads no line of the engine",
         of: &[],
         no: &["Deserialize", "serde_json", "kojast::error_in"],
-        // `answers.rs` until the window holds the types of the library (DK27, its second part).
-        // `settings.rs` and `started.rs` read files of the window's own, and no line of the
-        // engine.
-        but: &["engine/answers.rs", "settings.rs", "engine/link/started.rs"],
+        // They read files of the window's own, and no line of the engine.
+        but: &["settings.rs", "engine/link/started.rs"],
         fault: (
             "engine/fetch.rs",
             "    let reply: Reply = serde_json::from_slice(&line)?;",
-        ),
-    },
-    Apart {
-        rule: "B7: who asks the engine reads its answer through answers.rs, and nobody else does",
-        of: &[],
-        no: &["answers::read", "read::<"],
-        // Until the window holds the types of the library (DK27, its second part).
-        but: &["engine/fetch.rs", "engine/status.rs"],
-        fault: (
-            "platform/open.rs",
-            "    let report = answers::read::<Report>(&line)?;",
         ),
     },
     Apart {

@@ -216,7 +216,7 @@ The blocks are checked against the map in the tests of the core and, in shadow m
 
 `desktop/` holds a native window over the engine, a workspace of its own that depends on the library and that the product's gate does not build. It is a client: it holds no index and decides no match.
 
-- **It asks like any other program** (section 7): an engine that already serves the folder, over the channel, or else `kojast watch` as its own child over standard input, which ends with the window.
+- **It asks like any other program** (section 7): an engine that already serves the folder, over the channel, or else one that it starts itself, which serves too and is asked the same way (`kojast::Client`). That one goes on without the window, unless it was started with `--connect own` or by a script without settings: then the window ends it.
 - **One thread talks to the engine** and the window never waits for it. A new answer replaces the list whole; more rows are the same question with a larger limit.
 - **What the window does itself, it says:** the orders the engine lacks, only over every match; the length of the first scan, memory and timings, measured from outside.
 - **It asks `status` at a pace** that follows the state and how much of the window is seen, and draws nothing while nothing changes.

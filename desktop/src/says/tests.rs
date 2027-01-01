@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::args::Connect;
-use crate::engine::answers::Completeness;
 use crate::listing::By;
-use kojast::Problems;
 
 fn shown(text: &str, total: u64, held: usize, hidden: u64, more: More) -> Shown<'_> {
     Shown {
@@ -174,54 +172,42 @@ fn each_state_has_its_word_and_its_meaning() {
             "Every change the system has reported is in the index",
         ),
         (State::Saved, "Saved", "followed by nobody"),
-        (
-            State::Other("asleep".into()),
-            "asleep",
-            "does not know this state",
-        ),
     ] {
-        let (word, meaning) = state(&state_of);
+        let (word, meaning) = state(state_of);
         assert_eq!(word, title);
         assert!(meaning.contains(part), "{meaning}");
     }
 }
 
 #[test]
-fn each_reason_is_a_sentence_with_its_count() {
-    let problems = |count| Problems {
-        count,
-        first: Vec::new(),
-    };
-    let trust = Trust {
-        completeness: Completeness::Partial,
-        state: State::Scanning,
-        reasons: Vec::new(),
-        pending: Some(1208),
-        unwatched: Some(problems(3)),
-        refused: problems(105),
-        failed: problems(1),
-    };
-    for (word, text) in [
+fn each_reason_is_a_sentence_with_its_count() -> Result<(), serde_json::Error> {
+    let trust: Trust<()> = serde_json::from_str(
+        r#"{"status":"partial","state":"scanning","reasons":[],"pending":1208,
+            "unwatched_folders":{"count":3,"first":[]},
+            "refused_folders":{"count":105,"first":[]},
+            "failed_entries":{"count":1,"first":[]}}"#,
+    )?;
+    for (why, text) in [
         (
-            "scanning",
+            Reason::Scanning,
             "The first scan is not over, so names are still missing: 1,208 folders and \
                  batches of events wait.",
         ),
         (
-            "behind",
+            Reason::Behind,
             "The index is behind the disk: 1,208 folders and batches of events wait.",
         ),
         (
-            "degraded",
+            Reason::Degraded,
             "3 folders cannot be watched; changes in them are not seen.",
         ),
         (
-            "denied",
+            Reason::Denied,
             "105 folders may not be listed; what is in them is not in the index.",
         ),
-        ("failed", "1 entry could not be read."),
-        ("tired", "tired (a reason this window does not know)."),
+        (Reason::Failed, "1 entry could not be read."),
     ] {
-        assert_eq!(reason(word, &trust), text);
+        assert_eq!(reason(why, &trust), text);
     }
+    Ok(())
 }

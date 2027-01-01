@@ -16,15 +16,16 @@ mod started;
 mod stopper;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use kojast::{Client, Question, Why};
+use kojast::{Client, Question, Reply, Report, Why};
 use own::Own;
 pub use served::Served;
 use stopper::Held;
 pub use stopper::{Stopper, end_left};
 
 use crate::args::Connect;
+use crate::engine::Refusal;
 use crate::format;
 use crate::platform::process::Process;
 use crate::process::{Probe, Usage};
@@ -58,6 +59,8 @@ pub enum Lost {
     Ended(String),
     /// This question was not answered; the engine may still be there.
     NotNow(String),
+    /// The engine gave an error in place of an answer.
+    Refused(Refusal),
 }
 
 /// What to connect to.
@@ -108,14 +111,23 @@ pub enum Whose {
     Served,
 }
 
-/// Who asks an engine, and waits for each answer until a deadline of its own. An answer is the
-/// engine's line, or its error's.
+/// An answer, read.
+pub struct Answer<T> {
+    /// What it holds.
+    pub holds: T,
+    /// How long its line was, in bytes.
+    pub bytes: usize,
+    /// When all of it was there, before it was read.
+    pub came: Instant,
+}
+
+/// Who asks an engine, and waits for each answer until a deadline of its own.
 pub trait Asks {
     /// Asks for a list.
-    fn search(&mut self, question: &Question) -> Result<Vec<u8>, Lost>;
+    fn search(&mut self, question: &Question) -> Result<Answer<Reply>, Lost>;
 
     /// Asks how the index stands, with so many paths of each list of problems; 0 for all.
-    fn status(&mut self, problems: usize) -> Result<Vec<u8>, Lost>;
+    fn status(&mut self, problems: usize) -> Result<Answer<Report>, Lost>;
 
     /// What the engine's process uses, if it is Kojast's own and the system says.
     fn usage(&self) -> Option<Usage>;

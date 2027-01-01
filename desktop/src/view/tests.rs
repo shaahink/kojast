@@ -7,10 +7,9 @@ use std::time::{Duration, Instant};
 
 use super::{look, top};
 use crate::args::Connect;
-use crate::engine::answers::{Code, Refusal};
 use crate::engine::link::{Engine, Start, Whose};
 use crate::engine::tests::{list_from, list_of, seen_from, seen_of};
-use crate::engine::{Cause, News};
+use crate::engine::{Cause, News, Refusal};
 use crate::format::{self, Steady};
 use crate::listing::By;
 use crate::message::Message;
@@ -18,7 +17,7 @@ use crate::model::{Model, Phase, Search};
 use crate::process::Usage;
 use crate::script::picture;
 use crate::update::update;
-use kojast::View;
+use kojast::{Code, View};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -294,8 +293,8 @@ fn found(keeps: impl Fn(&str) -> bool, view: View, hidden: usize, is_whole: bool
         })
         .collect();
     let view = match view {
-        View::All => "all",
         View::Tidy => "tidy",
+        _ => "all",
     };
     format!(
         r#"{{{},"root":"made up","taken_at":{TAKEN_AT},"age_seconds":0,"total":{},"truncated":false,"limit":200,"view":"{view}","hidden":{hidden},"results":[{}]}}"#,

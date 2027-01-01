@@ -2,9 +2,9 @@
 //! that is picked or what was just done.
 
 use egui::{Align, Label, Layout, RichText, Ui};
+use kojast::{State, Status};
 
 use super::look::{self, Tone};
-use crate::engine::answers::{Completeness, State};
 use crate::engine::{List, Seen};
 use crate::format;
 use crate::message::Message;
@@ -13,11 +13,10 @@ use crate::process::Usage;
 use crate::says;
 
 /// The colour of a state.
-pub fn tone_of(state: &State, completeness: &Completeness) -> Tone {
-    match (state, completeness) {
-        (State::Live, Completeness::Complete) => Tone::Good,
-        (State::Saved, Completeness::Complete) => Tone::Quiet,
-        (State::Other(_), _) => Tone::Quiet,
+pub fn tone_of(state: State, status: Status) -> Tone {
+    match (state, status) {
+        (State::Live, Status::Complete) => Tone::Good,
+        (State::Saved, Status::Complete) => Tone::Quiet,
         (_, _) => Tone::Warn,
     }
 }
@@ -61,10 +60,10 @@ pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
 /// The state of the index as its last status said it. Whether it was clicked.
 fn state(model: &Model, seen: &Seen, ui: &mut Ui) -> bool {
     let report = &seen.report;
-    let trust = &report.trust;
-    let tone = tone_of(&trust.state, &trust.completeness);
+    let trust = report.trust();
+    let tone = tone_of(trust.state, trust.status);
     look::dot(ui, tone);
-    let (_, meaning) = says::state(&trust.state);
+    let (_, meaning) = says::state(trust.state);
     let said = says::index(&model.engine).unwrap_or_default();
     let line =
         Label::new(RichText::new(said).color(look::tone(ui, tone))).sense(egui::Sense::click());
@@ -118,15 +117,15 @@ fn picked_line(model: &Model, list: &List) -> String {
     match picked {
         Some(row) => {
             // The root is a path of this machine; what is below it is the row's own.
-            let root = steady.figure(list.source.root.to_string_lossy());
+            let root = steady.figure(list.source.taken.root.to_string_lossy());
             let path = std::path::Path::new(&root).join(&row.path);
             format::plain(&path.to_string_lossy()).into_owned()
         }
         None => {
-            let age = list.source.age_seconds + list.made.elapsed().as_secs() as i64;
+            let age = list.source.taken.age_seconds + list.made.elapsed().as_secs() as i64;
             let when = format!(
                 "{} ({})",
-                format::clock(list.source.taken_at, &format::local()),
+                format::clock(list.source.taken.taken_at, &format::local()),
                 format::ago(age)
             );
             format!("index right as of {}", steady.figure(when))

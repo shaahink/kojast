@@ -8,7 +8,8 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use super::answers::State;
+use kojast::State;
+
 use super::link::{Connected, Link, Start, Whose};
 use super::{Asked, Cause, News, TimingLog, Wish};
 use crate::health::ScanClock;
@@ -67,7 +68,7 @@ pub(super) struct Session {
 
 /// Events applied, entries held, and the state: if none of the three differs, no list
 /// can have changed.
-type Marker = (u64, u64, State);
+type Marker = (u64, usize, State);
 
 /// The list that is wanted.
 pub(super) struct Wanted {

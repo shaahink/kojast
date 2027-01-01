@@ -94,7 +94,7 @@ pub fn act(
     let Some(row) = list.listing.row(at) else {
         return Vec::new();
     };
-    let path = list.source.root.join(&row.path);
+    let path = list.source.taken.root.join(&row.path);
     let written = |path: &Path| format::plain(&path.to_string_lossy()).into_owned();
     let (copied, said) = match act {
         Act::Open => return vec![Effect::Open(path)],

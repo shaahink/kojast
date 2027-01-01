@@ -511,7 +511,7 @@ fn a_window_that_is_away_holds_the_first_page_though_the_index_changes() -> Test
     shown.window.focused = Some(false);
     let events = |shown: &Shown| {
         let seen = shown.app.model.engine.seen.as_ref();
-        seen.map_or(0, |seen| seen.report.events)
+        seen.map_or(0, |seen| seen.report.events())
     };
     let before = events(&shown);
     while events(&shown) < before + 20 {

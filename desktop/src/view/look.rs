@@ -128,7 +128,8 @@ pub fn icon(ui: &mut Ui, kind: Kind) {
             painter.line_segment([at(6.5, 4.5), at(11.5, 4.5)], line);
             painter.line_segment([at(11.5, 4.5), at(11.5, 9.5)], line);
         }
-        Kind::Other => {
+        // Also a kind that a later engine may name.
+        _ => {
             painter.circle_filled(rect.center(), 2.5, quiet);
         }
     }

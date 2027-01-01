@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::engine::answers::State;
+use kojast::State;
 
 /// How much the person at the machine sees of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,21 +124,16 @@ mod tests {
         let every = |state: Option<State>, attention| status_every(state.as_ref(), attention);
         // Before the first answer the state is not known, and may be a scan.
         for state in [None, Some(State::Scanning)] {
-            assert_eq!(every(state.clone(), Focused), ms(250));
-            assert_eq!(every(state.clone(), Background), ms(250));
+            assert_eq!(every(state, Focused), ms(250));
+            assert_eq!(every(state, Background), ms(250));
             assert_eq!(every(state, Hidden), ms(1000));
         }
         assert_eq!(every(Some(State::Behind), Focused), ms(500));
         assert_eq!(every(Some(State::Behind), Background), ms(1000));
         assert_eq!(every(Some(State::Behind), Hidden), ms(5000));
-        for state in [
-            State::Live,
-            State::Degraded,
-            State::Saved,
-            State::Other("asleep".into()),
-        ] {
-            assert_eq!(every(Some(state.clone()), Focused), ms(2000));
-            assert_eq!(every(Some(state.clone()), Background), ms(10_000));
+        for state in [State::Live, State::Degraded, State::Saved] {
+            assert_eq!(every(Some(state), Focused), ms(2000));
+            assert_eq!(every(Some(state), Background), ms(10_000));
             assert_eq!(every(Some(state), Hidden), ms(30_000));
         }
     }
