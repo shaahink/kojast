@@ -11,6 +11,8 @@ Protocol 1, saved file format 1.
 - `kojast --version` prints the version and the protocol's number, and an engine names its version in its first line. The program of a build for a check names its features there too. What the numbers mean: `docs/versions.md`. <!-- L-V1-1 -->
 - The errors for an answer that is too large, and for one that waited for others too long, have a field `code`: `too_large`, `busy`. <!-- L-W26d1-2 -->
 - The answer to `status` ends with the engine's `version` and `protocol`. When a program and an engine speak different protocols, the message names the version and the protocol of both. <!-- L-V1-2-1 -->
+- The desktop window keeps its folder, view, order, size and place, and its engine stays when it closes, so the next start is on a live index. <!-- L-DK-C2-1 -->
+- On Windows an icon beside the clock and Ctrl+Alt+Space bring the window back from anywhere; a second start is handed to the first; it can start at sign-in. <!-- L-DK-C2-2 -->
 
 ### Changed
 
@@ -53,6 +55,7 @@ Protocol 1, saved file format 1.
 - On Windows, lost changes that the system reports by an error have the folder read again and no longer end Kojast (#46). Not seen on a real drive. <!-- L-W45-2 -->
 - On Windows, a name such as `a:b` that appears while Kojast runs is named under the failed entries, and no longer when it is gone (#37, in part). Not tried on such a disk. <!-- L-W45-3 -->
 - On Windows, a file whose short name is taken away no longer keeps an old size in Kojast, but in the order under Known. <!-- L-W45-6 -->
+- On Windows, a name with a backslash, such as `a\b` from a disk written by Linux, that appears while Kojast runs is named under the failed entries (#37). Not tried on such a disk. <!-- L-W45-2-1 --> <!-- L-W45-5 -->
 
 ### Known
 
@@ -69,9 +72,10 @@ Faults that a user can meet on this branch today. A number with # is the issue's
 - On Linux, if what is mounted on a folder is unmounted and another folder of the same name is mounted there while the engine is busy, before it has read the table of mounts once, the change can be missed and the answer still says `complete` (#122). <!-- L-W30m-5 -->
 - On Linux, a device, a pipe or a socket that is mounted over a file, as containers do with `/dev/null`, is found with its kind, but its time of change is as it was last listed, and the answer still says `complete` and `live`. Its size is never given, as for every device (#132). <!-- L-W30m-3-1 -->
 - On Windows, a change made through a short name that was set by hand is still missed if the name was set before Kojast started, outside the watched folder, or among changes that the system lost; the answer then says `complete` (#141). <!-- L-W45-4 -->
-- On Windows, a name with a backslash, such as `a\b` from a disk written by Linux, that appears while Kojast runs is not named, and the answer says `complete` until its folder is listed again (#37). <!-- L-W45-5 -->
 - On Windows, a file can still keep an old size, and the answer then says `complete`, if its short name was taken away and the program that did it kept the file open for longer (#142, #144), or if the name went to another file in between (#143). <!-- L-W45-7 -->
 - On Windows, a file that a program saves through a short path (with a name such as `ALONGN~1` in it), by deleting or renaming the old one and making it anew, can be missing from the index for good, and the answer still says `complete` and `live` (#128). <!-- L-W45-8 -->
+- On Windows, a name such as `a\b` that appears beside a folder `a` while Kojast runs is not named, and the answer says `complete` until the folder that holds both is listed again. <!-- L-W45-2-2 -->
+- On Windows, while many folders a second are made, used and removed in a folder with tens of thousands of files, answers stay `behind` and the engine uses most of one processor core. <!-- L-W45-2-3 -->
 
 ## 0.1.0, 2026-12-31
 
