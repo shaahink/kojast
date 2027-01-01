@@ -1,20 +1,19 @@
 //! What an engine says, read from its lines: the first line, the answer to `status`, the
 //! answer to a search, and an error in place of either. No input or output.
 //!
-//! The library has no typed client yet (task W39 of phase three), so the fields are read
-//! here. A field this window does not know is passed over, and a state or reason it does
-//! not know is kept as its word and shown as that, so a newer engine of the same protocol
-//! version is not refused for saying more. A row and a problem are the library's own types,
-//! which read a path that is not Unicode exactly.
+//! The library has no typed client yet (task W39, in `tracker/desktop/plan.md`), so the
+//! fields are read here, and this is the one file of the window that reads a line. A field
+//! this window does not know is passed over, and a state or reason it does not know is kept
+//! as its word and shown as that, so a newer engine of the same protocol version is not
+//! refused for saying more. A row and a problem are the library's own types, which read a
+//! path that is not Unicode exactly. The number of the protocol is the library's,
+//! `kojast::PROTOCOL`: the window has none of its own.
 
 use std::path::PathBuf;
 
 use kojast::{Problems, Row, View};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-
-/// The version of the protocol this window speaks.
-pub const PROTOCOL: u32 = 1;
 
 /// The first line of an engine.
 #[derive(Debug, Deserialize)]
@@ -23,6 +22,17 @@ pub struct Hello {
     pub watching: Shown,
     /// The version of the protocol.
     pub protocol: u32,
+    /// The version of the engine's program, for showing. `None` from an engine before 0.2.0,
+    /// which does not say it.
+    #[serde(default, deserialize_with = "text_if_any")]
+    pub version: Option<String>,
+}
+
+/// A field that is a text in this protocol. An engine of another protocol may give it any
+/// form, and is then refused for its number, not for this field.
+fn text_if_any<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_str().map(str::to_string))
 }
 
 /// A path as the engine writes it: a string, or the system's raw numbers where the path
@@ -129,6 +139,11 @@ pub struct Report {
     pub events: u64,
     /// How many times the feed lost events, each answered by listing the root again.
     pub lost: u64,
+    /// The version of the engine's program and of its protocol, for a window that has not
+    /// seen its first line. `None` from an engine that does not say them.
+    pub version: Option<String>,
+    /// See `version`.
+    pub protocol: Option<u32>,
 }
 
 /// The answer to a search.
@@ -155,6 +170,9 @@ pub struct Found {
     pub hidden: u64,
     /// The first rows, in the order asked for.
     pub rows: Vec<Row>,
+    /// Whether the answer says how the engine read the text (its field `read`). An engine
+    /// that says it takes no sign for plain letters without saying so.
+    pub says_how_read: bool,
 }
 
 /// What a line of the engine is.
@@ -162,8 +180,46 @@ pub struct Found {
 pub enum Said<T> {
     /// What was asked for.
     Answer(T),
-    /// The engine's reason for not answering, in its words.
-    Refused(String),
+    /// The engine's error in place of an answer.
+    Refused(Refusal),
+}
+
+/// An error of the engine: its words, and what a program can read of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// The engine's words, for people. They may change from one engine to the next.
+    pub why: String,
+    /// The kind, if the engine names one that this window knows. A code it does not know is
+    /// taken as if there were none (`docs/versions.md`), and the error is shown by its words.
+    pub code: Option<Code>,
+}
+
+/// The kinds of error this window does something about (`docs/architecture.md`, section 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// The answer is over the engine's bound. Asked again it is the same.
+    TooLarge,
+    /// The answer waited for other large ones until its time ran out. Asking again can help.
+    Busy,
+}
+
+impl Refusal {
+    /// The refusal in `line`, whose words the library has read already.
+    fn of(why: String, line: &[u8]) -> Self {
+        #[derive(Deserialize)]
+        struct Coded {
+            #[serde(default)]
+            code: serde_json::Value,
+        }
+        // Dropped: why the code cannot be read. The line is an error either way.
+        let coded = serde_json::from_slice::<Coded>(line).ok();
+        let code = match coded.as_ref().and_then(|coded| coded.code.as_str()) {
+            Some("too_large") => Some(Code::TooLarge),
+            Some("busy") => Some(Code::Busy),
+            _ => None,
+        };
+        Refusal { why, code }
+    }
 }
 
 /// Reads one line of an engine: an answer of the kind `T`, or the error it holds instead.
@@ -182,7 +238,7 @@ pub fn read<T: Line>(line: &[u8]) -> Result<Said<T>, String> {
     }
     let is_object = line.trim_ascii_start().starts_with(b"{");
     match kojast::error_in(line) {
-        Ok(Some(why)) if is_object => Ok(Said::Refused(why)),
+        Ok(Some(why)) if is_object => Ok(Said::Refused(Refusal::of(why, line))),
         _ if is_object => Err(format!(
             "the line is not the answer that was expected: {wrong}"
         )),
@@ -221,6 +277,10 @@ pub struct ReportFields {
     entries: u64,
     events: u64,
     lost: u64,
+    #[serde(default, deserialize_with = "text_if_any")]
+    version: Option<String>,
+    #[serde(default)]
+    protocol: Option<u32>,
 }
 
 impl Line for Report {
@@ -240,6 +300,8 @@ impl Line for Report {
             entries: fields.entries,
             events: fields.events,
             lost: fields.lost,
+            version: fields.version,
+            protocol: fields.protocol,
         }
     }
 }
@@ -263,6 +325,9 @@ pub struct FoundFields {
     view: View,
     hidden: u64,
     results: Vec<Row>,
+    /// Passed over but for whether it is there.
+    #[serde(default)]
+    read: Option<serde::de::IgnoredAny>,
 }
 
 impl Line for Found {
@@ -288,6 +353,7 @@ impl Line for Found {
             view: fields.view,
             hidden: fields.hidden,
             rows: fields.results,
+            says_how_read: fields.read.is_some(),
         }
     }
 }
@@ -326,12 +392,6 @@ impl Trust {
     }
 }
 
-/// Whether the engine's reason for not answering is that the answer would be too large to
-/// send. The protocol has only the words (`Refusal` in `kojast`), so they are looked at.
-pub fn is_too_large(refusal: &str) -> bool {
-    refusal.starts_with("the answer would be larger than")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,7 +403,14 @@ mod tests {
     fn answer<T: Line>(line: &str) -> Result<T, String> {
         match read(line.as_bytes())? {
             Said::Answer(answer) => Ok(answer),
-            Said::Refused(why) => Err(format!("refused: {why}")),
+            Said::Refused(refusal) => Err(format!("refused: {}", refusal.why)),
+        }
+    }
+
+    fn refusal<T: Line>(line: &str) -> Result<Refusal, String> {
+        match read::<T>(line.as_bytes())? {
+            Said::Refused(refusal) => Ok(refusal),
+            Said::Answer(_) => Err("an answer".into()),
         }
     }
 
@@ -450,27 +517,96 @@ mod tests {
         Ok(())
     }
 
+    /// An engine since 0.2.0 names its version in its first line and in its status; one
+    /// before does not, and is read all the same. Another protocol may give the field any
+    /// form: its number must still be read, to refuse it by that.
+    #[test]
+    fn the_version_of_the_first_line_is_kept() -> TestResult {
+        let line = |version: &str| {
+            format!(r#"{{"watching":"made up","resolved":"made up","protocol":1{version}}}"#)
+        };
+        let hello: Hello = answer(&line(r#","version":"0.2.0-dev""#))?;
+        assert_eq!(hello.version.as_deref(), Some("0.2.0-dev"));
+        let older: Hello = answer(&line(""))?;
+        assert_eq!((older.version, older.protocol), (None, 1));
+        let other: Hello = answer(&line(r#","version":{"major":3}"#))?;
+        assert_eq!((other.version, other.protocol), (None, 1));
+
+        let status = |versions: &str| {
+            format!(
+                r#"{{"status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE},"refused_folders":{NONE},"failed_entries":{NONE},"entries":2,"marker":null,"events":0,"lost":0{versions}}}"#
+            )
+        };
+        let report: Report = answer(&status(r#","version":"0.2.0-dev","protocol":1"#))?;
+        assert_eq!(report.version.as_deref(), Some("0.2.0-dev"));
+        assert_eq!(report.protocol, Some(1));
+        let older: Report = answer(&status(""))?;
+        assert_eq!((older.version, older.protocol), (None, None));
+        Ok(())
+    }
+
     /// The engine's error has one field; whatever kind of answer was expected, it is read
     /// as the refusal it is.
     #[test]
     fn an_error_in_place_of_an_answer_is_a_refusal() -> TestResult {
         let line = "{\"error\":\"the search was stopped after 5 seconds\"}\n";
-        let stopped = Said::Refused("the search was stopped after 5 seconds".to_string());
-        assert_eq!(read::<Found>(line.as_bytes())?, stopped);
-        assert_eq!(read::<Report>(line.as_bytes())?, stopped.clone_as());
+        let stopped = Refusal {
+            why: "the search was stopped after 5 seconds".into(),
+            code: None,
+        };
+        assert_eq!(refusal::<Found>(line)?, stopped);
+        assert_eq!(refusal::<Report>(line)?, stopped);
         // The key alone makes it one.
-        let said = read::<Report>(br#"{"error":null}"#)?;
-        assert_eq!(said, Said::Refused("it does not say why".into()));
+        let said = refusal::<Report>(r#"{"error":null}"#)?;
+        assert_eq!(said.why, "it does not say why");
         Ok(())
     }
 
-    impl Said<Found> {
-        fn clone_as(&self) -> Said<Report> {
-            match self {
-                Said::Refused(why) => Said::Refused(why.clone()),
-                Said::Answer(_) => Said::Refused(String::new()),
-            }
-        }
+    /// The words are for people and may change; the code stays (`Refusal::code` in `kojast`).
+    #[test]
+    fn a_refusal_is_told_by_its_code_whatever_its_words() -> TestResult {
+        let coded = |words: &str, code: &str| {
+            refusal::<Found>(&format!(r#"{{"error":"{words}","code":"{code}"}}"#))
+        };
+        assert_eq!(
+            coded("in other words", "too_large")?.code,
+            Some(Code::TooLarge)
+        );
+        assert_eq!(coded("come back later", "busy")?.code, Some(Code::Busy));
+        assert_eq!(coded("come back later", "busy")?.why, "come back later");
+        // The words of an answer too large, from an engine older than the code: no kind.
+        let words = "the answer would be larger than 33554432 bytes; ask for less";
+        let older = refusal::<Found>(&format!(r#"{{"error":"{words}"}}"#))?;
+        assert_eq!(older.code, None);
+        assert_eq!(coded(words, "busy")?.code, Some(Code::Busy));
+        Ok(())
+    }
+
+    /// A code of a later engine is no kind this window knows: the words are all it has.
+    #[test]
+    fn an_error_with_a_code_it_does_not_know_is_shown_by_its_words() -> TestResult {
+        let later =
+            refusal::<Found>(r#"{"error":"below a folder is not built","code":"unsupported"}"#)?;
+        assert_eq!(later.why, "below a folder is not built");
+        assert_eq!(later.code, None);
+        let odd = refusal::<Report>(r#"{"error":"no","code":7}"#)?;
+        assert_eq!((odd.why.as_str(), odd.code), ("no", None));
+        Ok(())
+    }
+
+    /// Protocol 1 has no such field; an engine that says how it read the text sends it
+    /// (`tracker/desktop/plan.md`, DK-E2a), and a window that does not know its form yet
+    /// still sees that it is there.
+    #[test]
+    fn an_answer_says_whether_it_tells_how_it_was_read() -> TestResult {
+        let line = |read: &str| {
+            format!(
+                r#"{{"status":"complete","state":"live","reasons":[],"pending":0,"unwatched_folders":{NONE},"root":"r","taken_at":9,"age_seconds":0,"refused_folders":{NONE},"failed_entries":{NONE},"total":0,"truncated":false,"limit":2,"view":"all","hidden":0,"results":[]{read}}}"#
+            )
+        };
+        assert!(!answer::<Found>(&line(""))?.says_how_read);
+        assert!(answer::<Found>(&line(r#","read":{"words":["a"]}"#))?.says_how_read);
+        Ok(())
     }
 
     #[test]
@@ -506,14 +642,5 @@ mod tests {
                 "{shown:?}: {said:?}"
             );
         }
-    }
-
-    /// The words are those of `Refusal::AnswerTooLarge` in `kojast`.
-    #[test]
-    fn an_answer_too_large_is_told_from_other_refusals() {
-        assert!(is_too_large(
-            "the answer would be larger than 33554432 bytes; ask for less, with limit and problems"
-        ));
-        assert!(!is_too_large("the search was stopped after 5 seconds"));
     }
 }

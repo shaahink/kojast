@@ -25,6 +25,7 @@ use egui::mutex::Mutex;
 use egui::{Key, Modifiers, Ui};
 use kojast::View;
 
+use crate::answers::Refusal;
 use crate::args::{Args, Connect};
 use crate::figures::Figures;
 use crate::health::{self, Losses};
@@ -92,7 +93,9 @@ pub struct Window {
     list: Option<Box<List>>,
     /// The words of the list's search, to mark them in the names.
     words: Vec<String>,
-    refused: Option<(String, String)>,
+    /// The text of the search that the engine refused last, and its refusal. The list of
+    /// the text before it stays on the screen.
+    refused: Option<(String, Refusal)>,
     no_more: Option<String>,
     unanswered: Option<String>,
     seen: Option<Box<Seen>>,
@@ -328,6 +331,12 @@ impl Window {
             == (self.text.as_str(), self.view, self.order)
     }
 
+    /// Whether the engine has refused the text that is in the search box now.
+    fn refuses_what_is_typed(&self) -> bool {
+        let refused = self.refused.as_ref();
+        refused.is_some_and(|(text, _)| *text == self.text)
+    }
+
     /// Asks for a picture of what is drawn; it comes with one of the next frames.
     fn take_picture(&self, ctx: &egui::Context, file: PathBuf) {
         let tell = self.pictures.0.clone();
@@ -363,9 +372,11 @@ impl Window {
                 }
                 News::Status(seen) => self.take_status(seen),
                 News::List(list) => self.take_list(list),
-                News::Refused { text, why } => {
-                    (self.list, self.picked, self.waiting_since) = (None, None, None);
-                    self.refused = Some((text, why));
+                News::Refused { text, refusal } => {
+                    // The rows of the earlier text stay, and the row that is picked: only
+                    // an answer takes their place.
+                    self.waiting_since = None;
+                    self.refused = Some((text, refusal));
                 }
                 News::NoMore(why) => self.no_more = Some(why),
                 News::Unanswered(why) => {
@@ -627,9 +638,12 @@ impl Window {
         // ever settled, and a script can only wait, take a picture and quit.
         let is_settled = match (&self.phase, &self.list) {
             (Phase::Asking | Phase::Ended(_), _) => false,
-            (_, None) => return,
-            (_, Some(list)) => {
-                self.is_current(list) && self.waiting_since.is_none() && self.drawn.is_none()
+            (_, None) if self.refused.is_none() => return,
+            (_, list) => {
+                // An answer or a refusal of what is typed now is on the screen.
+                let is_answered = list.as_ref().is_some_and(|list| self.is_current(list))
+                    || self.refuses_what_is_typed();
+                is_answered && self.waiting_since.is_none() && self.drawn.is_none()
             }
         };
         let Some(player) = &mut self.player else {
@@ -788,5 +802,64 @@ impl egui_cpu::App for Window {
         self.stopper.stop();
         // Dropped: that the thread panicked. The window is closing either way.
         drop(worker.join());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::tests::list_of;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A window that no system shows: what it holds, its thread, and no folder.
+    fn window() -> (egui::Context, Window) {
+        let ctx = egui::Context::default();
+        let window = Window::new(&ctx, Args::default(), None);
+        (ctx, window)
+    }
+
+    /// Tomorrow's engine refuses `c:\co` and `ext:` on the way to a good question: the list
+    /// must not flicker away at each key.
+    #[test]
+    fn a_refused_search_keeps_the_last_list_and_names_it_as_the_earlier_texts() -> TestResult {
+        let (ctx, mut window) = window();
+        window.text = "rep".into();
+        window.arrived.push(News::List(list_of("rep", 3, 3)?));
+        window.take_news(&ctx);
+        window.picked = Some(1);
+
+        window.text = "rep:".into();
+        let refusal = Refusal {
+            why: "a word with a colon is not built".into(),
+            code: None,
+        };
+        let refused = News::Refused {
+            text: "rep:".into(),
+            refusal: refusal.clone(),
+        };
+        window.arrived.push(refused);
+        window.take_news(&ctx);
+        let list = window.list.as_deref().ok_or("the list is gone")?;
+        assert_eq!((list.asked.text.as_str(), list.listing.len()), ("rep", 3));
+        assert_eq!(window.picked, Some(1));
+        assert_eq!(window.refused, Some(("rep:".to_string(), refusal)));
+        assert_eq!(
+            bars::list_line(&window, list),
+            "Rows of the earlier text \"rep\" \u{b7} 3 names match \u{b7} by path"
+        );
+        assert!(window.refuses_what_is_typed());
+
+        // Only an answer takes their place, and with it the refusal is gone.
+        window.arrived.push(News::List(list_of("rep:", 1, 1)?));
+        window.take_news(&ctx);
+        let list = window.list.as_deref().ok_or("no list")?;
+        assert_eq!((list.asked.text.as_str(), list.listing.len()), ("rep:", 1));
+        assert_eq!(window.refused, None);
+        assert_eq!(
+            bars::list_line(&window, list),
+            "1 name matches \u{b7} by path"
+        );
+        Ok(())
     }
 }

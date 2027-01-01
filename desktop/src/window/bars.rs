@@ -7,11 +7,11 @@ use kojast::View;
 use super::look::{self, Tone};
 use super::table::Act;
 use super::{NOTE_STAYS, Phase, Window};
-use crate::answers::{Completeness, State};
+use crate::answers::{Code, Completeness, State};
 use crate::format;
 use crate::query;
 use crate::says::{self, More, Shown};
-use crate::worker::List;
+use crate::worker::{BUSY_ASKS_AGAIN, List};
 
 /// After how long without an answer the window says that it waits.
 const SAYS_IT_WAITS: u128 = 400;
@@ -91,7 +91,6 @@ fn more_of(window: &Window, list: &List) -> More {
     }
 }
 
-/// One line: how many match and in which order, and at the right what the answer took.
 /// What is on the screen of a list, for the sentences about it.
 fn shown<'a>(window: &Window, list: &'a List) -> Shown<'a> {
     Shown {
@@ -105,6 +104,18 @@ fn shown<'a>(window: &Window, list: &'a List) -> Shown<'a> {
     }
 }
 
+/// How many match and in which order. Of a list that is still shown because the engine
+/// refused the text after it, also whose rows they are.
+pub(super) fn list_line(window: &Window, list: &List) -> String {
+    let shown = shown(window, list);
+    let text = format!("{} · {}", says::counts(&shown), says::order(&shown));
+    if window.refused.is_some() && !window.is_current(list) {
+        return format!("{} · {text}", says::earlier(&list.asked.text));
+    }
+    text
+}
+
+/// One line: how many match and in which order, and at the right what the answer took.
 fn result_line(window: &Window, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let Some(list) = &window.list else {
@@ -134,10 +145,9 @@ fn result_line(window: &Window, ui: &mut Ui) {
                     );
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let shown = shown(window, list);
-                let text = format!("{} · {}", says::counts(&shown), says::order(&shown));
+                let text = list_line(window, list);
                 // A list that answers an earlier text is still on the screen while the
-                // answer to this one is on its way.
+                // answer to this one is on its way, or after the engine refused this one.
                 let text = if window.is_current(list) {
                     RichText::new(text)
                 } else {
@@ -195,6 +205,16 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
         );
         ui.colored_label(warn, text);
     }
+    // With no list the refusal has the page in the middle.
+    if let (Some((text, refusal)), Some(_)) = (&window.refused, &window.list) {
+        let asked = match refusal.code {
+            Some(Code::Busy) => 1 + BUSY_ASKS_AGAIN,
+            _ => 1,
+        };
+        let text = says::refused(text, refusal, asked);
+        ui.add(Label::new(RichText::new(text).color(warn)).truncate())
+            .on_hover_text("The rows below are still those of the search before it.");
+    }
     if let Some(why) = &window.unanswered {
         let text = format!("A question went without an answer: {why}. F5 asks again.");
         ui.add(Label::new(RichText::new(text).color(warn)).truncate());
@@ -203,7 +223,11 @@ fn warnings(window: &mut Window, ui: &mut Ui) {
         let text = format!("No more rows: {why}");
         ui.add(Label::new(RichText::new(text).color(warn)).truncate());
     }
-    for hint in query::hints(&window.text) {
+    // Not under an engine whose answers say how it read the text: it takes no sign for
+    // plain letters in silence. Of what is typed, so that the line does not come and go
+    // with each answer.
+    let says_how_read = window.list.as_ref().is_some_and(|list| list.says_how_read);
+    for hint in query::plain_letters(&window.text, says_how_read) {
         ui.add(Label::new(RichText::new(hint.says()).color(warn)).truncate());
     }
 }

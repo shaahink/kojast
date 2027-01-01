@@ -1,0 +1,117 @@
+# The desktop window, `desktop/`: a workspace of its own that the product's gate does not
+# build (`ci.yml` is left as it is).
+#
+# What runs when: a pull request that changes `desktop/**`, `crates/**` or this file. The
+# window is built against the `crates/` of the same commit, so a change of the engine that
+# stops the window compiling is seen in the pull request that makes it.
+# - `window, linux` and `window, windows`: the pull request as merged into its base. Format,
+#   lints and tests of the window, and the engine built in release for the tests that start one.
+# - `every commit`: the same three commands on each commit of the pull request, oldest first.
+#   The first that fails is named and ends the job.
+#
+# It reads the repository and nothing else: no secret, no permission to write. The names of
+# its jobs are not `linux` and `windows`, which are the required checks of `ci.yml`.
+name: desktop
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "crates/**"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run: the new one checks every commit again.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  window:
+    name: window, ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            os: ubuntu-26.04
+          - system: windows
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The registry and the built dependencies of both workspaces, which share one folder.
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop
+          cache-bin: false
+          workspaces: |
+            . -> target
+            desktop -> ../target
+      - name: Format
+        working-directory: desktop
+        run: cargo fmt --check
+      - name: Lints
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: The engine, for the tests that start one
+        if: ${{ !cancelled() }}
+        run: cargo build --release --locked -p kojast
+      - name: Tests
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: cargo test --locked
+
+  commits:
+    name: every commit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - *cache
+      # The commits that the head has and the base has not, as the pull request lists them.
+      # A title is printed as a plain line after the commit's id, never as a command of the
+      # runner.
+      - name: Each commit, oldest first
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          commits=$(git rev-list --reverse "$BASE..$HEAD")
+          count=0
+          for commit in $commits; do
+            count=$((count + 1))
+            echo "::group::commit $count, $commit"
+            printf '%s %s\n' "$commit" "$(git log -1 --format=%s "$commit")"
+            git checkout --quiet --detach "$commit"
+            green=true
+            if [[ -d desktop ]]; then
+              (cd desktop && cargo fmt --check &&
+                cargo clippy --all-targets --locked -- -D warnings &&
+                cargo test --locked) || green=false
+            fi
+            echo "::endgroup::"
+            if [[ $green != true ]]; then
+              echo "::error::the first commit that fails is number $count, $commit"
+              exit 1
+            fi
+          done
+          echo "every commit is green: $count"

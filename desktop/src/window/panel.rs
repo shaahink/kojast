@@ -97,6 +97,22 @@ fn engine(window: &Window, ui: &mut Ui) {
              which process it is, so its memory is not known here.",
         ),
     }
+    let theirs = match &engine.version {
+        Some(version) => format!("engine {}", format::plain(version)),
+        None => "the engine does not say its version".to_string(),
+    };
+    let protocol = match engine.protocol {
+        Some(protocol) => format!("protocol {protocol}"),
+        None => "it does not say its protocol".to_string(),
+    };
+    figure(
+        ui,
+        "Versions",
+        format!("window {} · {theirs} · {protocol}", crate::VERSION),
+        "This window's version is its own. The engine's version and the version of the \
+         protocol are from the engine's first line, or from its first answer to status if \
+         it was found serving. An engine of another protocol is not asked at all.",
+    );
     if let Some(note) = &engine.note {
         ui.add(Label::new(RichText::new(note.as_str()).weak()).wrap());
     }

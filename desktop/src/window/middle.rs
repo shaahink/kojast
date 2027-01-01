@@ -6,7 +6,7 @@ use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 
 use super::look::{self, Tone};
 use super::{Phase, Window, table};
-use crate::answers;
+use crate::answers::{self, Code};
 use crate::args::{Connect, USAGE};
 use crate::format;
 
@@ -87,15 +87,25 @@ fn ask_for_root(window: &mut Window, ui: &mut Ui, button: &str) {
 
 /// The list, or why there is none.
 fn list(window: &mut Window, ui: &mut Ui) {
-    if let Some((text, why)) = &window.refused {
+    // A refusal has the page only while there are no rows of an earlier text to keep.
+    if let (Some((text, refusal)), None) = (&window.refused, &window.list) {
         page(ui, |ui| {
             ui.heading("The engine did not answer this search");
-            ui.colored_label(look::tone(ui, Tone::Bad), format::plain(why));
-            if answers::is_too_large(why) {
-                ui.label(
-                    "The answer would have been larger than an engine sends at once to a \
-                     program that asks it from outside. A longer text matches fewer names.",
-                );
+            ui.colored_label(look::tone(ui, Tone::Bad), format::plain(&refusal.why));
+            match refusal.code {
+                Some(Code::TooLarge) => {
+                    ui.label(
+                        "The answer would have been larger than an engine sends at once to a \
+                         program that asks it from outside. A longer text matches fewer names.",
+                    );
+                }
+                Some(Code::Busy) => {
+                    ui.label(
+                        "The engine was busy with other large answers each time it was \
+                         asked. F5 asks again.",
+                    );
+                }
+                None => {}
             }
             ui.weak(format!("Searched for: {}", format::plain(text)));
         });

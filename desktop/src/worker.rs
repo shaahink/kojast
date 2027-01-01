@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kojast::{Sort, View};
 
-use crate::answers::{self, Found, Report, Said, State, Trust};
+use crate::answers::{self, Code, Found, Refusal, Report, Said, State, Trust};
 use crate::figures::Timing;
 use crate::health::{ScanClock, Scanned};
 use crate::link::{Connected, Engine, Link, Lost, Start};
@@ -25,6 +25,10 @@ use crate::query::{FIRST_ROWS, MOST_ROWS, Want, more_rows, one_line};
 
 /// How many paths of each list of problems the panel about the index names at first.
 pub const PROBLEMS_NAMED: usize = 200;
+
+/// How many times more a search is asked when the engine says `busy`: "a program asks again
+/// a few times at the most" (`docs/architecture.md`, section 7).
+pub const BUSY_ASKS_AGAIN: usize = 3;
 
 /// What was typed and chosen, at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +105,8 @@ pub struct List {
     pub timing: Timing,
     /// When it was ready.
     pub made: Instant,
+    /// Whether the answer says how the engine read the text.
+    pub says_how_read: bool,
 }
 
 /// One answer to `status`, with what the processes used at that moment.
@@ -129,12 +135,12 @@ pub enum News {
     Status(Box<Seen>),
     /// A list.
     List(Box<List>),
-    /// The engine did not answer this search, and says why. No list is shown for it.
+    /// The engine did not answer this search, and says why. The list before it stays.
     Refused {
         /// The text that was searched for.
         text: String,
-        /// The engine's words.
-        why: String,
+        /// The engine's words, and their kind if it names one.
+        refusal: Refusal,
     },
     /// More rows were wanted and cannot be had; the list stays as it is.
     NoMore(String),
@@ -254,8 +260,11 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         let mut made: Option<Made> = None;
         let (mut attention, mut problems, mut serial) = (Attention::Focused, 1, 0);
         let own = Probe::this();
+        // Wishes that came while a search was asked again, in the order they came.
+        let mut early: Vec<Wish> = Vec::new();
         loop {
             let wish = match &session {
+                _ if !early.is_empty() => Ok(early.remove(0)),
                 Some(session) => {
                     let wait = session
                         .next_status
@@ -277,7 +286,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                 Err(RecvTimeoutError::Disconnected) => return,
             };
             // Whatever else was wished meanwhile: of each kind only the last counts.
-            let waiting: Vec<Wish> = self.wishes.try_iter().collect();
+            let waiting: Vec<Wish> = early.drain(..).chain(self.wishes.try_iter()).collect();
             for wish in first.into_iter().chain(waiting) {
                 match wish {
                     Wish::Start(start) => turn.start = Some(start),
@@ -341,7 +350,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             }
             if let (Some(cause), Some(wanted), None) = (turn.list, &mut wanted, &gone) {
                 serial += 1;
-                match self.list(engine, wanted, cause, serial) {
+                match self.list(engine, wanted, cause, serial, &mut early) {
                     Ok(now) => made = now.or(made),
                     Err(why) => gone = Some(why),
                 }
@@ -361,7 +370,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                         });
                         if let (true, Some(wanted)) = (renews, &mut wanted) {
                             serial += 1;
-                            match self.list(engine, wanted, Cause::Renewed, serial) {
+                            match self.list(engine, wanted, Cause::Renewed, serial, &mut early) {
                                 Ok(now) => made = now.or(made),
                                 Err(why) => gone = Some(why),
                             }
@@ -411,8 +420,8 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         let at = Instant::now();
         let report = match answers::read::<Report>(&answer) {
             Ok(Said::Answer(report)) => report,
-            Ok(Said::Refused(why)) => {
-                let news = format!("The engine gave no status: {why}");
+            Ok(Said::Refused(refusal)) => {
+                let news = format!("The engine gave no status: {}", refusal.why);
                 engine.next_status = at + (self.tempo.status_every)(None, attention);
                 self.tell(News::Unanswered(news));
                 return Ok(());
@@ -438,14 +447,25 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         Ok(())
     }
 
+    /// Whether a newer search, or another engine, was wished for meanwhile. What has come is
+    /// kept in `early` for the next turn of the loop.
+    fn is_overtaken(&self, early: &mut Vec<Wish>) -> bool {
+        early.extend(self.wishes.try_iter());
+        let overtakes = |wish: &Wish| matches!(wish, Wish::Search(_) | Wish::Start(_));
+        early.iter().any(overtakes)
+    }
+
     /// Asks for the list that is wanted and tells it, or tells why there is none. Gives
     /// what is to be known of a list that was told. The error is that the engine is gone.
+    /// A search that the engine was too busy for is asked again, unless a newer one has
+    /// been wished for meanwhile; such wishes are left in `early`.
     fn list(
         &self,
         engine: &mut Session,
         wanted: &mut Wanted,
         cause: Cause,
         serial: u64,
+        early: &mut Vec<Wish>,
     ) -> Result<Option<Made>, String> {
         let asked = &wanted.asked;
         let order = asked.order;
@@ -464,6 +484,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         // The answer to the first question, kept in case every match is asked for next
         // and cannot be had.
         let mut cut: Option<Found> = None;
+        let mut asked_again = 0;
         let (found, too_many) = loop {
             let sent = Instant::now();
             let answer = match engine.link.ask(&want.line()) {
@@ -482,40 +503,51 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             let said = answers::read::<Found>(&answer);
             drop(answer);
             read += answered.elapsed();
-            let found = match (said, cut.take()) {
-                (Ok(Said::Answer(found)), _) => found,
-                (Ok(Said::Refused(why)), Some(cut)) if answers::is_too_large(&why) => {
-                    break (cut, true);
-                }
-                (Ok(Said::Refused(why)), _) => {
-                    if cause == Cause::More && answers::is_too_large(&why) {
-                        wanted.limit = wanted.limit_before;
-                        self.tell(News::NoMore(format!(
-                            "The engine does not send {} rows at once: {why}.",
-                            crate::format::count(want.limit as u64)
-                        )));
-                    } else {
-                        let text = asked.text.clone();
-                        self.tell(News::Refused { text, why });
+            let refusal = match said {
+                Ok(Said::Answer(found)) => {
+                    if let Some(clock) = &mut engine.clock {
+                        clock.saw(&found.trust.state, sent, answered);
                     }
-                    return Ok(None);
+                    match settle(order, found.rows.len(), found.total) {
+                        Step::Show => break (found, false),
+                        Step::TooMany => break (found, true),
+                        Step::AskAll if want.limit >= MOST_ROWS => break (found, true),
+                        Step::AskAll => {
+                            want.limit = MOST_ROWS;
+                            cut = Some(found);
+                            continue;
+                        }
+                    }
                 }
-                (Err(why), _) => {
+                Ok(Said::Refused(refusal)) => refusal,
+                Err(why) => {
                     let news = format!("The engine's answer was not understood: {why}");
                     self.tell(News::Unanswered(news));
                     return Ok(None);
                 }
             };
-            if let Some(clock) = &mut engine.clock {
-                clock.saw(&found.trust.state, sent, answered);
-            }
-            match settle(order, found.rows.len(), found.total) {
-                Step::Show => break (found, false),
-                Step::TooMany => break (found, true),
-                Step::AskAll if want.limit >= MOST_ROWS => break (found, true),
-                Step::AskAll => {
-                    want.limit = MOST_ROWS;
-                    cut = Some(found);
+            // What is done about a refusal is read from its code, never from its words.
+            match (refusal.code, cut.take()) {
+                (Some(Code::Busy), kept) if asked_again < BUSY_ASKS_AGAIN => {
+                    if self.is_overtaken(early) {
+                        return Ok(None);
+                    }
+                    (asked_again, cut) = (asked_again + 1, kept);
+                }
+                (Some(Code::TooLarge), Some(cut)) => break (cut, true),
+                (Some(Code::TooLarge), None) if cause == Cause::More => {
+                    wanted.limit = wanted.limit_before;
+                    self.tell(News::NoMore(format!(
+                        "The engine does not send {} rows at once: {}.",
+                        crate::format::count(want.limit as u64),
+                        refusal.why
+                    )));
+                    return Ok(None);
+                }
+                _ => {
+                    let text = asked.text.clone();
+                    self.tell(News::Refused { text, refusal });
+                    return Ok(None);
                 }
             }
         };
@@ -528,6 +560,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             total,
             hidden,
             rows,
+            says_how_read,
             ..
         } = found;
         let held = rows.len();
@@ -574,6 +607,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             age_seconds,
             timing,
             made,
+            says_how_read,
         })));
         Ok(Some(Made {
             state,
@@ -587,7 +621,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::args::Connect;
     use crate::link::{Own, Talk, Whose};
@@ -768,6 +802,8 @@ mod tests {
                 root: "made up".into(),
                 whose: Whose::Served,
                 note: None,
+                version: None,
+                protocol: None,
             },
         })
     }
@@ -813,6 +849,8 @@ mod tests {
                 root: hello.watching.0,
                 whose: Whose::Served,
                 note: None,
+                version: hello.version,
+                protocol: Some(hello.protocol),
             },
         })
     }
@@ -864,12 +902,17 @@ mod tests {
             _ => None,
         })?;
         assert_eq!(engine.root, std::path::absolute(&root)?);
+        // The library is built from the same sources as the window, and says so.
+        assert_eq!(engine.version.as_deref(), Some(crate::VERSION));
+        assert_eq!(engine.protocol, Some(kojast::PROTOCOL));
         // The six entries are there once the engine is live.
         let seen = window.next(|news| match news {
             News::Status(seen) if seen.report.trust.state == State::Live => Some(seen),
             _ => None,
         })?;
         assert_eq!(seen.report.entries, 6);
+        assert_eq!(seen.report.version.as_deref(), Some(crate::VERSION));
+        assert_eq!(seen.report.protocol, Some(kojast::PROTOCOL));
         assert_eq!(
             seen.report.trust.completeness,
             answers::Completeness::Complete
@@ -1033,16 +1076,14 @@ mod tests {
         })?;
         assert_eq!(window.status()?.problems, 1);
         let refused = window.next(|news| match news {
-            News::Refused { text, why } => Some((text, why)),
+            News::Refused { text, refusal } => Some((text, refusal)),
             _ => None,
         })?;
-        assert_eq!(
-            refused,
-            (
-                "slow".to_string(),
-                "the search was stopped after 5 seconds".to_string()
-            )
-        );
+        let stopped = Refusal {
+            why: "the search was stopped after 5 seconds".into(),
+            code: None,
+        };
+        assert_eq!(refused, ("slow".to_string(), stopped));
         // The engine is still asked.
         window.wish(Wish::Problems(5))?;
         assert_eq!(window.status()?.problems, 5);
@@ -1058,7 +1099,7 @@ mod tests {
             let reply = |line: &str| {
                 let (limit, total) = (limit_of(line), 50_000);
                 Some(match (line.contains("\"search\""), limit > 2000) {
-                    (true, true) => r#"{"error":"the answer would be larger than 33554432 bytes; ask for less, with limit and problems"}"#.to_string(),
+                    (true, true) => r#"{"error":"the answer would be larger than 33554432 bytes; ask for less, with limit and problems","code":"too_large"}"#.to_string(),
                     (true, false) => found_line(limit.min(total), total, limit),
                     (false, _) => status_line(0),
                 })
@@ -1213,5 +1254,116 @@ mod tests {
             "renewed after {after:?}"
         );
         Ok(())
+    }
+
+    /// `busy` says that asking again can help (`docs/architecture.md`, section 7): the same
+    /// question is asked three times more, and then the engine's words are told. Counted
+    /// in questions, not in time.
+    #[test]
+    fn a_busy_answer_is_asked_again_and_then_said() -> TestResult {
+        const BUSY: &str = r#"{"error":"other large answers came first","code":"busy"}"#;
+        let (lines, asked_lines) = channel();
+        let wishes = vec![Wish::Start(start()), Wish::Search(asked("e", Order::USUAL))];
+        // Busy for the first six searches, and not after them.
+        let mut searches = 0;
+        let reply = move |line: &str| {
+            let is_search = line.contains("\"search\"");
+            searches += usize::from(is_search);
+            Some(match (is_search, searches) {
+                (true, ..=6) => BUSY.to_string(),
+                (true, _) => found_line(3, 3, limit_of(line)),
+                (false, _) => status_line(0),
+            })
+        };
+        let mut reply = Some(reply);
+        let window = Window::open("busy", SLOW, wishes, move |_| {
+            fake(reply.take().ok_or("started twice")?, lines.clone())
+        })?;
+        let (text, refusal) = window.next(|news| match news {
+            News::Refused { text, refusal } => Some((text, refusal)),
+            _ => None,
+        })?;
+        assert_eq!(text, "e");
+        assert_eq!(refusal.code, Some(Code::Busy));
+        assert_eq!(refusal.why, "other large answers came first");
+        let searches = |lines: &Receiver<String>| {
+            let searches = lines.try_iter().filter(|line| line.contains("\"search\""));
+            searches.count()
+        };
+        // Once, and three times more.
+        assert_eq!(searches(&asked_lines), 1 + BUSY_ASKS_AGAIN);
+
+        // Asked by hand, the engine is busy twice more and then answers: one list.
+        window.wish(Wish::Again)?;
+        let list = window.list()?;
+        assert_eq!((list.listing.len(), list.cause), (3, Cause::Again));
+        assert_eq!(searches(&asked_lines), 3);
+        Ok(())
+    }
+
+    /// A code this window does not know changes nothing of what it does: the search is
+    /// refused once, by the engine's words, and is not asked again.
+    #[test]
+    fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestResult {
+        let (lines, asked_lines) = channel();
+        let wishes = vec![
+            Wish::Start(start()),
+            Wish::Search(asked("ext:rs", Order::USUAL)),
+        ];
+        let window = Window::open("later", SLOW, wishes, move |_| {
+            let reply = |line: &str| {
+                Some(match line.contains("\"search\"") {
+                    true => r#"{"error":"endings are not built","code":"unsupported"}"#.to_string(),
+                    false => status_line(0),
+                })
+            };
+            fake(reply, lines.clone())
+        })?;
+        let (text, refusal) = window.next(|news| match news {
+            News::Refused { text, refusal } => Some((text, refusal)),
+            _ => None,
+        })?;
+        assert_eq!((text.as_str(), refusal.code), ("ext:rs", None));
+        assert_eq!(refusal.why, "endings are not built");
+        let searches = asked_lines
+            .try_iter()
+            .filter(|line| line.contains("search"));
+        assert_eq!(searches.count(), 1);
+        Ok(())
+    }
+
+    /// A list of made-up rows as the thread would tell it, for the tests of what the window
+    /// does with one: it answers `text`, holds `rows` of `total`, and a key asked for it.
+    pub(crate) fn list_of(text: &str, rows: usize, total: usize) -> Result<Box<List>, String> {
+        let line = found_line(rows, total, FIRST_ROWS);
+        let found = match answers::read::<Found>(line.as_bytes())? {
+            Said::Answer(found) => found,
+            Said::Refused(refusal) => return Err(refusal.why),
+        };
+        let timing = Timing {
+            waited: Duration::ZERO,
+            round_trip: Duration::ZERO,
+            read: Duration::ZERO,
+            bytes: line.len(),
+            rows,
+            to_screen: None,
+        };
+        Ok(Box::new(List {
+            serial: 1,
+            asked: asked(text, Order::USUAL),
+            cause: Cause::Key,
+            listing: Listing::as_sent(found.rows),
+            order: Order::USUAL,
+            total: found.total,
+            hidden: found.hidden,
+            limit: FIRST_ROWS,
+            trust: found.trust,
+            root: found.root,
+            taken_at: found.taken_at,
+            age_seconds: found.age_seconds,
+            timing,
+            made: Instant::now(),
+            says_how_read: found.says_how_read,
+        }))
     }
 }

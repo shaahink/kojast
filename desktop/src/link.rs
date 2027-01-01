@@ -18,13 +18,14 @@ use std::time::{Duration, Instant};
 
 use kojast::NotAnswered;
 
-use crate::answers::{self, Hello, Said};
+use crate::answers::{self, Hello, Report, Said};
 use crate::args::Connect;
 use crate::format;
 use crate::process::{Probe, Usage};
 
 /// How long a question to an engine that serves may take. The engine gives a search up
-/// after 5 seconds and a client 15 to ask and to read.
+/// after 5 seconds, its wait for other large answers included, and gives a client 5 to ask
+/// and 10 to read the answer (`SEARCH_PATIENCE` and `Bounds` in `kojast`).
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// How long the first look for an engine that serves may take.
@@ -65,6 +66,11 @@ pub struct Engine {
     pub whose: Whose,
     /// What else there is to say of how it was found.
     pub note: Option<String>,
+    /// The version of its program, if it says it: an engine before 0.2.0 does not.
+    pub version: Option<String>,
+    /// The version of the protocol it says it speaks. It is this window's, or the engine
+    /// would not be asked.
+    pub protocol: Option<u32>,
 }
 
 /// Whose engine it is.
@@ -244,17 +250,13 @@ impl Own {
         })?;
         let hello = match answers::read::<Hello>(&line) {
             Ok(Said::Answer(hello)) => hello,
-            Ok(Said::Refused(why)) => return Err(format!("The engine began with an error: {why}")),
+            Ok(Said::Refused(refusal)) => {
+                return Err(format!("The engine began with an error: {}", refusal.why));
+            }
             Err(why) => return Err(format!("The engine's first line was not understood: {why}")),
         };
-        if hello.protocol != answers::PROTOCOL {
-            return Err(format!(
-                "The engine {} speaks version {} of the protocol and this window \
-                 version {}. Build both from the same sources.",
-                format::quoted(program),
-                hello.protocol,
-                answers::PROTOCOL
-            ));
+        if hello.protocol != kojast::PROTOCOL {
+            return Err(another_protocol(program, &hello));
         }
         Ok(hello)
     }
@@ -277,6 +279,23 @@ impl Own {
         }
         self.talk.line().map_err(|how| self.ended(&how))
     }
+}
+
+/// Why an engine of another protocol is not asked: both numbers and both versions. The
+/// window's number is the library's, so it is that of the `kojast` it was built with.
+fn another_protocol(program: &Path, hello: &Hello) -> String {
+    let theirs = match &hello.version {
+        Some(version) => format!("is kojast {}", format::plain(version)),
+        None => "does not name its version".into(),
+    };
+    format!(
+        "The engine {} speaks version {} of the protocol and {theirs}; this window speaks \
+         version {} and is kojast-desktop {}. Build both from the same sources.",
+        format::quoted(program),
+        hello.protocol,
+        kojast::PROTOCOL,
+        crate::VERSION
+    )
 }
 
 impl Drop for Own {
@@ -358,13 +377,15 @@ pub fn connect(start: &Start, stopper: &Stopper) -> Result<Connected, String> {
     let mut note = None;
     if start.connect != Connect::Own {
         match serving(root) {
-            Ok(served) => {
+            Ok((served, version, protocol)) => {
                 return Ok(Connected {
                     link: Link::Served(served),
                     engine: Engine {
                         root: std::path::absolute(root).unwrap_or_else(|_| root.clone()),
                         whose: Whose::Served,
                         note: None,
+                        version,
+                        protocol,
                     },
                 });
             }
@@ -384,6 +405,8 @@ pub fn connect(start: &Start, stopper: &Stopper) -> Result<Connected, String> {
                 process,
             },
             note,
+            version: hello.version,
+            protocol: Some(hello.protocol),
         },
     })
 }
@@ -391,15 +414,20 @@ pub fn connect(start: &Start, stopper: &Stopper) -> Result<Connected, String> {
 /// How the error of [`serving`] begins when no engine serves the root.
 const NONE_SERVES: &str = "No engine serves";
 
-/// The engine that serves `root`, if one answers a question for its status.
-fn serving(root: &Path) -> Result<Served, String> {
+/// The engine that serves `root`, if one answers a question for its status, with the
+/// version of its program and of its protocol as that answer names them.
+fn serving(root: &Path) -> Result<(Served, Option<String>, Option<u32>), String> {
     let folder = kojast::service_folder().map_err(|e| e.to_string())?;
     let served = Served {
         folder,
         root: root.to_path_buf(),
     };
     match served.ask("status", TO_FIND) {
-        Ok(_) => Ok(served),
+        Ok(answer) => match answers::read::<Report>(&answer) {
+            Ok(Said::Answer(report)) => Ok((served, report.version, report.protocol)),
+            // It answers, which is what was asked; what it says is read when it is asked next.
+            Ok(Said::Refused(_)) | Err(_) => Ok((served, None, None)),
+        },
         Err(Lost::Ended(_)) => Err(format!(
             "{NONE_SERVES} {}. Start one with: kojast watch --root DIR --serve",
             format::quoted(root)
@@ -408,5 +436,66 @@ fn serving(root: &Path) -> Result<Served, String> {
             "An engine serves {} and could not be asked: {why}.",
             format::quoted(root)
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An engine that says `line` first, and nothing after it.
+    fn says(line: String) -> Own {
+        let output = std::io::Cursor::new(format!("{line}\n").into_bytes());
+        Own::without_process(Talk::over(std::io::sink(), output))
+    }
+
+    fn first_line(protocol: u32, version: &str) -> String {
+        format!(r#"{{"watching":"made up","resolved":"made up","protocol":{protocol}{version}}}"#)
+    }
+
+    /// The window's number is the library's: an engine of the next one is not asked, and the
+    /// message names both sides, each with its number and its version.
+    #[test]
+    fn an_engine_of_another_protocol_is_refused_with_both_numbers() {
+        let other = kojast::PROTOCOL + 1;
+        let program = Path::new("made up/kojast");
+        let greeted = says(first_line(other, r#","version":"9.8.7""#)).greet(program);
+        let why = greeted
+            .map(|hello| hello.protocol)
+            .err()
+            .unwrap_or_default();
+        let (theirs, ours) = why.split_once("; this window").unwrap_or_default();
+        assert!(
+            theirs.ends_with(&format!(
+                "speaks version {other} of the protocol and is kojast 9.8.7"
+            )),
+            "{why}"
+        );
+        let this = format!(
+            " speaks version {} and is kojast-desktop {}.",
+            kojast::PROTOCOL,
+            crate::VERSION
+        );
+        assert!(ours.starts_with(&this), "{why}");
+
+        // One that does not name its version is named as such.
+        let greeted = says(first_line(other, "")).greet(program);
+        let why = greeted
+            .map(|hello| hello.protocol)
+            .err()
+            .unwrap_or_default();
+        assert!(
+            why.contains("and does not name its version; this window"),
+            "{why}"
+        );
+
+        // The same number is greeted, with its version or without.
+        let greeted = says(first_line(kojast::PROTOCOL, r#","version":"9.8.7""#)).greet(program);
+        assert_eq!(
+            greeted.map(|hello| hello.version),
+            Ok(Some("9.8.7".to_string()))
+        );
+        let greeted = says(first_line(kojast::PROTOCOL, "")).greet(program);
+        assert_eq!(greeted.map(|hello| hello.version), Ok(None));
     }
 }

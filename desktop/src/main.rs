@@ -26,6 +26,9 @@
 //! Nothing is drawn while nothing changes, and then only what changed.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+/// The version of this program, which is that of the repository (`docs/versions.md`).
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 mod answers;
 mod args;
 mod figures;
