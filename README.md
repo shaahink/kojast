@@ -39,6 +39,7 @@ kojast search report --limit 20           at most 20 rows; without it 100, and 0
 kojast search report --sort size          the largest first
 kojast search report --view tidy          without .git, node_modules, build output, caches
 kojast search report --json               for programs
+kojast status                             how the engine's index stands, and which program it is
 ```
 
 With more than one engine running, `--root DIR` says which to ask. If none runs, the exit code is 3.

@@ -32,7 +32,7 @@ const WITH_CFG: &[&str] = &[
     "crates/kojast/src/feed.rs", "crates/kojast/src/lister.rs",
     "crates/kojast/src/main.rs", "crates/kojast/src/serve.rs",
     "crates/kojast/src/serve/tests.rs", "crates/kojast/src/store.rs",
-    "crates/kojast/tests/acceptance.rs",
+    "crates/kojast/tests/acceptance.rs", "crates/kojast/tests/client.rs",
     "crates/kojast/tests/denied/mod.rs",
     "crates/kojast/tests/disk_facts.rs", "crates/kojast/tests/inotify_facts.rs",
     "crates/kojast/tests/map_facts.rs", "crates/kojast/tests/mount_facts.rs",

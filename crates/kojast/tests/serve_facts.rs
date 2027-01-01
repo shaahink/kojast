@@ -257,6 +257,60 @@ mod windows {
         Ok(())
     }
 
+    /// The client opens its end for overlapped use, as the server made its own. Then the
+    /// calls that stop the server's waiting stop the client's: a read with nothing to read,
+    /// and a write that the server does not take. What was cancelled leaves the pipe usable,
+    /// and a server that is gone is the end of what it said, as for a plain client.
+    #[test]
+    fn the_clients_end_of_a_pipe_stops_waiting_at_its_time_too() -> TestResult {
+        const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+        let (mut pipe, name) = pipe()?;
+        let mut options = OpenOptions::new();
+        let options = options.read(true).write(true);
+        let mut client = options.custom_flags(FILE_FLAG_OVERLAPPED).open(&name)?;
+        connect(&mut pipe)?;
+        let mut room = [0; 8];
+        let late = |result: io::Result<usize>| result.map_err(|e| e.kind());
+        let now = Instant::now();
+        assert_eq!(
+            late(read(&mut client, &mut room, now)),
+            Err(ErrorKind::TimedOut)
+        );
+
+        let part = vec![b'x'; PIPE_BUFFER as usize];
+        let mut written = 0;
+        let error = loop {
+            match write(
+                &mut client,
+                &part,
+                Instant::now() + Duration::from_millis(50),
+            ) {
+                Ok(length) => written += length,
+                Err(e) => break e,
+            }
+            assert!(written < 100 << 20, "the pipe takes everything");
+        };
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+
+        // The server reads what the client wrote before its time ran out, and answers.
+        let mut taken = 0;
+        while taken < written {
+            taken += read(&mut pipe, &mut vec![0; PIPE_BUFFER as usize], soon())?;
+        }
+        assert_eq!(write(&mut pipe, b"half an ans", soon())?, 11);
+        drop(pipe);
+        let mut said = Vec::new();
+        loop {
+            let mut room = [0; 64];
+            match read(&mut client, &mut room, soon())? {
+                0 => break,
+                length => said.extend_from_slice(&room[..length]),
+            }
+        }
+        assert_eq!(said, b"half an ans");
+        Ok(())
+    }
+
     /// The standard library makes an ordinary end of a server that is gone.
     #[test]
     fn a_server_that_dies_looks_like_the_end_of_its_answer() -> TestResult {
@@ -300,6 +354,9 @@ mod windows {
 mod linux {
     use super::{Folder, LIMIT, TestResult};
     use rustix::fs::{FlockOperation, flock};
+    use rustix::net::{
+        AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, connect, listen, socket_with,
+    };
     use std::fs::{self, OpenOptions};
     use std::io::{BufRead, BufReader, ErrorKind};
     use std::os::fd::OwnedFd;
@@ -364,6 +421,41 @@ mod linux {
         assert_eq!(taken.err(), Some(ErrorKind::AddrInUse));
         fs::remove_file(&path)?;
         UnixListener::bind(&path)?;
+        Ok(())
+    }
+
+    /// A server that takes no client has a queue of them, of the length it asked for and one
+    /// more. A client beyond that waits in `connect` for as long as it takes, unless its
+    /// socket never waits: then it is told at once, by an error of its own, and can come
+    /// again when a client has been taken from the queue.
+    #[test]
+    fn a_socket_that_never_waits_is_told_at_once_that_the_queue_is_full() -> TestResult {
+        let folder = Folder::new()?;
+        let address = SocketAddrUnix::new(folder.0.join("socket"))?;
+        let kind = (AddressFamily::UNIX, SocketType::STREAM);
+        let server = socket_with(kind.0, kind.1, SocketFlags::CLOEXEC, None)?;
+        bind(&server, &address)?;
+        listen(&server, 1)?;
+        let client = || -> rustix::io::Result<OwnedFd> {
+            let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+            let client = socket_with(kind.0, kind.1, flags, None)?;
+            connect(&client, &address).map(|()| client)
+        };
+        let mut queued = Vec::new();
+        let refused = loop {
+            match client() {
+                Ok(client) => queued.push(client),
+                Err(e) => break e,
+            }
+            assert!(queued.len() < 100, "the queue takes everybody");
+        };
+        assert_eq!(refused, rustix::io::Errno::AGAIN);
+        assert_eq!(queued.len(), 2);
+        // One is taken, and there is room for one.
+        let taken = rustix::net::accept(&server)?;
+        queued.push(client()?);
+        assert_eq!(client().err(), Some(rustix::io::Errno::AGAIN));
+        drop(taken);
         Ok(())
     }
 
