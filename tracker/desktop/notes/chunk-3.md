@@ -3,11 +3,12 @@
 Written by the builder of the chunk, and kept current with each commit. Nothing here is green
 unless a hosted run is named beside it.
 
-## For whoever goes on (written 2027-01-01, after DK-E6; DK-E2a is next, for a fresh builder)
+## For whoever goes on (written 2027-01-01, after DK-E2a; a second reader reads it next)
 
 **Where the chunk stands.** On `task/dk-c3`, over `phase-4` at `9477fb1`, in the draft pull
 request 150: W39 (`70becbc`), four repairs of what its second reader found (`67eb5eb`,
-`383fa0e`, `1da8876`, `cfb8382`; "W39-fix" below), and DK-E6 (`f7101fd`). The reader's second
+`383fa0e`, `1da8876`, `cfb8382`; "W39-fix" below), DK-E6 (`f7101fd`) and DK-E2a (the commit
+`DK-C3: DK-E2a, ...`, named with its hosted runs under "DK-E2a" below). The reader's second
 look said **holds** at `e5c66b1`; its three small points are `cfb8382`. A finding is repaired in
 a new commit, `DK-C3: W39-fix, ...`; a pushed commit is never rewritten. `task/dk-c3-wip` is an
 older copy of W39 in pieces and is of no use any more.
@@ -17,18 +18,15 @@ older copy of W39 in pieces and is of no use any more.
 | W39: `kojast search` and `kojast status` through the client | Done, `70becbc`; read twice, `holds` |
 | The reader's findings, both looks | Repaired, each with a test seen red: "W39-fix" below. **Two things are said and not repaired:** a root that a person types on Windows is resolved on the disk (X-DK-C3-5), and a folder of engines on a share that does not answer is still told as "no engine" (X-DK-C3-6) |
 | DK-E6: `status` names the process and the scan's times | Done, `f7101fd`: "DK-E6" below |
-| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | **Not begun.** What is known for it: "DK-E2a" below |
-| The lines outside tests | `tracker/phase-4/notes/DK-C3.md`: 1,236 for the chunk so far, of 1,080 expected; the stop line for the chunk is 2,160, and for W39 with its repairs 1,300 (it has 1,169) |
-| `tracker/phase-4/notes/DK-C3.md` | **At its forty lines.** A new row needs one taken out: X-DK-C3-2 goes when DK-E2a prints an error's `code` |
+| DK-E2a: the parser, `read`, `unsupported`, protocol 2 | Done, and **not yet read by a second reader:** "DK-E2a" below, with what ran where. What the reader is asked stands at its end |
+| The lines outside tests | `tracker/phase-4/notes/DK-C3.md`: 1,626 for the chunk, of 1,080 expected; the stop line for the chunk is 2,160. DK-E2a has 390 of 350 expected (its stop line is 700) |
+| `tracker/phase-4/notes/DK-C3.md` | **At its forty lines.** A new row needs one taken out. The parser's own choices have no row there for that reason: "DK-E2a", "Decided" |
 
-**Next, in order:** (1) DK-E2a, one commit with its tests from the red branch's first commit
-(`git checkout d7bed11 -- <file>` into a scratch copy and take the test; the W39 tree left them
-out on purpose), pushed alone, the hosted quick gate and the window's check read before the next
-push and named here; (2) before each push `git fetch origin` and `tools/outgoing.ps1`; no
-rebase, since the branch is pushed (the landing script rebases in its own clone; a trial merge
-with `phase-4` at `ee54f77` had no conflict at `cfb8382`: `git merge-tree --write-tree
-origin/phase-4 HEAD`); (3) a second reader reads DK-E2a before the chunk lands; (4) the chunk
-stops before DK27 and W39-2, which need chunk 2 landed.
+**Next, in order:** (1) a second reader reads DK-E2a: it changes the protocol's number and how
+a text is read; a finding is repaired as `DK-C3: DK-E2a-fix, ...`; (2) before each push `git
+fetch origin` and `tools/outgoing.ps1`; no rebase, since the branch is pushed (the landing
+script rebases in its own clone); (3) the chunk stops before DK27 and W39-2, which need chunk 2
+landed.
 
 **The red branch, `task/dk-c3-red`, has three more commits over `d7bed11`:** the tree of W39 as
 pushed, the red test of the first repair alone (`cdbba11`), and the same over `phase-4` as it
@@ -49,23 +47,84 @@ A round takes 9 s on Windows and 6 s in the container.
 **What W39 left out of the red branch's skeleton on purpose,** to come back with their tasks:
 `Report::process`, `scan_began`, `scan_ms` and their tests (back with DK-E6, `f7101fd`);
 `Reply::read`, `HowRead`, `Code::Unsupported`, and the tests of the signs, of `read` and of
-protocol 2 (DK-E2a, still out).
+protocol 2 (back with DK-E2a). Nothing of the skeleton is out any more.
 
-**Why `the_same_sign_in_quotes_is_searched_as_letters` is red on today's code,** though it reads
-like something that holds already: it does hold. Today's engine takes what stands in quotes as
-one word of plain letters, so `"!important"` finds the file and the totals are right. The test is
-red at its first text for one reason only: it also wants `read.words` in the answer, a field that
-DK-E2a adds (in the red log: left `Null`, right `["!important"]`). Its own subject is shown red by
-DK-E2a's deliberate fault, "a sign inside quotes is refused".
+**Why `the_same_sign_in_quotes_is_searched_as_letters` was red on the red branch,** though it
+reads like something that held already: it did hold. The engine before DK-E2a took what stands
+in quotes as one word of plain letters, so `"!important"` found the file and the totals were
+right. The test was red at its first text for one reason only: it also wants `read.words` in the
+answer (in the red log: left `Null`, right `["!important"]`). Its own subject was shown red by
+DK-E2a's deliberate fault, "a sign inside quotes is refused" ("DK-E2a" below).
 
 **What `kojast status` prints** (so that no field is for the window alone): the state and the
 entries; complete or partial with the reasons and the paths; the root as typed and as on the
 disk (from the engine's first line); events applied, what waits, how often events were lost; the
-last marker; the engine's version and protocol. With `--json`, the engine's own line. What the
-command line does not print: the `code` of an error, only its words; a program reads it from
-`Why::Refused`.
+last marker; the engine's version and protocol. With `--json`, the engine's own line. Since
+DK-E2a `--json` also passes an error of the engine on with its `code`, as one line of JSON on
+the error output before the words; without `--json` there are the words only.
 
 ## For the next chunk
+
+**How a term is added to the parser and to `read` (as of DK-E2a), place by place.** After
+DK-E2a every form of the design note is told apart and refused by name, so a form that is built
+changes these and nothing else:
+
+1. `crates/kojast-core/src/question.rs`, `not_a_word`: the branch that refuses it. The rules are
+   tried in the order that `docs/matches.md` gives, and the order is part of them (a full path
+   first, then a word with a colon, whose value may hold a sign, then `*.ending`, the signs, a
+   separator). A built form returns what it read there and not a `NotBuilt`; its row leaves
+   `FORMS` (or `SIGNS`) when nothing of it is refused any more.
+2. The same file, `HowRead`: a new field, with `#[serde(default, skip_serializing_if = ...)]`, so
+   that a text which does not name it leaves it out of the line and an older client passes it
+   over; a method that reads it (B3: no public field); and `read`, which fills it.
+3. `crates/kojast-core/src/search.rs`, `Wanted::new`: it calls `question::read` once and keeps
+   the `HowRead` (`Wanted::read`). What the search needs of a new part is taken from it here.
+   `words.rs` (`looked_for`) is only about words: which of those named are looked for.
+4. `crates/kojast/src/protocol.rs`: nothing for a new part, since `Answer`, `AnswerWith` and
+   `Reply` carry the whole `HowRead`, before `results`. A new code is a case of `Code`, a row of
+   `Code::ALL` and of `Refusal::code`; `a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built`
+   (`tests/client.rs`) reads the newest.
+5. `crates/kojast/src/answer.rs`, `Reply::to_text`: the line `read as: ...` for people, after the
+   rows. The JSON needs nothing.
+6. `crates/kojast/src/main.rs`: the usage, which names what is not built.
+7. The tests that hold the refused texts, each of which loses the text that is built and gains
+   its answer: in `question.rs` the tables of the five tests of refusals and
+   `every_word_that_is_named_stands_in_the_name_of_every_row`; `tests/watch.rs`,
+   `what_is_not_built_is_an_error_with_its_code_and_in_quotes_it_is_letters` (the bytes of each
+   error); `tests/acceptance.rs`, `a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest`;
+   `tests/serve.rs` and `tests/client.rs`, which use the sign `|` and stay as they are until "or"
+   is built.
+8. The documents: the table of `docs/matches.md` ("Today"), `docs/architecture.md` section 6 (the
+   row `read`) and section 7 (the row `unsupported`), the usage. `docs/versions.md` only after a
+   release (its section "Protocol 2").
+
+**Where the fixed questions live.** Three lists, and a new form wants a text in each:
+
+- `xtask/src/shadow.rs`, `TEXTS` (twelve; with the orders, views and limits 48 questions, a count
+  that `docs/verification.md` names). Churn in shadow mode and `cargo xtask shadow` ask them, and
+  the map and the blocks must agree on each. The last text is a sign in quotes.
+- `xtask/src/watcher.rs`, `misread`, which `Watcher::found` calls for every answer it reads: the
+  answer must have `read`, and no word of `read.words` may be missing from the name of a row.
+  **What a new part of `read` promises of each row is checked here.**
+- `crates/kojast-core/src/blocks/check.rs`, `TEXTS`, and `check/made_up.rs` (`fixed_questions`,
+  `some_text`): the blocks against the map, in the core's own tests. `some_text` cuts its texts
+  out of made-up names, which hold signs; a part that would be refused is put in quotes.
+
+**Where the deliberate faults live.** The gate's faulted steps are features of the `kojast` crate
+that `xtask/src/check.rs` builds and runs (`churn::features`); they guard the live rules and the
+index. **DK-E2a's faults are not among them:** they were made by hand, seen red and taken back,
+and "DK-E2a" below names each line and the tests that went red. A form of chunk 4 whose fault is
+in how the index is searched may want a feature; one in the parser does not need one, since the
+core's tests see it in a second.
+
+**What the client gives out since DK-E2a,** beyond the list below: `Reply::read()`, which is
+`None` for an engine that does not say it and otherwise a `HowRead` with `words()`;
+`Code::Unsupported`; `Refused::line()`, the error as a line of JSON with its code, which
+`kojast search --json` and `kojast status --json` print; and the types `HowRead`, `Unread` and
+`NotBuilt` (what `Error::Query` holds for a search of a saved index). `kojast::Query` and
+`kojast::request` are as they were.
+
+**The medians of the quick look:** under "DK-E2a" below, with how rough they are.
 
 **What is where (as of W39):**
 
@@ -347,25 +406,121 @@ fields. Nothing tests the text while a scan still runs (a line without its lengt
 
 ## DK-E2a
 
-Not begun. What is known for whoever builds it:
+One commit, `DK-C3: DK-E2a, ...`; its hash and its hosted runs are in the table at the end of
+this part. The design note N1 is built as written for its rules of reading 2 and 3; rule 1 (a
+folder) and the forms are told apart and refused by name.
 
-- **The plan:** `tracker/desktop/plan.md`, "Chunk 3", DK-E2a, and the note N1,
-  `reports/Design note, what a question can say.md`, which is built as written.
-- **Its red tests,** at `d7bed11`: in `tests/serve.rs` `a_sign_that_is_not_built_is_refused_and_named`,
-  `the_same_sign_in_quotes_is_searched_as_letters`, `an_answer_says_how_it_was_read`,
-  `the_first_line_says_protocol_2`; in `tests/client.rs`
-  `a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built`. The skeleton there has
-  `Reply::read`, `HowRead` and `Code::Unsupported` with bodies that answer "not built".
-- **`--json` passes an error's `code` on** (K-DK-C3-6, from the reader of W39): today it prints
-  the words only, and `Refused::code` is printed by no command.
-- **The window's hosted check must stay green at that commit:** a field of an answer and a code
-  are added, which the window of chunk 1 passes over; `kojast::Query` and `kojast::request` are
-  not changed. The protocol's number rises to 2 there, once.
-- **The quick look** (plan, section 6) is owed on that commit. The owner's machine is in use:
-  take it once, mark it rough and say so; no measuring on a quiet machine before the optimising
-  round.
-- **Two deliberate faults, seen red:** a sign inside quotes is refused; a word is listed in
-  `read` that does not stand in a row's name.
-- **A second reader reads it** before the chunk lands: it changes the protocol's number and the
-  parser.
-- **The two tests in `engine.rs` that hold the bytes of version 1** will need the number 2.
+**What it gives.**
+
+- **One parser, in the core** (`question.rs`), for the engine and for a saved index alike. A text
+  is split into terms; a term is a word or it is refused. `docs/matches.md` has the rules as a
+  table, in the order in which they are tried.
+- **`read` in every answer to a search,** before `results`: `{"words":[...]}`, and `{}` for a
+  text that names nothing. The words are in lower case, the longest first, none twice, and also
+  those that stand within another. `kojast search` prints `read as: "readme" "e"` after the rows.
+- **The error code `unsupported`,** with words that name what is not built: `| (or) is not
+  built; in quotes it is looked for as letters`, `ext: (an ending) is not built; ...`, `regex: is
+  not built; ...`, `below a folder is not built: /srv/dir`.
+- **Protocol 2.** `kojast --version`, the first line, the engine's file and `status` say 2.
+- **`--json` passes an engine's error on** (K-DK-C3-6): one line of JSON with the `code` on the
+  error output, before the line in words; nothing on the output.
+
+**Decided, beyond what N1 says.** These have no row in `tracker/phase-4/notes/DK-C3.md`, which
+is at its forty lines; `docs/matches.md` states each as a rule.
+
+| What | Why | Rejected |
+|---|---|---|
+| The rules are the same on every system. A full path is known by its form alone: it begins with `/`, with two backslashes, or with an ASCII letter, a colon and a separator | A text reads the same for every engine and every client, and the parser stays without a question to the system. The cost: on Linux a file whose own name begins like `c:\` (a backslash is a letter of a name there) cannot be asked for by that beginning, in quotes or out of them; its other letters find it | Rules by the engine's system |
+| Without quotes `c:` alone is a drive, so a folder. In quotes it is two letters. `c:x` is the word `c` with a colon and is refused as `c:` | N1: a drive is the one exception of rule 2, and quotes make letters of all but a full path | To take `c:x` for a path |
+| "A letter" before a colon is a letter of any script; the letter of a drive is ASCII | A word with a colon in another script is as little meant as letters as `regex:`. Systems name drives `a` to `z` | ASCII for both |
+| A colon makes a rule only after a word that stands at the start of the term: `12:30`, `a_b:c` and `.ext:rs` are words | N1's rule 2 as written | To refuse every colon, which would refuse times of day in names |
+| The refusal names the first sign of a term, and for a word with a colon only that word, whatever follows: `size:>1mb` names `size:` | One thing to put into quotes is named; the order of the rules makes it the right one | To name every sign |
+| `HowRead` is one type, made in the core and given out by the library: the engine writes it and a client reads it | No second list of its parts | A type for each side |
+| `--json` prints the passed-on error on the error output, and the words after it | The output of a failed command stays empty, which the red test asks; a person who reads the screen still gets the words | The JSON alone; the JSON on the output |
+
+**Differs from the plan.**
+
+- **Files that the plan's list does not name,** each needed by the change and none under
+  `desktop/`: `crates/kojast-core/src/lib.rs` and `crates/kojast/src/lib.rs` (the new module, and
+  the three types given out); `crates/kojast/src/error.rs` (`Error::Query` holds `Unread` and not
+  `TooManyWords`, since a search of a saved index now has two reasons to refuse a text);
+  `crates/kojast/src/client/unanswered.rs` (`Refused::line`; the list names `client.rs`, which
+  needed nothing); `crates/kojast/src/engine.rs` (tests only: the two tests of the bytes hold
+  `read` and the number 2; their names, which the window's comments cite, are kept);
+  `crates/kojast/tests/client.rs` and `tests/acceptance.rs` (tests); `xtask/src/watcher.rs` and
+  `xtask/src/shadow.rs` ("the fixed questions of `xtask`"); `crates/kojast-core/src/blocks/check/made_up.rs`
+  (tests only: its made-up texts held signs outside quotes, which are refused now);
+  `docs/verification.md` (48 questions and twelve texts, and what `misread` checks); one row of
+  the parts table in `docs/architecture.md`, section 3.
+- **The deliberate faults are made by hand** and are no features of the crate (above, "Where the
+  deliberate faults live").
+- **A search of a saved index refuses the same texts with the same words, and gives no code:**
+  it asks no engine, so there is no line to pass on; `--json` prints the words there.
+- **`tests/serve.rs`: two older tests follow the change.** `another_process_gets_the_answer_that_standard_input_gives`
+  expects the line `read as:` in the text; `an_answer_too_large_says_how_else_to_get_it_as_in_version_1`
+  expects, with `--json`, the passed-on line before the words.
+- **The test `a_fragment_said_again_is_looked_for_once_and_the_longest_first`** of `search.rs`
+  moved with its subject into `question.rs` and is `a_word_said_again_is_named_once_and_the_longest_first`;
+  `tracker/week-2.md` names it by the old name.
+- **390 lines outside tests against 350 expected** (the stop line is 700): `question.rs` 236,
+  `protocol.rs` 36, `watcher.rs` 37, the rest under 25 each; 99 went.
+
+**Each test with the line it guards.** "Stub" is the red run before the rules were written, with
+`not_a_word` answering "a word" for everything; a fault is one of the five below.
+
+| Test | The line it guards | Seen red |
+|---|---|---|
+| `a_sign_outside_quotes_is_refused_and_named` (`question.rs`) | `question.rs:208`, the sign that is named | Stub |
+| `a_word_and_a_colon_is_refused_whatever_the_word` | `question.rs:194` and `word_with_colon` (`228`) | Stub; and once more while the rules were written, when `a:` was taken for a drive: the test now asks `ab:` and the drive has its own (`Z:`) |
+| `a_form_that_is_not_built_yet_is_refused_by_its_name` | `FORMS`, and `*.ending` at `question.rs:202` | Stub |
+| `a_full_path_is_a_folder_in_quotes_too_and_refused_by_name` | `question.rs:187`, which stands before the quotes are looked at | Stub |
+| `a_part_of_a_path_is_refused` | `question.rs:211` | Stub |
+| `in_quotes_every_sign_is_a_letter` | `question.rs:191` | Fault 1 |
+| `every_word_that_is_named_stands_in_the_name_of_every_row`: seven texts against ten made-up names, the words and the totals | `words.rs:27` and `search.rs:115`: what is named and what is looked for come from one reading | Faults 1 and 2 |
+| `a_word_said_again_is_named_once_and_the_longest_first` | The order and the dropping of repeats in `read` | Not by this builder: the old test, moved |
+| The three tests of `words.rs` | `looked_for` | Fault 2 |
+| `a_sign_that_is_not_built_is_refused_and_named`, `the_same_sign_in_quotes_is_searched_as_letters`, `an_answer_says_how_it_was_read`, `the_first_line_says_protocol_2` (`tests/serve.rs`); `a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built` (`tests/client.rs`) | The engine and the client, end to end | On the red branch, `d7bed11`, hosted run 53095680016; the first, the second and the last again by faults 0 and 1 |
+| `with_json_an_error_of_the_engine_is_passed_on_with_its_code` (`tests/serve.rs`): the passed-on line is the engine's own, byte for byte | `main.rs:441` | Fault 3, and fault 0 |
+| `an_answer_too_large_says_how_else_to_get_it_as_in_version_1` | The same, for `too_large` | Fault 3 |
+| `what_is_not_built_is_an_error_with_its_code_and_in_quotes_it_is_letters` (`tests/watch.rs`): the bytes of seven errors on the engine's own input | `protocol.rs:919` and the words of `NotBuilt` | Faults 0 and 1 |
+| `a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest` (`tests/acceptance.rs`) | `answer.rs:88`, `128`, `166`; `error.rs` | Faults 0 and 1 |
+| `a_word_of_read_that_a_row_lacks_is_seen_and_so_is_no_read` (`xtask/src/watcher.rs`) | `watcher.rs:399` | Fault 4 |
+| `each_answer_is_byte_for_byte_that_of_version_1`, `odd_names_and_a_complete_answer_are_byte_for_byte_those_of_version_1` (`engine.rs`) | Where `read` stands on the line, and the number 2 | Not seen red: their bytes were changed with the code |
+
+**The faults, each made by hand on Windows, seen and taken back** (the files compared byte for
+byte with their copies afterwards):
+
+| Fault | The change | What went red |
+|---|---|---|
+| 1, the plan's first: **a sign inside quotes is refused** | `question.rs:191` to `193` taken out (`if is_quoted { return None; }`) | `in_quotes_every_sign_is_a_letter` (`"a|b"`: "| (or) is not built"), `every_word_that_is_named_...`, `the_same_sign_in_quotes_is_searched_as_letters`, the test of `tests/watch.rs` at its quoted text, the test of `tests/acceptance.rs` |
+| 2, the plan's second: **a word is listed in `read` that does not stand in a row's name** | `words.rs:27` turned, so that a word that is *not* within another is dropped from the search while `read` still names it | `every_word_that_is_named_...` (`"a|b" RS b.`: 2 rows and not 1), the three tests of `words.rs`; and **`cargo xtask churn --seed 1 --shadow` ended with 3:** "kojast watch names the word "d", which "bulk1" lacks". **`an_answer_says_how_it_was_read` stayed green:** its one file holds both of its words |
+| 0: nothing is refused | `not_a_word` answers "a word" at once | The tests of `tests/serve.rs`, `tests/watch.rs`, `tests/client.rs` and `tests/acceptance.rs` that were written after the rules, and the red branch's two of the sign |
+| 3: the error is not passed on | `main.rs:441` prints nothing | `with_json_an_error_of_the_engine_is_passed_on_with_its_code`, `an_answer_too_large_...` |
+| 4: the watcher compares nothing | `watcher.rs:399` never finds a word | `a_word_of_read_that_a_row_lacks_is_seen_and_so_is_no_read` |
+
+**Not done, and not checked.**
+
+- **Linux was not run locally.** The hosted Linux jobs stand in (the table below).
+- **Nothing was measured on a quiet machine.** The quick look below is rough by the brief.
+- **A search of a saved index passes no code on** (above).
+- **`misread` passes over a row whose name is not Unicode,** and compares in lower case letter
+  by letter as the engine does. A client that marks a name must lower it the same way: a letter
+  whose lower case is two letters (`\u{130}`) moves every later position.
+- **No test asks 64 words through the new parser beyond those that were there** (`words.rs`,
+  `tests/watch.rs`, `tests/acceptance.rs`, all green): the limit still counts the words that are
+  looked for, not those that `read` names, so `read.words` can hold more than 64.
+- **The window is not changed and not run here.** Its hosted check is the proof that it still
+  builds and passes over `read` and the new code.
+
+**The reader is asked** (the plan's list): a quoted sign (faults 1 and 0); a name with a colon on
+Linux (found in quotes; refused outside them; the one hole is a name that begins as a full
+path, in the table of what was decided); the 64 words (the line above); whether a mark by
+`read.words` can ever be false (each word stands in the lowered name, by `misread` and the
+core's test; where in the name as it is written is the window's to work out); what exists here
+only for the window (nothing: `read` is printed by `kojast search`, the code by `--json`).
+
+| Where | What | Result |
+|---|---|---|
+| Windows, locally, through the lock | The gate's format check, its two lint commands and its test command (`cargo test --locked --no-fail-fast -p kojast -p kojast-core -p xtask`), once: the library 194, the core 161, `tests/serve.rs` 20, `tests/client.rs` 8, `tests/watch.rs` 21, `tests/acceptance.rs` 35, `xtask` with the rules, the citations and the packages 151, the fact tests 62. Not the gate itself: no churn, no soak | Green. Red on the way: the core's random check of the blocks, whose made-up texts held a sign; two older tests of `tests/serve.rs` (above) |
+| Linux, locally | Not run | |
+| Hosted | Named in the rows below once each run has ended | |

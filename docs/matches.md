@@ -87,7 +87,27 @@ All of these hold, in this order:
 
 ## What a search matches
 
-A query is split at spaces; an entry matches if its name, not its folder, contains every part, in any order, ignoring case. A part in double quotes keeps its spaces; a quote that is not closed runs to the end; a quote inside a word is an ordinary letter, and between quotes it is written twice.
+The text of a question is read by one parser, in the engine, for every client (`crates/kojast-core/src/question.rs`; the design is `reports/Design note, what a question can say.md`). **The answer says how the text was read,** in its field `read`, and `kojast search` prints it after the rows.
+
+**Terms.** A text is split at spaces into terms. A term that begins with a double quote goes on to the next one, spaces included, or to the end if it is not closed. A quote elsewhere is an ordinary letter, and between quotes it is written twice.
+
+**Words.** A term is a word unless a rule below makes it something else. An entry matches if its name, not its folder, contains every word, in any order, ignoring case. `read.words` has every word in lower case, the longest first and none twice, also one that stands within another and is not looked for by itself (`e readme`). Each of them stands in the name of every row, so a client marks names by this list and takes no text apart. More than 64 words, not counting those within another, are refused.
+
+**What is no word is refused by name and never looked for as letters.** The error has the `code` `unsupported`. Nothing but words is built so far (2027-01-01, DK-E2a): the forms that the design takes are told apart from the rest, so that the task which builds one turns its refusal into an answer and into a part of `read`. The rules are tried in this order:
+
+| A term that | Is | Today |
+|---|---|---|
+| begins as a full path: with `/`, with two backslashes, or with a letter of `a` to `z` in either case, a colon and a separator; and, without quotes, that is such a letter and a colon alone (`c:`) | a folder: what is below it. Quotes keep its spaces, and it is still a folder | refused: "below a folder is not built" |
+| without quotes, begins with a letter, goes on with letters, digits or hyphens, and then has a colon | a word with a colon. The design takes `ext:`, `file:`, `folder:`, `size:`, `dm:`, `sort:` and the kinds `audio:`, `zip:`, `doc:`, `exe:`, `image:`, `video:` | refused and named, whatever the word: `ext:`, `regex:`, `nosuchword:`. No list of the words that other programs know is kept |
+| without quotes, is `*.` and an ending that has no sign and no separator | names that end so | refused by that name |
+| without quotes, holds one of the signs `!`, `*`, `?`, `<`, `>` or the upright bar | "not", any letters, any letter, a group, "or" | refused; the first sign of the term is named |
+| without quotes, holds a backslash or `/` and is no full path (`src/main`) | a part of a path | refused |
+
+- **Because of the order,** what follows a word with a colon may hold a sign: `size:>1mb` names `size:`, and `regex:a|b` names `regex:`.
+- **A colon alone makes no rule.** `12:30`, `a_b:c` and `.ext:rs` are words: no word of letters, digits and hyphens stands before the colon from the start of the term. A letter is one of any script.
+- **In quotes each of these is plain letters,** so a name that holds a sign is found: `"!important"`, `"a|b"`, `"ext:rs"`, `"*.txt"`. The one exception is a full path, which quotes do not make letters.
+- **The rules are the same on every system.** Linux allows a colon, a backslash and every sign in a name; such a name is found in quotes, unless what is typed begins as a full path.
+- **Why refused and not looked for:** before protocol 2 each of these was looked for as its letters, and "no name holds `*.cs`" was true and misled. When a form is built, its text turns from an error into an answer, never from one answer into another.
 
 ## Fact tests for W5
 

@@ -57,7 +57,8 @@ impl<'a> From<&'a SearchRequest> for Query<'a> {
 
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
-/// What it finds is said at [`Wanted::new`]. It goes on until it is done. `now` is in seconds since 1970 UTC.
+/// What it finds is said at [`Wanted::new`], and a text that is not searched for is
+/// [`Error::Query`]. It goes on until it is done. `now` is in seconds since 1970 UTC.
 pub fn search<'a>(index: &'a SavedIndex, query: &Query, now: i64) -> Result<Answer<'a>, Error> {
     let taken = Taken::at(&index.root, index.taken_at, now);
     let trust = trust(index, query.problems, taken);
@@ -84,6 +85,7 @@ pub(crate) fn search_trusting<'a>(
         limit: query.limit,
         view: query.view,
         hidden: results.hidden(),
+        read: wanted.read().clone(),
         results,
     })
 }
@@ -123,6 +125,7 @@ impl Answer<'_> {
             view: self.view,
             hidden: self.hidden,
             results: self.results.rows().collect(),
+            read: Some(self.read.clone()),
         };
         reply.to_text(sort, hints)
     }
@@ -130,7 +133,8 @@ impl Answer<'_> {
 
 impl Reply {
     /// The answer for people: one full path per line (after its size, if sorted by
-    /// size), then the status. Programs should use the JSON form.
+    /// size), then how the text was read, if the engine says it and the text named
+    /// anything, then the status. Programs should use the JSON form.
     pub fn to_text(&self, sort: Sort, hints: Hints) -> String {
         let mut text = String::new();
         for row in &self.results {
@@ -155,7 +159,15 @@ impl Reply {
             String::new()
         };
         let status = trust_text(&self.trust, hints.all_problems);
-        text + &format!("{total} {matches}{cut}\n{hidden}{status}")
+        // As a name that misleads is shown: quoted, and escaped where it must be.
+        let word = |word: &String| format!(" {word:?}");
+        let read = match self.read.as_ref().map(|read| read.words()) {
+            Some(words) if !words.is_empty() => {
+                format!("read as:{}\n", words.iter().map(word).collect::<String>())
+            }
+            _ => String::new(),
+        };
+        text + &format!("{read}{total} {matches}{cut}\n{hidden}{status}")
     }
 }
 

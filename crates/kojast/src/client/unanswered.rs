@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::protocol::Code;
+use crate::protocol::{Code, error_line};
 
 /// A question that got no answer.
 #[derive(Debug)]
@@ -97,5 +97,11 @@ impl Refused {
     /// this program does not know.
     pub fn code(&self) -> Option<Code> {
         self.code
+    }
+
+    /// The error as an engine writes it, one line of JSON without its end, for a program
+    /// that passes it on: the words, and the code if [`Refused::code`] has one.
+    pub fn line(&self) -> String {
+        error_line(&self.words, self.code)
     }
 }

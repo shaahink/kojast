@@ -258,12 +258,17 @@ impl Watcher {
         read().ok_or_else(|| format!("kojast watch gave the status {text}").into())
     }
 
-    /// The next answer, which must be one to a search and not an error line. How many entries
-    /// match.
+    /// The next answer, which must be one to a search and not an error line, and must say
+    /// how it read the text, with no word that a row's name lacks. How many entries match.
     pub fn found(&mut self) -> Result<u64> {
         let text = self.answer()?;
-        let total = serde_json::from_str::<Value>(&text)?["total"].as_u64();
-        total.ok_or_else(|| format!("kojast watch gave no answer: {text}").into())
+        let answer: Value = serde_json::from_str(&text)?;
+        let total = answer["total"].as_u64();
+        let total = total.ok_or_else(|| format!("kojast watch gave no answer: {text}"))?;
+        match misread(&answer) {
+            Some(wrong) => Err(format!("kojast watch {wrong}: {text}").into()),
+            None => Ok(total),
+        }
     }
 
     pub fn status(&mut self) -> Result<Status> {
@@ -373,9 +378,56 @@ impl Drop for Watcher {
     }
 }
 
+/// What is wrong with the `read` of an answer to a search: it is missing, or it names a word
+/// that does not stand in the name of a row. A client marks names by these words, so every
+/// search of churn and of shadow mode is held to it. Lower case is made letter by letter, as
+/// the engine does it. A name that is not Unicode is no text in JSON and is passed over.
+fn misread(answer: &Value) -> Option<String> {
+    let lower = |text: &str| -> String { text.chars().flat_map(char::to_lowercase).collect() };
+    if !answer["read"].is_object() {
+        return Some("does not say how it read the text".into());
+    }
+    let words = answer["read"]["words"].as_array()?;
+    for row in answer["results"].as_array()? {
+        let name = row["path"]
+            .as_str()
+            .and_then(|path| Path::new(path).file_name());
+        let Some(name) = name.map(|name| lower(&name.to_string_lossy())) else {
+            continue;
+        };
+        let is_in_it = |word: &&Value| word.as_str().is_some_and(|word| name.contains(word));
+        if let Some(word) = words.iter().find(|word| !is_in_it(word)) {
+            return Some(format!(
+                "names the word {word}, which {} lacks",
+                row["path"]
+            ));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_of_read_that_a_row_lacks_is_seen_and_so_is_no_read() {
+        let answer = |read: Value| {
+            let rows = serde_json::json!([{"path": "d/ReadMe.md"}, {"path": {"bytes": [255]}}]);
+            serde_json::json!({"total": 2, "read": read, "results": rows})
+        };
+        let words = |words: &[&str]| answer(serde_json::json!({ "words": words }));
+        assert_eq!(misread(&words(&["readme", "e", ".md"])), None);
+        assert_eq!(misread(&answer(serde_json::json!({}))), None);
+        for wrong in [words(&["ReadMe"]), words(&["e", "d/"]), words(&["x"])] {
+            assert!(
+                misread(&wrong).is_some_and(|why| why.contains("lacks")),
+                "{wrong}"
+            );
+        }
+        let none = serde_json::json!({"total": 0, "results": []});
+        assert!(misread(&none).is_some_and(|why| why.contains("does not say")));
+    }
 
     /// The engine ends where it is when it has found a difference. If the half line were passed on,
     /// it would be reported as one that cannot be read, and the exit code never be looked at.

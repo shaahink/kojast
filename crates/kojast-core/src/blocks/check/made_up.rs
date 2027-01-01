@@ -219,7 +219,16 @@ pub fn some_question(random: &mut Random, text: String) -> Question {
 }
 
 pub fn fixed_questions(random: &mut Random) -> Vec<Question> {
-    let more = ["db", "csproj", "\u{1f980}", "\u{ff41}", "! -", "\t", "o"];
+    // A sign is looked for in quotes: outside them it is refused (`question.rs`).
+    let more = [
+        "db",
+        "csproj",
+        "\u{1f980}",
+        "\u{ff41}",
+        "\"!\" -",
+        "\t",
+        "o",
+    ];
     let texts = TEXTS.iter().chain(&more).map(|text| text.to_string());
     let mut all: Vec<_> = texts.map(|text| some_question(random, text)).collect();
     for sort in [Sort::Path, Sort::Size] {
@@ -271,7 +280,12 @@ pub fn some_text(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> Str
         _ => {
             let from = random.below(name.len());
             let part = &name[from..(from + 1 + random.below(4)).min(name.len())];
-            part.iter().collect::<String>().to_uppercase()
+            let part = part.iter().collect::<String>().to_uppercase();
+            // A part with a sign in it is refused as it stands, and looked for in quotes.
+            match crate::question::read(&part) {
+                Ok(_) => part,
+                Err(_) => quoted(&part.chars().collect::<Vec<_>>()),
+            }
         }
     }
 }

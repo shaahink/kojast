@@ -464,3 +464,35 @@ fn the_status_names_the_engines_process_and_the_times_of_its_scan() -> Result<()
         Ok(())
     })
 }
+
+/// DK-E2a. A client marks names by the words the engine names, and is told by a code that a
+/// sign is not built.
+#[test]
+fn a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built() -> Result<(), String> {
+    limited(|| {
+        let home = Home::new()?;
+        let root = home.root("root", &["Readme.md".to_string(), "other".into()])?;
+        let _engine = Engine::serve(&home, &root, Bounds::default())?;
+        let client = home.client().root(&root);
+        let reply = client.search(&Question::new("E  ReadMe"))?.read()?;
+        assert_eq!(reply.total(), 1);
+        let read = reply.read().ok_or("it does not say how it read the text")?;
+        let mut words = read.words().to_vec();
+        words.sort();
+        assert_eq!(words, ["e", "readme"]);
+
+        for text in ["a|b", "ext:md"] {
+            let refused = client.search(&Question::new(text)).map(drop);
+            let unanswered = refused.err().ok_or("it was answered")?;
+            let Why::Refused(refused) = unanswered.why() else {
+                return Err(format!("{text}: {unanswered:?}").into());
+            };
+            assert_eq!(
+                refused.code(),
+                Some(Code::Unsupported),
+                "{text}: {refused:?}"
+            );
+        }
+        Ok(())
+    })
+}

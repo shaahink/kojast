@@ -4,7 +4,7 @@
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use kojast_core::{Hits, Sort, Stopped, TooManyWords, exact_path};
+use kojast_core::{Hits, HowRead, Sort, Stopped, Unread, exact_path};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 
@@ -13,8 +13,8 @@ use crate::misleading::{escaped, write_json};
 use crate::{Error, Kind, Problem, Row, View};
 
 /// The version of the lines that a client and an engine send. What raises it, and what does
-/// not: `docs/versions.md`.
-pub const PROTOCOL: u32 = 1;
+/// not: `docs/versions.md`. It is 2 since a text is read by rules and no longer as letters alone.
+pub const PROTOCOL: u32 = 2;
 
 /// The version of this program, which an engine and a client tell each other for showing.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -387,6 +387,8 @@ pub struct Answer<'a> {
     pub view: View,
     /// How many more entries match and are hidden by the view. [`View::All`] shows them.
     pub hidden: usize,
+    /// How the text of the question was read.
+    pub read: HowRead,
     /// The matching entries, the first `limit` in the order asked for.
     pub results: Hits<'a>,
 }
@@ -401,6 +403,8 @@ struct AnswerWith<'a, R> {
     limit: usize,
     view: View,
     hidden: usize,
+    /// Before the rows: a client that reads the line as it comes knows it from the start.
+    read: &'a HowRead,
     results: R,
 }
 
@@ -413,6 +417,7 @@ impl Answer<'_> {
             limit: self.limit,
             view: self.view,
             hidden: self.hidden,
+            read: &self.read,
             results,
         }
     }
@@ -455,6 +460,8 @@ pub struct Reply {
     pub(crate) view: View,
     pub(crate) hidden: usize,
     pub(crate) results: Vec<Row>,
+    #[serde(default)]
+    pub(crate) read: Option<HowRead>,
 }
 
 impl Reply {
@@ -487,6 +494,12 @@ impl Reply {
     /// the root that [`Reply::trust`] names.
     pub fn rows(&self) -> &[Row] {
         &self.results
+    }
+
+    /// How the engine read the text of the question. `None` from an engine that does not
+    /// say it: one of protocol 1.
+    pub fn read(&self) -> Option<&HowRead> {
+        self.read.as_ref()
     }
 }
 
@@ -852,7 +865,8 @@ pub(crate) enum Refusal {
     UnknownCommand(String),
     /// JSON that is no request, and what is wrong with it.
     NotUnderstood(String),
-    TooManyWords(TooManyWords),
+    /// The text is not searched for: too many words, or something that is not built.
+    Unread(Unread),
     /// After so many seconds.
     SearchStopped(u64),
     AnswerTooLarge {
@@ -873,7 +887,7 @@ impl std::fmt::Display for Refusal {
             Refusal::LineTooLong(most) => write!(f, "the line is longer than {most} bytes"),
             Refusal::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
             Refusal::NotUnderstood(why) => write!(f, "request not understood: {why}"),
-            Refusal::TooManyWords(why) => write!(f, "{why}"),
+            Refusal::Unread(why) => write!(f, "{why}"),
             Refusal::SearchStopped(after) => {
                 write!(f, "the search was stopped after {after} seconds")
             }
@@ -894,13 +908,7 @@ impl std::fmt::Display for Refusal {
 impl Refusal {
     /// The line that says so, with its end.
     pub fn line(&self) -> Vec<u8> {
-        let error = json!(self.to_string());
-        let code = match self.code() {
-            Some(code) => format!(r#","code":"{}""#, code.word()),
-            None => String::new(),
-        };
-        let line = format!(r#"{{"error":{error}{code}}}"#);
-        format!("{}\n", escaped(&line)).into_bytes()
+        format!("{}\n", error_line(&self.to_string(), self.code())).into_bytes()
     }
 
     /// For programs. It stays when the words change.
@@ -908,9 +916,20 @@ impl Refusal {
         match self {
             Refusal::AnswerTooLarge { .. } => Some(Code::TooLarge),
             Refusal::Busy(_) => Some(Code::Busy),
+            Refusal::Unread(Unread::NotBuilt(_)) => Some(Code::Unsupported),
             _ => None,
         }
     }
+}
+
+/// The line of an error with these words and this code, without its end.
+pub(crate) fn error_line(words: &str, code: Option<Code>) -> String {
+    let error = json!(words);
+    let code = match code {
+        Some(code) => format!(r#","code":"{}""#, code.word()),
+        None => String::new(),
+    };
+    escaped(&format!(r#"{{"error":{error}{code}}}"#)).into_owned()
 }
 
 /// What kind of error an engine gave, for a program that can do something about it. The words
@@ -924,16 +943,20 @@ pub enum Code {
     /// `busy`: the answer waited for other large ones and its time ran out. Asking again can
     /// help, a few times at the most.
     Busy,
+    /// `unsupported`: the text holds something that this engine has not built, which the
+    /// words name. Asked again it is the same. In quotes its letters are looked for.
+    Unsupported,
 }
 
 impl Code {
-    const ALL: [Code; 2] = [Code::TooLarge, Code::Busy];
+    const ALL: [Code; 3] = [Code::TooLarge, Code::Busy, Code::Unsupported];
 
     /// As it stands in a line.
     pub(crate) fn word(self) -> &'static str {
         match self {
             Code::TooLarge => "too_large",
             Code::Busy => "busy",
+            Code::Unsupported => "unsupported",
         }
     }
 

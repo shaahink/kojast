@@ -40,7 +40,8 @@ pub use ask::{Asked, NotAnswered, ask};
 pub use client::{Answered, Client, Question, Refused, Unanswered, Why};
 pub use error::Error;
 pub use kojast_core::{
-    Entry, Hits, Index, Kind, Misfit, Problem, Query, Row, Sort, TooManyWords, View,
+    Entry, Hits, HowRead, Index, Kind, Misfit, NotBuilt, Problem, Query, Row, Sort, TooManyWords,
+    Unread, View,
 };
 pub use protocol::{
     Answer, Code, DEFAULT_LIMIT, DEFAULT_PROBLEMS, DEFAULT_VIEW, Hello, PROTOCOL, Problems, Reason,

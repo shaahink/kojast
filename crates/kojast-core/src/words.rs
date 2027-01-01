@@ -1,7 +1,5 @@
-//! What is looked for: the words of a search. How its text is taken apart is said at
-//! `Wanted::new` in `search.rs`.
-
-use crate::search::fragments;
+//! What is looked for: the words of a search. How its text is taken apart is said in
+//! `question.rs`.
 
 /// The most words of a search. Many that all sit at the end of long names would cost
 /// seconds (`docs/decisions.md`, K70).
@@ -20,19 +18,19 @@ impl std::fmt::Display for TooManyWords {
     }
 }
 
-/// The words of a text in lower case, none empty and none within another: a name that has
-/// the longer has the shorter too. The longest is first: it is likely in the fewest names,
-/// and is looked for in all names at once.
-pub fn words(text: &str) -> Result<Vec<String>, TooManyWords> {
+/// Those of `named` that are looked for: none within another, since a name that has the
+/// longer has the shorter too. `named` has the longest first, and so has this: the first is
+/// likely in the fewest names, and is looked for in all names at once.
+pub(crate) fn looked_for(named: &[String]) -> Result<Vec<String>, TooManyWords> {
     let mut kept: Vec<String> = Vec::new();
-    for word in fragments(text) {
-        if kept.iter().any(|longer| longer.contains(&word)) {
+    for word in named {
+        if kept.iter().any(|longer| longer.contains(word)) {
             continue;
         }
         if kept.len() == WORDS_MOST {
             return Err(TooManyWords);
         }
-        kept.push(word);
+        kept.push(word.clone());
     }
     Ok(kept)
 }
@@ -40,6 +38,14 @@ pub fn words(text: &str) -> Result<Vec<String>, TooManyWords> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::question::read;
+
+    /// The words of a text that are looked for.
+    fn words(text: &str) -> Result<Vec<String>, TooManyWords> {
+        let named = read(text);
+        assert!(named.is_ok(), "{text:?}: {named:?}");
+        looked_for(&named.unwrap_or_default().words)
+    }
 
     #[test]
     fn a_text_is_taken_apart_as_by_the_product() {

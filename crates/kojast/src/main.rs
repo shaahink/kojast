@@ -52,7 +52,15 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
         lists entries whose name contains every word of QUERY, in any case and order;
         words in double quotes are one, and the quotes must reach kojast through the
         shell: '\"two words\"'; an empty QUERY lists all
+        not built, and refused by name so that none is looked for as letters by chance:
+        the signs | ! < > * ?, a word with a colon (ext:rs, regex:x), a full path
+        (C:\\dir, /dir) and a part of one (src/main); in double quotes each is plain
+        letters, but for a full path
+        after the rows it says how QUERY was read: every word that it looked for
         put -- before a QUERY that starts with a dash
+        --json prints the engine's own line, whose field read says how QUERY was read;
+        an error of the engine is then also one line of JSON on the error output, with
+        the code that says what kind it is, if it has one
         --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT};
         an engine sends at most {most} MiB; for more: kojast index, then --saved
         --view tidy hides and counts what tools make: .git, node_modules, build output,
@@ -62,7 +70,7 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
 status  asks the running engine how its index stands: its state, how many entries it
         has, whether anything may be missing and why, and which program it is; the one
         for DIR if there are several; exit codes as for search; --json prints the
-        engine's own line
+        engine's own line, and its errors as for search
 watch   indexes DIR in memory and keeps up with its changes until its input ends;
         answers each input line with one line of JSON; a line is status, search QUERY
         or, to give a limit or a view, {{\"search\":\"QUERY\",\"limit\":N,\"view\":\"tidy\"}}
@@ -319,7 +327,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             let sort = question.query().sort;
             let file = match source {
                 Source::Engine(root) => {
-                    let answered = told(client(root)?.search(&question))?;
+                    let answered = told(client(root)?.search(&question), json)?;
                     if json {
                         out.write_all(answered.line())?;
                     } else {
@@ -346,7 +354,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             json,
             problems,
         } => {
-            let answered = told(client(root)?.status(problems))?;
+            let answered = told(client(root)?.status(problems), json)?;
             if json {
                 out.write_all(answered.line())?;
             } else {
@@ -419,14 +427,18 @@ fn client(root: Option<PathBuf>) -> Result<Client, Box<dyn Error>> {
 }
 
 /// What came of a question, as it was given: the engines that were passed over on the way
-/// are told first, answered or not.
-fn told<T>(asked: Result<Answered<T>, Unanswered>) -> Result<Answered<T>, Unanswered> {
+/// are told first, answered or not. With `--json` an error of the engine is passed on as
+/// well, as a line of JSON with its code, before `main` says it in words.
+fn told<T>(asked: Result<Answered<T>, Unanswered>, json: bool) -> Result<Answered<T>, Unanswered> {
     let passed_over = match &asked {
         Ok(answered) => answered.passed_over(),
         Err(unanswered) => unanswered.passed_over(),
     };
     for engine in passed_over {
         eprintln!("kojast: {engine}");
+    }
+    if let (true, Err(Why::Refused(refused))) = (json, asked.as_ref().map_err(Unanswered::why)) {
+        eprintln!("{}", refused.line());
     }
     asked
 }
@@ -454,7 +466,7 @@ mod tests {
     fn the_version_can_be_asked_for() {
         let command = parse(["--version".into()].into_iter());
         assert!(command.is_ok(), "{:?}", command.err());
-        let product = concat!("kojast ", env!("CARGO_PKG_VERSION"), " (protocol 1)");
+        let product = concat!("kojast ", env!("CARGO_PKG_VERSION"), " (protocol 2)");
         assert_eq!(version(&[], &[]), product);
         let other = version(
             &[("a", false), ("b", true)],

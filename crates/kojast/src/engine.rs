@@ -2758,8 +2758,9 @@ mod tests {
         Ok(())
     }
 
-    /// The bytes of version 1 of the protocol, the order of the fields included, and the
-    /// client makes the same text of them as the engine would.
+    /// The bytes of the protocol, the order of the fields included, and the client makes the
+    /// same text of them as the engine would. They are those of version 1 with what version
+    /// 2 adds: its number, and `read` before the rows.
     #[test]
     fn each_answer_is_byte_for_byte_that_of_version_1() -> TestResult {
         let mut live = root_listed(&["d"])?;
@@ -2780,7 +2781,7 @@ mod tests {
         let (unwatched, refused, failed) = (one("d", "full"), one("d", "no"), one("e", "odd"));
         let row = r#"{"path":"a","kind":"file","size":null,"modified":0}"#;
         let found = format!(
-            r#""total":1,"truncated":false,"limit":1,"view":"tidy","hidden":0,"results":[{row}]}}"#
+            r#""total":1,"truncated":false,"limit":1,"view":"tidy","hidden":0,"read":{{"words":["a"]}},"results":[{row}]}}"#
         );
 
         let taken = Taken::at(Path::new("r"), 1, 9);
@@ -2804,7 +2805,7 @@ mod tests {
 
         let line = String::from_utf8(to_line(&snapshot.report(2, 1), usize::MAX, "")?)?;
         let expected = format!(
-            r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0,"version":"{}","protocol":1,"process":{},"scan_began":5,"scan_ms":6}}"#,
+            r#"{{{head},"unwatched_folders":{unwatched},"refused_folders":{refused},"failed_entries":{failed},"entries":2,"marker":"m","events":0,"lost":0,"version":"{}","protocol":2,"process":{},"scan_began":5,"scan_ms":6}}"#,
             env!("CARGO_PKG_VERSION"),
             std::process::id()
         );
@@ -2879,7 +2880,7 @@ mod tests {
         );
         let escaped = r#"{"path":"a\u202e\u0001\u007f\"","kind":"file","size":5,"modified":-1}"#;
         let expected = format!(
-            r#"{{{head},"root":{odd_json},"taken_at":9,"age_seconds":0,"refused_folders":{none},"failed_entries":{none},"total":2,"truncated":false,"limit":0,"view":"all","hidden":0,"results":[{escaped},{{"path":{odd_json},"kind":"link","size":null,"modified":7}}]}}"#
+            r#"{{{head},"root":{odd_json},"taken_at":9,"age_seconds":0,"refused_folders":{none},"failed_entries":{none},"total":2,"truncated":false,"limit":0,"view":"all","hidden":0,"read":{{}},"results":[{escaped},{{"path":{odd_json},"kind":"link","size":null,"modified":7}}]}}"#
         );
         assert_eq!(line, expected + "\n");
         let reply: Reply = serde_json::from_str(&line)?;
@@ -2891,7 +2892,7 @@ mod tests {
 
         let line = String::from_utf8(to_line(&snapshot.report(0, 0), usize::MAX, "")?)?;
         let expected = format!(
-            r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0,"version":"{}","protocol":1,"process":{}}}"#,
+            r#"{{{head},"refused_folders":{none},"failed_entries":{none},"entries":2,"marker":null,"events":0,"lost":0,"version":"{}","protocol":2,"process":{}}}"#,
             env!("CARGO_PKG_VERSION"),
             std::process::id()
         );
@@ -2903,7 +2904,7 @@ mod tests {
             PROTOCOL,
         )?)?;
         let expected = format!(
-            r#"{{"watching":"a\u202e\u0001","resolved":{odd_json},"protocol":1,"version":"{}"}}"#,
+            r#"{{"watching":"a\u202e\u0001","resolved":{odd_json},"protocol":2,"version":"{}"}}"#,
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(line, expected + "\n");
