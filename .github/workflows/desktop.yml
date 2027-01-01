@@ -13,8 +13,9 @@
 #   The first that fails is named and ends the job. A commit titled `<task>, red: ...` that
 #   is not the head is let off its tests, named in a warning and counted apart.
 # - `soak`: only when the newest commit of the pull request changes `desktop/soak/**`. It
-#   plays a day's use for two hours on Windows and reads the memory of the window and of its
-#   engine each minute (`desktop/soak/soak.ps1`). A newer push ends it like the rest.
+#   plays a day's use for two hours on Windows, at least 2,000 rounds, and reads the memory of
+#   the window and of its engine each minute (`desktop/soak/soak.ps1`). A newer push ends it
+#   like the rest.
 #
 # It reads the repository and nothing else: no secret, no permission to write. The names of
 # its jobs are not `linux` and `windows`, which are the required checks of `ci.yml`.
@@ -180,6 +181,8 @@ jobs:
     needs: soak-wanted
     if: needs.soak-wanted.outputs.wanted == 'true'
     runs-on: windows-2025
+    # Two hours, about 5 minutes of builds before them, and a margin. `soak.ps1` gives up on a
+    # window that has not ended after 135 minutes.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -191,6 +194,6 @@ jobs:
         run: |
           cargo build --release --locked -p kojast
           cd desktop && cargo build --release --locked
-      - name: Two hours of use
+      - name: Two hours of use, and 2,000 rounds
         shell: pwsh
         run: ./desktop/soak/soak.ps1 -Programs target/release -Root C:/ -Folder "$env:RUNNER_TEMP/soak"

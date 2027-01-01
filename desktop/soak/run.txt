@@ -1,6 +1,13 @@
 The job `soak` of desktop.yml runs when the newest commit of a pull request changes a
-file of this folder. To run it again, write the date and the reason here.
+file of this folder. To run it again, write the date and the reason here. It builds the
+pull request as merged into its base. It passes if both figures below were reached and the
+window's memory stayed within 1 MB; `soak.ps1` says what it does not measure.
 
 minutes: 120
-2027-01-01: the first try, short, to see that the job itself works.
-2027-01-01: the two hours. The short one worked: the first scan took 9 of its 12 minutes.
+rounds: 2000
+
+2027-01-01: 12 minutes, to try the job itself. Red: 92 rounds, where 120 were asked for. The
+first scan took about 9 of the 12 minutes.
+2027-01-01: two hours, on 347d16b, where Windows did not tell the window that it was hidden.
+Red: 2,874 rounds, and from minute 10 on the window had between 9.71 and 10.78 MB.
+2027-01-01: two hours and at least 2,000 rounds, asked for on the head that repairs that fault.
