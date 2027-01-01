@@ -33,6 +33,9 @@ pub(crate) struct Snapshot {
     marker: Option<String>,
     events: u64,
     lost: u64,
+    /// When the engine's first scan began, in seconds since 1970, and how long it took, in
+    /// milliseconds. Not known from a [`Live`]: the owner says both (`engine.rs`).
+    pub scan: (Option<i64>, Option<u64>),
 }
 
 impl Snapshot {
@@ -52,6 +55,7 @@ impl Snapshot {
             marker: marker.map(|name| name.to_string_lossy().into_owned()),
             events: live.events,
             lost: live.lost,
+            scan: (None, None),
         }
     }
 
@@ -90,8 +94,11 @@ impl Snapshot {
             events: self.events,
             lost: self.lost,
             entries: self.index.len(),
-            version: VERSION,
-            protocol: PROTOCOL,
+            version: Some(VERSION.into()),
+            protocol: Some(PROTOCOL),
+            process: Some(std::process::id()),
+            scan_began: self.scan.0,
+            scan_ms: self.scan.1,
         }
     }
 }

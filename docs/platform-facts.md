@@ -132,6 +132,8 @@ All tests in `serve_facts.rs`, as an ordinary user. **No second account was used
 - Windows: a client that came and went before the server waited gives the server error 232 at its next wait; after a disconnect the pipe works on. `a_client_that_came_and_went_does_not_spoil_the_pipe`
 - Windows: a server that dies in the middle of an answer looks like an ordinary end; only a missing end of line shows it. `a_server_that_dies_looks_like_the_end_of_its_answer`
 - Linux: the same. Not tested: the test is built for Windows only.
+- Windows: the client's end of a pipe can be opened for overlapped use too. Then a read with nothing to read and a write that the server does not take stop at their time, the pipe goes on, and a server that is gone is still an ordinary end. `the_clients_end_of_a_pipe_stops_waiting_at_its_time_too`
+- Linux: a server that takes no client has a queue of as many as it asked for and one more. A client beyond that waits in `connect` without end, unless its socket never waits: then it is told at once (`EAGAIN`), and can come again when one was taken from the queue. `a_socket_that_never_waits_is_told_at_once_that_the_queue_is_full`
 - Windows: a file held for writing and shared for reading can be read by others and not be held twice. Who tests whether it is held, holds it for a moment, so an engine tries more than once. `a_file_held_for_writing_can_be_read_and_not_held_again`
 - Linux: `flock` is refused to a second holder and goes with its process. `a_lock_is_refused_to_a_second_holder_and_goes_with_its_process`
 - Linux: a socket whose server is gone refuses, but its name stays and has to be removed. `a_socket_whose_server_is_gone_refuses_and_its_name_stays`

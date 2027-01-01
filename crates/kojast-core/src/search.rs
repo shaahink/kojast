@@ -7,13 +7,14 @@ use std::sync::Arc;
 use memchr::memmem::Finder;
 use serde::{Deserialize, Serialize};
 
-use crate::words::words;
-use crate::{TooManyWords, View};
+use crate::View;
+use crate::question::{self, HowRead, Unread};
+use crate::words::looked_for;
 
 /// What a search asks for.
 #[derive(Clone, Copy, Debug)]
 pub struct Query<'a> {
-    /// The fragments to look for; see [`Wanted::new`].
+    /// The text as it was typed; see [`Wanted::new`].
     pub text: &'a str,
     /// The order of the rows.
     pub sort: Sort,
@@ -89,7 +90,9 @@ impl Threads for Caller {
 /// What a search is for, made ready to be looked for.
 #[derive(Clone)]
 pub struct Wanted {
-    /// Those of the text, in lower case.
+    /// How the text was read, with every word it named.
+    read: HowRead,
+    /// The words that are looked for, in lower case: those that are within no other.
     pub(crate) words: Vec<String>,
     /// The same, for the blocks.
     pub(crate) finders: Vec<Finder<'static>>,
@@ -100,23 +103,22 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    /// Takes the text of `query` apart. What is found has each fragment of it in its name
-    /// (not its folder), in any order, ignoring case. An empty text matches everything.
+    /// Reads the text of `query`. What is found has each word of it in its name (not its
+    /// folder), in any order, ignoring case. An empty text matches everything.
     ///
-    /// The fragments:
-    /// - Spaces separate them.
-    /// - One that begins with `"` goes on to the next `"`, spaces included, or to the end if
-    ///   there is none.
-    /// - Any other `"` is a letter like the rest; between quotes it is written twice.
+    /// How a text is taken apart into terms, and which terms are words, is said in
+    /// `question.rs`; what is no word is refused, and so are too many words.
     ///
     /// Case is ignored letter by letter in any script; accents still count. A part of
     /// a name that is not valid Unicode can only be matched by the text around it.
-    pub fn new(query: &Query) -> Result<Self, TooManyWords> {
-        let words = words(query.text)?;
+    pub fn new(query: &Query) -> Result<Self, Unread> {
+        let read = question::read(query.text).map_err(Unread::NotBuilt)?;
+        let words = looked_for(&read.words)?;
         let ready = |word: &String| Finder::new(word).into_owned();
         Ok(Wanted {
             finders: words.iter().map(ready).collect(),
             words,
+            read,
             sort: query.sort,
             most: match query.limit {
                 0 => usize::MAX,
@@ -124,6 +126,11 @@ impl Wanted {
             },
             view: query.view,
         })
+    }
+
+    /// How the text was read, for the answer.
+    pub fn read(&self) -> &HowRead {
+        &self.read
     }
 }
 
@@ -164,50 +171,9 @@ fn contains(name: &str, lower_part: &str) -> bool {
     }
 }
 
-/// The fragments of a query in lower case, by the rules at [`Wanted::new`]. None is empty.
-///
-/// All of them have to be in a name, so order and repeats change no answer. Repeats are
-/// dropped, and a name of n letters has at most n of each length, so however long the
-/// query is, a name is soon found to lack one. The longest are first, as they are in the
-/// fewest names, and in none that is shorter.
-pub(crate) fn fragments(query: &str) -> Vec<String> {
-    let mut fragments = Vec::new();
-    let mut rest = query;
-    while !rest.is_empty() {
-        let fragment;
-        (fragment, rest) = match rest.strip_prefix('"') {
-            Some(rest) => quoted(rest),
-            None => {
-                let (word, rest) = rest.split_once(' ').unwrap_or((rest, ""));
-                (word.to_string(), rest)
-            }
-        };
-        if !fragment.is_empty() {
-            fragments.push(lower(&fragment));
-        }
-    }
-    fragments.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    fragments.dedup();
-    fragments
-}
-
-/// Splits what follows an opening quote into the quoted text and what comes after it.
-fn quoted(mut rest: &str) -> (String, &str) {
-    let mut text = String::new();
-    while let Some((part, after)) = rest.split_once('"') {
-        text += part;
-        let Some(after_two) = after.strip_prefix('"') else {
-            return (text, after);
-        };
-        text.push('"');
-        rest = after_two;
-    }
-    (text + rest, "")
-}
-
 /// Letter by letter, because `str::to_lowercase` treats a final sigma differently
 /// in a whole name than in the part of it that was typed.
-fn lower(text: &str) -> String {
+pub(crate) fn lower(text: &str) -> String {
     lower_letters(text).collect()
 }
 
@@ -219,15 +185,7 @@ fn lower_letters(text: &str) -> impl Iterator<Item = char> + Clone {
 mod tests {
     use std::ffi::OsString;
 
-    use super::{Path, fragments, lower, name_contains};
-
-    /// A line of 64 kB has room for 32,000 times `e`, and every one of them would be
-    /// looked for in every name that has an `e`.
-    #[test]
-    fn a_fragment_said_again_is_looked_for_once_and_the_longest_first() {
-        let query = "e E \"e\" rs readme ".repeat(5000);
-        assert_eq!(fragments(&query), ["readme", "rs", "e"]);
-    }
+    use super::{Path, lower, name_contains};
 
     /// What matching means: the plain way to do it, with new strings for every name.
     /// The matching in use must agree with this on everything.

@@ -4,7 +4,7 @@
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use kojast_core::{Hits, Sort, Stopped, TooManyWords, exact_path};
+use kojast_core::{Hits, HowRead, Sort, Stopped, Unread, exact_path};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 
@@ -13,8 +13,8 @@ use crate::misleading::{escaped, write_json};
 use crate::{Error, Kind, Problem, Row, View};
 
 /// The version of the lines that a client and an engine send. What raises it, and what does
-/// not: `docs/versions.md`.
-pub const PROTOCOL: u32 = 1;
+/// not: `docs/versions.md`. It is 2 since a text is read by rules and no longer as letters alone.
+pub const PROTOCOL: u32 = 2;
 
 /// The version of this program, which an engine and a client tell each other for showing.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -32,18 +32,37 @@ pub const DEFAULT_VIEW: View = View::All;
 pub const DEFAULT_PROBLEMS: usize = 10;
 
 /// The first line of an engine, on every way in.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Hello {
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Hello {
+    #[serde(with = "exact_path")]
+    pub(crate) watching: PathBuf,
+    #[serde(with = "exact_path")]
+    pub(crate) resolved: PathBuf,
+    pub(crate) protocol: u32,
+    pub(crate) version: Option<String>,
+}
+
+impl Hello {
     /// The root as its user wrote it, made absolute. For showing.
-    #[serde(with = "exact_path")]
-    pub watching: PathBuf,
+    pub fn watching(&self) -> &Path {
+        &self.watching
+    }
+
     /// The root as the system resolves it: the same for every way to write it.
-    #[serde(with = "exact_path")]
-    pub resolved: PathBuf,
-    pub protocol: u32,
+    pub fn resolved(&self) -> &Path {
+        &self.resolved
+    }
+
+    /// The version of the protocol that the engine speaks.
+    pub fn protocol(&self) -> u32 {
+        self.protocol
+    }
+
     /// The version of the engine's program, for showing. `None` from an engine before 0.2.0,
     /// which speaks the same protocol and does not say it.
-    pub version: Option<String>,
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
 }
 
 /// The first line, with its end.
@@ -70,7 +89,7 @@ pub(crate) enum Request {
 /// A line that begins with `{`. A field that is unknown, missing or of the wrong kind is
 /// an error, so that a misspelt limit is not passed over. The error names the fields in
 /// the order they have here.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SearchRequest {
     pub search: String,
@@ -94,13 +113,20 @@ pub(crate) struct StatusRequest {
     pub problems: usize,
 }
 
+impl StatusRequest {
+    /// The status, with so many paths of each kind of problem at the most, 0 for all.
+    pub fn with(problems: usize) -> Self {
+        StatusRequest {
+            status: true,
+            problems,
+        }
+    }
+}
+
 impl Request {
     /// The status, with the usual number of problems.
     pub fn status() -> Self {
-        Request::Status(StatusRequest {
-            status: true,
-            problems: DEFAULT_PROBLEMS,
-        })
+        Request::Status(StatusRequest::with(DEFAULT_PROBLEMS))
     }
 
     /// The line that asks this, without its end. In JSON the fields are in the order of
@@ -361,6 +387,8 @@ pub struct Answer<'a> {
     pub view: View,
     /// How many more entries match and are hidden by the view. [`View::All`] shows them.
     pub hidden: usize,
+    /// How the text of the question was read.
+    pub read: HowRead,
     /// The matching entries, the first `limit` in the order asked for.
     pub results: Hits<'a>,
 }
@@ -375,6 +403,8 @@ struct AnswerWith<'a, R> {
     limit: usize,
     view: View,
     hidden: usize,
+    /// Before the rows: a client that reads the line as it comes knows it from the start.
+    read: &'a HowRead,
     results: R,
 }
 
@@ -387,6 +417,7 @@ impl Answer<'_> {
             limit: self.limit,
             view: self.view,
             hidden: self.hidden,
+            read: &self.read,
             results,
         }
     }
@@ -418,7 +449,8 @@ thread_local! {
     pub(crate) static ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// An [`Answer`] that came from another process.
+/// An [`Answer`] that came from another process. A field that a later engine adds is passed
+/// over.
 #[derive(Debug, Deserialize)]
 pub struct Reply {
     #[serde(flatten)]
@@ -428,23 +460,125 @@ pub struct Reply {
     pub(crate) view: View,
     pub(crate) hidden: usize,
     pub(crate) results: Vec<Row>,
+    #[serde(default)]
+    pub(crate) read: Option<HowRead>,
 }
 
-/// The answer to `status`.
-#[derive(Serialize)]
-pub(crate) struct Report {
+impl Reply {
+    /// How far it can be trusted, for which folder, and as of when.
+    pub fn trust(&self) -> &Trust<Taken> {
+        &self.trust
+    }
+
+    /// How many entries match and are not hidden by the view, sent or not.
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    /// Whether there are more matches than rows. A higher limit gives them.
+    pub fn is_truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// The view that was applied.
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// How many more entries match and are hidden by the view.
+    pub fn hidden(&self) -> usize {
+        self.hidden
+    }
+
+    /// The matching entries that were sent, in the order asked for. Each path is relative to
+    /// the root that [`Reply::trust`] names.
+    pub fn rows(&self) -> &[Row] {
+        &self.results
+    }
+
+    /// How the engine read the text of the question. `None` from an engine that does not
+    /// say it: one of protocol 1.
+    pub fn read(&self) -> Option<&HowRead> {
+        self.read.as_ref()
+    }
+}
+
+/// The answer to `status`. Both sides read and write it here; a field that a later engine
+/// adds is passed over.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Report {
     #[serde(flatten)]
-    pub trust: Trust<()>,
-    pub entries: usize,
-    /// The last sync marker whose creation came through the feed.
-    pub marker: Option<String>,
+    pub(crate) trust: Trust<()>,
+    pub(crate) entries: usize,
+    pub(crate) marker: Option<String>,
+    pub(crate) events: u64,
+    pub(crate) lost: u64,
+    #[serde(default)]
+    pub(crate) version: Option<String>,
+    #[serde(default)]
+    pub(crate) protocol: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) process: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scan_began: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scan_ms: Option<u64>,
+}
+
+impl Report {
+    /// How far the index can be trusted.
+    pub fn trust(&self) -> &Trust<()> {
+        &self.trust
+    }
+
+    /// How many entries the index holds.
+    pub fn entries(&self) -> usize {
+        self.entries
+    }
+
+    /// The last sync marker whose creation came through the feed (`docs/matches.md`).
+    pub fn marker(&self) -> Option<&str> {
+        self.marker.as_deref()
+    }
+
     /// Events applied so far.
-    pub events: u64,
+    pub fn events(&self) -> u64 {
+        self.events
+    }
+
     /// How many times the feed lost events, each answered by a new scan.
-    pub lost: u64,
-    /// [`VERSION`] and [`PROTOCOL`] of the engine, for who has not seen its first line.
-    pub version: &'static str,
-    pub protocol: u32,
+    pub fn lost(&self) -> u64 {
+        self.lost
+    }
+
+    /// The version of the engine's program, as in its first line. `None` from an engine that
+    /// does not say it: 0.1.0 and the first builds of 0.2.0-dev.
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+
+    /// The version of the protocol that the engine speaks. `None` as for the version.
+    pub fn protocol(&self) -> Option<u32> {
+        self.protocol
+    }
+
+    /// The number of the engine's process on its system. `None` from an engine that does not
+    /// say it: those before DK-E6.
+    pub fn process(&self) -> Option<u32> {
+        self.process
+    }
+
+    /// When the engine began its first scan, in seconds since 1970 UTC. `None` as for the
+    /// process, and in the first moment of an engine, before it has published a state.
+    pub fn scan_began(&self) -> Option<i64> {
+        self.scan_began
+    }
+
+    /// How long the first scan took, in milliseconds: until the first state in which
+    /// everything was listed. `None` while it runs, and as for the process.
+    pub fn scan_ms(&self) -> Option<u64> {
+        self.scan_ms
+    }
 }
 
 /// Bytes in memory, up to a bound, with room for the end of the line. No more is reserved
@@ -731,7 +865,8 @@ pub(crate) enum Refusal {
     UnknownCommand(String),
     /// JSON that is no request, and what is wrong with it.
     NotUnderstood(String),
-    TooManyWords(TooManyWords),
+    /// The text is not searched for: too many words, or something that is not built.
+    Unread(Unread),
     /// After so many seconds.
     SearchStopped(u64),
     AnswerTooLarge {
@@ -752,7 +887,7 @@ impl std::fmt::Display for Refusal {
             Refusal::LineTooLong(most) => write!(f, "the line is longer than {most} bytes"),
             Refusal::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
             Refusal::NotUnderstood(why) => write!(f, "request not understood: {why}"),
-            Refusal::TooManyWords(why) => write!(f, "{why}"),
+            Refusal::Unread(why) => write!(f, "{why}"),
             Refusal::SearchStopped(after) => {
                 write!(f, "the search was stopped after {after} seconds")
             }
@@ -773,27 +908,71 @@ impl std::fmt::Display for Refusal {
 impl Refusal {
     /// The line that says so, with its end.
     pub fn line(&self) -> Vec<u8> {
-        let error = json!(self.to_string());
-        let code = match self.code() {
-            Some(code) => format!(r#","code":"{code}""#),
-            None => String::new(),
-        };
-        let line = format!(r#"{{"error":{error}{code}}}"#);
-        format!("{}\n", escaped(&line)).into_bytes()
+        format!("{}\n", error_line(&self.to_string(), self.code())).into_bytes()
     }
 
     /// For programs. It stays when the words change.
-    fn code(&self) -> Option<&'static str> {
+    fn code(&self) -> Option<Code> {
         match self {
-            Refusal::AnswerTooLarge { .. } => Some("too_large"),
-            Refusal::Busy(_) => Some("busy"),
+            Refusal::AnswerTooLarge { .. } => Some(Code::TooLarge),
+            Refusal::Busy(_) => Some(Code::Busy),
+            Refusal::Unread(Unread::NotBuilt(_)) => Some(Code::Unsupported),
             _ => None,
         }
     }
 }
 
+/// The line of an error with these words and this code, without its end.
+pub(crate) fn error_line(words: &str, code: Option<Code>) -> String {
+    let error = json!(words);
+    let code = match code {
+        Some(code) => format!(r#","code":"{}""#, code.word()),
+        None => String::new(),
+    };
+    escaped(&format!(r#"{{"error":{error}{code}}}"#)).into_owned()
+}
+
+/// What kind of error an engine gave, for a program that can do something about it. The words
+/// are in `docs/architecture.md`, section 7, and keep their meaning (`docs/versions.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Code {
+    /// `too_large`: the answer is over the engine's bound. Asked again it is the same: ask for
+    /// less.
+    TooLarge,
+    /// `busy`: the answer waited for other large ones and its time ran out. Asking again can
+    /// help, a few times at the most.
+    Busy,
+    /// `unsupported`: the text holds something that this engine has not built, which the
+    /// words name. Asked again it is the same. In quotes its letters are looked for.
+    Unsupported,
+}
+
+impl Code {
+    const ALL: [Code; 3] = [Code::TooLarge, Code::Busy, Code::Unsupported];
+
+    /// As it stands in a line.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Code::TooLarge => "too_large",
+            Code::Busy => "busy",
+            Code::Unsupported => "unsupported",
+        }
+    }
+
+    /// `None` for a word that this program does not know: it is taken as if there were none.
+    pub(crate) fn of(word: &str) -> Option<Self> {
+        Code::ALL.into_iter().find(|code| code.word() == word)
+    }
+}
+
 /// Why the engine could not answer, if its `line` has the field for it, whatever that holds.
 pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
+    Ok(refusal_in(line)?.map(|(words, _)| words))
+}
+
+/// As [`error_in`], with the code, if the line has one that this program knows.
+pub(crate) fn refusal_in(line: &[u8]) -> Result<Option<(String, Option<Code>)>, serde_json::Error> {
     /// An `Option` alone would take a `null` for a field that is not there.
     fn there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<serde_json::Value>, D::Error> {
         Deserialize::deserialize(from).map(Some)
@@ -802,9 +981,15 @@ pub fn error_in(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
     struct Answered {
         #[serde(default, deserialize_with = "there")]
         error: Option<serde_json::Value>,
+        /// Of any form: a later engine may say more than a word.
+        #[serde(default)]
+        code: serde_json::Value,
     }
-    let Answered { error } = serde_json::from_slice(line)?;
-    Ok(error.map(|why| why.as_str().unwrap_or("it does not say why").into()))
+    let Answered { error, code } = serde_json::from_slice(line)?;
+    Ok(error.map(|why| {
+        let words = why.as_str().unwrap_or("it does not say why").into();
+        (words, code.as_str().and_then(Code::of))
+    }))
 }
 
 #[cfg(test)]
@@ -860,8 +1045,11 @@ mod tests {
             marker: Some("m".into()),
             events: 3,
             lost: 4,
-            version: VERSION,
-            protocol: PROTOCOL,
+            version: Some(VERSION.into()),
+            protocol: Some(PROTOCOL),
+            process: None,
+            scan_began: None,
+            scan_ms: None,
         };
         let line = to_line(&report, usize::MAX, "")?;
         assert_eq!(error_in(&line)?, None);

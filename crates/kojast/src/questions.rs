@@ -268,7 +268,7 @@ impl Questions {
         let trust = snapshot.trust(reading.unapplied, 1, taken.clone());
         let wanted = match Wanted::new(query) {
             Ok(wanted) => wanted,
-            Err(why) => return Ok(Some(Made::Line(Refusal::TooManyWords(why).line()))),
+            Err(why) => return Ok(Some(Made::Line(Refusal::Unread(why).line()))),
         };
         let stop = self.stop(spent.begin());
         let index = &snapshot.index;

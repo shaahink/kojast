@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -22,11 +22,12 @@ use kojast_core::live::Live;
 use serde_json::{Value, json};
 
 use super::{Bounds, Complaints, Place, Service, attend, claim, drop_the_rest, system, write_all};
-use crate::ask::{Asked, NotAnswered, ask, engine_file, exchange, greet, reach, read_engine_file};
+use crate::ask::{Asked, NotAnswered, ask};
+use crate::client::reach::{engine_file, exchange, greet, reach, read_engine_file};
 use crate::protocol::{PROTOCOL, hello};
 use crate::questions::Questions;
 use crate::snapshot::{Latest, Snapshot};
-use crate::watch_and_serve;
+use crate::{Client, Code, Question, Why, watch_and_serve};
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -51,6 +52,24 @@ fn limited(body: impl FnOnce() -> Fallible<()> + Send + 'static) -> Result<(), S
 
 fn soon() -> Instant {
     Instant::now() + LIMIT
+}
+
+/// The client's end as the standard library reads and writes: a test has its own limit, so
+/// each wait gets that.
+impl Read for system::Client {
+    fn read(&mut self, room: &mut [u8]) -> std::io::Result<usize> {
+        system::Client::read(self, room, soon())
+    }
+}
+
+impl Write for system::Client {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        system::Client::write(self, bytes, soon())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The number of a process is used again, so a folder of this name can be left from a run
@@ -165,13 +184,8 @@ impl Engine {
     /// A client that has read the first line and sent nothing.
     fn connect(&self) -> Fallible<BufReader<system::Client>> {
         let user = system::this_user()?;
-        Ok(reach(
-            &self.service_folder(),
-            None,
-            &user,
-            soon(),
-            &channel().0,
-        )?)
+        let engine = reach(&self.service_folder(), None, &user, soon(), &mut Vec::new())?;
+        Ok(BufReader::new(engine.lines.client))
     }
 
     /// A client that has only connected.
@@ -495,6 +509,9 @@ fn a_client_too_many_waits_and_gives_up_by_itself() -> Result<(), String> {
             return Err(format!("{refused:?}").into());
         };
         assert!(why.contains("no answer"), "{why}");
+        // On Windows it is told so when it connects. On Linux it is in the queue and waits
+        // for a first line, which can have other causes: so there it is "perhaps".
+        assert!(why.contains("too many clients"), "{why}");
         drop(first);
         assert_eq!(engine.ask("status")?["state"], "live");
         Ok(())
@@ -613,7 +630,8 @@ fn a_ninth_client_waits_until_one_of_eight_in_line_is_refused() -> Result<(), St
         let turn = questions.hold_the_turn().ok_or("somebody has it")?;
         let mut clients = Vec::new();
         for _ in 0..8 {
-            let mut client = reach(&run, None, &me, soon(), &channel().0)?;
+            let engine = reach(&run, None, &me, soon(), &mut Vec::new())?;
+            let mut client = BufReader::new(engine.lines.client);
             writeln!(client.get_mut(), r#"{{"status":true,"problems":0}}"#)?;
             // It leaves when it has its answer, as a client does, and its place is free.
             clients.push(thread::spawn(move || {
@@ -683,6 +701,15 @@ impl StandIn {
         Ok(StandIn { folder, place })
     }
 
+    /// One whose file names two folders of its own that are not on the disk: `written` as
+    /// the root its user wrote, and `on_disk` as what the system made of it.
+    fn of(user: &system::User, written: &str, on_disk: &str) -> Fallible<Self> {
+        let folder = new_folder()?;
+        let (written, on_disk) = (folder.join(written), folder.join(on_disk));
+        let place = claim(&folder.join("run/kojast"), &written, &on_disk, 1, user)?;
+        Ok(StandIn { folder, place })
+    }
+
     /// Says `lines` to the client that comes, one after each line it sends, and gives
     /// all that the client has sent when it is gone. Or it goes first, after the last.
     fn talk(mut self, lines: Vec<Vec<u8>>, then_close: bool) -> JoinHandle<Result<String, String>> {
@@ -720,19 +747,46 @@ impl StandIn {
         })
     }
 
+    /// Says the first of `lines` to the client that comes, and each other one when the client
+    /// has sent a line. Then it tells `rests` that it says no more, and only waits until the
+    /// client has gone, however it goes. It gives what the client sent before the last of the
+    /// lines.
+    fn held(mut self, lines: Vec<Vec<u8>>, rests: Sender<()>) -> HeldUp {
+        thread::spawn(move || {
+            let mut hold = || -> std::io::Result<String> {
+                let mut stream = self.place.listeners[0].accept()?;
+                let (mut said, mut room) = (Vec::new(), [0; 100]);
+                for (n, line) in lines.iter().enumerate() {
+                    while n > 0 && !said.ends_with(b"\n") {
+                        let length = stream.read(&mut room, soon())?;
+                        said.extend(&room[..length]);
+                        if length == 0 {
+                            break;
+                        }
+                    }
+                    let mut left = &line[..];
+                    while !left.is_empty() {
+                        left = &left[stream.write(left, soon())?..];
+                    }
+                }
+                rests.send(()).map_err(std::io::Error::other)?;
+                while matches!(stream.read(&mut room, soon()), Ok(1..)) {}
+                Ok(String::from_utf8_lossy(&said).into_owned())
+            };
+            let said = hold().map_err(|e| e.to_string());
+            drop(self.place);
+            fs::remove_dir_all(&self.folder).map_err(|e| e.to_string())?;
+            said
+        })
+    }
+
     /// What a client gets that takes `expected` for its own user.
-    fn asked_by(&self, expected: system::User) -> JoinHandle<Result<Vec<u8>, NotAnswered>> {
+    fn asked_by(&self, expected: system::User) -> JoinHandle<Result<Vec<u8>, Why>> {
         let (folder, root) = (self.folder.join("run/kojast"), self.folder.join("root"));
         thread::spawn(move || {
-            let pass_over = channel().0;
-            exchange(
-                &folder,
-                Some(&root),
-                "status",
-                &expected,
-                soon(),
-                &pass_over,
-            )
+            let (folder, root) = (&folder, Some(root.as_path()));
+            let asked = exchange(folder, root, "status", &expected, soon(), &mut Vec::new());
+            asked.map(|(_, line)| line)
         })
     }
 
@@ -781,11 +835,11 @@ fn a_client_sends_nothing_to_an_engine_of_another_user() -> Result<(), String> {
         // is read: on Linux leaving something unread is an error at the other end.
         let mut kept = BufReader::new(client.try_clone()?);
         let said = theirs.talk(lines, false);
-        let refused = greet(client, &engine, &expected).map(drop);
+        let refused = greet(client, &engine, &expected, soon()).map(drop);
         assert_eq!(line_from(&mut kept)?["protocol"], PROTOCOL);
         drop(kept);
         assert_eq!(joined(said)??, "");
-        let Err(NotAnswered::Failed(why)) = refused else {
+        let Err(Why::Failed(why)) = refused else {
             return Err(format!("{refused:?}").into());
         };
         assert!(why.contains("user"), "{why}");
@@ -852,7 +906,7 @@ fn another_version_is_refused_before_anything_is_sent() -> Result<(), String> {
         let lines = vec![hello.replace(ours, "9.8.7").into()];
         assert_eq!(joined(other.talk(lines, false))??, "");
         let refused = joined(client)?;
-        let Err(NotAnswered::Failed(why)) = refused else {
+        let Err(Why::Failed(why)) = refused else {
             return Err(format!("{refused:?}").into());
         };
         // First the engine, then this program: whoever reads it has to know which is the old one.
@@ -936,10 +990,333 @@ fn an_answer_that_is_cut_off_is_an_error() -> Result<(), String> {
             let lines = vec![dying.hello(PROTOCOL)?, half.to_vec()];
             joined(dying.talk(lines, true))??;
             let refused = joined(client)?;
-            let Err(NotAnswered::Failed(why)) = refused else {
+            let Err(Why::Failed(why)) = refused else {
                 return Err(format!("{refused:?}").into());
             };
             assert!(why.contains("ended"), "{why}");
+        }
+        Ok(())
+    })
+}
+
+impl StandIn {
+    /// A client of the library for this stand-in, which gives up after so long.
+    fn client(&self, give_up: Duration) -> Client {
+        Client::new(self.folder.join("run/kojast"), give_up).root(self.folder.join("root"))
+    }
+}
+
+/// What a stand-in that is held up gives when its client has gone.
+type HeldUp = JoinHandle<Result<String, String>>;
+
+/// How long a client waits once the stand-in says no more. Its time begins only then, when
+/// all that the stand-in does has been done, so the speed of the machine does not change
+/// what comes of it: on a machine that stands still for longer the time has run out too.
+const SHORT: Duration = Duration::from_millis(50);
+
+impl StandIn {
+    /// Where its file is, and the root it says it serves.
+    fn places(&self) -> (PathBuf, PathBuf) {
+        (self.folder.join("run/kojast"), self.folder.join("root"))
+    }
+}
+
+/// W39. The stand-in says its first line, takes the question, sends a part of an answer and
+/// then nothing more, with the connection open: as an engine that is still making rows. The
+/// client's time runs out. It is told so, gets nothing of what had come, and leaves: the
+/// stand-in, which waits for nothing else, sees it go.
+#[test]
+fn a_deadline_that_passes_while_the_engine_still_writes_is_an_error_and_no_answer()
+-> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let slow = StandIn::new(&me)?;
+        let (run, root) = slow.places();
+        let part = br#"{"status":"complete","state":"live","total":2,"results":[{"path":"a""#;
+        let lines = vec![slow.hello(PROTOCOL)?, part.to_vec()];
+        let (rests, at_rest) = channel();
+        let said = slow.held(lines, rests);
+        // As `exchange` does it, with the time of the last step begun when the part is sent.
+        let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+        engine.lines.send("search a", soon())?;
+        at_rest.recv_timeout(LIMIT)?;
+        let late = engine.lines.next(Instant::now() + SHORT, "its answer");
+        let Err(Why::TimedOut(why)) = late else {
+            return Err(format!("a part was taken for an answer: {late:?}").into());
+        };
+        assert!(why.ends_with("its answer was not whole in time"), "{why}");
+        drop(engine);
+        assert_eq!(joined(said)??, "search a\n");
+        Ok(())
+    })
+}
+
+/// W39-fix. The look at the clock between two reads (`Lines::next`): when the time has
+/// passed, nothing more is read, also if something is there to be read. Without that look
+/// an engine that always has a little more, and never the end of the line, would hold its
+/// client for as long as it likes: no single read is ever late. Here the part of an answer
+/// lies ready, the time has passed before the client asks for the line, and afterwards
+/// all of the part is still in the connection. No engine that drips is used: that its next
+/// byte is always there before the client looks cannot be had without a clock.
+#[test]
+fn a_client_whose_time_has_passed_reads_no_more_though_more_is_there() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let ready = StandIn::new(&me)?;
+        let (run, root) = ready.places();
+        let part = br#"{"status":"complete","state":"live","total":2,"results":[{"path":"a""#;
+        let lines = vec![ready.hello(PROTOCOL)?, part.to_vec()];
+        let (rests, at_rest) = channel();
+        let said = ready.held(lines, rests);
+        let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+        engine.lines.send("search a", soon())?;
+        at_rest.recv_timeout(LIMIT)?;
+        let late = engine.lines.next(Instant::now(), "its answer");
+        assert!(matches!(late, Err(Why::TimedOut(_))), "{late:?}");
+        let mut unread = vec![0; 2 * part.len()];
+        let length = engine.lines.client.read(&mut unread, soon())?;
+        assert_eq!(
+            unread[..length],
+            part[..],
+            "something was read after the time"
+        );
+        drop(engine);
+        assert_eq!(joined(said)??, "search a\n");
+        Ok(())
+    })
+}
+
+/// W39-fix. The same look before each write (`Lines::send`): when the time has passed,
+/// nothing is sent, also to an engine that would take it at once. The stand-in waits for
+/// a line and gets none.
+#[test]
+fn a_client_whose_time_has_passed_sends_nothing() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let willing = StandIn::new(&me)?;
+        let (run, root) = willing.places();
+        let lines = vec![willing.hello(PROTOCOL)?];
+        let said = willing.talk(lines, false);
+        let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+        let sent = engine.lines.send("status", Instant::now());
+        let late = sent.map_err(|e| e.kind());
+        assert_eq!(late, Err(std::io::ErrorKind::TimedOut));
+        drop(engine);
+        assert_eq!(joined(said)??, "");
+        Ok(())
+    })
+}
+
+/// W39. An engine that never says its first line, one that says half of it, and one that
+/// never answers. Each costs the client its time and no more, and is told as that.
+#[test]
+fn a_silent_engine_costs_a_client_its_deadline_and_no_more() -> Result<(), String> {
+    limited(|| {
+        for case in 0..3 {
+            let me = system::this_user()?;
+            let silent = StandIn::new(&me)?;
+            let (run, root) = silent.places();
+            let lines = match case {
+                0 => Vec::new(),
+                1 => vec![b"{\"watching\":".to_vec()],
+                _ => vec![silent.hello(PROTOCOL)?],
+            };
+            let (rests, at_rest) = channel();
+            let said = silent.held(lines, rests);
+            let (late, waited_for) = if case < 2 {
+                let file = engine_file(&run, &root);
+                let engine = read_engine_file(&file)?.ok_or("no file")?;
+                let client = system::open(&file, engine.pipe.as_deref())?;
+                at_rest.recv_timeout(LIMIT)?;
+                let greeted = greet(client, &engine, &me, Instant::now() + SHORT);
+                let first_line = "its first line was not whole in time; perhaps it has too many";
+                (greeted.map(drop), first_line)
+            } else {
+                let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+                engine.lines.send("status", soon())?;
+                at_rest.recv_timeout(LIMIT)?;
+                let answered = engine.lines.next(Instant::now() + SHORT, "its answer");
+                (answered.map(drop), "its answer")
+            };
+            let Err(Why::TimedOut(why)) = late else {
+                return Err(format!("case {case}: {late:?}").into());
+            };
+            assert!(why.contains(waited_for), "case {case}: {why}");
+            // Who has a place and is not answered is not told of too many clients.
+            assert_eq!(why.contains("too many"), case < 2, "case {case}: {why}");
+            joined(said)??;
+        }
+        Ok(())
+    })
+}
+
+/// W39-fix. The file of an engine names its root as it is on the disk. A client that names
+/// the root in those words is led to that engine by the file alone, and the disk is asked
+/// nothing about the root. Here no such folder is there, so a question to the disk would be
+/// the error that it is missing. On a share that does not answer the same question is a wait
+/// that no deadline ends, and this is how the engine of such a root is still found.
+#[test]
+fn a_root_that_an_engine_names_is_found_without_asking_the_disk_about_it() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let lost = StandIn::of(&me, "as written", "as on the disk")?;
+        let written = lost.folder.join("as written");
+        let on_disk = lost.folder.join("as on the disk");
+        assert!(!written.exists() && !on_disk.exists());
+        let client = Client::new(lost.folder.join("run/kojast"), LIMIT).root(&on_disk);
+        let lines = vec![hello(&written, &on_disk, PROTOCOL)?, b"{}\n".to_vec()];
+        let said = lost.talk(lines, false);
+        let answered = client.status(0)?;
+        assert_eq!(answered.engine().watching(), written);
+        assert_eq!(answered.engine().resolved(), on_disk);
+        assert_eq!(answered.line(), b"{}\n");
+        assert_eq!(joined(said)??, "{\"problems\":0,\"status\":true}\n");
+        Ok(())
+    })
+}
+
+/// W39-fix. The file names the root a second time, as the engine's user wrote it, and those
+/// words find no engine: they may go through a link, and where a link leads today only the
+/// disk says. So a client that names the root as it was written for the engine has the disk
+/// asked, which here is the error that no such folder is there. The engine is not asked; if
+/// it were, this client would wait for a first line until the limit of the test.
+#[test]
+fn a_root_as_it_was_written_for_an_engine_is_asked_of_the_disk() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let lost = StandIn::of(&me, "as written", "as on the disk")?;
+        let written = lost.folder.join("as written");
+        let client = Client::new(lost.folder.join("run/kojast"), LIMIT).root(&written);
+        let refused = client.status(0).map(drop);
+        let unanswered = refused.err().ok_or("the engine was asked")?;
+        let Why::Failed(why) = unanswered.why() else {
+            return Err(format!("{unanswered:?}").into());
+        };
+        assert!(why.contains("as written"), "{why}");
+        drop(lost.place);
+        fs::remove_dir_all(&lost.folder)?;
+        Ok(())
+    })
+}
+
+/// W39-fix. The file that has the name for a root is another root's, as when two have the
+/// same hash. The words of the first find nothing then, and the disk is asked about it:
+/// here that is the error that no such folder is there, and not "no engine", which would
+/// be said of a root that the disk was not asked about.
+#[test]
+fn a_root_whose_file_is_another_roots_is_asked_of_the_disk() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let run = folder.join("run/kojast");
+        let (root, other) = (folder.join("not there"), folder.join("other"));
+        let place = claim(&run, Path::new("the other"), &other, 1, &me)?;
+        let text = fs::read_to_string(engine_file(&run, &other))?;
+        drop(place);
+        let held = held_with(&engine_file(&run, &root), &text)?;
+        let refused = Client::new(&run, LIMIT).root(&root).status(0).map(drop);
+        let unanswered = refused.err().ok_or("answered")?;
+        let Why::Failed(why) = unanswered.why() else {
+            return Err(format!("{unanswered:?}").into());
+        };
+        assert!(why.contains("not there"), "{why}");
+        drop(held);
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
+/// W39-fix. A folder of engines that cannot be looked at is not a folder without engines:
+/// the client says that it could not look, and why, and not "no engine is running". The
+/// name here has a NUL in it, which neither system can be asked about. What this does not
+/// reach: an error that the system itself gives as "not found", as Windows does for a
+/// share whose machine does not answer.
+#[test]
+fn a_folder_that_cannot_be_looked_at_is_not_one_without_engines() -> Result<(), String> {
+    limited(|| {
+        let folder = new_folder()?;
+        let client = Client::new(folder.join("run/no\0name"), LIMIT);
+        let unanswered = client.status(0).map(drop).err().ok_or("answered")?;
+        let Why::Failed(why) = unanswered.why() else {
+            return Err(format!("{unanswered:?}").into());
+        };
+        assert!(why.contains("cannot look at"), "{why}");
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
+/// W39. The first rule at the client: an answer is whole only with the end of its line. The
+/// same answer is cut in five places, also where only the end is missing, and the engine is
+/// gone after it: each is an error, and the whole one is read.
+#[test]
+fn a_client_takes_no_cut_answer_for_a_whole_one() -> Result<(), String> {
+    limited(|| {
+        let names: Vec<_> = (0..2000)
+            .map(|n| format!("{n}{}", "n".repeat(230)))
+            .collect();
+        let engine = Engine::start(patient(), &names)?;
+        let every_row = Question::new("n").limit(0);
+        let real = Client::new(engine.service_folder(), LIMIT).root(engine.root());
+        let whole = real.search(&every_row)?.line().to_vec();
+        assert!(whole.len() > 2 * (256 << 10), "{}", whole.len());
+        let me = system::this_user()?;
+        let piece = 256 << 10;
+        for length in [1, piece, 2 * piece, whole.len() - 1, whole.len()] {
+            let dying = StandIn::new(&me)?;
+            let client = dying.client(LIMIT);
+            let lines = vec![dying.hello(PROTOCOL)?, whole[..length].to_vec()];
+            let said = dying.talk(lines, true);
+            let answered = client.search(&every_row);
+            match answered {
+                Ok(answered) => {
+                    assert_eq!(length, whole.len());
+                    assert_eq!(answered.line(), whole);
+                    assert_eq!(answered.read()?.rows().len(), 2001);
+                }
+                Err(unanswered) => {
+                    assert!(length < whole.len(), "{unanswered:?}");
+                    let Why::Failed(why) = unanswered.why() else {
+                        return Err(format!("{unanswered:?}").into());
+                    };
+                    assert!(why.contains("too early"), "{why}");
+                }
+            }
+            joined(said)??;
+        }
+        Ok(())
+    })
+}
+
+/// W39. A code is for programs, and one that this program does not know is as none
+/// (`docs/versions.md`): the error is still an error, with its words.
+#[test]
+fn an_error_is_read_with_its_code_and_one_not_known_is_none() -> Result<(), String> {
+    limited(|| {
+        for (line, code) in [
+            (r#"{"error":"words","code":"busy"}"#, Some(Code::Busy)),
+            (
+                r#"{"code":"too_large","error":"words"}"#,
+                Some(Code::TooLarge),
+            ),
+            (r#"{"error":"words","code":"of_later"}"#, None),
+            (r#"{"error":"words","code":7}"#, None),
+            (r#"{"error":"words"}"#, None),
+            // An answer in all else: the field alone makes it an error.
+            (r#"{"total":0,"results":[],"error":"words"}"#, None),
+        ] {
+            let me = system::this_user()?;
+            let refusing = StandIn::new(&me)?;
+            let client = refusing.client(LIMIT);
+            let lines = vec![refusing.hello(PROTOCOL)?, format!("{line}\n").into_bytes()];
+            let said = refusing.talk(lines, false);
+            let refused = client.status(3).map(drop);
+            let unanswered = refused.err().ok_or("it was answered")?;
+            let Why::Refused(refused) = unanswered.why() else {
+                return Err(format!("{line}: {unanswered:?}").into());
+            };
+            assert_eq!((refused.words(), refused.code()), ("words", code), "{line}");
+            assert_eq!(joined(said)??, "{\"problems\":3,\"status\":true}\n");
         }
         Ok(())
     })
@@ -1129,7 +1506,7 @@ fn an_engine_that_says_it_serves_another_root_is_sent_nothing() -> Result<(), St
         let other = hello(Path::new("other"), &strange.folder.join("other"), PROTOCOL)?;
         assert_eq!(joined(strange.talk(vec![other], false))??, "");
         let refused = joined(client)?;
-        let Err(NotAnswered::Failed(why)) = refused else {
+        let Err(Why::Failed(why)) = refused else {
             return Err(format!("{refused:?}").into());
         };
         assert!(why.contains(r#"serves "other""#), "{why}");

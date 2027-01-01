@@ -4,11 +4,14 @@
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kojast_core::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
 
 use crate::misleading::{is_misleading, write_json};
-use crate::protocol::{Answer, Problems, Reply, Request, SearchRequest, Status, Taken, Trust};
+use crate::protocol::{
+    Answer, Hello, Problems, Reply, Report, Request, SearchRequest, Status, Taken, Trust,
+};
 use crate::{Error, Index, SavedIndex};
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
@@ -54,7 +57,8 @@ impl<'a> From<&'a SearchRequest> for Query<'a> {
 
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
-/// What it finds is said at [`Wanted::new`]. It goes on until it is done. `now` is in seconds since 1970 UTC.
+/// What it finds is said at [`Wanted::new`], and a text that is not searched for is
+/// [`Error::Query`]. It goes on until it is done. `now` is in seconds since 1970 UTC.
 pub fn search<'a>(index: &'a SavedIndex, query: &Query, now: i64) -> Result<Answer<'a>, Error> {
     let taken = Taken::at(&index.root, index.taken_at, now);
     let trust = trust(index, query.problems, taken);
@@ -81,6 +85,7 @@ pub(crate) fn search_trusting<'a>(
         limit: query.limit,
         view: query.view,
         hidden: results.hidden(),
+        read: wanted.read().clone(),
         results,
     })
 }
@@ -120,6 +125,7 @@ impl Answer<'_> {
             view: self.view,
             hidden: self.hidden,
             results: self.results.rows().collect(),
+            read: Some(self.read.clone()),
         };
         reply.to_text(sort, hints)
     }
@@ -127,7 +133,8 @@ impl Answer<'_> {
 
 impl Reply {
     /// The answer for people: one full path per line (after its size, if sorted by
-    /// size), then the status. Programs should use the JSON form.
+    /// size), then how the text was read, if the engine says it and the text named
+    /// anything, then the status. Programs should use the JSON form.
     pub fn to_text(&self, sort: Sort, hints: Hints) -> String {
         let mut text = String::new();
         for row in &self.results {
@@ -152,12 +159,82 @@ impl Reply {
             String::new()
         };
         let status = trust_text(&self.trust, hints.all_problems);
-        text + &format!("{total} {matches}{cut}\n{hidden}{status}")
+        // As a name that misleads is shown: quoted, and escaped where it must be.
+        let word = |word: &String| format!(" {word:?}");
+        let read = match self.read.as_ref().map(|read| read.words()) {
+            Some(words) if !words.is_empty() => {
+                format!("read as:{}\n", words.iter().map(word).collect::<String>())
+            }
+            _ => String::new(),
+        };
+        text + &format!("{read}{total} {matches}{cut}\n{hidden}{status}")
+    }
+}
+
+impl Report {
+    /// The status of the index of `engine` for people: its state and how many entries it has,
+    /// whether anything may be missing and why, which folder it is of, how far the changes
+    /// are applied, and which program answers: its version, its process, and when its first
+    /// scan began, as an age by this machine's clock. Programs should use the JSON form.
+    pub fn to_text(&self, engine: &Hello, hints: Hints) -> String {
+        let state = format!("{:?}", self.trust.state).to_lowercase();
+        let entries = if self.entries == 1 {
+            "entry"
+        } else {
+            "entries"
+        };
+        let mut text = format!("state: {state}, {} {entries}\n", self.entries);
+        text += &problems_text(&self.trust, &engine.watching, hints.all_problems);
+        text += &format!("index of {}\n", shown(&engine.watching));
+        if engine.resolved != engine.watching {
+            text += &format!("  on the disk: {}\n", shown(&engine.resolved));
+        }
+        let waiting = self.trust.pending.unwrap_or(0);
+        text += &format!(
+            "changes: {} events applied, {waiting} folders or batches waiting, events lost {} \
+             times\n",
+            self.events, self.lost
+        );
+        if let Some(marker) = &self.marker {
+            text += &format!("  the last marker seen: {}\n", shown(Path::new(marker)));
+        }
+        let version = match self.version.as_deref().or(engine.version()) {
+            Some(version) => format!("kojast {}", version.escape_debug()),
+            None => "a kojast that does not name its version".into(),
+        };
+        let protocol = self.protocol.unwrap_or(engine.protocol);
+        text += &format!("engine: {version}, protocol {protocol}");
+        if let Some(id) = self.process {
+            text += &format!(", process {id}");
+        }
+        text += "\n";
+        if let Some(began) = self.scan_began {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = now.map_or(0, |now| i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+            let age = age_text(now.saturating_sub(began));
+            text += &format!("  first scan: began {age}");
+            // While it runs nothing is said of its length: the state says `scanning`.
+            if let Some(ms) = self.scan_ms {
+                text += &format!(", took {ms} ms");
+            }
+            text += "\n";
+        }
+        text
     }
 }
 
 fn trust_text(trust: &Trust<Taken>, hint: &str) -> String {
     let root = &trust.taken.root;
+    problems_text(trust, root, hint)
+        + &format!(
+            "index of {}, taken {}\n",
+            shown(root),
+            age_text(trust.taken.age_seconds)
+        )
+}
+
+/// Whether anything may be missing, why, and the paths that are named, below `root`.
+fn problems_text<T>(trust: &Trust<T>, root: &Path, hint: &str) -> String {
     let (refused, failed) = (&trust.refused_folders, &trust.failed_entries);
     let none = Problems::default();
     let unwatched = trust.unwatched_folders.as_ref().unwrap_or(&none);
@@ -190,11 +267,7 @@ fn trust_text(trust: &Trust<Taken>, hint: &str) -> String {
             text += &format!("  {what}: {more} more{hint}\n");
         }
     }
-    text + &format!(
-        "index of {}, taken {}\n",
-        shown(root),
-        age_text(trust.taken.age_seconds)
-    )
+    text
 }
 
 /// A path on one line. A name that is not Unicode, or holds characters that mislead such

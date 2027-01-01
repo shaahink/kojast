@@ -540,8 +540,54 @@ mod on_a_real_tree {
         Ok(())
     }
 
-    /// The bytes of version 1 of the protocol. The fields are named in the order in which
-    /// the type of the request has them.
+    /// DK-E2a. What a text holds that is not built is an error with the code `unsupported`,
+    /// byte for byte, on the engine's own input as for a client; the same letters in quotes
+    /// are looked for, and the answer names them.
+    #[test]
+    fn what_is_not_built_is_an_error_with_its_code_and_in_quotes_it_is_letters() -> TestResult {
+        let mut watch = Watch::start()?;
+        let in_quotes = "in quotes it is looked for as letters";
+        for (line, error) in [
+            ("search a|b", format!("| (or) is not built; {in_quotes}")),
+            (
+                r#"{"search":"file ext:rs"}"#,
+                format!("ext: (an ending) is not built; {in_quotes}"),
+            ),
+            (
+                "search regex:x",
+                format!("regex: is not built; {in_quotes}"),
+            ),
+            (
+                "search *.rs",
+                format!("*.rs (names that end so) is not built; {in_quotes}"),
+            ),
+            (
+                "search src/main",
+                format!("src/main (a part of a path) is not built; {in_quotes}"),
+            ),
+            (
+                "search /srv/dir file",
+                "below a folder is not built: /srv/dir".to_string(),
+            ),
+            (
+                r#"search "/srv/my dir" file"#,
+                "below a folder is not built: /srv/my dir".to_string(),
+            ),
+        ] {
+            let expected = format!(r#"{{"error":"{error}","code":"unsupported"}}"#);
+            assert_eq!(watch.ask(line)?, expected, "{line}");
+        }
+        // It goes on.
+        let answer = watch.ask(r#"search "a|b" FILE"#)?;
+        let answer: serde_json::Value = serde_json::from_str(&answer)?;
+        let words = serde_json::json!(["file", "a|b"]);
+        assert_eq!(answer["read"]["words"], words, "{answer}");
+        assert_eq!(answer["total"], 0, "{answer}");
+        Ok(())
+    }
+
+    /// The bytes of version 1 of the protocol, which version 2 keeps. The fields are named
+    /// in the order in which the type of the request has them.
     #[test]
     fn each_error_is_byte_for_byte_that_of_version_1() -> TestResult {
         let mut watch = Watch::start()?;

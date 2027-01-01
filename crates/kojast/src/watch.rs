@@ -39,7 +39,9 @@ use crate::{Error, unix_seconds};
 /// the JSON of `kojast search` (`search` alone finds all). Both say how far the index
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
 /// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`. The answer to `status`
-/// ends with the engine's `version` and `protocol`, as in the first line.
+/// ends with the engine's `version` and `protocol`, as in the first line. The answer to a search
+/// also says in `read`, before its rows, how the text was read: `{"words":[...]}` names every
+/// word of it ([`HowRead`](crate::HowRead)), and `{}` is a text that names nothing.
 ///
 /// `search` sends at most [`DEFAULT_LIMIT`](crate::DEFAULT_LIMIT) rows. `{"search":"QUERY","limit":N}` is the
 /// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`
@@ -47,13 +49,16 @@ use crate::{Error, unix_seconds};
 /// `"problems":N` is how many paths each of the last three lists may name, 0 for all, else
 /// [`DEFAULT_PROBLEMS`](crate::DEFAULT_PROBLEMS); `{"status":true,"problems":N}` is `status` with such a number.
 /// A line that is not understood is answered with `{"error": WHY}`, and so is a search with
-/// more than 64 words, or one that was stopped because it took 5 seconds before the first byte
-/// of its answer. Rows are sent as they are made, so **a line without its end is no answer**:
-/// something failed, or a client took over 10 seconds to read. WHY is for people, and its
-/// words can change. Two errors also have a field `code`, for programs:
+/// more than 64 words, one whose text holds something that is not built, or one that was stopped
+/// because it took 5 seconds before the first byte of its answer. Rows are sent as they are
+/// made, so **a line without its end is no answer**: something failed, or a client took over
+/// 10 seconds to read. WHY is for people, and its words can change. Three errors also have a field `code`, for programs:
 ///
 /// - `too_large`: the answer to a client is over 32 MB ([`Bounds::answer`](crate::Bounds)).
 ///   Asked again it is the same.
+/// - `unsupported`: the text holds a sign, a word with a colon, a folder or a part of a path
+///   ([`NotBuilt`](crate::NotBuilt)), and WHY names it. Asked again it is the same. In double
+///   quotes its letters are looked for, but for a full path.
 /// - `busy`: answers over 256 KB are prepared one at a time, and this one had to wait, however
 ///   short the wait, and was not ready within the 5 seconds. Asked again it may be. But one that needs 5 seconds
 ///   by itself never is, so ask again a few times at the most, and then for less.

@@ -525,6 +525,50 @@ fn more_than_64_words_are_an_error_for_a_saved_index_too() -> TestResult {
     Ok(())
 }
 
+/// DK-E2a. One parser reads the text for a saved index as for an engine: what is not built
+/// is refused by name, and in quotes its letters are looked for and named.
+#[test]
+fn a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest() -> TestResult {
+    let temp = TempDir::new()?;
+    let file = temp.0.join("saved");
+    save(&index_of(&[("a!b", 1), ("ab", 2)]), &file)?;
+    for (text, named) in [
+        ("a!b", "! (not)"),
+        ("ext:rs", "ext: (an ending)"),
+        ("/srv a", "below a folder"),
+        // As the line `read as:` would show it.
+        (
+            "/a\u{202e}\u{1b}[31m",
+            r"below a folder is not built: /a\u{202e}\u{1b}[31m",
+        ),
+    ] {
+        for more in [&[][..], &["--json"]] {
+            let mut program = Command::new(env!("CARGO_BIN_EXE_kojast"));
+            let program = program.args(["search", text, "--index-file"]);
+            let output = program.arg(&file).args(more).output()?;
+            assert_eq!(output.status.code(), Some(1), "{text}: {output:?}");
+            let said = String::from_utf8_lossy(&output.stderr);
+            for part in [named, "not built"] {
+                assert!(said.contains(part), "{text}: {said}");
+            }
+            assert!(output.stdout.is_empty(), "{text}: {output:?}");
+        }
+    }
+    let said = String::from_utf8(kojast(&file, &["search", "\"A!b\" B"], None)?.stdout)?;
+    assert!(
+        said.contains("a!b\nread as: \"a!b\" \"b\"\n1 match\n"),
+        "{said}"
+    );
+    let output = kojast(&file, &["search", "\"A!b\" B", "--json"], None)?;
+    let answer: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(answer["read"], json!({"words": ["a!b", "b"]}), "{answer}");
+    assert_eq!(answer["total"], 1, "{answer}");
+    // A text that names nothing is read as nothing, and the text for people leaves it out.
+    let said = String::from_utf8(kojast(&file, &["search", ""], None)?.stdout)?;
+    assert!(!said.contains("read as"), "{said}");
+    Ok(())
+}
+
 #[test]
 fn sort_by_size_puts_the_largest_first() {
     let files = [("a", 1), ("b", 30), ("c", 30), ("d", 200)];
