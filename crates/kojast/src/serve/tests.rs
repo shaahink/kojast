@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -736,9 +736,10 @@ impl StandIn {
     }
 
     /// Says the first of `lines` to the client that comes, and each other one when the client
-    /// has sent a line. Then it only waits until the client has gone, however it goes, and
-    /// gives what it sent before the last of the lines.
-    fn held(mut self, lines: Vec<Vec<u8>>) -> JoinHandle<Result<String, String>> {
+    /// has sent a line. Then it tells `rests` that it says no more, and only waits until the
+    /// client has gone, however it goes. It gives what the client sent before the last of the
+    /// lines.
+    fn held(mut self, lines: Vec<Vec<u8>>, rests: Sender<()>) -> HeldUp {
         thread::spawn(move || {
             let mut hold = || -> std::io::Result<String> {
                 let mut stream = self.place.listeners[0].accept()?;
@@ -756,6 +757,7 @@ impl StandIn {
                         left = &left[stream.write(left, soon())?..];
                     }
                 }
+                rests.send(()).map_err(std::io::Error::other)?;
                 while matches!(stream.read(&mut room, soon()), Ok(1..)) {}
                 Ok(String::from_utf8_lossy(&said).into_owned())
             };
@@ -992,9 +994,24 @@ impl StandIn {
     }
 }
 
+/// What a stand-in that is held up gives when its client has gone.
+type HeldUp = JoinHandle<Result<String, String>>;
+
+/// How long a client waits once the stand-in says no more. Its time begins only then, when
+/// all that the stand-in does has been done, so the speed of the machine does not change
+/// what comes of it: on a machine that stands still for longer the time has run out too.
+const SHORT: Duration = Duration::from_millis(50);
+
+impl StandIn {
+    /// Where its file is, and the root it says it serves.
+    fn places(&self) -> (PathBuf, PathBuf) {
+        (self.folder.join("run/kojast"), self.folder.join("root"))
+    }
+}
+
 /// W39. The stand-in says its first line, takes the question, sends a part of an answer and
 /// then nothing more, with the connection open: as an engine that is still making rows. The
-/// client's time runs out. It says so, gives out nothing of what had come, and leaves: the
+/// client's time runs out. It is told so, gets nothing of what had come, and leaves: the
 /// stand-in, which waits for nothing else, sees it go.
 #[test]
 fn a_deadline_that_passes_while_the_engine_still_writes_is_an_error_and_no_answer()
@@ -1002,44 +1019,60 @@ fn a_deadline_that_passes_while_the_engine_still_writes_is_an_error_and_no_answe
     limited(|| {
         let me = system::this_user()?;
         let slow = StandIn::new(&me)?;
-        let client = slow.client(Duration::from_millis(300));
+        let (run, root) = slow.places();
         let part = br#"{"status":"complete","state":"live","total":2,"results":[{"path":"a""#;
         let lines = vec![slow.hello(PROTOCOL)?, part.to_vec()];
-        let said = slow.held(lines);
-        let begin = Instant::now();
-        let refused = client.search(&Question::new("a")).map(drop);
-        let unanswered = refused.err().ok_or("a part was taken for an answer")?;
-        assert!(
-            matches!(unanswered.why(), Why::TimedOut(_)),
-            "{unanswered:?}"
-        );
-        assert!(begin.elapsed() < LIMIT / 2, "{:?}", begin.elapsed());
-        assert!(joined(said)??.starts_with(r#"{"limit":100,"#));
+        let (rests, at_rest) = channel();
+        let said = slow.held(lines, rests);
+        // As `exchange` does it, with the time of the last step begun when the part is sent.
+        let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+        engine.lines.send("search a", soon())?;
+        at_rest.recv_timeout(LIMIT)?;
+        let late = engine.lines.next(Instant::now() + SHORT, "its answer");
+        let Err(Why::TimedOut(why)) = late else {
+            return Err(format!("a part was taken for an answer: {late:?}").into());
+        };
+        assert!(why.ends_with("its answer was not whole in time"), "{why}");
+        drop(engine);
+        assert_eq!(joined(said)??, "search a\n");
         Ok(())
     })
 }
 
 /// W39. An engine that never says its first line, one that says half of it, and one that
-/// never answers.
+/// never answers. Each costs the client its time and no more, and is told as that.
 #[test]
 fn a_silent_engine_costs_a_client_its_deadline_and_no_more() -> Result<(), String> {
     limited(|| {
         for case in 0..3 {
             let me = system::this_user()?;
             let silent = StandIn::new(&me)?;
-            let client = silent.client(Duration::from_millis(300));
+            let (run, root) = silent.places();
             let lines = match case {
                 0 => Vec::new(),
                 1 => vec![b"{\"watching\":".to_vec()],
                 _ => vec![silent.hello(PROTOCOL)?],
             };
-            let said = silent.held(lines);
-            let refused = client.status(0).map(drop);
-            let unanswered = refused.err().ok_or("it was answered")?;
-            assert!(
-                matches!(unanswered.why(), Why::TimedOut(_)),
-                "case {case}: {unanswered:?}"
-            );
+            let (rests, at_rest) = channel();
+            let said = silent.held(lines, rests);
+            let (late, waited_for) = if case < 2 {
+                let file = engine_file(&run, &root);
+                let engine = read_engine_file(&file)?.ok_or("no file")?;
+                let client = system::open(&file, engine.pipe.as_deref())?;
+                at_rest.recv_timeout(LIMIT)?;
+                let greeted = greet(client, &engine, &me, Instant::now() + SHORT);
+                (greeted.map(drop), "its first line")
+            } else {
+                let mut engine = reach(&run, Some(&root), &me, soon(), &mut Vec::new())?;
+                engine.lines.send("status", soon())?;
+                at_rest.recv_timeout(LIMIT)?;
+                let answered = engine.lines.next(Instant::now() + SHORT, "its answer");
+                (answered.map(drop), "its answer")
+            };
+            let Err(Why::TimedOut(why)) = late else {
+                return Err(format!("case {case}: {late:?}").into());
+            };
+            assert!(why.contains(waited_for), "case {case}: {why}");
             joined(said)??;
         }
         Ok(())

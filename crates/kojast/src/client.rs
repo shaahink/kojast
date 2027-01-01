@@ -213,4 +213,23 @@ mod tests {
         assert!(matches!(refused(b"{}\n"), Ok(())));
         assert!(matches!(refused(b"{\"total\":"), Err(Why::Failed(_))));
     }
+
+    /// A question that gives up leaves no thread behind, because the client never starts
+    /// one: its files, and the older form over them, name no way to do it.
+    #[test]
+    fn nothing_of_the_client_starts_a_thread() {
+        let files = [
+            ("client.rs", include_str!("client.rs")),
+            ("client/reach.rs", include_str!("client/reach.rs")),
+            ("client/unanswered.rs", include_str!("client/unanswered.rs")),
+            ("ask.rs", include_str!("ask.rs")),
+        ];
+        for (file, text) in files {
+            let outside_tests = text.split("#[cfg(test)]").next().unwrap_or_default();
+            assert!(outside_tests.len() > 1000, "{file}");
+            for way in ["spawn", "threads::", "thread::Builder", "thread::scope"] {
+                assert!(!outside_tests.contains(way), "{file} names {way}");
+            }
+        }
+    }
 }

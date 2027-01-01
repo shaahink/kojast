@@ -113,7 +113,8 @@ impl Lines {
     /// The next line with its end, which has to be here by `until`. Without its end the engine
     /// has ended before it had said everything: both systems make an ordinary end of that
     /// (`a_server_that_dies_looks_like_the_end_of_its_answer`). And a line that is not whole by
-    /// then is not given out at all: a part of an answer is none. `what` names it.
+    /// then is not given out at all: a part of an answer is none. `what` names it. After an
+    /// error the connection is of no use: what had come of the line is gone.
     pub fn next(&mut self, until: Instant, what: &str) -> Result<Vec<u8>, Why> {
         let ended = |how: &str| failed(format!("the engine ended the connection too early{how}"));
         let (mut line, mut looked) = (std::mem::take(&mut self.ahead), 0);

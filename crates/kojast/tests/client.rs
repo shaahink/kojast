@@ -379,6 +379,8 @@ fn whatever_the_deadline_an_answer_is_whole_or_there_is_none() -> Result<(), Str
                 let client = Client::new(home.engines(), Duration::from_millis(millis));
                 match client.root(&root).search(&every_row) {
                     Ok(answered) => {
+                        // A time that has passed before the question is no time at all.
+                        assert!(millis > 0, "answered in no time");
                         assert!(answered.line().ends_with(b"\n"), "{millis} ms, cut");
                         let reply = answered.read()?;
                         assert_eq!((reply.total(), reply.rows().len()), (2001, 2001));
