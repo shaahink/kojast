@@ -923,6 +923,7 @@ fn another_version_is_refused_before_anything_is_sent() -> Result<(), String> {
 }
 
 /// As those up to the first builds of 0.2.0-dev: neither its file nor its first line has one.
+/// Those speak protocol 1 and are refused by that number; a missing version alone is no reason.
 #[test]
 fn an_engine_that_does_not_name_its_version_is_asked_all_the_same() -> Result<(), String> {
     use std::io::{Seek, SeekFrom};
@@ -1228,9 +1229,9 @@ fn a_root_whose_file_is_another_roots_is_asked_of_the_disk() -> Result<(), Strin
 
 /// W39-fix. A folder of engines that cannot be looked at is not a folder without engines:
 /// the client says that it could not look, and why, and not "no engine is running". The
-/// name here has a NUL in it, which neither system can be asked about. What this does not
-/// reach: an error that the system itself gives as "not found", as Windows does for a
-/// share whose machine does not answer.
+/// name here has a NUL in it, which neither system can be asked about. An error that the
+/// system itself gives as "not found", as Windows does for a share whose machine does not
+/// answer, has the two tests at the end of this file.
 #[test]
 fn a_folder_that_cannot_be_looked_at_is_not_one_without_engines() -> Result<(), String> {
     limited(|| {
@@ -1564,15 +1565,249 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
         );
         drop(held);
 
-        let shut = run.join("4.engine");
-        #[cfg(windows)]
-        fs::create_dir(&shut)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::write(&shut, "")?;
-            fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
-        }
+        shut(&run.join("4.engine"))?;
         assert_passed_over("4.engine", "os error")
     })
+}
+
+/// W39-3. The only engine holds its file and has not filled it yet, and no root is named. That
+/// no engine runs is not true then: a program that believed it would start a second one.
+/// First the control, with the root named.
+#[test]
+fn a_deadline_beside_an_engine_that_still_starts_is_told_as_a_deadline() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let (run, root) = (folder.join("run/kojast"), folder.join("root"));
+        system::prepare(&run, &me)?;
+        let file = engine_file(&run, &root);
+        let held = system::hold(&file)?.ok_or("not held")?;
+        // The second is longer than the 2 seconds after which a client that only looks which
+        // engines there are passes such a file over.
+        for give_up in [SHORT, Duration::from_secs(3)] {
+            let client = Client::new(&run, give_up);
+            for client in [client.clone().root(&root), client] {
+                let refused = client.status(0).map(drop);
+                let unanswered = refused.err().ok_or("answered")?;
+                let Why::TimedOut(why) = unanswered.why() else {
+                    return Err(format!("{give_up:?}, {client:?}: {unanswered:?}").into());
+                };
+                assert!(why.contains("still starting"), "{why}");
+            }
+        }
+        drop(held);
+        fs::remove_dir_all(&folder)?;
+        Ok(())
+    })
+}
+
+/// W39-3. It fills its file after those 2 seconds and is asked then: its client has time left.
+/// However the machine stands still, this is answered.
+#[test]
+fn the_only_engine_is_waited_for_while_it_starts() -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    limited(|| {
+        let me = system::this_user()?;
+        let mut slow = StandIn::new(&me)?;
+        let (run, root) = slow.places();
+        let text = fs::read(engine_file(&run, &root))?;
+        slow.place._file.set_len(0)?;
+        let client = Client::new(&run, LIMIT);
+        let asking = thread::spawn(move || client.status(0).map_err(|e| format!("{e:?}")));
+        thread::sleep(Duration::from_millis(2500));
+        if asking.is_finished() {
+            return Err(format!("not waited for: {:?}", joined(asking)?).into());
+        }
+        slow.place._file.seek(SeekFrom::Start(0))?;
+        slow.place._file.write_all(&text)?;
+        let lines = vec![slow.hello(PROTOCOL)?, b"{}\n".to_vec()];
+        let said = slow.talk(lines, false);
+        let answered = joined(asking)??;
+        assert_eq!(answered.line(), b"{}\n");
+        assert_eq!(answered.passed_over(), [""; 0]);
+        joined(said)??;
+        Ok(())
+    })
+}
+
+/// W39-3. Windows says 53 if the machine does not answer and 67 if it has no such share, and
+/// the standard library calls both "not found". The errors are made by hand, for 53 the system
+/// takes some 20 seconds, and given to each place that asks the disk: the look at the folder,
+/// whether a file is held, and its text.
+#[cfg(windows)]
+#[test]
+fn a_share_that_cannot_be_reached_is_not_taken_for_an_empty_place() -> Result<(), String> {
+    use crate::client::reach::{engine_in, is_there, looked};
+    let place = Path::new("the place");
+    for code in [53, 67] {
+        let error = || std::io::Error::from_raw_os_error(code);
+        let folder = is_there(place, Err(error())).map_err(|why| why.to_string());
+        let held = looked(place, Err(error())).map(|_| false);
+        let text = engine_in(place, Err(error())).map(|_| false);
+        for (said, part) in [
+            (folder, "is not known"),
+            (held, "is not known"),
+            (text, "an engine holds it"),
+        ] {
+            let why = said.err().ok_or(format!("{code}: taken for nothing"))?;
+            assert!(why.contains("cannot reach \"the place\""), "{why}");
+            assert!(why.contains(part), "{why}");
+        }
+    }
+    for code in [2, 3] {
+        let error = std::io::Error::from_raw_os_error(code);
+        let folder = is_there(place, Err(error)).map_err(|why| why.to_string());
+        assert_eq!(folder, Ok(false), "nothing is there, {code}");
+    }
+    Ok(())
+}
+
+/// W39-3. The listing by itself: a client looks at the folder first, and the share can go
+/// between the two. This machine has no such share, which the system says at once.
+#[cfg(windows)]
+#[test]
+fn engines_on_a_share_that_cannot_be_reached_are_not_listed_as_none() {
+    let folder = Path::new(r"\\localhost\kojast-no-such-share\engines");
+    let listed = crate::client::reach::running(folder, Instant::now(), &mut Vec::new());
+    let why = listed.map(drop).map_err(|why| why.to_string());
+    let is_told = |why: &String| why.contains("cannot reach");
+    assert!(why.as_ref().is_err_and(is_told), "{why:?}");
+}
+
+/// W39-3. No root is named and the only file is passed over: it is that of an engine of 0.1.0,
+/// it is not understood, or it may not be looked at. An engine runs, or that is not known, so
+/// the reason is the answer, and "no engine" does not stand beside it.
+#[test]
+fn an_only_engine_that_is_passed_over_is_not_told_as_none() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let run = folder.join("run/kojast");
+        system::prepare(&run, &me)?;
+        let assert_told = |name: &str, parts: &[&str]| -> Fallible<()> {
+            let refused = Client::new(&run, LIMIT).status(0).map(drop);
+            let unanswered = refused.err().ok_or("answered")?;
+            let Why::Failed(why) = unanswered.why() else {
+                return Err(format!("{name}: {unanswered:?}").into());
+            };
+            assert!(why.contains(name), "{why}");
+            assert!(parts.iter().all(|part| why.contains(part)), "{why}");
+            // Said once.
+            assert_eq!(unanswered.passed_over(), [""; 0], "{why}");
+            Ok(())
+        };
+        let older = r#"{"protocol":1,"watching":"a","resolved":"a","pipe":null}"#;
+        for (name, text, parts) in [
+            ("1.engine", older, &["version 1", "restart that engine"][..]),
+            (
+                "2.engine",
+                "nonsense",
+                &["held by an engine", "not understood"],
+            ),
+        ] {
+            let held = held_with(&run.join(name), text)?;
+            assert_told(name, parts)?;
+            drop(held);
+            fs::remove_file(run.join(name))?;
+        }
+        shut(&run.join("3.engine"))?;
+        assert_told(
+            "3.engine",
+            &["cannot look at", "whether an engine runs is not known"],
+        )?;
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
+/// Makes what nobody can open as a file.
+fn shut(path: &Path) -> Fallible<()> {
+    #[cfg(windows)]
+    fs::create_dir(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(path, "")?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000))?;
+    }
+    Ok(())
+}
+
+/// W39-3. The engine that was found ends before it is asked, and another begins. The first here
+/// does not listen, so the client is still trying when it ends. The other holds its file from
+/// the start, so that there is no moment without an engine, and fills it only then: its client
+/// waits for it. However the machine stands still, this is answered.
+#[test]
+fn an_engine_that_begins_when_the_one_that_was_found_ends_is_asked() -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    limited(|| {
+        let me = system::this_user()?;
+        let mut next = StandIn::new(&me)?;
+        let (run, root) = next.places();
+        let text = fs::read(engine_file(&run, &root))?;
+        next.place._file.set_len(0)?;
+        let other = next.folder.join("other");
+        let gone = claim(&run, Path::new("the other"), &other, 1, &me)?;
+        let its_text = fs::read_to_string(engine_file(&run, &other))?;
+        drop(gone);
+        let first = held_with(&engine_file(&run, &other), &its_text)?;
+        let client = Client::new(&run, LIMIT);
+        let asking = thread::spawn(move || client.status(0).map_err(|e| format!("{e:?}")));
+        // Longer than the client looks at the file that says nothing.
+        thread::sleep(Duration::from_secs(3));
+        drop(first);
+        thread::sleep(Duration::from_millis(200));
+        if asking.is_finished() {
+            return Err(format!("not looked for anew: {:?}", joined(asking)?).into());
+        }
+        next.place._file.seek(SeekFrom::Start(0))?;
+        next.place._file.write_all(&text)?;
+        let said = next.talk(
+            vec![
+                hello(Path::new("as typed"), &root, PROTOCOL)?,
+                b"{}\n".to_vec(),
+            ],
+            false,
+        );
+        assert_eq!(joined(asking)??.line(), b"{}\n");
+        joined(said)??;
+        Ok(())
+    })
+}
+
+/// W39-3. A client whose time has passed gives no file the 2 seconds that one may take to say
+/// something. Ten such files would cost 20 seconds at least, and here they cost next to nothing.
+#[test]
+fn files_that_say_nothing_cost_no_more_than_the_deadline() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let run = folder.join("run/kojast");
+        system::prepare(&run, &me)?;
+        let held: Fallible<Vec<_>> = (0..10)
+            .map(|n| held_with(&run.join(format!("{n}.engine")), ""))
+            .collect();
+        let held = held?;
+        let start = Instant::now();
+        let refused = Client::new(&run, Duration::ZERO).status(0).map(drop);
+        let took = start.elapsed();
+        let unanswered = refused.err().ok_or("answered")?;
+        assert!(
+            matches!(unanswered.why(), Why::TimedOut(_)),
+            "{unanswered:?}"
+        );
+        assert_eq!(unanswered.passed_over().len(), 10);
+        assert!(took < Duration::from_secs(20), "{took:?}");
+        drop(held);
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
+/// W39-3. The longest deadline is as long as the documents say.
+#[test]
+fn the_longest_deadline_is_49_days() {
+    let day = Duration::from_secs(24 * 60 * 60);
+    let left = crate::client::reach::deadline(Duration::MAX) - Instant::now();
+    assert!(left > 48 * day && left <= 49 * day, "{left:?}");
 }

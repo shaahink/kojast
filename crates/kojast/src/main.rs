@@ -153,32 +153,36 @@ fn main() -> ExitCode {
     match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            let list = |roots: &[PathBuf]| -> String {
-                roots.iter().map(|root| format!("\n  {root:?}")).collect()
-            };
             // `cargo xtask` tells by this code that shadow mode has found a difference.
             #[cfg(feature = "shadow-mode")]
             if let Some(kojast::Error::Differs(_)) = e.downcast_ref() {
                 eprintln!("kojast: {e}");
                 return ExitCode::from(4);
             }
-            let (more, code) = match e.downcast_ref().map(Unanswered::why) {
-                Some(Why::NoEngine { served, .. }) => {
-                    let start = "; start one with: kojast watch --root DIR --serve";
-                    let running = match &served[..] {
-                        [] => String::new(),
-                        served => format!("\nengines are running for:{}", list(served)),
-                    };
-                    (format!("{start}{or_saved}{running}"), 3)
-                }
-                Some(Why::WhichRoot(roots)) => {
-                    (format!("; say which with --root:{}", list(roots)), 2)
-                }
-                _ => (String::new(), 1),
-            };
+            let (more, code) = advice(e.downcast_ref().map(Unanswered::why), or_saved);
             eprintln!("kojast: {e}{more}");
             ExitCode::from(code)
         }
+    }
+}
+
+/// What is said after an error, and the exit code.
+fn advice(why: Option<&Why>, or_saved: &str) -> (String, u8) {
+    let list = |roots: &[PathBuf]| -> String {
+        roots.iter().map(|root| format!("\n  {root:?}")).collect()
+    };
+    match why {
+        Some(Why::NoEngine { served, .. }) => {
+            let start = "; start one with: kojast watch --root DIR --serve";
+            let running = match &served[..] {
+                [] => String::new(),
+                served => format!("\nengines are running for:{}", list(served)),
+            };
+            (format!("{start}{or_saved}{running}"), 3)
+        }
+        Some(Why::WhichRoot(roots)) => (format!("; say which with --root:{}", list(roots)), 2),
+        Some(Why::TimedOut(_)) => ("; ask again in a moment".into(), 1),
+        _ => (String::new(), 1),
     }
 }
 
@@ -477,6 +481,23 @@ mod tests {
         assert_eq!(other, format!("{product} [b, shadow-mode]"));
         let more = parse(["--version".into(), "more".into()].into_iter());
         assert!(more.is_err());
+    }
+
+    /// W39-3. Exit code 3, and to start an engine, is for "no engine" alone: when the time has
+    /// run out one may be starting, and a script that starts another would be wrong.
+    #[test]
+    fn a_question_whose_time_ran_out_is_to_be_asked_again() {
+        let late = Why::TimedOut("no answer from the engine: it is still starting".into());
+        let again = ("; ask again in a moment".to_string(), 1);
+        assert_eq!(advice(Some(&late), ", or else"), again);
+        let failed = Why::Failed("cannot look".into());
+        assert_eq!(advice(Some(&failed), ", or else"), (String::new(), 1));
+        let (asked, served) = (None, Vec::new());
+        let (start, code) = advice(Some(&Why::NoEngine { asked, served }), ", or else");
+        assert!(
+            start.contains("--serve, or else") && code == 3,
+            "{start} {code}"
+        );
     }
 
     /// The lines of the section `[features]` of a manifest, without their spaces.
