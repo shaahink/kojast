@@ -233,7 +233,9 @@ impl Feed {
         }
     }
 
-    /// The files of which `folder` says something else than they do.
+    /// The files of which `folder` says something else than they do. One that is gone by then is
+    /// none of them: the listing that follows says so, and until then its record needs the entry
+    /// to be told by.
     fn old_in(&self, folder: &Path) -> Vec<OsString> {
         let full = self.root.join(folder);
         let Listing::Names(names) = list(&full) else {
@@ -249,7 +251,8 @@ impl Feed {
             Look::Entry(it) if it.kind != Kind::Folder => {
                 #[cfg(test)]
                 self.asked.set(self.asked.get() + 1);
-                look(&full.join(name)) != *listed
+                let now = look(&full.join(name));
+                now != Look::Nothing && now != *listed
             }
             _ => false,
         });
@@ -336,7 +339,9 @@ impl Feed {
                 let gone = self.shortened.entry(path.clone()).or_default();
                 gone.in_depth |=
                     self.gone_through.contains(&part) || self.gone_through.len() >= MOST_NAMES;
-                gone.ask_all |= was.is_none();
+                // With such an entry, this may be about that, and what was seen to have the name
+                // can have lost it to another without a record. Then the next one is not about it.
+                gone.ask_all |= was.is_none() || is_settled(&whole);
                 gone.files.extend(was.map(|(name, _)| name));
                 // The rest is kept back, see `look_again`. A listing comes after the reads that
                 // are there already, so all of them come before the files are asked. And each
@@ -400,9 +405,7 @@ impl Feed {
         let mut events = Vec::new();
         for (folder, mut gone) in std::mem::take(&mut self.shortened) {
             if gone.ask_all {
-                let old = self.old_in(&folder);
-                gone.in_depth |= !old.is_empty(); // It ends any listing still to come.
-                gone.files.extend(old);
+                gone.files.extend(self.old_in(&folder));
             }
             let change = match gone.in_depth {
                 true => Change::Unsure,
@@ -1136,7 +1139,6 @@ mod tests {
         fs::write(&long, "12345")?;
         let stripping = begin_to_strip(&long)?;
         let touched = Event::Name(PathBuf::new(), Change::Touched);
-        let again = Event::Name(PathBuf::new(), Change::Unsure);
         let edited = |name: &str| Event::Name(name.into(), Change::Edited);
         let length = u32::try_from(record(0, 0, "GONE~1").len())?;
         let two = [
@@ -1152,7 +1154,7 @@ mod tests {
         );
         let next = feed.next_events(&mut two, &|_| false)?;
         assert_eq!(next, std::slice::from_ref(&touched));
-        assert_eq!(feed.look_again()?, [again, edited("a long name")]);
+        assert_eq!(feed.look_again()?, [touched.clone(), edited("a long name")]);
         assert_eq!(feed.look_again()?, []);
         let other = record(0, FILE_ACTION_MODIFIED, "other");
         assert_eq!(
