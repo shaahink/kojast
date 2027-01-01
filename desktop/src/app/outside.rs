@@ -97,10 +97,10 @@ impl Outside {
         }
     }
 
-    /// Writes the settings.
-    pub fn keep(&self, kept: &Kept) -> std::io::Result<()> {
+    /// Writes what differs between the settings and what they were before.
+    pub fn keep(&self, kept: &Kept, before: &Kept) -> std::io::Result<()> {
         match &self.settings_file {
-            Some(file) => settings::write(file, kept),
+            Some(file) => settings::write(file, kept, before),
             None => Ok(()),
         }
     }
