@@ -44,8 +44,9 @@ impl std::error::Error for Unanswered {}
 pub enum Why {
     /// No engine runs, or none for this root. This is not said while it is not known: if no
     /// root was named and the only engine still starts, it is waited for until the deadline,
-    /// which is then [`Why::TimedOut`]; if the folder of the engines cannot be reached, that
-    /// is [`Why::Failed`].
+    /// which is then [`Why::TimedOut`]; if the folder of the engines cannot be looked at, or no
+    /// root was named and all that is there is of no use (an engine of another version, a file
+    /// that cannot be opened), that is [`Why::Failed`] and says why.
     NoEngine {
         /// The root that was asked for, if one was.
         asked: Option<PathBuf>,

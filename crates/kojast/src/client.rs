@@ -34,7 +34,8 @@ pub struct Client {
 impl Client {
     /// For the engines found in `folder`: [`service_folder`](crate::service_folder) has those
     /// of this user. Each question gives up after `give_up`, counted from its beginning to the
-    /// last byte of its answer. It may be of any length: `Duration::MAX` is as good as no end.
+    /// last byte of its answer. It may be of any length, also `Duration::MAX`; one
+    /// over 49 days is taken as 49 days.
     ///
     /// **That ends every wait for an engine, and not a question to the disk: about the root**
     /// ([`Client::root`]) **or about `folder`.** Only a root written as it is on the disk,

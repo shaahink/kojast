@@ -1565,15 +1565,7 @@ fn a_bad_file_costs_only_its_own_engine() -> Result<(), String> {
         );
         drop(held);
 
-        let shut = run.join("4.engine");
-        #[cfg(windows)]
-        fs::create_dir(&shut)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::write(&shut, "")?;
-            fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
-        }
+        shut(&run.join("4.engine"))?;
         assert_passed_over("4.engine", "os error")
     })
 }
@@ -1639,26 +1631,35 @@ fn the_only_engine_is_waited_for_while_it_starts() -> Result<(), String> {
 }
 
 /// W39-3. Windows says 53 if the machine does not answer and 67 if it has no such share, and
-/// the standard library calls both "not found". The errors are made by hand: for 53 the system
-/// takes some 20 seconds.
+/// the standard library calls both "not found". The errors are made by hand, for 53 the system
+/// takes some 20 seconds, and given to each place that asks the disk: the look at the folder,
+/// whether a file is held, and its text.
 #[cfg(windows)]
 #[test]
-fn a_share_that_cannot_be_reached_is_not_taken_for_an_empty_place() {
-    let said = |code| {
-        let error = std::io::Error::from_raw_os_error(code);
-        crate::client::reach::on_disk::<()>("cannot look at", Path::new("the folder"), Err(error))
-    };
+fn a_share_that_cannot_be_reached_is_not_taken_for_an_empty_place() -> Result<(), String> {
+    use crate::client::reach::{engine_in, is_there, looked};
+    let place = Path::new("the place");
     for code in [53, 67] {
-        let why = said(code);
-        let is_told = |why: &String| {
-            let parts = ["cannot reach", "the folder", "is not known"];
-            parts.iter().all(|part| why.contains(part))
-        };
-        assert!(why.as_ref().is_err_and(is_told), "{code}: {why:?}");
+        let error = || std::io::Error::from_raw_os_error(code);
+        let folder = is_there(place, Err(error())).map_err(|why| why.to_string());
+        let held = looked(place, Err(error())).map(|_| false);
+        let text = engine_in(place, Err(error())).map(|_| false);
+        for (said, part) in [
+            (folder, "is not known"),
+            (held, "is not known"),
+            (text, "an engine holds it"),
+        ] {
+            let why = said.err().ok_or(format!("{code}: taken for nothing"))?;
+            assert!(why.contains("cannot reach \"the place\""), "{why}");
+            assert!(why.contains(part), "{why}");
+        }
     }
     for code in [2, 3] {
-        assert_eq!(said(code), Ok(None), "nothing is there, {code}");
+        let error = std::io::Error::from_raw_os_error(code);
+        let folder = is_there(place, Err(error)).map_err(|why| why.to_string());
+        assert_eq!(folder, Ok(false), "nothing is there, {code}");
     }
+    Ok(())
 }
 
 /// W39-3. The listing by itself: a client looks at the folder first, and the share can go
@@ -1730,4 +1731,83 @@ fn shut(path: &Path) -> Fallible<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o000))?;
     }
     Ok(())
+}
+
+/// W39-3. The engine that was found ends before it is asked, and another begins. The first here
+/// does not listen, so the client is still trying when it ends. The other holds its file from
+/// the start, so that there is no moment without an engine, and fills it only then: its client
+/// waits for it. However the machine stands still, this is answered.
+#[test]
+fn an_engine_that_begins_when_the_one_that_was_found_ends_is_asked() -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    limited(|| {
+        let me = system::this_user()?;
+        let mut next = StandIn::new(&me)?;
+        let (run, root) = next.places();
+        let text = fs::read(engine_file(&run, &root))?;
+        next.place._file.set_len(0)?;
+        let other = next.folder.join("other");
+        let gone = claim(&run, Path::new("the other"), &other, 1, &me)?;
+        let its_text = fs::read_to_string(engine_file(&run, &other))?;
+        drop(gone);
+        let first = held_with(&engine_file(&run, &other), &its_text)?;
+        let client = Client::new(&run, LIMIT);
+        let asking = thread::spawn(move || client.status(0).map_err(|e| format!("{e:?}")));
+        // Longer than the client looks at the file that says nothing.
+        thread::sleep(Duration::from_secs(3));
+        drop(first);
+        thread::sleep(Duration::from_millis(200));
+        if asking.is_finished() {
+            return Err(format!("not looked for anew: {:?}", joined(asking)?).into());
+        }
+        next.place._file.seek(SeekFrom::Start(0))?;
+        next.place._file.write_all(&text)?;
+        let said = next.talk(
+            vec![
+                hello(Path::new("as typed"), &root, PROTOCOL)?,
+                b"{}\n".to_vec(),
+            ],
+            false,
+        );
+        assert_eq!(joined(asking)??.line(), b"{}\n");
+        joined(said)??;
+        Ok(())
+    })
+}
+
+/// W39-3. A client whose time has passed gives no file the 2 seconds that one may take to say
+/// something. Ten such files would cost 20 seconds at least, and here they cost next to nothing.
+#[test]
+fn files_that_say_nothing_cost_no_more_than_the_deadline() -> Result<(), String> {
+    limited(|| {
+        let me = system::this_user()?;
+        let folder = new_folder()?;
+        let run = folder.join("run/kojast");
+        system::prepare(&run, &me)?;
+        let held: Fallible<Vec<_>> = (0..10)
+            .map(|n| held_with(&run.join(format!("{n}.engine")), ""))
+            .collect();
+        let held = held?;
+        let start = Instant::now();
+        let refused = Client::new(&run, Duration::ZERO).status(0).map(drop);
+        let took = start.elapsed();
+        let unanswered = refused.err().ok_or("answered")?;
+        assert!(
+            matches!(unanswered.why(), Why::TimedOut(_)),
+            "{unanswered:?}"
+        );
+        assert_eq!(unanswered.passed_over().len(), 10);
+        assert!(took < Duration::from_secs(20), "{took:?}");
+        drop(held);
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    })
+}
+
+/// W39-3. The longest deadline is as long as the documents say.
+#[test]
+fn the_longest_deadline_is_49_days() {
+    let day = Duration::from_secs(24 * 60 * 60);
+    let left = crate::client::reach::deadline(Duration::MAX) - Instant::now();
+    assert!(left > 48 * day && left <= 49 * day, "{left:?}");
 }

@@ -95,9 +95,7 @@ pub(crate) fn on_disk<T>(
     said: io::Result<T>,
 ) -> Result<Option<T>, String> {
     match said {
-        Err(e) if is_unreached(&e) => Err(format!(
-            "cannot reach {path:?}, so whether an engine runs is not known: {e}"
-        )),
+        Err(e) if is_unreached(&e) => Err(format!("cannot reach {path:?}: {e}")),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         said => said
             .map(Some)
@@ -105,9 +103,23 @@ pub(crate) fn on_disk<T>(
     }
 }
 
+/// What is said where there may be an engine and nobody can look.
+fn not_known(why: String) -> String {
+    format!("{why}; whether an engine runs is not known")
+}
+
 /// `None` if nothing, or not all, is written yet. An error says why it is of no use.
 pub(crate) fn read_engine_file(path: &Path) -> Result<Option<EngineFile>, String> {
-    let Some(text) = on_disk("cannot read", path, fs::read(path))? else {
+    engine_in(path, fs::read(path))
+}
+
+/// The same for what reading the file gave.
+pub(crate) fn engine_in(
+    path: &Path,
+    read: io::Result<Vec<u8>>,
+) -> Result<Option<EngineFile>, String> {
+    let read = on_disk("cannot read", path, read);
+    let Some(text) = read.map_err(|why| format!("{why}; an engine holds it"))? else {
         return Ok(None);
     };
     let strange = |e| format!("{path:?} is held by an engine and is not understood: {e}");
@@ -125,8 +137,9 @@ fn failed(why: impl Into<String>) -> Why {
     Why::Failed(why.into())
 }
 
-/// As good as no end, and a time that every system can count to from now.
-const LONGEST: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+/// 49 days: Windows ends one wait on a pipe after 49.7 days at the latest (`run` in
+/// `serve/windows_calls.rs`), and no wait is to end before the deadline that it is given.
+const LONGEST: Duration = Duration::from_secs(49 * 24 * 60 * 60);
 
 /// When a question that begins now gives up. A caller may name any length, also
 /// `Duration::MAX`, which no system can add to its clock.
@@ -233,7 +246,7 @@ pub(crate) fn exchange(
 }
 
 /// How things stand with one file.
-enum Look {
+pub(crate) enum Look {
     NoEngine,
     /// It is held, but says nothing yet.
     Starting,
@@ -242,7 +255,12 @@ enum Look {
 
 /// An error names the file.
 fn look(path: &Path) -> Result<Look, String> {
-    match on_disk("cannot look at", path, system::is_held(path))? {
+    looked(path, system::is_held(path))
+}
+
+/// The same for what the system said of whether the file is held.
+pub(crate) fn looked(path: &Path, is_held: io::Result<bool>) -> Result<Look, String> {
+    match on_disk("cannot look at", path, is_held).map_err(not_known)? {
         None | Some(false) => Ok(Look::NoEngine),
         Some(true) => Ok(read_engine_file(path)?.map_or(Look::Starting, Look::Runs)),
     }
@@ -266,7 +284,7 @@ pub(crate) fn running(
 ) -> Result<Running, Why> {
     let broken = |e: io::Error| failed(format!("cannot list {folder:?}: {e}"));
     let listed = on_disk("cannot list", folder, fs::read_dir(folder));
-    let Some(items) = listed.map_err(failed)? else {
+    let Some(items) = listed.map_err(|why| failed(not_known(why)))? else {
         return Ok(Running::default());
     };
     let (mut all, mut one_starts) = (Vec::new(), false);
@@ -299,7 +317,9 @@ pub(crate) fn running(
 
 /// The file of the only engine that runs. While none is found but one that still starts, that
 /// one is waited for until the deadline, as if its root were named: that no engine runs would
-/// not be true. `passed_over` has what the last look passed over.
+/// not be true. Nor would it be beside one that is of no use: then why it is none is the
+/// answer, and is not told a second time in `passed_over`, which else has what the last look
+/// passed over.
 fn the_only(folder: &Path, until: Instant, passed_over: &mut Vec<String>) -> Result<PathBuf, Why> {
     loop {
         passed_over.clear();
@@ -309,11 +329,11 @@ fn the_only(folder: &Path, until: Instant, passed_over: &mut Vec<String>) -> Res
         } = running(folder, until, passed_over)?;
         match (all.pop(), all.is_empty()) {
             (None, _) if one_starts => wait(until, "it is still starting")?,
+            (None, _) if passed_over.is_empty() => return Err(none_for(None, Vec::new())),
             (None, _) => {
-                return Err(Why::NoEngine {
-                    asked: None,
-                    served: Vec::new(),
-                });
+                let whys = passed_over.drain(..);
+                let whys = whys.map(|why| why.replacen("passed over: ", "", 1));
+                return Err(failed(whys.collect::<Vec<_>>().join("; ")));
             }
             (Some((path, _)), true) => return Ok(path),
             (Some(last), false) => {
@@ -337,20 +357,25 @@ fn wait(until: Instant, why: &str) -> Result<(), Why> {
     Ok(())
 }
 
+/// That no engine runs for `root`, or none at all, and the roots that are `served`.
+fn none_for(root: Option<&Path>, served: Vec<PathBuf>) -> Why {
+    let asked = root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.into()));
+    Why::NoEngine { asked, served }
+}
+
 /// That no engine runs for `root`, with those that do. One that still starts is not among
-/// them, and `passed_over` names its file: it is not the one for `root`, whose own file was looked at.
+/// them, and `passed_over` names its file; the file for `root` itself was looked at.
 fn no_engine(
     folder: &Path,
     root: Option<&Path>,
     until: Instant,
     passed_over: &mut Vec<String>,
 ) -> Why {
-    let asked = root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.into()));
     match running(folder, until, passed_over) {
-        Ok(running) => Why::NoEngine {
-            asked,
-            served: running.all.into_iter().map(|(_, root)| root).collect(),
-        },
+        Ok(running) => none_for(
+            root,
+            running.all.into_iter().map(|(_, root)| root).collect(),
+        ),
         Err(why) => why,
     }
 }
@@ -373,6 +398,13 @@ fn named(folder: &Path, root: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Whether the folder of the engines is there, by what the system said of it. An error is not
+/// "no": a folder that cannot be looked at may have engines.
+pub(crate) fn is_there(folder: &Path, said: io::Result<fs::Metadata>) -> Result<bool, Why> {
+    let looked = on_disk("cannot look at", folder, said);
+    Ok(looked.map_err(|why| failed(not_known(why)))?.is_some())
+}
+
 /// Connects to an engine and reads its first line. Nothing is sent before it is certain
 /// that the engine belongs to `user`, speaks our version, and serves this root. For
 /// `passed_over` see [`running`]. Of all that is waited for here, two things do not end at
@@ -385,9 +417,7 @@ pub(crate) fn reach(
     until: Instant,
     passed_over: &mut Vec<String>,
 ) -> Result<Engine, Why> {
-    // An error is not "no": a folder that cannot be looked at may have engines.
-    let looked = on_disk("cannot look at", folder, fs::metadata(folder));
-    let is_there = looked.map_err(failed)?.is_some();
+    let is_there = is_there(folder, fs::metadata(folder))?;
     if is_there {
         system::check(folder, user).map_err(failed)?;
     }
@@ -403,7 +433,7 @@ pub(crate) fn reach(
         None => None,
     };
     if !is_there {
-        return Err(no_engine(folder, root, until, passed_over));
+        return Err(none_for(root, Vec::new()));
     }
     let (mut path, resolved) = match place {
         Some((path, resolved)) => (path, Some(resolved)),
