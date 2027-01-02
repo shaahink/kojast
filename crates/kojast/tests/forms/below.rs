@@ -8,7 +8,7 @@ use std::time::Instant;
 use kojast::Kind;
 use serde_json::{Value, json};
 
-use super::{Item, Tree, assert_rows, native, on_the_disk, typed, write_file};
+use super::{Item, Tree, assert_rows, on_the_disk, typed, write_file};
 use crate::denied::Denied;
 use crate::{Fallible, Home, TO_SETTLE, TestResult, assert_said, spellings};
 
@@ -46,14 +46,14 @@ fn below_a_folder_with_and_without_a_closing_separator_is_the_same() -> TestResu
         let closed = tree.typed(&format!("{folder}/"))?;
         for folder_typed in [&path, &closed] {
             let read = tree.assert_finds(folder_typed, |item| item.is_below(folder))?;
-            assert_eq!(read, json!({ "below": native(folder) }), "{folder_typed}");
+            assert_eq!(read, json!({ "below": path }), "{folder_typed}");
             for text in [
                 format!("{folder_typed} report"),
                 format!("RePort {folder_typed}"),
             ] {
                 let is_row = |item: &Item| item.is_below(folder) && item.name().contains("report");
                 let read = tree.assert_finds(&text, is_row)?;
-                let expected = json!({ "below": native(folder), "words": ["report"] });
+                let expected = json!({ "below": path, "words": ["report"] });
                 assert_eq!(read, expected, "{text}");
             }
         }
@@ -92,8 +92,8 @@ fn two_folders_that_differ_only_in_case_are_both_searched() -> TestResult {
     for typed in ["src", "Src", "SRC", "sRc"] {
         let text = tree.typed(typed)?;
         let read = tree.assert_finds(&text, |item| is_below(item, &["SRC", "Src", "src"]))?;
-        // Which of the folders it names, the design does not say.
-        assert!(!read["below"].is_null(), "{text}: {read}");
+        // One thing was asked for, so one is named, as it was typed.
+        assert_eq!(read["below"], text, "{text}");
         let text = format!("{text} FILE");
         tree.assert_finds(&text, |item| {
             is_below(item, &["SRC", "Src", "src"]) && item.name().contains("file")
@@ -201,7 +201,10 @@ fn a_folder_is_compared_with_the_root_as_given_and_as_resolved() -> TestResult {
     };
     let (given, resolved) = (root("watching")?, root("resolved")?);
     assert_ne!(given, resolved);
-    for root in [&given, &resolved] {
+    // On Windows a resolved root begins with `\\?\`, which nobody types, so it is known without
+    // that too. Elsewhere this is the one before.
+    let plain = resolved.strip_prefix(r"\\?\").unwrap_or(&resolved);
+    for root in [&given, &resolved, plain] {
         let folder = typed(Path::new(root), "sub")?;
         for folder in [folder.clone(), folder.to_uppercase(), folder.to_lowercase()] {
             let text = format!("{folder} file");
@@ -216,7 +219,7 @@ fn a_folder_is_compared_with_the_root_as_given_and_as_resolved() -> TestResult {
                 assert!(start.elapsed() < TO_SETTLE, "{answer}");
             };
             assert_rows(&text, &answer, &expected, expected.len())?;
-            let read = json!({ "below": "sub", "words": ["file"] });
+            let read = json!({ "below": folder, "words": ["file"] });
             assert_eq!(answer["read"], read, "{text}");
         }
     }
@@ -225,6 +228,19 @@ fn a_folder_is_compared_with_the_root_as_given_and_as_resolved() -> TestResult {
     let around = typed(Path::new(&around), "../one/sub")?;
     let output = home.search(&around, Some(&link), &["--json"])?;
     assert_said(&output, 1, &["not_in_index", "has no folder"]);
+
+    // A saved index has the root as it was given, and nothing else.
+    let saved = home.path("saved");
+    let mut index = home.command();
+    let index = index.args(["index", "--root"]).arg(&link);
+    assert_said(&index.arg("--index-file").arg(&saved).output()?, 0, &[]);
+    let saved = ["--index-file", saved.to_str().ok_or("odd path")?];
+    let ask = |root: &str| home.search(&typed(Path::new(root), "sub")?, None, &saved);
+    assert_said(&ask(&given)?, 0, &[]);
+    for root in [&resolved, plain] {
+        let words = ["has no folder", "only the root it was given"];
+        assert_said(&ask(root)?, 1, &words);
+    }
     Ok(())
 }
 
@@ -239,13 +255,15 @@ fn a_full_path_in_quotes_is_a_folder() -> TestResult {
         // Without a space the quotes change nothing either.
         ("work/2026", "work/2026"),
     ] {
-        let quoted = format!("\"{}\"", tree.typed(typed)?);
+        let path = tree.typed(typed)?;
+        let quoted = format!("\"{path}\"");
+        let path = path.trim_end_matches(MAIN_SEPARATOR);
         let read = tree.assert_finds(&quoted, |item| item.is_below(folder))?;
-        assert_eq!(read, json!({ "below": native(folder) }), "{quoted}");
+        assert_eq!(read, json!({ "below": path }), "{quoted}");
         let text = format!("{quoted} report");
         let is_row = |item: &Item| item.is_below(folder) && item.name().contains("report");
         let read = tree.assert_finds(&text, is_row)?;
-        let expected = json!({ "below": native(folder), "words": ["report"] });
+        let expected = json!({ "below": path, "words": ["report"] });
         assert_eq!(read, expected, "{text}");
     }
     Ok(())
@@ -255,13 +273,13 @@ fn a_full_path_in_quotes_is_a_folder() -> TestResult {
 fn the_root_itself_as_the_folder_is_the_whole_index() -> TestResult {
     let tree = tree()?;
     let all: Vec<&Item> = tree.items.iter().collect();
-    let root = tree.typed("")?;
-    for root in [root.clone(), format!("{root}{MAIN_SEPARATOR}")] {
+    let given = tree.typed("")?;
+    for root in [given.clone(), format!("{given}{MAIN_SEPARATOR}")] {
         for text in [root.clone(), format!("\"{root}\""), root.to_uppercase()] {
             for answer in tree.answers(&text, &["--limit", "0"])? {
                 assert_rows(&text, &answer, &all, all.len())?;
-                // The text named it, so it is not left out. How it is written is not designed.
-                assert!(answer["read"].get("below").is_some(), "{text}: {answer}");
+                // As the engine was given it, however it was typed.
+                assert_eq!(answer["read"], json!({ "below": given }), "{text}");
             }
         }
         let text = format!("{root} report");

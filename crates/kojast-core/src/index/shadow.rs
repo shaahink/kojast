@@ -198,9 +198,12 @@ impl Shadow {
         threads: &impl Threads,
         stop: &Stop,
     ) -> Result<Hits<'_>, Stopped> {
-        let expected = self.map.search(what, stop)?;
+        let expected = match self.map.search(what, stop) {
+            Err(Stopped::NotInIndex) => None,
+            expected => Some(expected?),
+        };
         if self.difference().is_some() {
-            return Ok(expected);
+            return expected.ok_or(Stopped::NotInIndex);
         }
         let given = self.blocks.search(what, threads, stop);
         if let Err(Stopped::Asked) = given
@@ -209,8 +212,16 @@ impl Shadow {
             return Err(Stopped::Asked);
         }
         let (words, sort, view) = (&what.words, what.sort, what.view);
-        let doing = format!("search for {words:?} by {sort:?}, view {view:?}");
+        let below = &what.below;
+        let doing = format!("search for {words:?} by {sort:?}, view {view:?}, below {below:?}");
         self.judge(&doing, || {
+            let Some(expected) = &expected else {
+                return same(
+                    &given.map(|hits| hits.total()).err(),
+                    &Some(Stopped::NotInIndex),
+                )
+                .map(|()| 0);
+            };
             let given = given.map_err(|why| format!("the blocks give no answer: {why}"))?;
             let numbers = (given.total(), given.hidden());
             same(&numbers, &(expected.total, expected.hidden))?;
@@ -220,7 +231,7 @@ impl Shadow {
             counts.answers += 1;
             counts.by_one += u64::from(threads.count() <= 1);
         });
-        Ok(expected)
+        expected.ok_or(Stopped::NotInIndex)
     }
 
     /// Makes a change of the map, which gave `expected`, to the blocks too.

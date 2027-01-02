@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use super::Misfit;
 use super::tidy::Tidy;
 use crate::keys::{below, directly_in};
-use crate::search::name_contains;
+use crate::search::{lower, name_contains};
 use crate::{Entry, Kind, Row, Sort, Stop, Stopped, View, Wanted};
 
 /// After so many entries a search asks whether to give up: some ten thousand are looked at
@@ -156,12 +156,28 @@ impl Map {
             View::All => None,
             View::Tidy => Some(Tidy::new(&self.entries, stop)?),
         };
+        let folder = what.below.as_ref().ok_or(Stopped::NotInIndex)?;
+        let mut is_known = folder.is_empty();
         let (mut total, mut hidden, mut rows) = (0, 0, Vec::new());
         for (at, (path, entry)) in self.entries.iter().enumerate() {
             ask(stop, at)?;
             let tidy = tidy.as_mut();
             // Asked about every entry, and the rest about a match only.
             let is_hidden = tidy.map(|tidy| tidy.next_is_in_hidden_folder(path, entry));
+            // The folder itself is not below itself.
+            let mut names = path.iter();
+            let leads_there = |name: &String| {
+                names
+                    .next()
+                    .is_some_and(|is| lower(&is.to_string_lossy()) == *name)
+            };
+            if !folder.iter().all(leads_there) {
+                continue;
+            }
+            if names.next().is_none() {
+                is_known |= entry.kind == Kind::Folder;
+                continue;
+            }
             if !name_contains(path, &what.words) {
                 continue;
             }
@@ -174,6 +190,9 @@ impl Map {
             if what.sort == Sort::Size || rows.len() < what.most {
                 rows.push((path, entry));
             }
+        }
+        if !is_known {
+            return Err(Stopped::NotInIndex);
         }
         if what.sort == Sort::Size {
             // Stable, so ties keep the path order; "no size" is below every size.

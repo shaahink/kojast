@@ -310,6 +310,11 @@ impl Block {
         odd.iter().copied().chain(plain)
     }
 
+    /// Whether the name in lower case, as searches read it, is `name`.
+    pub fn is_named(&self, at: usize, name: &str) -> bool {
+        self.names[self.bytes_of(at..at + 1)] == *name.as_bytes()
+    }
+
     /// Whether searches read what they should for this name, which is as it is on the disk.
     pub fn is_searched_as(&self, at: usize, name: &[u8]) -> bool {
         self.names[self.bytes_of(at..at + 1)] == path::lower(name)
@@ -396,6 +401,8 @@ impl Block {
 
     /// The first entry from `from` on that is not deeper than `depth`.
     pub fn end_of_deeper(&self, from: usize, depth: usize) -> Option<usize> {
+        #[cfg(test)]
+        fault::count_walk();
         let mut depths = self.depths[from..].iter();
         let found = depths.position(|d| usize::from(*d) <= depth);
         found.map(|i| from + i)

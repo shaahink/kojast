@@ -566,12 +566,12 @@ mod on_a_real_tree {
                 format!("src/main (a part of a path) is not built; {in_quotes}"),
             ),
             (
-                "search /srv/dir file",
-                "below a folder is not built: /srv/dir".to_string(),
+                "search /srv /srv/dir file",
+                "below several folders is not built: /srv/dir".to_string(),
             ),
             (
-                r#"search "/srv/my dir" file"#,
-                "below a folder is not built: /srv/my dir".to_string(),
+                r#"search "/srv/my dir" "/srv/my dir" file"#,
+                "below several folders is not built: /srv/my dir".to_string(),
             ),
         ] {
             let expected = format!(r#"{{"error":"{error}","code":"unsupported"}}"#);

@@ -1,4 +1,4 @@
-//! The forms of a question that are more than words (chunk 4, DK-C4), each asked with
+//! The forms of a question that are more than words, one file for each, asked with
 //! `kojast search` and compared with a naive search: the test reads the tree it made from the
 //! disk itself and looks at every entry of it. What a text means is in
 //! `reports/Design note, what a question can say.md`.

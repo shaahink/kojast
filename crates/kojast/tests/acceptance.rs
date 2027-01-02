@@ -527,11 +527,11 @@ fn a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest() -> Te
     for (text, named) in [
         ("a!b", "! (not)"),
         ("ext:rs", "ext: (an ending)"),
-        ("/srv a", "below a folder"),
+        ("/srv /a", "below several folders"),
         // As the line `read as:` would show it.
         (
-            "/a\u{202e}\u{1b}[31m",
-            r"below a folder is not built: /a\u{202e}\u{1b}[31m",
+            "/ /a\u{202e}\u{1b}[31m",
+            r"below several folders is not built: /a\u{202e}\u{1b}[31m",
         ),
     ] {
         for more in [&[][..], &["--json"]] {
