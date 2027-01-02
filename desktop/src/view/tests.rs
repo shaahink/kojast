@@ -1199,7 +1199,10 @@ fn the_page_says_that_another_windows_engine_is_waited_for() {
     let (finds, waits) = ("Finding or starting the engine for", "that another window");
     let said = drawn(&egui::Context::default(), &model).0;
     assert!(said.contains(finds) && !said.contains(waits), "{said}");
-    told(&mut model, News::Waits);
+    told(&mut model, News::Waits(true));
     let said = drawn(&egui::Context::default(), &model).0;
     assert!(said.contains(waits) && !said.contains(finds), "{said}");
+    told(&mut model, News::Waits(false));
+    let said = drawn(&egui::Context::default(), &model).0;
+    assert!(said.contains(finds) && !said.contains(waits), "{said}");
 }

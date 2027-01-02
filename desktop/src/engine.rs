@@ -192,8 +192,8 @@ pub struct Seen {
 pub enum News {
     /// An engine was found or started.
     Engine(Engine),
-    /// One that another window started is waited for: it does not answer yet.
-    Waits,
+    /// None answers yet. Whether it is one that another window started.
+    Waits(bool),
     /// An answer to `status`.
     Status(Box<Seen>),
     /// A list.
@@ -237,7 +237,7 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) ->
         wishes,
         news: tell,
         wake,
-        connect: move |start: &Start, waits: &dyn Fn()| {
+        connect: move |start: &Start, waits: &dyn Fn(bool)| {
             link::connect(start, &places, &for_child, waits)
         },
         roots: Box::new(move || link::served_roots(&to_look)),

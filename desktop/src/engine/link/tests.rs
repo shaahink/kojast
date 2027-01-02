@@ -94,7 +94,7 @@ fn without_a_folder_to_serve_in_no_engine_is_started_and_the_page_says_why() {
             program: "no-such-program".into(),
             connect,
         };
-        let why = super::connect(&start, &places, &Stopper::default(), &|| {}).err();
+        let why = super::connect(&start, &places, &Stopper::default(), &|_| {}).err();
         let why = why.unwrap_or_default();
         assert!(why.contains("LOCALAPPDATA does not name"), "{why}");
         assert!(!why.contains("no-such-program"), "{why}");
@@ -328,7 +328,7 @@ impl Place {
             program: Self::program()?,
             connect,
         };
-        let waits = || self.waited.store(true, std::sync::atomic::Ordering::SeqCst);
+        let waits = |is| self.waited.store(is, std::sync::atomic::Ordering::SeqCst);
         let connected = super::connect(&start, &self.places, &stopper, &waits)?;
         if let Whose::Own { process, .. } = connected.engine.whose {
             self.saw(process)?;
@@ -347,6 +347,24 @@ impl Place {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(theirs.id())
+    }
+
+    /// Notes a program that waits as an engine of Kojast's own for the folder, one that does
+    /// not answer. Its input is held as long as the test wants it to live.
+    fn notes_one_that_never_answers(&self) -> Result<Option<ChildStdin>, std::io::Error> {
+        let (child, input) = waits()?;
+        started::note(&self.record, &self.root, child.id(), None, kojast::PROTOCOL)?;
+        Ok(input)
+    }
+
+    /// Waits until a window of it says that it waits for another's engine.
+    fn sees_a_wait(&self) -> bool {
+        let is_so = || self.waited.load(std::sync::atomic::Ordering::SeqCst);
+        let until = Instant::now() + PATIENCE / 2;
+        while !is_so() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        is_so()
     }
 
     fn noted(&self) -> Option<Process> {
@@ -635,7 +653,7 @@ fn of_two_windows_without_a_record_the_second_has_no_engine() -> TestResult {
             &folder,
             &place.places,
             &Stopper::default(),
-            &|| {},
+            &|_| {},
             None,
         );
         assert_eq!(second.err().as_deref(), Some(TAKEN), "{connect:?}");
@@ -669,7 +687,7 @@ fn a_start_that_failed_takes_only_its_own_entry_away() -> TestResult {
         &folder,
         &place.places,
         &Stopper::default(),
-        &|| {},
+        &|_| {},
         None,
     );
     assert!(failed.is_err());
@@ -816,7 +834,7 @@ fn started_again_by_hand_an_engine_that_was_there_is_replaced() -> TestResult {
         connect: Connect::Own,
     };
     drop(uses.connected);
-    let mut again = super::connect(&start, &place.places, &uses.stopper, &|| {})?;
+    let mut again = super::connect(&start, &place.places, &uses.stopper, &|_| {})?;
     let Whose::Own { process, .. } = again.engine.whose else {
         unreachable!("{:?}", again.engine.whose);
     };
@@ -913,7 +931,7 @@ fn a_window_that_started_an_engine_and_lost_it_is_not_said_to_have_started_none(
         &folder,
         &place.places,
         &Stopper::default(),
-        &|| {},
+        &|_| {},
         None,
     )?;
     assert!(matches!(second.engine.whose, Whose::Earlier { .. }));
@@ -1103,7 +1121,7 @@ fn no_engine_is_seen_unnoted_while_nobody_holds_the_record() -> TestResult {
         // For the other to take its place. If it is later, this test sees less.
         std::thread::sleep(Duration::from_millis(100));
         let window =
-            scope.spawn(|| start_one(&start, &folder, &place.places, &stopper, &|| {}, None));
+            scope.spawn(|| start_one(&start, &folder, &place.places, &stopper, &|_| {}, None));
         let until = Instant::now() + PATIENCE;
         while place.client().status(1).is_err() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
@@ -1163,5 +1181,189 @@ fn when_the_time_is_up_only_a_process_that_the_record_names_is_ended() -> TestRe
     for child in [&renumbered, &of_another_folder, &unnamed] {
         assert!(lives(child)?, "another was ended");
     }
+    Ok(())
+}
+
+/// The page says whose engine is waited for. Another window's ends during the wait, and this
+/// window starts its own: from then on its page speaks of no other window.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn the_page_speaks_of_no_other_window_once_this_one_has_started_its_own_engine() -> TestResult {
+    use crate::engine::{Thread, Wish};
+    use crate::model::{Model, Phase, Search};
+    use crate::{engine, message::Message, update::update};
+
+    let place = Place::new("whose-is-waited-for")?;
+    let waits_file = place.folder.0.join("waits");
+    std::fs::write(&waits_file, "")?;
+    let (theirs, _input) = waits()?;
+    let id = theirs.id();
+    started::note(&place.record, &place.root, id, None, kojast::PROTOCOL)?;
+    let theirs = place.noted().ok_or("it is not noted")?;
+
+    let start = Start {
+        root: place.root.clone(),
+        program: Place::program()?,
+        connect: Connect::Auto,
+    };
+    let mut model = Model::new(
+        Search::new("kojast".into(), Connect::Auto, String::new()),
+        None,
+    );
+    (model.engine.phase, model.engine.start) = (Phase::Connecting, 1);
+    model.search.started = Some(start.clone());
+    let Thread { wishes, news, .. } =
+        engine::start(Box::new(|| {}), Default::default(), place.places.clone());
+    wishes.send(Wish::Start(1, start))?;
+    // What the thread has told until now, or until `is_so`.
+    let mut hears = |is_so: fn(&Model) -> bool| {
+        let until = Instant::now() + PATIENCE / 2;
+        while !is_so(&model) && Instant::now() < until {
+            if let Ok((of, one)) = news.recv_timeout(Duration::from_millis(5)) {
+                update(&mut model, Message::News(of, one), Instant::now());
+            }
+        }
+        is_so(&model)
+    };
+    let of_another = hears(|model| model.engine.is_anothers);
+    theirs.end()?;
+    let until = Instant::now() + PATIENCE / 2;
+    let is_own = |one: &Process| *one != theirs;
+    while !place.noted().as_ref().is_some_and(is_own) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let has_started = place.noted().as_ref().is_some_and(is_own);
+    // What was told before the start is there by now: there is time for it nevertheless.
+    let of_its_own = hears(|model| !model.engine.is_anothers);
+    let is_there = std::fs::remove_file(&waits_file).is_ok()
+        && hears(|model| model.engine.phase == Phase::Running);
+    assert!(of_another, "nothing was said of the other window's engine");
+    assert!(has_started, "this window started none");
+    assert!(of_its_own, "its page still speaks of another window");
+    assert!(is_there, "its engine is not there");
+    Ok(())
+}
+
+/// The window stops its engine before each start: that is over with the next one. Quit is not:
+/// then nothing is waited for, started or ended.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_stop_is_for_the_start_before_and_quit_for_every_one() -> TestResult {
+    let mut place = Place::new("stopped-before")?;
+    let stopper = Stopper::default();
+    stopper.stop();
+    place.window_with(Connect::Own, stopper)?.asks()?;
+
+    place.places.to_serve = Duration::from_millis(700);
+    let _input = place.notes_one_that_never_answers()?;
+    let stopper = Stopper::default();
+    stopper.stop_for_good();
+    let why = place.window_with(Connect::Auto, stopper).err();
+    let why = why.ok_or("it has an engine after Quit")?;
+    assert!(why.contains("not wanted any more"), "{why}");
+    assert_eq!(started::living(&place.record, &place.root).len(), 1);
+    Ok(())
+}
+
+/// One number for both: the window that started an engine waits no less, and a second no less
+/// and not a multiple of it.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn the_window_that_started_an_engine_and_a_second_wait_for_it_as_long() -> TestResult {
+    let mut place = Place::new("as-long")?;
+    let time = Duration::from_secs(3);
+    place.places.to_serve = time;
+    std::fs::write(place.folder.0.join("waits"), "")?;
+    let began = Instant::now();
+    assert!(place.window(Connect::Auto).is_err());
+    let of_first = began.elapsed();
+    assert!(of_first >= time, "the first: {of_first:?}");
+
+    let _input = place.notes_one_that_never_answers()?;
+    let began = Instant::now();
+    assert!(place.window(Connect::Running).is_err());
+    let of_second = began.elapsed();
+    let is_it = (time..time * 5 / 2).contains(&of_second);
+    assert!(is_it, "the second: {of_second:?}");
+    Ok(())
+}
+
+/// The place of an engine is held by one that says nothing. Is it noted, it has its time, as
+/// one on its way: longer than one that nobody noted, which is not waited for so long.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_cannot_be_asked_has_its_time_only_if_it_is_noted() -> TestResult {
+    let mut place = Place::new("cannot-be-asked")?;
+    let real = place.window(Connect::Auto)?;
+    real.stopper.stop();
+    drop(real);
+    let _held = holds_the_place(&place)?;
+    let began = Instant::now();
+    assert!(place.window(Connect::Auto).is_err());
+    let unnoted = began.elapsed();
+    assert!(unnoted < TO_SERVE * 3 / 5, "not noted: {unnoted:?}");
+
+    // More than two looks of 3 seconds.
+    place.places.to_serve = Duration::from_secs(8);
+    let _input = place.notes_one_that_never_answers()?;
+    let began = Instant::now();
+    assert!(place.window(Connect::Running).is_err());
+    let noted = began.elapsed();
+    assert!(noted >= place.places.to_serve, "noted: {noted:?}");
+    Ok(())
+}
+
+/// Another window gave up and a third started one: that one has all of its time.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_is_noted_during_the_wait_has_its_own_time() -> TestResult {
+    let mut place = Place::new("its-own-time")?;
+    let time = Duration::from_secs(4);
+    place.places.to_serve = time;
+    let _input = place.notes_one_that_never_answers()?;
+    let (is_waiting, later, window) = std::thread::scope(|scope| {
+        let window = scope.spawn(|| {
+            let window = place.window(Connect::Running);
+            (window.is_err(), Instant::now())
+        });
+        let is_waiting = place.sees_a_wait();
+        std::thread::sleep(time / 4);
+        let later = (Instant::now(), place.notes_one_that_never_answers());
+        (is_waiting, later, window.join())
+    });
+    assert!(is_waiting, "it did not wait");
+    let (noted_at, later) = later;
+    let _later_input = later?;
+    let (has_none, ended_at) = window.map_err(|_| "the start went down")?;
+    assert!(has_none);
+    let waited = ended_at.saturating_duration_since(noted_at);
+    assert!(waited >= time, "{waited:?}");
+    Ok(())
+}
+
+/// The other window's engine has ended, and its place is still held: no engine of another
+/// window is waited for any more, and the page does not say so.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn that_another_windows_engine_has_ended_is_told_during_the_wait() -> TestResult {
+    let mut place = Place::new("told-of-its-end")?;
+    let real = place.window(Connect::Auto)?;
+    real.stopper.stop();
+    drop(real);
+    let _held = holds_the_place(&place)?;
+    let _input = place.notes_one_that_never_answers()?;
+    place.places.to_serve = Duration::from_secs(8);
+    let (is_waiting, ended, window) = std::thread::scope(|scope| {
+        // It starts none, so it has nothing to say of one of its own.
+        let window = scope.spawn(|| place.window(Connect::Running).is_err());
+        let is_waiting = place.sees_a_wait();
+        let ended = place.noted().map(|theirs| theirs.end());
+        (is_waiting, ended, window.join())
+    });
+    ended.ok_or("it is not noted")??;
+    assert!(is_waiting, "it did not wait");
+    assert!(window.map_err(|_| "the start went down")?);
+    let is_said = place.waited.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(!is_said, "it is still said to be waited for");
     Ok(())
 }

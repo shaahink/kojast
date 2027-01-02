@@ -1790,7 +1790,8 @@ fn a_list_in_another_view_or_order_is_read_from_its_top() -> TestResult {
     Ok(())
 }
 
-/// The page says it until there is an engine or another start, which is a look of its own.
+/// The page says it until the thread says otherwise, or there is another start, which is a
+/// look of its own.
 #[test]
 fn that_another_windows_engine_is_waited_for_is_kept_until_the_next_start() {
     let mut model = model();
@@ -1798,13 +1799,25 @@ fn that_another_windows_engine_is_waited_for_is_kept_until_the_next_start() {
     let of = model.engine.start;
     update(
         &mut model,
-        Message::News(of - 1, News::Waits),
+        Message::News(of - 1, News::Waits(true)),
         Instant::now(),
     );
     assert!(!model.engine.is_anothers, "of the start before");
-    update(&mut model, Message::News(of, News::Waits), Instant::now());
+    update(
+        &mut model,
+        Message::News(of, News::Waits(true)),
+        Instant::now(),
+    );
     assert!(model.engine.is_anothers);
     assert_eq!(model.engine.phase, Phase::Connecting);
+    let own = News::Waits(false);
+    update(&mut model, Message::News(of, own), Instant::now());
+    assert!(!model.engine.is_anothers, "this window has started its own");
+    update(
+        &mut model,
+        Message::News(of, News::Waits(true)),
+        Instant::now(),
+    );
     update(&mut model, Message::EngineAgain, Instant::now());
     assert!(!model.engine.is_anothers);
 }

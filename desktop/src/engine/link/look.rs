@@ -18,7 +18,7 @@ type Looked = (Found, Option<(Served, Engine)>, Vec<Process>);
 /// Looks for an engine that serves `root`, and for those of Kojast's own: of one that answers
 /// its process, if the record has it; else every one that was started for the folder and runs.
 /// One of these may be on its way in another window: it is waited for as long as that window
-/// waits for it, and `waits` says so. An answer is waited for too: the system takes the place
+/// waits for it, and `waits` says so, and when it has ended. An answer is waited for too: the system takes the place
 /// of an engine that was just ended away a moment later, and until then it seems to be there
 /// and does not answer. The error is for a person: one of Kojast's own did not serve in its
 /// time and is ended as its own window does it, or no engine is wanted here any more.
@@ -27,7 +27,7 @@ pub(super) fn look_for(
     folder: &Path,
     places: &Places,
     stopper: &Stopper,
-    waits: &dyn Fn(),
+    waits: &dyn Fn(bool),
 ) -> Result<Looked, String> {
     let root = &start.root;
     let (mut until, mut known) = (Instant::now() + TO_FIND, Vec::new());
@@ -59,7 +59,10 @@ pub(super) fn look_for(
         if may_come && ours.iter().any(|one| !known.contains(one)) {
             until = Instant::now() + places.to_serve;
             known.clone_from(&ours);
-            waits();
+            waits(true);
+        } else if ours.is_empty() && !known.is_empty() {
+            known.clear();
+            waits(false);
         }
         if !may_come || Instant::now() >= until {
             if let (Found::None(_), true) = (&found, may_come) {

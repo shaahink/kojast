@@ -54,7 +54,7 @@ struct Question<'a> {
     waited: Duration,
 }
 
-impl<C: Fn(&Start, &dyn Fn()) -> Result<Connected, String>> Worker<C> {
+impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
     /// Whether a newer search, or another engine, was wished for meanwhile. What has come is
     /// kept in `early` for the next turn of the loop.
     fn is_overtaken(&self, early: &mut Vec<Wish>) -> bool {

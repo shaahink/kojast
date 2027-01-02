@@ -230,13 +230,13 @@ fn what_to_do(found: Found, is_ours: bool, connect: Connect) -> Then {
 /// An engine that already serves the root is used, since a second one cannot serve it: any
 /// with [`Connect::Auto`], and with [`Connect::Own`] one of Kojast's own. If none does, one is
 /// started, which with [`Connect::Auto`] stays.
-/// `stopper` is given the engine if it is Kojast's own. `waits` is called when it is one on
-/// its way in another window that is waited for.
+/// `stopper` is given the engine if it is Kojast's own. `waits` is told whether
+/// what is waited for is an engine on its way in another window.
 pub fn connect(
     start: &Start,
     places: &Places,
     stopper: &Stopper,
-    waits: &dyn Fn(),
+    waits: &dyn Fn(bool),
 ) -> Result<Connected, String> {
     stopper.begin();
     stopper.let_go();
@@ -293,9 +293,10 @@ fn start_one(
     folder: &Path,
     places: &Places,
     stopper: &Stopper,
-    waits: &dyn Fn(),
+    waits: &dyn Fn(bool),
     mut note: Option<String>,
 ) -> Result<Connected, String> {
+    waits(false);
     let (root, program) = (&start.root, &start.program);
     let stays = start.connect != Connect::Own && places.record.is_some();
     let record = places.record.as_deref();
