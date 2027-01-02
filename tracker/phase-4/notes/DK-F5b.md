@@ -1,8 +1,8 @@
 ```
 task:     DK-F5b
-status:   in progress: what the second reader found at 8d7da42 is repaired locally and not pushed; it waits for the orchestrator's word
-gated:    none yet for the new head (8d7da42 was, hosted run 53261983170)   red: 80eebec, efaa303 and 9a0c765 (branch `task/dk-f5b-red`, pull request 245), hosted runs 53260008598, 53260790945 and 53264516046, red in seven, in those and one more, and in the four of the second round
-gate:     none yet for the new head
+status:   done
+gated:    fd64f26   red: 80eebec, efaa303 and 9a0c765 (branch `task/dk-f5b-red`, pull request 245), hosted runs 53260008598, 53260790945 and 53264516046, red in seven, in those and one more, and in the four of the second round
+gate:     hosted full gate, run 53265793885: windows GREEN, linux GREEN
 lines:    product none; window +211 -108 (expected 150), README +4 -2; tests +665 -71
 closes:   #226, #202
 differs:  one `cargo fmt` ran outside `tools/slot.ps1`; it built nothing. The second reader found 8d7da42 broken in one point (X-DK-F5b-1), so the task was gated a second time
@@ -72,7 +72,7 @@ Left without a guard, of the reader's twelve: 9 to 12, which harm no user.
 
 **Of #201** the first three boxes are done: earlier rows are named, they promise no more by scrolling, and a status does not take the line away. **There stay** the last four: that the rows are not renewed is said only in a hover; F5 after a search stopped for time; the help and the README on signs; a first search refused as `busy`.
 
-**Runs on `8d7da42`** (pull request 246): `desktop.yml` 53261365783 (`every commit` and both window jobs green; `quit.rs` ran on Linux, and has no test on Windows), `ci.yml` 53261365788.
+**Runs on `fd64f26`** (pull request 246): `desktop.yml` 53265381398 (`every commit` and both window jobs green), `ci.yml` 53265381376. The full gate of `8d7da42` was 53261983170, green too. **Runs on `8d7da42`:** `desktop.yml` 53261365783 (`every commit` and both window jobs green; `quit.rs` ran on Linux, and has no test on Windows), `ci.yml` 53261365788.
 
 ## Changelog
 - L-DK-F5b-1, Fixed: The window goes on saying that a search got no answer until one comes, and no longer says "No more rows" of another search or folder (#226).
