@@ -870,8 +870,6 @@ pub(crate) enum Refusal {
     NotUnderstood(String),
     /// The text is not searched for: too many words, or something that is not built.
     Unread(Unread),
-    /// The index has no folder as the text names it, in words, and how the index stood.
-    NotInIndex(String, (State, Status)),
     /// After so many seconds.
     SearchStopped(u64),
     AnswerTooLarge {
@@ -893,17 +891,6 @@ impl std::fmt::Display for Refusal {
             Refusal::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
             Refusal::NotUnderstood(why) => write!(f, "request not understood: {why}"),
             Refusal::Unread(why) => write!(f, "{why}"),
-            Refusal::NotInIndex(why, (_, status)) => {
-                let more = match status {
-                    Status::Complete => "",
-                    Status::Partial => "; the index is not whole, so the folder can still be there",
-                };
-                write!(
-                    f,
-                    "{why}; a folder is named in full, by the root as it was given or as the \
-                     system resolves it{more}"
-                )
-            }
             Refusal::SearchStopped(after) => {
                 write!(f, "the search was stopped after {after} seconds")
             }
@@ -927,10 +914,7 @@ impl Refusal {
         let told = Told {
             words: self.to_string(),
             code: self.code(),
-            stands: match self {
-                Refusal::NotInIndex(_, stands) => Some(*stands),
-                _ => None,
-            },
+            stands: None,
         };
         format!("{}\n", told.line()).into_bytes()
     }
@@ -941,16 +925,28 @@ impl Refusal {
             Refusal::AnswerTooLarge { .. } => Some(Code::TooLarge),
             Refusal::Busy(_) => Some(Code::Busy),
             Refusal::Unread(Unread::NotBuilt(_)) => Some(Code::Unsupported),
-            Refusal::NotInIndex(..) => Some(Code::NotInIndex),
             _ => None,
         }
     }
 }
 
-/// That the index of `root` lacks the folder of a text that was `read` so, for people.
-pub(crate) fn no_folder(root: &Path, read: &HowRead) -> String {
+/// The error of an index of `root` that lacks the folder of a text that was `read` so.
+pub(crate) fn no_folder(root: &Path, read: &HowRead, stands: (State, Status)) -> Told {
     let folder = shown(Path::new(read.below().unwrap_or_default())); // Dropped: it names one.
-    format!("the index of {} has no folder {folder}", shown(root))
+    let how = match stands.0 {
+        State::Saved => "a saved index knows only the root it was given",
+        _ => "name a folder in full, by the root as given or as the system resolves it",
+    };
+    let more = match stands.1 {
+        Status::Complete => "",
+        Status::Partial => "; the index is not whole, so the folder can still be there",
+    };
+    let root = shown(root);
+    Told {
+        words: format!("the index of {root} has no folder {folder}; {how}{more}"),
+        code: Some(Code::NotInIndex),
+        stands: Some(stands),
+    }
 }
 
 /// What the line of an error says.
@@ -1239,22 +1235,22 @@ mod tests {
     #[test]
     fn an_error_about_a_folder_is_byte_for_byte_this() -> TestResult {
         let read = HowRead::deserialize(json!({ "below": "/srv/x\u{202e}" }))?;
-        for (state, status, more) in [
-            (State::Live, Status::Complete, ""),
-            (
-                State::Scanning,
-                Status::Partial,
-                "; the index is not whole, so the folder can still be there",
-            ),
+        let engine = "name a folder in full, by the root as given or as the system resolves it";
+        let saved = "a saved index knows only the root it was given";
+        let not_whole = "; the index is not whole, so the folder can still be there";
+        for (state, status, how, more) in [
+            (State::Live, Status::Complete, engine, ""),
+            (State::Scanning, Status::Partial, engine, not_whole),
+            (State::Saved, Status::Complete, saved, ""),
+            (State::Saved, Status::Partial, saved, not_whole),
         ] {
-            let why = no_folder(Path::new("/srv"), &read);
-            let line = Refusal::NotInIndex(why, (state, status)).line();
+            let line = no_folder(Path::new("/srv"), &read, (state, status)).line();
             let (state, status) = (json!(state), json!(status));
             let expected = format!(
-                r#"{{"error":"the index of /srv has no folder \"/srv/x\\u{{202e}}\"; a folder is named in full, by the root as it was given or as the system resolves it{more}","code":"not_in_index","state":{state},"status":{status}}}"#
+                r#"{{"error":"the index of /srv has no folder \"/srv/x\\u{{202e}}\"; {how}{more}","code":"not_in_index","state":{state},"status":{status}}}"#
             );
-            assert_eq!(String::from_utf8(line.clone())?, format!("{expected}\n"));
-            let told = refusal_in(&line)?.ok_or("no error")?;
+            assert_eq!(line, expected);
+            let told = refusal_in(line.as_bytes())?.ok_or("no error")?;
             assert_eq!(told.line(), expected);
         }
         Ok(())

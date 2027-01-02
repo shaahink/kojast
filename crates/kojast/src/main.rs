@@ -66,7 +66,7 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
         an error of the engine is then also one line of JSON on the error output, with
         the code that says what kind it is, if it has one: the line that begins with {{,
         for lines in words can stand before it (engines passed over) and after it
-        a saved index refuses the same texts, in words alone: no code, also with --json
+        a saved index refuses the same texts; the line of JSON is there for a folder only
         --limit N shows N of them at most, 0 shows all; without it, {DEFAULT_LIMIT};
         an engine sends at most {most} MiB; for more: kojast index, then --saved
         --view tidy hides and counts what tools make: .git, node_modules, build output,
@@ -349,7 +349,11 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             };
             let index = load(&file)?;
             let now = unix_seconds(SystemTime::now())?;
-            let answer = search(&index, &question.query(), now)?;
+            let answer = search(&index, &question.query(), now).inspect_err(|why| {
+                if let (true, kojast::Error::NotInIndex(refused)) = (json, why) {
+                    eprintln!("{}", refused.line());
+                }
+            })?;
             let mut out = io::BufWriter::with_capacity(OUTPUT_BUFFER, &mut out);
             if json {
                 answer.write_json(&mut out)?;

@@ -2,7 +2,7 @@
 //! runs is in `tests/watch.rs`, where the scan can be held.
 
 use std::fs;
-use std::path::{MAIN_SEPARATOR, Path};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::Instant;
 
 use kojast::Kind;
@@ -178,6 +178,63 @@ fn a_folder_below_one_that_was_refused_is_an_error_that_says_the_index_is_not_wh
     assert_says_not_in_index(&error, &folder, "live", "partial")
 }
 
+/// The whole folder `one` with `shut/inner` in it, and a saved index `partial` of it, made while
+/// `shut` could not be listed, and one `complete`, made before.
+fn saved_twice() -> Fallible<(Home, PathBuf)> {
+    let home = Home::new()?;
+    let root = std::path::absolute(home.path("one"))?;
+    write_file(&root.join("shut/inner/file"), 1, 1_000_000_000)?;
+    let save = |name: &str| -> TestResult {
+        let mut index = home.command();
+        let index = index.args(["index", "--root"]).arg(&root);
+        let index = index.arg("--index-file").arg(home.path(name)).output()?;
+        assert_said(&index, 0, &[&format!("status: {name}")]);
+        Ok(())
+    };
+    save("complete")?;
+    let shut = Denied::listing(root.join("shut"))?;
+    save("partial")?;
+    drop(shut);
+    Ok((home, root))
+}
+
+/// What is said on stderr when the saved index `name` is asked for a folder it does not have.
+fn refused_by(home: &Home, name: &str, folder: &str, more: &[&str]) -> Fallible<String> {
+    let saved = home.path(name);
+    let args = [&["--index-file", saved.to_str().ok_or("odd path")?], more];
+    let output = home.search(folder, None, &args.concat())?;
+    assert_said(&output, 1, &["has no folder", folder]);
+    assert!(output.stdout.is_empty(), "{output:?}");
+    Ok(String::from_utf8(output.stderr)?)
+}
+
+/// A saved index has in its file what it could not read, so it knows that it is not whole.
+#[test]
+fn a_saved_index_that_is_not_whole_says_so_of_a_folder_it_does_not_have() -> TestResult {
+    let (home, root) = saved_twice()?;
+    let whole = refused_by(&home, "complete", &typed(&root, "shut/other")?, &[])?;
+    assert!(!whole.contains("not whole"), "{whole}");
+    let said = refused_by(&home, "partial", &typed(&root, "shut/inner")?, &[])?;
+    assert!(said.contains("the index is not whole"), "{said}");
+    Ok(())
+}
+
+/// For a program, in the fields that an engine's error has.
+#[test]
+fn a_saved_index_says_as_json_how_it_stands_when_it_does_not_have_a_folder() -> TestResult {
+    let (home, root) = saved_twice()?;
+    for (name, folder) in [("complete", "shut/other"), ("partial", "shut/inner")] {
+        let folder = typed(&root, folder)?;
+        let said = refused_by(&home, name, &folder, &["--json"])?;
+        let line = said.lines().find(|line| line.starts_with('{'));
+        let line = line.ok_or_else(|| format!("no line of JSON in: {said}"))?;
+        let error: Value = serde_json::from_str(line)?;
+        assert_eq!(error["code"], "not_in_index", "{error}");
+        assert_says_not_in_index(&error, &folder, "saved", name)?;
+    }
+    Ok(())
+}
+
 /// The engine is given a link, so its first line says two roots. Only an engine knows both.
 #[test]
 fn a_folder_is_compared_with_the_root_as_given_and_as_resolved() -> TestResult {
@@ -234,9 +291,12 @@ fn a_folder_is_compared_with_the_root_as_given_and_as_resolved() -> TestResult {
     let mut index = home.command();
     let index = index.args(["index", "--root"]).arg(&link);
     assert_said(&index.arg("--index-file").arg(&saved).output()?, 0, &[]);
-    let saved = ["--index-file", saved.to_str().ok_or("odd path")?];
+    let saved = ["--json", "--index-file", saved.to_str().ok_or("odd path")?];
     let ask = |root: &str| home.search(&typed(Path::new(root), "sub")?, None, &saved);
-    assert_said(&ask(&given)?, 0, &[]);
+    let output = ask(&given)?;
+    assert_said(&output, 0, &[]);
+    let below: Vec<&Item> = items.iter().filter(|item| item.is_below("sub")).collect();
+    assert_rows(&given, &serde_json::from_slice(&output.stdout)?, &below, 4)?;
     for root in [&resolved, plain] {
         let words = ["has no folder", "only the root it was given"];
         assert_said(&ask(root)?, 1, &words);
