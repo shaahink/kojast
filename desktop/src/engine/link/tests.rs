@@ -1429,14 +1429,25 @@ fn the_window_does_not_wait_for_the_end_of_an_engine() -> TestResult {
 #[test]
 #[cfg(any(windows, target_os = "linux"))]
 fn an_engine_is_started_for_a_folder_that_is_named_like_an_error() -> TestResult {
-    let place = Place::with_root("like-an-error", "minutes of the protocol and notes")?;
+    is_started_in(
+        "like-an-error",
+        "minutes of the protocol and notes",
+        TO_FIND,
+    )
+}
+
+/// Starts an engine for a folder called `root`, which serves only when the window has given
+/// up, or after `waits_for`.
+#[cfg(any(windows, target_os = "linux"))]
+fn is_started_in(name: &str, root: &str, waits_for: Duration) -> TestResult {
+    let place = Place::with_root(name, root)?;
     let waits = place.folder.0.join("waits");
     std::fs::write(&waits, "")?;
     let (served, window) = std::thread::scope(|scope| {
         let window = scope.spawn(|| place.window(Connect::Auto));
         // For the window to ask before the engine serves, and to give up if it does. If it is
         // later than this, this test sees less and is right too.
-        let until = Instant::now() + TO_FIND;
+        let until = Instant::now() + waits_for;
         while !window.is_finished() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1520,4 +1531,62 @@ fn no_name_of_a_folder_makes_an_engine_one_of_another_version() {
         assert!(!look::is_of_another(&of("may not be asked")), "{name}");
         assert!(look::is_of_another(&of(words)), "{name}");
     }
+}
+
+/// Names that `{:?}` marks inside its quotation marks: with such marks of their own, and with a
+/// backslash at the end, before the mark that closes them. All have the words.
+#[cfg(target_os = "linux")]
+const MARKED: [&str; 4] = [
+    r#"a" of the protocol and b"#,
+    r#"a\" of the protocol and \"b"#,
+    r"a of the protocol and b\",
+    r#"" of the protocol and \"#,
+];
+
+/// The engine of such a folder, which the system does not let this program ask: the library
+/// names the folder and the reason.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_folder_with_marks_in_its_name_makes_no_engine_one_of_another_version() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (at, name) in MARKED.into_iter().enumerate() {
+        let place = Place::with_root(&format!("marks-{at}"), name)?;
+        place.serves_for_somebody_else()?;
+        for item in std::fs::read_dir(place.folder.0.join("s"))? {
+            let path = item?.path();
+            if path.extension().is_some_and(|ending| ending == "sock") {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000))?;
+            }
+        }
+        let why = place.window(Connect::Running).err();
+        let why = why.ok_or("it has an engine")?;
+        assert!(why.contains("may not be asked by this program"), "{why}");
+        assert!(!why.contains("of another version"), "{why}");
+    }
+    Ok(())
+}
+
+/// The words in such a name do not keep its engine from being started.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_engine_is_started_for_a_folder_with_marks_in_its_name() -> TestResult {
+    for (at, name) in MARKED.into_iter().enumerate() {
+        is_started_in(&format!("marks-start-{at}"), name, TO_FIND / 3)?;
+    }
+    Ok(())
+}
+
+/// Nor do marks in a path hide the words that are the library's own.
+#[test]
+#[cfg(target_os = "linux")]
+fn marks_in_a_name_hide_no_engine_of_another_protocol() -> TestResult {
+    for name in [r#"a" b"#, r#"a\" b"#, r#"a\\" b\"#] {
+        let place = Place::new(name)?;
+        let _held = says_of_itself(&place, r#"{"protocol":99,"version":"9.8.7"}"#)?;
+        let why = place.window(Connect::Running).err();
+        let why = why.ok_or("it has an engine")?;
+        assert!(why.starts_with("An engine of another version"), "{why}");
+    }
+    Ok(())
 }
