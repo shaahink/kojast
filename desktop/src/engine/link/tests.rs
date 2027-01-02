@@ -1097,6 +1097,9 @@ fn an_engine_that_hangs_is_ended_and_another_started_in_its_place() -> TestResul
     assert!(matches!(window.connected.engine.whose, Whose::Own { .. }));
     let note = window.connected.engine.note.unwrap_or_default();
     assert!(note.ends_with("it was ended."), "{note}");
+    // Its end is not seen by the wait, which is over by then.
+    let of_another = place.waited.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(!of_another, "the new one is said to be another window's");
     Ok(())
 }
 
