@@ -78,7 +78,7 @@ pub fn begin(
     engine: &mut Engine,
     now: Instant,
 ) -> Vec<Effect> {
-    engine.phase = Phase::Connecting;
+    (engine.phase, engine.is_anothers) = (Phase::Connecting, false);
     engine.start += 1;
     (engine.which, engine.seen, engine.no_status) = (None, None, None);
     (shown.list, shown.last) = (None, Last::default());

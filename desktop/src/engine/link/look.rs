@@ -7,21 +7,30 @@ use kojast::{Client, Why};
 
 use super::own::LOOK_AGAIN;
 use super::served::Served;
-use super::{Engine, Found, PATIENCE, Places, TO_FIND, Whose, started};
+use super::{Engine, Found, PATIENCE, Places, Start, Stopper, TO_FIND, Whose, own, started};
+use crate::args::Connect;
 use crate::format;
 use crate::platform::process::Process;
 
+/// What was found, the engine that answers, and the processes of those of Kojast's own.
+type Looked = (Found, Option<(Served, Engine)>, Vec<Process>);
+
 /// Looks for an engine that serves `root`, and for those of Kojast's own: of one that answers
 /// its process, if the record has it; else every one that was started for the folder and runs.
-/// One of these may be on its way in another window, so it is waited for a while. So is an
-/// answer: the system takes the place of an engine that was just ended away a moment later, and
-/// until then it seems to be there and does not answer.
+/// One of these may be on its way in another window: it is waited for as long as that window
+/// waits for it, and `waits` says so. An answer is waited for too: the system takes the place
+/// of an engine that was just ended away a moment later, and until then it seems to be there
+/// and does not answer. The error is for a person: one of Kojast's own did not serve in its
+/// time and is ended as its own window does it, or no engine is wanted here any more.
 pub(super) fn look_for(
-    root: &Path,
+    start: &Start,
     folder: &Path,
     places: &Places,
-) -> (Found, Option<(Served, Engine)>, Vec<Process>) {
-    let until = Instant::now() + TO_FIND;
+    stopper: &Stopper,
+    waits: &dyn Fn(),
+) -> Result<Looked, String> {
+    let root = &start.root;
+    let (mut until, mut known) = (Instant::now() + TO_FIND, Vec::new());
     loop {
         let (found, served, number) = look(root, folder);
         let record = places.record.as_deref();
@@ -43,8 +52,24 @@ pub(super) fn look_for(
             Found::Silent(_) => true,
             Found::Answers | Found::OfAnother(_) => false,
         };
+        if stopper.is_called_off() {
+            return Err("This engine is not wanted any more.".into());
+        }
+        // Each has its time from when it was first seen here, which is after its start.
+        if may_come && ours.iter().any(|one| !known.contains(one)) {
+            until = Instant::now() + places.to_serve;
+            known.clone_from(&ours);
+            waits();
+        }
         if !may_come || Instant::now() >= until {
-            return (found, served, ours);
+            if let (Found::None(_), true) = (&found, may_come) {
+                // In the words of the library, which that window gives.
+                let why = format!("no engine is running for {root:?}");
+                let ends = start.connect != Connect::Running;
+                stopper.end_each(ours.into_iter().filter(|_| ends));
+                return Err(own::no_answer(&why));
+            }
+            return Ok((found, served, ours));
         }
         std::thread::sleep(LOOK_AGAIN);
     }
