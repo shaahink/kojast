@@ -2,12 +2,16 @@
 //! sync marker, and compares the index with the disk. The changes come from
 //! `script.rs`, the judgement from `compare.rs`.
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use crate::compare::{OsListing, Verdict};
+use serde_json::json;
+
+use crate::compare::{Kind, OsListing, Tree, Verdict};
+use crate::decisions::is_below_an_unlisted_folder;
 use crate::fixture::{self, Driver, Workspace};
 use crate::script::{self, Op, Script};
 use crate::shadow::{Totals, question};
@@ -144,21 +148,31 @@ fn change_and_compare(
         watcher.limit = SHADOW_LIMIT;
     }
     // Shadow mode compares answers too.
-    let asks = |n: usize| options.shadow.as_ref().map(|_| question(options.seed, n));
+    let folder = |tree: &Driver, n: usize| {
+        let entries = tree.tree.entries.iter();
+        let folders = entries.filter(|(_, entry)| entry.kind == Kind::Folder);
+        let folders: Vec<_> = folders.map(|(path, _)| path).collect();
+        let some = n.checked_rem(folders.len()).map(|at| folders[at]);
+        some.map_or(root.clone(), |path| root.join(path))
+    };
+    let asks = |tree: &Driver, n: usize| {
+        let shadow = options.shadow.as_ref();
+        shadow.map(|_| question(options.seed, n, &folder(tree, n)))
+    };
     for (n, op) in others.iter().enumerate() {
         op.run(&mut tree, &mut outside)?;
         watcher.send("status")?;
-        asks(n).map_or(Ok(()), |question| watcher.send(&question))?;
+        asks(&tree, n).map_or(Ok(()), |question| watcher.send(&question))?;
     }
     if watcher.status_answer()?.state != "scanning" {
         return Err("the first scan was not held, so a change during it was not tested".into());
     }
     watcher.status_answer()?; // The second question was asked with the first.
-    let mut in_scan = 1;
+    let (mut in_scan, mut refused) = (1, 0);
     for _ in others {
         in_scan += usize::from(watcher.status_answer()?.state == "scanning");
         if options.shadow.is_some() {
-            watcher.found()?;
+            refused += usize::from(watcher.found_or_refused()?.is_err());
         }
     }
     println!("churn seed {}, {} changes", options.seed, script.ops.len());
@@ -170,10 +184,10 @@ fn change_and_compare(
     };
     for (n, op) in after.iter().enumerate() {
         op.run(&mut tree, &mut outside)?;
-        asks(others.len() + n).map_or(Ok(()), |question| watcher.send(&question))?;
+        asks(&tree, others.len() + n).map_or(Ok(()), |question| watcher.send(&question))?;
     }
     for _ in after.iter().filter(|_| options.shadow.is_some()) {
-        watcher.found()?;
+        refused += usize::from(watcher.found_or_refused()?.is_err());
     }
 
     let status = match watcher.settle(&mut tree)? {
@@ -194,7 +208,13 @@ fn change_and_compare(
     }
     // Before the OS tool runs (`docs/matches.md`, "Who is compared with whom").
     let dump = watcher.dump()?;
-    let (verdict, listing) = judge_dump(&tree, &dump)?;
+    let (mut verdict, listing) = judge_dump(&tree, &dump)?;
+    if options.shadow.is_some() {
+        println!("  {refused} questions named a folder that the index did not have yet");
+    }
+    if verdict == Verdict::Match {
+        verdict = ask_for_folders(&mut watcher, &tree.tree, &root)?;
+    }
     if let Some(totals) = &options.shadow {
         totals.compare(&mut watcher)?;
     }
@@ -203,6 +223,57 @@ fn change_and_compare(
         record(folder, note, options, script, &listing)?;
     }
     Ok(verdict)
+}
+
+/// At most so many are asked for in one run.
+const FOLDERS: usize = 200;
+
+/// Asks a quiet index, which is the same as the tree, for the folders of the tree, the root, and
+/// one that there never was: how many entries are below each. Only now is it known whether a
+/// folder that the index refuses is there: in the midst of the changes one can be on its way.
+fn ask_for_folders(watcher: &mut Watcher, tree: &Tree, root: &Path) -> Result<Verdict> {
+    // Without regard to case, letter by letter, as the engine finds a folder.
+    let lower = |path: &Path| -> PathBuf {
+        let path = path.to_string_lossy();
+        let path: String = path.chars().flat_map(char::to_lowercase).collect();
+        path.into()
+    };
+    let unlisted = tree.unlisted.iter().map(OsString::as_os_str).collect();
+    let listed = tree.entries.iter();
+    let listed = listed.filter(|(path, _)| !is_below_an_unlisted_folder(path, &unlisted));
+    let listed: Vec<_> = listed
+        .map(|(path, entry)| (lower(Path::new(path)), entry.kind))
+        .collect();
+    let folders = tree.entries.iter();
+    let folders = folders.filter(|(_, entry)| entry.kind == Kind::Folder);
+    let folders: Vec<_> = folders.map(|(path, _)| path.to_str()).collect();
+    let each = folders.len().div_ceil(FOLDERS).max(1);
+    let (mut there, mut not_there) = (0, 0);
+    let some = folders.into_iter().step_by(each).flatten();
+    for folder in some.chain(["", "no such folder"]) {
+        let named = lower(Path::new(folder));
+        let is_known = |(path, kind): &(PathBuf, Kind)| *path == named && *kind == Kind::Folder;
+        let is_known = folder.is_empty() || listed.iter().any(is_known);
+        let is_below = |(path, _): &&(PathBuf, Kind)| *path != named && path.starts_with(&named);
+        let below = listed.iter().filter(is_below).count() as u64;
+        let path = root.join(folder);
+        let text = format!("\"{}\"", path.to_string_lossy().replace('"', "\"\""));
+        let asked = json!({"search": text, "view": "all", "limit": 1, "problems": 1});
+        watcher.send(&asked.to_string())?;
+        let found = watcher.found_or_refused()?;
+        if found.as_ref().ok() != is_known.then_some(&below) {
+            let is_there = if is_known { "is there" } else { "is not there" };
+            println!("  WRONG below {path:?}, which {is_there}, with {below} below it: {found:?}");
+            return Ok(Verdict::ProductFault);
+        }
+        there += usize::from(is_known);
+        not_there += usize::from(!is_known);
+    }
+    println!(
+        "  below each of {there} folders is what is on the disk, and {not_there} are refused, \
+         which are not in the index"
+    );
+    Ok(Verdict::Match)
 }
 
 pub fn never_quiet(status: &str) -> Verdict {

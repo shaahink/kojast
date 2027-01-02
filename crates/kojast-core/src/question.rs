@@ -3,7 +3,7 @@
 //! them for whoever types.
 //!
 //! A text is taken apart into terms (at [`terms`]). A term is a word, which a name must hold,
-//! or something else. **Nothing else is built yet:** a folder, a word with a colon, a sign and
+//! or something else. **Only one more is built yet, a folder:** a word with a colon, a sign and
 //! a part of a path are each told apart here and refused by name, never looked for as
 //! letters. The task that builds one turns its refusal into a part of [`HowRead`].
 
@@ -13,6 +13,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::TooManyWords;
+use crate::below::regular;
 use crate::search::lower;
 
 /// How a text was read: what was looked for. A part that the text did not name is left out
@@ -21,9 +22,18 @@ use crate::search::lower;
 pub struct HowRead {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) words: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) below: Option<String>,
 }
 
 impl HowRead {
+    /// The folder below which was looked, if the text named one: its full path as the text
+    /// named it, with the system's separator and none at its end. Of the root it is the root
+    /// as the index was given it.
+    pub fn below(&self) -> Option<&str> {
+        self.below.as_deref()
+    }
+
     /// Every word the text named, in lower case as it is looked for, none twice, the longest
     /// first, counted in bytes of UTF-8: also one that stands within another and is not looked
     /// for by itself. Each stands in the name of every row, so names can be marked by this list.
@@ -68,8 +78,8 @@ pub struct NotBuilt {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
-    /// A full path: what is below that folder. Quotes do not make letters of it.
-    Below,
+    /// A full path after another. Quotes do not make letters of it.
+    SecondFolder,
     /// Anything else, with what it asks for, or nothing for a word that asks for nothing
     /// known. In quotes it is letters.
     Other(&'static str),
@@ -80,7 +90,7 @@ impl fmt::Display for NotBuilt {
         let named = shown(&self.named);
         let in_quotes = "in quotes it is looked for as letters";
         match self.what {
-            What::Below => write!(f, "below a folder is not built: {named}"),
+            What::SecondFolder => write!(f, "below several folders is not built: {named}"),
             What::Other("") => write!(f, "{named} is not built; {in_quotes}"),
             What::Other(asks) => write!(f, "{named} ({asks}) is not built; {in_quotes}"),
         }
@@ -130,20 +140,25 @@ const FORMS: [(&str, &str); 12] = [
 /// What separates the parts of a path, on any system: a text reads the same for every engine.
 const SEPARATORS: [char; 2] = ['\\', '/'];
 
-/// Reads `text`. Every term of it is a word so far, or the text is refused.
+/// Reads `text`. Every term of it is a word or the one folder, or the text is refused.
 pub(crate) fn read(text: &str) -> Result<HowRead, NotBuilt> {
-    let mut words = Vec::new();
+    let (mut words, mut below) = (Vec::new(), None);
     for (term, is_quoted) in terms(text) {
-        match not_a_word(&term, is_quoted) {
-            Some(not_built) => return Err(not_built),
-            None => words.push(lower(&term)),
+        if is_folder(&term, is_quoted) {
+            if below.replace(regular(&term)).is_some() {
+                return Err(not_built(&term, What::SecondFolder));
+            }
+        } else if let Some(not_built) = not_a_word(&term, is_quoted) {
+            return Err(not_built);
+        } else {
+            words.push(lower(&term));
         }
     }
     // All of them have to be in a name, so order and repeats change no answer. The longest
     // in bytes are first: they are likely in the fewest names.
     words.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     words.dedup();
-    Ok(HowRead { words })
+    Ok(HowRead { words, below })
 }
 
 /// The terms of a text, none empty, each with whether it stood in quotes:
@@ -187,20 +202,25 @@ fn quoted(mut rest: &str) -> (String, &str) {
     (text + rest, "")
 }
 
-/// What `term` is, if it is no word. The order is part of the rules: a full path may hold
-/// anything, and what follows a word with a colon may hold a sign.
-fn not_a_word(term: &str, is_quoted: bool) -> Option<NotBuilt> {
-    let not_built = |named: &str, what| {
-        let named = named.to_string();
-        Some(NotBuilt { named, what })
-    };
+fn not_built(named: &str, what: What) -> NotBuilt {
+    let named = named.to_string();
+    NotBuilt { named, what }
+}
+
+/// Whether `term` is a full path, which may hold anything, or a drive alone. Quotes make
+/// letters of the second only.
+fn is_folder(term: &str, is_quoted: bool) -> bool {
     let after_drive = after_drive(term);
-    let is_full_path = term.starts_with('/')
+    term.starts_with('/')
         || term.starts_with(r"\\")
-        || after_drive.is_some_and(|rest| rest.starts_with(SEPARATORS));
-    if is_full_path || (!is_quoted && after_drive == Some("")) {
-        return not_built(term, What::Below);
-    }
+        || after_drive.is_some_and(|rest| rest.starts_with(SEPARATORS))
+        || (!is_quoted && after_drive == Some(""))
+}
+
+/// What `term`, which is no folder, is if it is no word. The order is part of the rules: what
+/// follows a word with a colon may hold a sign.
+fn not_a_word(term: &str, is_quoted: bool) -> Option<NotBuilt> {
+    let not_built = |named: &str, what| Some(not_built(named, what));
     // Quotes make letters of everything else.
     if is_quoted {
         return None;
@@ -404,10 +424,10 @@ mod tests {
         Ok(())
     }
 
-    /// Rule 1 is read and not built. Quotes around a full path keep its spaces and it is
-    /// still a folder, so these words do not say that quotes would help.
+    /// Rule 1. Quotes around a full path keep its spaces and it is still a folder, so the words
+    /// that refuse a second one do not say that quotes would help.
     #[test]
-    fn a_full_path_is_a_folder_in_quotes_too_and_refused_by_name() -> TestResult {
+    fn a_full_path_is_a_folder_in_quotes_too_and_a_second_is_refused_by_name() -> TestResult {
         for text in [
             "c:\\code",
             "C:\\",
@@ -421,10 +441,16 @@ mod tests {
             "\"/srv/my dir\"",
             "\"\\\\server\\share\\my dir\"",
         ] {
-            let (named, words) = refused(&format!("{text} *.cs"))?;
-            assert_eq!(named, text.trim_matches('"'), "{text}");
+            let typed = text.trim_matches('"');
+            for text in [format!("{text} Cs"), format!("cs {text}")] {
+                let read = read(&text).map_err(|why| why.to_string())?;
+                assert_eq!(read.below(), Some(&*regular(typed)), "{text}");
+                assert_eq!(read.words(), ["cs"], "{text}");
+            }
+            let (named, words) = refused(&format!("/a {text}"))?;
+            assert_eq!(named, typed, "{text}");
             assert!(
-                words.starts_with("below a folder is not built: "),
+                words.starts_with("below several folders is not built: "),
                 "{words}"
             );
             assert!(!words.contains("quotes"), "{words}");
@@ -437,11 +463,11 @@ mod tests {
     #[test]
     fn a_refusal_escapes_the_letters_that_a_terminal_acts_on() -> TestResult {
         for (text, named) in [
-            ("/a\u{202e}b\u{1b}[31m", r"/a\u{202e}b\u{1b}[31m"),
-            ("\"c:\\x\u{202e} \u{1b}\"", r"c:\x\u{202e} \u{1b}"),
+            ("/ /a\u{202e}b\u{1b}[31m", r"/a\u{202e}b\u{1b}[31m"),
+            ("/ \"c:\\x\u{202e} \u{1b}\"", r"c:\x\u{202e} \u{1b}"),
             ("*.r\u{202e}s", r"*.r\u{202e}s"),
             ("a/\u{1b}", r"a/\u{1b}"),
-            ("c:\\it's \u{e9}", r"c:\it's"),
+            ("/ c:\\it's \u{e9}", r"c:\it's"),
         ] {
             let (_, words) = refused(text)?;
             assert!(words.contains(named), "{text:?}: {words:?}");

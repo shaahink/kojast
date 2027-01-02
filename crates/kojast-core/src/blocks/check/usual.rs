@@ -22,7 +22,7 @@ use super::super::search::tests::Many;
 use super::super::{Blocks, Limits, rows_of};
 use super::made_up::{
     Listing, Question, Style, fixed_questions, folder, made_up, some_children, some_entry,
-    some_name, some_question, some_text, varied,
+    some_folder, some_name, some_question, some_text, varied,
 };
 use super::{answer, asked_for, compare_rows, made_up};
 use crate::index::shadow;
@@ -84,11 +84,11 @@ fn compare_answer(
 ) -> Result<(), String> {
     let judge = |given: Reply, by: usize| {
         let say = |why| format!("{question:?}, {by} threads: {why}");
-        let is = (given.total, given.hidden);
-        let should = (expected.total, expected.hidden);
+        let is = (given.has_folder, given.total, given.hidden);
+        let should = (expected.has_folder, expected.total, expected.hidden);
         if is != should {
             return Err(say(format!(
-                "total and hidden are {is:?} and not {should:?}"
+                "folder, total and hidden are {is:?} and not {should:?}"
             )));
         }
         compare_rows(given.rows.into_iter(), &expected.rows).map_err(say)
@@ -574,6 +574,15 @@ fn run(seed: u64, extent: &Extent, counts: &mut Counts) -> Result<(), String> {
             compare_answer(&both.blocks, &question, &expected, &[threads], counts)
                 .map_err(context)?;
         }
+        // By numbers of its own, so that the changes stay those of the seed.
+        let of_step = &mut Random(seed << 32 | step as u64);
+        let text = some_folder(of_step, both.model.entries());
+        let question = some_question(of_step, text);
+        let expected = both.model.answer(&question.query())?;
+        compare_answer(&both.blocks, &question, &expected, &[3], counts).map_err(context)?;
+        counts.add("matches below a folder", expected.total);
+        counts.add("folders asked for and there", expected.has_folder.into());
+        counts.add("folders asked for and not", (!expected.has_folder).into());
         both.compare_looseness(is_whole, counts).map_err(context)?;
         look_up(&mut random, &both, counts).map_err(context)?;
 
@@ -772,6 +781,15 @@ fn shares_put_together_in_the_wrong_order_are_found() {
 #[test]
 fn a_listing_that_forgets_the_second_block_is_found() {
     assert_found(Fault::SecondBlockForgotten, ": listing ");
+}
+
+/// A block holds more than one folder here, and a folder fills many blocks.
+#[test]
+fn a_folder_that_ends_one_entry_early_is_found_at_the_usual_limits() {
+    assert_found(
+        Fault::FolderEndsEarly,
+        "folder, total and hidden are (true, ",
+    );
 }
 
 /// On request, see `docs/verification.md`, section 2.

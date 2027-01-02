@@ -77,18 +77,24 @@ fn say(watcher: &mut Watcher, when: &str) -> Result<Value> {
 /// Texts that match much, little and nothing, one with a quoted space, and some in the case
 /// that a name does not have, with letters that are not ASCII too. The last has a sign in
 /// quotes, which is looked for as a letter: refused, it would be an error line and no answer.
+/// `FOLDER` is a folder, in the case it has on the disk and in another.
 #[rustfmt::skip]
-const TEXTS: [&str; 12] = [
+const TEXTS: [&str; 14] = [
     "", "e", "1", "d 1", ".js", "zqxjkvbw", "\"a b\"", "READ me", "\u{e4}", "\u{c4}RGER", "\u{424}",
-    "\"!\" e",
+    "\"!\" e", "\"FOLDER\"", "\"folder\" e",
 ];
 
 /// The number of different questions for one seed.
 const QUESTIONS: usize = TEXTS.len() * 4;
 
 /// The question number `n`: every text with every order and view in turn. The number of rows
-/// goes by the seed.
-pub fn question(seed: u64, n: usize) -> String {
+/// goes by the seed. `folder` is the one that some are about.
+pub fn question(seed: u64, n: usize, folder: &Path) -> String {
+    let folder = folder.to_string_lossy();
+    let text = match TEXTS[n % TEXTS.len()] {
+        text if text.contains("FOLDER") => text.replace("FOLDER", &folder),
+        text => text.replace("folder", &folder.to_lowercase()),
+    };
     let limit = if (seed + n as u64).is_multiple_of(2) {
         100
     } else {
@@ -97,7 +103,7 @@ pub fn question(seed: u64, n: usize) -> String {
     let sort = ["path", "size"][n / TEXTS.len() % 2];
     let view = ["all", "tidy"][n / TEXTS.len() / 2 % 2];
     json!({
-        "search": TEXTS[n % TEXTS.len()],
+        "search": text,
         "sort": sort,
         "view": view,
         "limit": limit,
@@ -153,12 +159,14 @@ fn scan_and_burst(
     let mut tree = Driver::new(workspace.folder("burst")?);
     let start = Instant::now();
     let seconds = |start: Instant| start.elapsed().as_secs_f32();
+    let burst = as_typed(tree.root())?;
     let mut watcher = Watcher::start_near(kojast, root)?;
     let mut asked = 0;
     loop {
         asked += 1;
-        watcher.send(&question(0, asked))?;
-        watcher.found()?;
+        watcher.send(&question(0, asked, &burst))?;
+        // Dropped: how many, or that the folder is not listed yet.
+        let _ = watcher.found_or_refused()?;
         let status = watcher.status()?;
         if status.state != "scanning" && status.pending == 0 {
             break;
@@ -170,7 +178,7 @@ fn scan_and_burst(
     }
     println!("  the first scan took {:.1} s", seconds(start));
     say(&mut watcher, "after the scan")?;
-    ask_all(&mut watcher)?;
+    ask_all(&mut watcher, &burst)?;
 
     // Asked now and then during the burst; the answers are read after it.
     let start = Instant::now();
@@ -178,7 +186,7 @@ fn scan_and_burst(
     let mut ask = |watcher: &mut Watcher, n: usize| -> Result<()> {
         if n.is_multiple_of(IN_A_FOLDER) {
             waiting += 1;
-            watcher.send(&question(1, waiting))?;
+            watcher.send(&question(1, waiting, &burst))?;
         }
         Ok(())
     };
@@ -221,7 +229,7 @@ fn scan_and_burst(
         seconds(start)
     );
     say(&mut watcher, "after the burst")?;
-    ask_all(&mut watcher)?;
+    ask_all(&mut watcher, &burst)?;
 
     let start = Instant::now();
     let names: Vec<_> = tree.tree.entries.keys().cloned().collect();
@@ -243,7 +251,7 @@ fn scan_and_burst(
         "  the index was right {:.1} s after the first removal",
         seconds(start)
     );
-    ask_all(&mut watcher)?;
+    ask_all(&mut watcher, &burst)?;
     let totals = Totals::default();
     totals.compare(&mut watcher)?;
     println!("  compared in all: {totals}");
@@ -251,9 +259,9 @@ fn scan_and_burst(
     Ok(Verdict::Match)
 }
 
-fn ask_all(watcher: &mut Watcher) -> Result<()> {
+fn ask_all(watcher: &mut Watcher, folder: &Path) -> Result<()> {
     (0..QUESTIONS).try_for_each(|n| {
-        watcher.send(&question(0, n))?;
+        watcher.send(&question(0, n, folder))?;
         watcher.found().map(drop)
     })
 }

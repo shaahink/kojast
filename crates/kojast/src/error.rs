@@ -10,6 +10,7 @@ use kojast_core::{Misfit, Stopped, Unread};
 
 /// Why an operation as a whole failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The system refused an operation on `path`.
     Io {
@@ -35,6 +36,8 @@ pub enum Error {
     Service(String),
     /// The text of the query is not searched for.
     Query(Unread),
+    /// A saved index does not have the folder that the text names, said as an engine says it.
+    NotInIndex(crate::Refused),
     /// The search of an index in a file was not finished.
     Search(Stopped),
     /// Something was listed that the index has no place for, so it can no longer be right.
@@ -75,6 +78,7 @@ impl fmt::Display for Error {
             Error::Unsupported(what) => write!(f, "{what}"),
             Error::Service(why) => write!(f, "{why}"),
             Error::Query(why) => write!(f, "{why}"),
+            Error::NotInIndex(refused) => write!(f, "{}", refused.words()),
             Error::Search(why) => write!(f, "{why}"),
             Error::Misfit(why) => write!(f, "the index cannot hold what was listed: {why}"),
             Error::Worker(why) => write!(f, "a thread failed: {why}"),
@@ -93,6 +97,7 @@ impl std::error::Error for Error {
             | Error::Unsupported(_)
             | Error::Service(_)
             | Error::Query(_)
+            | Error::NotInIndex(_)
             | Error::Search(_)
             | Error::Misfit(_)
             | Error::Worker(_) => None,

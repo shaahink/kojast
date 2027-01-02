@@ -8,7 +8,7 @@ use kojast_core::{Hits, HowRead, Sort, Stopped, Unread, exact_path};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 
-use crate::answer::OUTPUT_BUFFER;
+use crate::answer::{OUTPUT_BUFFER, shown};
 use crate::misleading::{escaped, write_json};
 use crate::{Error, Problem, Row, View};
 
@@ -911,7 +911,12 @@ impl std::fmt::Display for Refusal {
 impl Refusal {
     /// The line that says so, with its end.
     pub fn line(&self) -> Vec<u8> {
-        format!("{}\n", error_line(&self.to_string(), self.code())).into_bytes()
+        let told = Told {
+            words: self.to_string(),
+            code: self.code(),
+            stands: None,
+        };
+        format!("{}\n", told.line()).into_bytes()
     }
 
     /// For programs. It stays when the words change.
@@ -925,14 +930,47 @@ impl Refusal {
     }
 }
 
-/// The line of an error with these words and this code, without its end.
-pub(crate) fn error_line(words: &str, code: Option<Code>) -> String {
-    let error = json!(words);
-    let code = match code {
-        Some(code) => format!(r#","code":"{}""#, code.word()),
-        None => String::new(),
+/// The error of an index of `root` that lacks the folder of a text that was `read` so.
+pub(crate) fn no_folder(root: &Path, read: &HowRead, stands: (State, Status)) -> Told {
+    let folder = shown(Path::new(read.below().unwrap_or_default())); // Dropped: it names one.
+    let how = match stands.0 {
+        State::Saved => "a saved index knows only the root it was given",
+        _ => "name a folder in full, by the root as given or as the system resolves it",
     };
-    escaped(&format!(r#"{{"error":{error}{code}}}"#)).into_owned()
+    let more = match stands.1 {
+        Status::Complete => "",
+        Status::Partial => "; the index is not whole, so the folder can still be there",
+    };
+    let root = shown(root);
+    Told {
+        words: format!("the index of {root} has no folder {folder}; {how}{more}"),
+        code: Some(Code::NotInIndex),
+        stands: Some(stands),
+    }
+}
+
+/// What the line of an error says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Told {
+    pub words: String,
+    pub code: Option<Code>,
+    /// How the index stood, as in an answer. Only with [`Code::NotInIndex`] so far.
+    pub stands: Option<(State, Status)>,
+}
+
+impl Told {
+    /// The line, without its end.
+    pub fn line(&self) -> String {
+        let error = json!(self.words);
+        let mut line = format!(r#"{{"error":{error}"#);
+        if let Some(code) = self.code {
+            line += &format!(r#","code":"{}""#, code.word());
+        }
+        if let Some((state, status)) = self.stands {
+            line += &format!(r#","state":{},"status":{}"#, json!(state), json!(status));
+        }
+        escaped(&(line + "}")).into_owned()
+    }
 }
 
 /// What kind of error an engine gave, for a program that can do something about it. The words
@@ -949,10 +987,19 @@ pub enum Code {
     /// `unsupported`: the text holds something that this engine has not built, which the
     /// words name. Asked again it is the same. In quotes its letters are looked for.
     Unsupported,
+    /// `not_in_index`: the text names a folder that the index does not have. Whether it is on
+    /// the disk is not known. The error says how the index stood: asking again can help while
+    /// it is not whole.
+    NotInIndex,
 }
 
 impl Code {
-    const ALL: [Code; 3] = [Code::TooLarge, Code::Busy, Code::Unsupported];
+    const ALL: [Code; 4] = [
+        Code::TooLarge,
+        Code::Busy,
+        Code::Unsupported,
+        Code::NotInIndex,
+    ];
 
     /// As it stands in a line.
     pub(crate) fn word(self) -> &'static str {
@@ -960,6 +1007,7 @@ impl Code {
             Code::TooLarge => "too_large",
             Code::Busy => "busy",
             Code::Unsupported => "unsupported",
+            Code::NotInIndex => "not_in_index",
         }
     }
 
@@ -970,8 +1018,8 @@ impl Code {
 }
 
 /// Why the engine could not answer, if its `line` has the field for it, whatever that holds;
-/// with the code, if the line has one that this program knows.
-pub(crate) fn refusal_in(line: &[u8]) -> Result<Option<(String, Option<Code>)>, serde_json::Error> {
+/// with the code and how the index stood, if the line has them in words that this program knows.
+pub(crate) fn refusal_in(line: &[u8]) -> Result<Option<Told>, serde_json::Error> {
     /// An `Option` alone would take a `null` for a field that is not there.
     fn there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<serde_json::Value>, D::Error> {
         Deserialize::deserialize(from).map(Some)
@@ -983,11 +1031,18 @@ pub(crate) fn refusal_in(line: &[u8]) -> Result<Option<(String, Option<Code>)>, 
         /// Of any form: a later engine may say more than a word.
         #[serde(default)]
         code: serde_json::Value,
+        #[serde(default)]
+        state: serde_json::Value,
+        #[serde(default)]
+        status: serde_json::Value,
     }
-    let Answered { error, code } = serde_json::from_slice(line)?;
-    Ok(error.map(|why| {
-        let words = why.as_str().unwrap_or("it does not say why").into();
-        (words, code.as_str().and_then(Code::of))
+    let read: Answered = serde_json::from_slice(line)?;
+    let state = State::deserialize(read.state).ok(); // Dropped: as a code that is not known.
+    let status = Status::deserialize(read.status).ok(); // Dropped: the same.
+    Ok(read.error.map(|why| Told {
+        words: why.as_str().unwrap_or("it does not say why").into(),
+        code: read.code.as_str().and_then(Code::of),
+        stands: state.zip(status),
     }))
 }
 
@@ -1161,7 +1216,7 @@ mod tests {
             br#" { "error" : "request not understood: no", "since" : 1 } "#,
         ] {
             let (said, why) = (String::from_utf8_lossy(line), refusal_in(line)?);
-            let words = why.map(|(words, _)| words);
+            let words = why.map(|told| told.words);
             assert_eq!(
                 words.as_deref(),
                 Some("request not understood: no"),
@@ -1173,6 +1228,31 @@ mod tests {
             refusal_in(br#"{"total":1,"results":[{"path":"error"}]}"#)?,
             None
         );
+        Ok(())
+    }
+
+    /// That the folder can still be there is said only of an index that is not whole.
+    #[test]
+    fn an_error_about_a_folder_is_byte_for_byte_this() -> TestResult {
+        let read = HowRead::deserialize(json!({ "below": "/srv/x\u{202e}" }))?;
+        let engine = "name a folder in full, by the root as given or as the system resolves it";
+        let saved = "a saved index knows only the root it was given";
+        let not_whole = "; the index is not whole, so the folder can still be there";
+        for (state, status, how, more) in [
+            (State::Live, Status::Complete, engine, ""),
+            (State::Scanning, Status::Partial, engine, not_whole),
+            (State::Saved, Status::Complete, saved, ""),
+            (State::Saved, Status::Partial, saved, not_whole),
+        ] {
+            let line = no_folder(Path::new("/srv"), &read, (state, status)).line();
+            let (state, status) = (json!(state), json!(status));
+            let expected = format!(
+                r#"{{"error":"the index of /srv has no folder \"/srv/x\\u{{202e}}\"; {how}{more}","code":"not_in_index","state":{state},"status":{status}}}"#
+            );
+            assert_eq!(line, expected);
+            let told = refusal_in(line.as_bytes())?.ok_or("no error")?;
+            assert_eq!(told.line(), expected);
+        }
         Ok(())
     }
 

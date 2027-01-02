@@ -261,13 +261,28 @@ impl Watcher {
     /// The next answer, which must be one to a search and not an error line, and must say
     /// how it read the text, with no word that a row's name lacks. How many entries match.
     pub fn found(&mut self) -> Result<u64> {
+        let found = self.found_or_refused()?;
+        found.map_err(|line| format!("kojast watch lacks a folder that is there: {line}").into())
+    }
+
+    /// The same, but the text can name a folder that the index does not have: then the line that
+    /// says so. That is right for a folder that is not on the disk, and while a change can still
+    /// be on its way, be the index whole or not: it has what the feed has delivered, and no more
+    /// (`docs/decisions.md`, K54). Who takes it for right must know which of these it is.
+    pub fn found_or_refused(&mut self) -> Result<std::result::Result<u64, String>> {
         let text = self.answer()?;
         let answer: Value = serde_json::from_str(&text)?;
+        if answer["code"] == "not_in_index" {
+            return match (&answer["state"], &answer["status"]) {
+                (Value::String(_), Value::String(_)) => Ok(Err(text)),
+                _ => Err(format!("kojast watch does not say how it stands: {text}").into()),
+            };
+        }
         let total = answer["total"].as_u64();
         let total = total.ok_or_else(|| format!("kojast watch gave no answer: {text}"))?;
         match misread(&answer) {
             Some(wrong) => Err(format!("kojast watch {wrong}: {text}").into()),
-            None => Ok(total),
+            None => Ok(Ok(total)),
         }
     }
 
@@ -379,7 +394,7 @@ impl Drop for Watcher {
 }
 
 /// What is wrong with the `read` of an answer to a search: it is missing, or it names a word
-/// that does not stand in the name of a row. A client marks names by these words, so every
+/// that does not stand in the name of a row, or a folder that a row is not below. A client marks names by these words, so every
 /// search of churn and of shadow mode is held to it. Lower case is made letter by letter, as
 /// the engine does it. A name that is not Unicode is no text in JSON and is passed over.
 fn misread(answer: &Value) -> Option<String> {
@@ -387,8 +402,19 @@ fn misread(answer: &Value) -> Option<String> {
     if !answer["read"].is_object() {
         return Some("does not say how it read the text".into());
     }
-    let words = answer["read"]["words"].as_array()?;
+    let (none, root) = (Vec::new(), answer["root"].as_str().unwrap_or_default());
+    let words = answer["read"]["words"].as_array().unwrap_or(&none);
+    let below = answer["read"]["below"].as_str().map(lower);
     for row in answer["results"].as_array()? {
+        if let (Some(below), Some(path)) = (&below, row["path"].as_str()) {
+            let path = lower(&Path::new(root).join(path).to_string_lossy());
+            let is_below = Path::new(&path).starts_with(below) && path != *below;
+            if !is_below {
+                return Some(format!(
+                    "names the folder {below}, and {path} is not below it"
+                ));
+            }
+        }
         let name = row["path"]
             .as_str()
             .and_then(|path| Path::new(path).file_name());
@@ -418,6 +444,12 @@ mod tests {
         };
         let words = |words: &[&str]| answer(serde_json::json!({ "words": words }));
         assert_eq!(misread(&words(&["readme", "e", ".md"])), None);
+        let below = |folder: &str| {
+            let row = serde_json::json!({"path": Path::new("d").join("x")});
+            serde_json::json!({"root": "/r", "read": {"below": folder}, "results": [row]})
+        };
+        assert_eq!(misread(&below("/R/D")), None);
+        assert!(misread(&below("/r/x")).is_some_and(|why| why.contains("not below it")));
         assert_eq!(misread(&answer(serde_json::json!({}))), None);
         for wrong in [words(&["ReadMe"]), words(&["e", "d/"]), words(&["x"])] {
             assert!(
@@ -478,6 +510,22 @@ mod tests {
         assert_eq!(found("readme"), Ok(1));
         let wrong = found("x").err().ok_or("it was found")?;
         assert!(wrong.contains("names the word \"x\""), "{wrong}");
+        Ok(())
+    }
+
+    /// The questions of churn and of shadow mode are about folders that are on the disk. An
+    /// engine that refuses one, and says that it has everything, has lost it; taken for an answer
+    /// with no rows, that would be seen by nobody.
+    #[test]
+    fn a_folder_that_a_whole_index_refuses_is_not_taken_for_found() -> Result<()> {
+        let (output, _out) = std::io::pipe()?;
+        let mut held = held(output, thread::spawn(|| Ok(())))?;
+        let words = r#""error":"the index of /r has no folder /r/d","code":"not_in_index""#;
+        let line = format!(r#"{{{words},"state":"live","status":"complete"}}"#);
+        held.lines.send(Ok(line))?;
+        let found = held.watcher.found().map_err(|e| e.to_string());
+        let wrong = found.err().ok_or("it was taken for found")?;
+        assert!(wrong.contains("not_in_index"), "{wrong}");
         Ok(())
     }
 

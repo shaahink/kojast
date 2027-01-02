@@ -7,9 +7,9 @@ use std::sync::Arc;
 use memchr::memmem::Finder;
 use serde::{Deserialize, Serialize};
 
-use crate::View;
 use crate::question::{self, HowRead, Unread};
 use crate::words::looked_for;
+use crate::{Roots, View};
 
 /// What a search asks for.
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +62,8 @@ pub enum Stopped {
     Asked,
     /// A thread did not finish its share. An answer without it would be wrong.
     ShareLost,
+    /// The index has no folder of the name that the text has.
+    NotInIndex,
 }
 
 impl fmt::Display for Stopped {
@@ -69,6 +71,7 @@ impl fmt::Display for Stopped {
         f.write_str(match self {
             Stopped::Asked => "the search was stopped",
             Stopped::ShareLost => "a thread did not finish its part of the search",
+            Stopped::NotInIndex => "the index has no such folder",
         })
     }
 }
@@ -116,6 +119,9 @@ pub struct Wanted {
     /// The most rows.
     pub(crate) most: usize,
     pub(crate) view: View,
+    /// The names in lower case that lead from the root to the folder to look below, none for
+    /// the root. `None` if that folder cannot be in the index.
+    pub(crate) below: Option<Vec<String>>,
 }
 
 impl Wanted {
@@ -127,6 +133,9 @@ impl Wanted {
     ///
     /// Case is ignored letter by letter in any script; accents still count. A part of
     /// a name that is not valid Unicode can only be matched by the text around it.
+    ///
+    /// A folder that the text names is not in any index before [`Wanted::within`] has said
+    /// where the root is.
     pub fn new(query: &Query) -> Result<Self, Unread> {
         let read = question::read(query.text).map_err(Unread::NotBuilt)?;
         let words = looked_for(&read.words)?;
@@ -134,6 +143,7 @@ impl Wanted {
         Ok(Wanted {
             finders: words.iter().map(ready).collect(),
             words,
+            below: read.below.is_none().then(Vec::new),
             read,
             sort: query.sort,
             most: match query.limit {
@@ -142,6 +152,18 @@ impl Wanted {
             },
             view: query.view,
         })
+    }
+
+    /// For an index of the root with these spellings: finds the folder of the text below it.
+    #[must_use]
+    pub fn within(mut self, roots: &Roots) -> Self {
+        if let Some(folder) = &mut self.read.below {
+            self.below = roots.names_to(folder);
+            if self.below.as_ref().is_some_and(Vec::is_empty) {
+                *folder = roots.given().into();
+            }
+        }
+        self
     }
 
     /// How the text was read, for the answer.
