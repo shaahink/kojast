@@ -55,12 +55,15 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
         a full path in QUERY (C:\\dir, /dir, '\"/my dir\"') is a folder: only what is below
         it is listed; it is told by DIR as the index was given it or, by an engine, as the
         system resolves it, and one that the index does not have is an error
+        ext:rs or 'ext:mp3;flac' finds files whose name ends so, '*.rs' folders too;
+        audio: zip: doc: exe: image: video: find the files with the endings of that kind;
+        file: finds files alone and folder: folders alone
         not built, and refused by name so that none is looked for as letters by chance:
-        the signs | ! < > * ?, a word with a colon (ext:rs, regex:x), a part of
+        the signs | ! < > * ?, any other word with a colon (size:1mb, regex:x), a part of
         a path (src/main) and a second folder; in double quotes each but the last is
         plain letters
-        after the rows it says how QUERY was read: every word that it looked for, and
-        below which folder
+        after the rows it says how QUERY was read: every word that it looked for, which
+        endings and kind it kept to, and below which folder
         put -- before a QUERY that starts with a dash
         --json prints the engine's own line, whose field read says how QUERY was read;
         an error of the engine is then also one line of JSON on the error output, with

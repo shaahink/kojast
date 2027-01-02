@@ -31,6 +31,8 @@ pub enum Fault {
     SecondBlockForgotten,
     /// What is below a folder ends one entry early.
     FolderEndsEarly,
+    /// An ending is taken for one wherever in a name it stands.
+    EndingAnywhere,
 }
 
 thread_local! {
@@ -42,6 +44,10 @@ thread_local! {
     static LOOKS: Cell<usize> = const { Cell::new(0) };
     /// How often this thread has gone over the depths of a block for the end of a folder.
     static WALKS: Cell<usize> = const { Cell::new(0) };
+    /// How many names this thread has compared with the endings of a search.
+    static COMPARED: Cell<usize> = const { Cell::new(0) };
+    /// How many paths this thread has built for rows.
+    static PATHS: Cell<usize> = const { Cell::new(0) };
 }
 
 pub fn is_on(fault: Fault) -> bool {
@@ -54,6 +60,21 @@ pub fn count_look() {
 
 pub fn count_walk() {
     WALKS.set(WALKS.get() + 1);
+}
+
+pub fn count_compared() {
+    COMPARED.set(COMPARED.get() + 1);
+}
+
+pub fn count_path() {
+    PATHS.set(PATHS.get() + 1);
+}
+
+/// How many names `run` compared with endings, and how many paths it built.
+pub fn compared_and_paths(run: impl FnOnce()) -> (usize, usize) {
+    let before = (COMPARED.get(), PATHS.get());
+    run();
+    (COMPARED.get() - before.0, PATHS.get() - before.1)
 }
 
 /// How many walks over the depths of a block `run` took.

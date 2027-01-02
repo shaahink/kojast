@@ -215,6 +215,13 @@ fn change_and_compare(
     if verdict == Verdict::Match {
         verdict = ask_for_folders(&mut watcher, &tree.tree, &root)?;
     }
+    if verdict == Verdict::Match {
+        verdict = ask_for_forms(&tree.tree, |text| {
+            let asked = json!({"search": text, "view": "all", "limit": 100, "problems": 1});
+            watcher.send(&asked.to_string())?;
+            watcher.found()
+        })?;
+    }
     if let Some(totals) = &options.shadow {
         totals.compare(&mut watcher)?;
     }
@@ -273,6 +280,74 @@ fn ask_for_folders(watcher: &mut Watcher, tree: &Tree, root: &Path) -> Result<Ve
         "  below each of {there} folders is what is on the disk, and {not_there} are refused, \
          which are not in the index"
     );
+    Ok(Verdict::Match)
+}
+
+/// Whether an entry with this name, in lower case, and this kind is asked for.
+type IsAskedFor = fn(&str, Kind) -> bool;
+
+/// Texts that ask for an ending or a kind, each with what it means, said here once more and not
+/// taken from Kojast. Among them are endings that the tree has only in part (`tx` of `.TXT`),
+/// only on folders (`git`) and only without a dot (`me`), which must find nothing.
+const FORMS: [(&str, IsAskedFor); 11] = [
+    ("ext:txt", |name, kind| {
+        kind == Kind::File && name.ends_with(".txt")
+    }),
+    ("ext:toml;.TXT", |name, kind| {
+        kind == Kind::File && (name.ends_with(".txt") || name.ends_with(".toml"))
+    }),
+    ("ext:tx", |name, kind| {
+        kind == Kind::File && name.ends_with(".tx")
+    }),
+    ("ext:tom;tx", |name, kind| {
+        kind == Kind::File && (name.ends_with(".tom") || name.ends_with(".tx"))
+    }),
+    ("ext:git", |name, kind| {
+        kind == Kind::File && name.ends_with(".git")
+    }),
+    ("ext:me", |name, kind| {
+        kind == Kind::File && name.ends_with(".me")
+    }),
+    ("*.Git", |name, _| name.ends_with(".git")),
+    ("audio:", |name, kind| {
+        kind == Kind::File && name.ends_with(".mp3")
+    }),
+    ("folder:", |_, kind| kind == Kind::Folder),
+    ("file:", |_, kind| kind == Kind::File),
+    ("folder: e", |name, kind| {
+        kind == Kind::Folder && name.contains('e')
+    }),
+];
+
+/// Asks a quiet index, which is the same as the tree, for each of [`FORMS`]: how many entries
+/// there are. What the map and the blocks both take wrongly is no difference between the two, so
+/// shadow mode does not see it; this does.
+fn ask_for_forms(tree: &Tree, mut ask: impl FnMut(&str) -> Result<u64>) -> Result<Verdict> {
+    let unlisted = tree.unlisted.iter().map(OsString::as_os_str).collect();
+    let listed = tree.entries.iter();
+    let listed = listed.filter(|(path, _)| !is_below_an_unlisted_folder(path, &unlisted));
+    let listed: Vec<(String, Kind)> = listed
+        .map(|(path, entry)| {
+            let name = Path::new(path).file_name().unwrap_or_default();
+            let name = name.to_string_lossy();
+            (
+                name.chars().flat_map(char::to_lowercase).collect(),
+                entry.kind,
+            )
+        })
+        .collect();
+    let mut said = Vec::new();
+    for (text, is_asked_for) in FORMS {
+        let is_it = |(name, kind): &&(String, Kind)| is_asked_for(name, *kind);
+        let wanted = listed.iter().filter(is_it).count() as u64;
+        let found = ask(text)?;
+        if found != wanted {
+            println!("  WRONG for {text:?}: {found} are found and {wanted} are on the disk");
+            return Ok(Verdict::ProductFault);
+        }
+        said.push(format!("{text} {wanted}"));
+    }
+    println!("  as many as on the disk: {}", said.join(", "));
     Ok(Verdict::Match)
 }
 
@@ -390,13 +465,66 @@ fn said_by(program: &str, args: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
-    use crate::compare::Kind;
+    use crate::compare::Expected;
     use crate::fixture::system_path;
     use crate::watcher::{LIMIT, PAUSE, Status};
     use std::collections::BTreeSet;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Names and kinds as in the trees of churn. `/` ends a folder.
+    fn tree_of(names: &[&str]) -> Tree {
+        let mut tree = Tree::default();
+        for name in names {
+            let (path, kind) = match name.strip_suffix('/') {
+                Some(folder) => (folder, Kind::Folder),
+                None => (*name, Kind::File),
+            };
+            let entry = Expected {
+                kind,
+                size: None,
+                modified: None,
+                exempt: None,
+            };
+            tree.entries.insert(system_path(path), entry);
+        }
+        tree
+    }
+
+    /// The two engines that forget what an ending is, and one that is wrong by one entry in a
+    /// single answer, whichever it is. Each has to be seen, and every form to be asked.
+    #[test]
+    fn an_engine_that_takes_a_form_wrongly_is_seen() -> Result<()> {
+        let names = [
+            "Read Me/",
+            "Read Me/.git/",
+            "Read Me/Read Me.TXT",
+            "f0",
+            "Cargo.toml",
+        ];
+        let tree = tree_of(&names);
+        let right = [1, 2, 0, 0, 0, 0, 1, 0, 2, 3, 1];
+        let place = |text: &str| FORMS.iter().position(|(form, _)| *form == text);
+        let place = |text: &str| place(text).ok_or("another text");
+        let mut asked = 0;
+        let verdict = ask_for_forms(&tree, |text| {
+            asked += 1;
+            Ok(right[place(text)?])
+        })?;
+        assert_eq!((verdict, asked), (Verdict::Match, FORMS.len()));
+        for (wrong, (form, _)) in FORMS.iter().enumerate() {
+            let verdict = ask_for_forms(&tree, |text| {
+                let at = place(text)?;
+                Ok(right[at] + u64::from(at == wrong))
+            })?;
+            assert_eq!(verdict, Verdict::ProductFault, "{form}");
+        }
+        // Matches the ending anywhere: right for the whole endings, wrong for a part of one.
+        let anywhere = [1, 2, 1, 2, 0, 0, 1, 0, 2, 3, 1];
+        let verdict = ask_for_forms(&tree, |text| Ok(anywhere[place(text)?]))?;
+        assert_eq!(verdict, Verdict::ProductFault);
+        Ok(())
+    }
 
     struct Live {
         tree: Driver,

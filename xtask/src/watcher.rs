@@ -394,7 +394,8 @@ impl Drop for Watcher {
 }
 
 /// What is wrong with the `read` of an answer to a search: it is missing, or it names a word
-/// that does not stand in the name of a row, or a folder that a row is not below. A client marks names by these words, so every
+/// that does not stand in the name of a row, a folder that a row is not below, or an ending or a
+/// kind that a row does not have. A client marks names by these words, so every
 /// search of churn and of shadow mode is held to it. Lower case is made letter by letter, as
 /// the engine does it. A name that is not Unicode is no text in JSON and is passed over.
 fn misread(answer: &Value) -> Option<String> {
@@ -405,6 +406,11 @@ fn misread(answer: &Value) -> Option<String> {
     let (none, root) = (Vec::new(), answer["root"].as_str().unwrap_or_default());
     let words = answer["read"]["words"].as_array().unwrap_or(&none);
     let below = answer["read"]["below"].as_str().map(lower);
+    let endings = answer["read"]["endings"].as_array();
+    let name_ends = answer["read"]["name_ends"].as_str();
+    // Endings are of files alone.
+    let kind = answer["read"]["kind"].as_str();
+    let kinds = [kind, endings.map(|_| "file")];
     for row in answer["results"].as_array()? {
         if let (Some(below), Some(path)) = (&below, row["path"].as_str()) {
             let path = lower(&Path::new(root).join(path).to_string_lossy());
@@ -414,6 +420,9 @@ fn misread(answer: &Value) -> Option<String> {
                     "names the folder {below}, and {path} is not below it"
                 ));
             }
+        }
+        if let Some(kind) = kinds.iter().flatten().find(|kind| row["kind"] != **kind) {
+            return Some(format!("asks for the kind {kind}, which {row} is not"));
         }
         let name = row["path"]
             .as_str()
@@ -425,6 +434,17 @@ fn misread(answer: &Value) -> Option<String> {
         if let Some(word) = words.iter().find(|word| !is_in_it(word)) {
             return Some(format!(
                 "names the word {word}, which {} lacks",
+                row["path"]
+            ));
+        }
+        let ends_so = |ending: &Value| {
+            let ending = ending.as_str();
+            ending.is_some_and(|ending| name.ends_with(&format!(".{ending}")))
+        };
+        let is_one = endings.is_none_or(|endings| endings.iter().any(ends_so));
+        if !is_one || !name_ends.is_none_or(|end| name.ends_with(end)) {
+            return Some(format!(
+                "names an ending that {} does not have",
                 row["path"]
             ));
         }
@@ -459,6 +479,38 @@ mod tests {
         }
         let none = serde_json::json!({"total": 0, "results": []});
         assert!(misread(&none).is_some_and(|why| why.contains("does not say")));
+    }
+
+    /// Each part of `read` that a row does not keep to, by itself.
+    #[test]
+    fn an_ending_or_a_kind_of_read_that_a_row_does_not_have_is_seen() {
+        let answer = |read: Value| {
+            let rows = serde_json::json!([
+                {"path": "d/Main.RS", "kind": "file"},
+                {"path": {"bytes": [255]}, "kind": "file"},
+            ]);
+            serde_json::json!({"total": 2, "read": read, "results": rows})
+        };
+        for right in [
+            serde_json::json!({"endings": ["c", "rs"]}),
+            serde_json::json!({"name_ends": ".rs", "kind": "file"}),
+        ] {
+            assert_eq!(misread(&answer(right.clone())), None, "{right}");
+        }
+        for (wrong, why) in [
+            (serde_json::json!({"endings": ["r", "main"]}), "an ending"),
+            (serde_json::json!({"endings": []}), "an ending"),
+            (serde_json::json!({"name_ends": ".r"}), "an ending"),
+            (serde_json::json!({"kind": "folder"}), "the kind folder"),
+        ] {
+            let said = misread(&answer(wrong.clone()));
+            assert!(said.is_some_and(|said| said.contains(why)), "{wrong}");
+        }
+        let folder = serde_json::json!({
+            "read": {"endings": ["rs"]}, "results": [{"path": "a.rs", "kind": "folder"}],
+        });
+        let said = misread(&folder);
+        assert!(said.is_some_and(|said| said.contains("the kind file")));
     }
 
     /// The engine ends where it is when it has found a difference. If the half line were passed on,

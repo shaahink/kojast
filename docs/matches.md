@@ -93,13 +93,13 @@ The text of a question is read by one parser, in the engine, for every client (`
 
 **Words.** A term is a word unless a rule below makes it something else. An entry matches if its name, not its folder, contains every word, in any order, ignoring case. `read.words` has every word in lower case, the longest first, counted in bytes of UTF-8, and none twice, also one that stands within another and is not looked for by itself (`e readme`). Each of them stands in the name of every row, so a client marks names by this list and takes no text apart. More than 64 words, not counting those within another, are refused.
 
-**What is no word is refused by name and never looked for as letters.** The error has the `code` `unsupported`. Nothing but words and a folder is built so far (2027-01-02, DK-E2b): the forms that the design takes are told apart from the rest, so that the task which builds one turns its refusal into an answer and into a part of `read`. The rules are tried in this order:
+**What is no word is refused by name and never looked for as letters.** The error has the `code` `unsupported`. Words, a folder, endings and kinds are built so far (2027-01-02, DK-E3): the other forms that the design takes are told apart from the rest, so that the task which builds one turns its refusal into an answer and into a part of `read`. The rules are tried in this order:
 
 | A term that | Is | Today |
 |---|---|---|
 | begins as a full path: with `/`, with two backslashes, or with a letter of `a` to `z` in either case, a colon and a separator; and, without quotes, that is such a letter and a colon alone (`c:`) | a folder: what is below it. Quotes keep its spaces, and it is still a folder | built, see below; a second one in the same text is refused: "below several folders is not built" |
-| without quotes, begins with a letter, goes on with letters, digits or hyphens, and then has a colon | a word with a colon. The design takes `ext:`, `file:`, `folder:`, `size:`, `dm:`, `sort:` and the kinds `audio:`, `zip:`, `doc:`, `exe:`, `image:`, `video:` | refused and named, whatever the word: `ext:`, `regex:`, `nosuchword:`. No list of the words that other programs know is kept |
-| without quotes, is `*.` and an ending that has no sign and no separator | names that end so | refused by that name |
+| without quotes, begins with a letter, goes on with letters, digits or hyphens, and then has a colon | a word with a colon. The design takes `ext:`, `file:`, `folder:`, `size:`, `dm:`, `sort:` and the kinds `audio:`, `zip:`, `doc:`, `exe:`, `image:`, `video:` | `ext:`, `file:`, `folder:` and the kinds are built, see below. Any other is refused and named, whatever the word: `size:`, `regex:`, `nosuchword:`. No list of the words that other programs know is kept |
+| without quotes, is `*.` and an ending that has no sign and no separator | names that end so | built, see below |
 | without quotes, holds one of the signs `!`, `*`, `?`, `<`, `>` or the upright bar | "not", any letters, any letter, a group, "or" | refused; the first sign of the term is named |
 | without quotes, holds a backslash or `/` and is no full path (`src/main`) | a part of a path | refused |
 
@@ -110,9 +110,34 @@ The text of a question is read by one parser, in the engine, for every client (`
 - **A folder that the index does not have is an error and never an empty answer:** "the index of ROOT has no folder X", with the `code` `not_in_index`. That is also said of a file, and of a folder outside the root. Whether it is on the disk the engine does not know. The error has the index's `state` and `status` as an answer has them: while the `status` is `partial`, as during the first scan or beside a folder that was refused, the folder can still be there, and asking again can help. A saved index says the same of itself: whether the walk that made it could read everything.
 - **The `status` of an answer stays that of the whole index:** it can say `partial` for a problem elsewhere.
 
+**Endings.** An ending is what a name has after a dot, to its end. Case is ignored as for words.
+
+| A text | Finds | `read` |
+|---|---|---|
+| `ext:rs` | files whose name ends in `.rs`, and no folder, link or other entry | `"endings":["rs"]` |
+| `ext:mp3;flac` | files that end in one of them | `"endings":["flac","mp3"]` |
+| `*.rs` | every entry whose name ends in `.rs`, a folder as well as a file | `"name_ends":".rs"` |
+| `audio:` and the other kinds | what `ext:` with the whole table below finds | `"endings":[...]`, the whole table |
+| `file:`, `folder:` | files alone, folders alone; a link is neither | `"kind":"file"`, `"kind":"folder"` |
+
+- **A dot, or a star and a dot, before an ending is passed over:** `ext:.rs` and `ext:*.rs` are `ext:rs`. `read.endings` has each ending once, in lower case, without the dot and in order.
+- **Only the end of the name counts:** `main.rs.bak`, `main.rsx` and `mainrs` do not end in `.rs`. A name that is nothing else (`.rs`) does, and `y.tar.gz` ends in `gz` and in `tar.gz`.
+- **Each part narrows the rest:** `song audio: /srv/music` finds what holds `song`, is an audio file and is below that folder. So `folder: ext:rs` is allowed and finds nothing, and `folder: *.rs` finds folders named so.
+- **`read` says what the text asked for:** of `ext:rs` it names no `kind`, though every row is a file. None of these parts is in `read.words`, so a client marks an ending by `endings` or `name_ends`.
+- **What is typed otherwise is refused, and the error says what to write:** `ext:` without an ending, also within a list (`ext:mp3;`); a sign or a separator in one (`ext:mp*`); something right behind the colon of a kind (`folder:src`, for which it is `folder: src`); a second term of endings (`ext:mp3 ext:flac`, `audio: *.mp3`), since no name ends in both and `ext:mp3;flac` is what is meant; `file:` or `folder:` a second time.
+
+| Kind | Endings (`crates/kojast-core/src/kinds.rs`) |
+|---|---|
+| `audio:` | aac, aif, aiff, amr, ape, au, flac, m4a, m4b, mid, midi, mka, mp2, mp3, oga, ogg, opus, wav, wma |
+| `doc:` | csv, doc, docm, docx, dot, dotx, epub, odp, ods, odt, pdf, potx, pps, ppsx, ppt, pptm, pptx, rtf, xls, xlsb, xlsm, xlsx |
+| `exe:` | appimage, bat, cmd, com, exe, msi, msix, msp, scr |
+| `image:` | avif, bmp, cr2, dng, gif, heic, heif, ico, jfif, jpeg, jpg, jxl, nef, png, psd, svg, tga, tif, tiff, webp |
+| `video:` | 3gp, asf, avi, flv, m2ts, m4v, mkv, mov, mp4, mpeg, mpg, mts, ogv, vob, webm, wmv |
+| `zip:` | 7z, arj, bz2, cab, gz, jar, lz, lz4, lzh, lzma, rar, tar, tbz2, tgz, txz, xz, z, zip, zst |
+
 Of all the rules:
 
-- **Because of the order,** what follows a word with a colon may hold a sign: `size:>1mb` names `size:`, and `regex:a|b` names `regex:`.
+- **Because of the order,** what follows a word with a colon may hold a sign: `size:>1mb` names `size:`, and `regex:a|b` names `regex:`. Behind `ext:` a sign is refused with the whole term.
 - **A colon alone makes no rule.** `12:30`, `a_b:c` and `.ext:rs` are words: no word of letters, digits and hyphens stands before the colon from the start of the term. A letter is one of any script.
 - **In quotes each of these is plain letters,** so a name that holds a sign is found: `"!important"`, `"a|b"`, `"ext:rs"`, `"*.txt"`. The one exception is a full path, which quotes do not make letters.
 - **A refusal shows what was typed, with some letters escaped,** the same as in the line `read as:`. Those are what a terminal acts on or does not show (`\u{1b}`, `\u{202e}`), and also some that it does show: a mark that stands on another letter, so an accent typed as a letter of its own (`/e\u{301}`) or a vowel mark of Thai, and a space of another kind than the ordinary one. A backslash and a double quote stay as they were typed, where `read as:` writes `\\` and `\"`. The search itself takes every letter as it was typed.
