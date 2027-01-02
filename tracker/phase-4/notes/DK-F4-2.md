@@ -1,7 +1,7 @@
 ```
 task:     DK-F4-2
-status:   doing: the red run is to be read before the repair is pushed
-gated:    not yet   red: a7c4213 (branch `task/dk-f4-2-red`, pull request 257), hosted run 53298955557, the same six red on Linux and on Windows
+status:   doing: a second reader comes before the full gate
+gated:    not yet   red: a7c4213 (branch `task/dk-f4-2-red`, pull request 257), hosted run 53298955556 (`desktop`), the same six red on Linux and on Windows
 gate:     not yet
 lines:    product none; window +62 -156 outside tests, by `git diff --numstat origin/phase-4...HEAD -- desktop/src` without the files of tests; the line to stop at is 150
 closes:   #214; of #228 points 1 and 2
@@ -25,7 +25,7 @@ differs:  nothing yet. Left of the row: DK-F4-3 (#221, and #228, point 4)
 - `begin()` is called by the engine's thread before it lets go of the engine before, and no more by `connect`. A stop does not wait for that engine's end now, so it can come before `connect`, whose `begin()` would have wiped it out.
 - `no_engine_is_seen_unnoted_while_nobody_holds_the_record` stopped the window by the lock that `settle` held. It would have stayed green and seen nothing. A look at a made-up engine holds the lock there now.
 
-**The red tests,** green with the repair on Windows:
+**The red tests,** green with the repair on both systems:
 
 | Of | Test | Red with |
 |---|---|---|
@@ -36,7 +36,15 @@ differs:  nothing yet. Left of the row: DK-F4-3 (#221, and #228, point 4)
 | #228, 1 | `an_engine_is_started_for_a_folder_that_is_named_like_an_error` | "The engine is of another version: no engine is running for ..." |
 | #228, 1 | `an_engine_that_is_not_understood_is_not_called_one_of_another_version` | "An engine of another version serves ..." |
 
-The 8 seconds of the first two are made up by the tests' own helper, which gave every status a count of the window's, for an engine of somebody else too.
+**Marks in a name.** A name can hold what `{:?}` marks: a quotation mark (on Linux), a backslash, also as its last sign. The rule of `is_of_another` was right about them; the tests came after it, on Linux only, each run against the old rule and against the new one without its handling of the marks:
+
+| Test | The old rule | Marks not handled |
+|---|---|---|
+| `a_folder_with_marks_in_its_name_makes_no_engine_one_of_another_version` | red | red |
+| `an_engine_is_started_for_a_folder_with_marks_in_its_name` | red | green |
+| `marks_in_a_name_hide_no_engine_of_another_protocol` | green | red |
+
+The 8 seconds of the first two red tests are made up by the tests' own helper, which gave every status a count of the window's, for an engine of somebody else too.
 
 **Written with the repair.** Each fault was planted alone, on Windows, and seen:
 
@@ -50,7 +58,9 @@ The 8 seconds of the first two are made up by the tests' own helper, which gave 
 | What stands between quotation marks is looked at | the same, and `an_engine_that_is_not_understood_is_not_called_one_of_another_version` |
 | No engine is ever of another protocol | `an_engine_of_another_protocol_is_known_by_the_words_of_the_library`, and one more |
 
-**Not verified:** the repair was run on Windows only so far. Nothing was seen in a real window. The other faults of DK-F4's tables were not planted again; their tests are green.
+**Repeats.** The tests of `engine::link` ran 20 times in a row, green on Windows (52 tests) and in the Linux container (57).
+
+**Not verified:** nothing was seen in a real window. The other faults of DK-F4's tables were not planted again; their tests are green.
 
 ## Changelog
 - L-DK-F4-2-1, Changed: "First scan took" in the index panel is the engine's own figure, for every engine (#214).
@@ -63,7 +73,7 @@ The 8 seconds of the first two are made up by the tests' own helper, which gave 
 | K-DK-F4-2-3 | 2027-01-02, by the run; rule: simpler | An engine of another protocol is known by the library's words outside quotation marks | It needs no change of the library | To wait for a kind of its own | `desktop/src/engine/link/look.rs` |
 
 ## Findings
-| X-DK-F4-2-1 | DK-F4-2 | On Linux `Process::end` starts the system's `kill` and waits for it, and `Stopper::end` does so under its lock, on the window's thread too. It is the wait for `kill` and not for the engine; by reading, not timed | left: said here |
+| X-DK-F4-2-1 | DK-F4-2 | On Linux `Process::end` starts the system's `kill` and waits for it, and `Stopper::end` does so under its lock, on the window's thread too. It is the wait for `kill` and not for the engine; by reading, not timed (`end` in `desktop/src/platform/process/unix.rs`, called from `Held::end` in `desktop/src/engine/link/stopper.rs`) | left: an issue of its own, which the run files |
 
 ## Bugs for GitHub
 none
