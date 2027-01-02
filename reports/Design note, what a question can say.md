@@ -13,13 +13,13 @@ N1 of phase four (`tracker/phase-4/plan.md`, section 9). 2027-01-01, on `phase-4
 **The answer** gets one field, `read`: how the engine took the text.
 
 ```
-"read": { "words": ["report"], "below": "work\\2026", "endings": ["pdf"], "kind": "file",
+"read": { "words": ["report"], "below": "C:\\work\\2026", "endings": ["pdf"], "kind": "file",
           "size": [104857600, null], "modified": [1798761600, null],
           "sort": "modified", "descending": true }
 ```
 
 - `words`: every word the text named, split and lowered as the engine does it, also one that stands within another (`e readme`) and need not be looked for. Each stands in every row's name, so a client marks names by this list and takes no text apart.
-- `below`: the folder, as the index writes it. Bounds are numbers, bytes and seconds since 1970: what was applied, not what was typed.
+- `below`: the folder in full, as the text named it, with the system's separator and none at its end; for the root, the root as it was given. (Changed 2027-01-02 to what is built, K-DK-C4-1-2: this note had said "as the index writes it", a path relative to the root.) Bounds are numbers, bytes and seconds since 1970: what was applied, not what was typed.
 - `sort`, `descending`: the order that was applied. `sort:` in the text beats the request's fields, so a client shows the order from `read`, not the one it asked for.
 - A part the text did not name is left out. `kojast search` prints `read` for people and passes it on with `--json`.
 

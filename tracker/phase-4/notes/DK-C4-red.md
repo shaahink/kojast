@@ -11,6 +11,10 @@ in no other. Linux, in the container (only `--test serve --test watch`): 23 new 
 Seen green with temporary tests, taken out before the commit: the harness itself (words, the
 order by size, a refusal, a saved index made by hand), and an engine over a refused folder on Linux.
 
+A second red commit, on top of DK-C4-1, for two findings of its check-point reader: both tests in
+`tests/forms/below.rs` whose names begin with `a_saved_index_`, and in `xtask/src/watcher.rs`
+`a_folder_that_a_whole_index_refuses_is_not_taken_for_found`. DK-C4-1 makes them green.
+
 ## For the builders of the later forms
 
 What the design note leaves open and the red tests ran into. Points 1 to 5 were about DK-E2b and
