@@ -9,7 +9,7 @@
 //! | Rows of the list | `results.list` | 100,000 | `query::MOST_ROWS`: more are never asked for |
 //! | Timings of the last searches | `results.figures` | 200 | `figures::REMEMBERED`: the oldest is forgotten |
 //! | Words of the search, to mark them | `results.words` | as many as the text has | each answer replaces them |
-//! | Refusals of a search | `results.refused` | 1 | each takes the place of the one before |
+//! | How the last question for rows ended | `results.last` | 1 | each takes the place of the one before |
 //! | Notes in the bar at the bottom | `screen.note` | 1 | each takes the place of the one before |
 //! | Starts of an engine that ended | `engine.starts` | 5 | `model/engine::MOST_STARTS`: after them it is not started again by itself |
 //! | Folders that engines serve | `engine.served` | as many as there are engines | asked for once |
@@ -26,7 +26,7 @@ pub mod search;
 pub mod settings;
 
 pub use engine::{Engine, Health, Phase, Restarts};
-pub use results::{Results, Scroll};
+pub use results::{Last, Results, Scroll};
 pub use screen::{NOTE_STAYS, Screen};
 pub use search::Search;
 pub use settings::Settings;

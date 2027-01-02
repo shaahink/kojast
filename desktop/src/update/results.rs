@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::engine::{List, Wish};
 use crate::format;
 use crate::message::{Act, Effect, Move};
-use crate::model::{Results, Screen, Scroll, Search};
+use crate::model::{Last, Results, Screen, Scroll, Search};
 use crate::query;
 
 /// How near the end of the loaded rows the view must come for more to be asked for.
@@ -146,9 +146,9 @@ pub fn rows_in_view(
     let is_near = last_in_view.is_some_and(|last| last + NEAR_THE_END >= held);
     let can = sought.is_answered_by(list)
         && query::more_rows(held, list.limit, list.total as usize).is_some();
-    if !(is_near && can && shown.no_more.is_none()) || shown.more_wished == Some(list.serial) {
+    if !(is_near && can) || shown.has_wished_more() {
         return Vec::new();
     }
-    shown.more_wished = Some(list.serial);
+    shown.last = Last::MoreWished;
     vec![Effect::Ask(Wish::More)]
 }
