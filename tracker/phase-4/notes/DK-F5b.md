@@ -1,38 +1,63 @@
 ```
 task:     DK-F5b
-status:   in progress: the red tests are written, no repair yet
-gated:    none yet   red: 80eebec (branch `task/dk-f5b-red`, pull request 245), hosted run 53260008598, red in the seven tests named below and in no other
+status:   in progress: the repair is green locally and not pushed; it waits for the orchestrator's word
+gated:    none yet   red: 80eebec and efaa303 (branch `task/dk-f5b-red`, pull request 245), hosted runs 53260008598 and 53260790945, red in the eight tests named below and in no other
 gate:     none yet
-lines:    product none; window 0 so far (expected 150); tests +186 -2
-closes:   #226 (when the repair is in)
-differs:  nothing yet
+lines:    product none; window +166 -104 (expected 150), README +4 -2; tests +433 -71
+closes:   #226, #202; of #201 its first three boxes
+differs:  one `cargo fmt` ran outside `tools/slot.ps1`; it built nothing
 ```
 
-**What is done.** Seven tests at the end of `desktop/src/view/tests.rs`, on the branch `task/dk-f5b-red`, which is never merged. News is given to the update by hand and the drawn texts are read. They name none of the five values, so the repair can take those away. If the news itself gets another form (below), the lines that make that news change with it, and nothing that is asserted.
+**What was done.** How the last question for rows ended is one value, `results.last` (`Last` in `desktop/src/model/results.rs`): `Answered`, `MoreWished`, `NoMore(why)`, `Refused(tried, refusal)` or `Unanswered(tried, why)`. It is replaced whole when a question ends, and by a start; while a question is on its way the end of the one before holds, so that no line comes and goes with every key. Only the wish for the next rows takes its place at once.
 
-| Of #226 | Test |
+| Before | Now |
 |---|---|
-| 1, first search | `a_first_search_without_an_answer_is_still_said_after_a_status` |
-| 1, next rows | `next_rows_without_an_answer_are_still_said_after_a_status` |
-| 2, another folder | `that_there_are_no_more_rows_is_not_said_of_another_folder` |
-| 2, `busy` and a renewal | `that_there_are_no_more_rows_is_not_said_of_another_text` |
-| its first comment, 1 | `a_late_list_does_not_leave_the_line_of_the_folder_before` |
-| 3 | `a_refusal_of_an_earlier_search_does_not_end_the_waiting_for_this_one` |
-| 4 | `nothing_is_said_of_a_list_while_an_engine_starts` |
+| `refused` | `Last::Refused` |
+| `unanswered`, of a search | `Last::Unanswered` |
+| `unanswered`, of a status | `engine.no_status`, which a status clears, and only that (or another engine, or none) |
+| `is_left` | gone: read from `Last::Unanswered` and the list (`tried()`) |
+| `no_more` | `Last::NoMore` |
+| `more_wished` | `Last::MoreWished`, and after it the cause in `tried` (`has_wished_more()`) |
 
-**What is next.** The orchestrator reads the hosted run of the red commit. Then the repair, on `task/dk-f5b`: `refused`, `unanswered`, `is_left`, `no_more` and `more_wished` become one value, how the last question ended, replaced whole with every question.
+`News::Refused` and `News::Unanswered` carry what was asked and why (`Tried`), and a failed status is news of its own, `NoStatus`. A refusal or a missing answer of another search than the one in the box is dropped.
 
-**To know before the repair.**
+**The tests that were red first,** on both systems:
 
-- `News::Unanswered` is told both of a search (`engine/fetch.rs`) and of a status (`engine/status.rs`), and carries neither which of the two nor the search. So the update cannot keep the two failures apart, nor see that a search without an answer was an earlier one (the second half of finding 3), until the news says so. That half has no red test: with today's news the two cases are the same message.
-- `News::Refused` carries the text and not the view and the order: a late refusal of the same text in another view looks like one of this search.
-- `what_the_processes_did_is_worked_out_between_two_statuses` (`update/tests.rs`) holds that a status takes away the line of a status that failed. That stays true.
+| Of | Test |
+|---|---|
+| #226, 1, first search | `a_first_search_without_an_answer_is_still_said_after_a_status` |
+| #226, 1, next rows | `next_rows_without_an_answer_are_still_said_after_a_status` |
+| #226, 2, another folder | `that_there_are_no_more_rows_is_not_said_of_another_folder` |
+| #226, 2, `busy` and a renewal | `that_there_are_no_more_rows_is_not_said_of_another_text` |
+| #226, its first comment, 1 | `a_late_list_does_not_leave_the_line_of_the_folder_before` |
+| #226, 3 | `a_refusal_of_an_earlier_search_does_not_end_the_waiting_for_this_one` |
+| #226, 4 | `nothing_is_said_of_a_list_while_an_engine_starts` |
+| #202 | `a_list_of_another_search_is_read_from_its_top_whatever_asked_for_it` (`update/tests.rs`) |
+
+**Seen green only** (written with the repair; the news they use did not exist before). Without the repair none was seen red. The builder planted three faults at once in `update/news.rs`, and the four tests of the views were red with them; for the reader to plant again, one by one:
+
+| Test | The line it guards |
+|---|---|
+| `an_earlier_search_without_an_answer_does_not_end_the_waiting_for_this_one` (#226, 3, the second half) | `if !sought.is_for(&tried.asked)` in `take` |
+| `a_refusal_in_the_view_before_does_not_end_the_waiting` | the same |
+| `a_status_without_an_answer_is_not_taken_for_a_search_without_one` | that `status` leaves `shown.last` alone |
+| `that_there_are_no_more_rows_is_still_said_of_the_same_list_renewed` | `if !matches!(shown.last, Last::NoMore(_))` in `list` |
+| `a_question_without_an_answer_is_told_for_what_it_was` (the thread, `engine/tests.rs`) | `tried` in `engine/fetch.rs`, `NoStatus` in `engine/status.rs`; no fault was planted; 20 times green in a row on Windows |
+
+**Older tests.** Those that made the news or read the five values now name the new forms; each asks for the same. One had its made-up data changed: `a_renewed_list_keeps_the_picked_row_by_its_path` gave the renewed list another order than the one on the screen, which is another search since #202; now only its rows are turned round.
+
+**Of #201 there stay** its last four boxes: that the rows are not renewed is said only in a hover; F5 after a search stopped for time; the help and the README on signs; a first search refused as `busy`.
+
+**What is next.** The push on the orchestrator's word, the hosted runs, the second reader.
 
 ## Changelog
-none yet
+- L-DK-F5b-1, Fixed: The window goes on saying that a search got no answer until one comes, and no longer says "No more rows" of another search or folder (#226).
+- L-DK-F5b-2, Fixed: A list of another search is shown from its top, also when it comes late, by F5 or by itself (#202).
 
 ## Decisions
-none yet
+| K-DK-F5b-1 | 2027-01-02, by the run; rule: simpler | How the last question ended holds until the next one ends, not until it is asked | The lines under the box would come and go with every key | To empty it with each question | `desktop/src/model/results.rs` |
+| K-DK-F5b-2 | 2027-01-02, by the run; rule: honest | "No more rows" stays when the same list is made again | The index changes often, and the question would be refused each time | To clear it with every list | `desktop/src/update/news.rs` |
+| K-DK-F5b-3 | 2027-01-02, by the run; rule: honest | A late refusal of an earlier search is not shown | The newer one is still waited for, and is the one in the box | To show it and go on waiting | `desktop/src/update/news.rs` |
 
 ## Findings
 none yet
