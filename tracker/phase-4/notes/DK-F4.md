@@ -1,11 +1,11 @@
 ```
 task:     DK-F4
 status:   doing: the repair of the second reader's finding waits for its second look, then the full gate
-gated:    not yet   red: b12b4a0 (branch `task/dk-f4-red`, pull request 250), hosted run 53269596813, red in nine on Linux and seven on Windows; second round 7e6db69, hosted run 53278290974, red in five on both
+gated:    not yet   red: b12b4a0 (branch `task/dk-f4-red`, pull request 250), hosted run 53269596813, red in nine on Linux and seven on Windows; second round 7e6db69, hosted run 53278290974, red in five on both; third round dc672c1, hosted run 53287393646, red in one on both
 gate:     not yet
-lines:    product none; window +402 -153 outside tests (the line to stop at was raised from 300 to 410 by the run), of which 54 moved from `link.rs` to `look.rs`, 48 of them unchanged, since `link.rs` would have had over 400; README +16 -7; the stand-in engine 53
-closes:   #218; point 1 of #191; point 3 of #228
-differs:  #228, point 3, came in, since it is the same lines as #218; and point 1 of #191, without which two starts at once could not both be right. What is left of the row is DK-F4-2 (#214, and #228, points 1 and 2) and DK-F4-3 (#221, and #228, point 4)
+lines:    product none; window +413 -160 outside tests, by `git diff --numstat origin/phase-4...HEAD -- desktop/src` without the files of tests (`tests.rs`); the line to stop at was raised by the run from 300 to 410 and then to 415. The +402 -153 of the second round left out the 7 lines each way that `started.rs` changed in its own tests. Of the added, 54 moved from `link.rs` to `look.rs`, 48 of them unchanged, since `link.rs` would have had over 400; README +16 -7; the stand-in engine 53
+closes:   #218
+differs:  point 3 of #228 came in, since it is the same lines as #218, and point 1 of #191, without which two starts at once could not both be right: both points are repaired here, and the two issues stay open for the rest. What is left of the row is DK-F4-2 (#214, and #228, points 1 and 2) and DK-F4-3 (#221, and #228, point 4)
 ```
 
 **What was done.** Whose an engine is, is told by the number of its process, which it names in its status: it is Kojast's own if `engines.json` has a living process with that number (`look_for` in `desktop/src/engine/link/look.rs`). Before, any engine that answered was Kojast's own if some living process was noted for the folder.
@@ -21,12 +21,19 @@ differs:  #228, point 3, came in, since it is the same lines as #218; and point 
 
 **What follows from noting an engine at once:** another window can find it in the record while nobody serves the folder yet. At `c2bb6a0` such a window waited 3 seconds and then ended it, though its own window gives it 20: with an engine that needed 9 seconds the first window had none (the second reader's finding 1). Now there is one number for both, `TO_SERVE` in `link.rs`:
 
-- The second window waits as long as the one that started the engine, counted from when it first sees the entry, and the page says that it waits for another window's engine (`News::Waits`). The wait is on the engine's thread, so the window draws on. Another folder or Quit ends it at once (`is_called_off` in `stopper.rs`).
+- The second window waits as long as the one that started the engine, counted from when it first sees the entry, and the page says that it waits for another window's engine (`News::Waits(true)`). Once that one has ended, or this window starts one of its own, the thread says so too (`News::Waits(false)`), and the page speaks of no other window. The wait is on the engine's thread, so the window draws on. Another folder or Quit ends it at once (`is_called_off` in `stopper.rs`).
 - If the engine serves, it is used. If its process ends, the window starts one of its own.
 - When the time is up it does as the window that started it: it ends the engine, starts none and says the same sentence. With `--connect running` it ends nothing. What it ends is only a process that the record names for this folder by number and beginning.
-- One that holds the folder's place and cannot be asked is ended after the same time, and another is started.
+- One that holds the folder's place and cannot be asked is ended too when its time is up, and another is started.
 
-Two costs are known: an engine of Kojast's own that hangs is replaced by a new window after 20 seconds and not after 3; and where the window that started an engine gives up first, a second one that waited starts its own and can wait 20 seconds more.
+Known costs, all in the README:
+
+- An engine of Kojast's own that hangs and holds its place is ended after 26 seconds at the most, and not after 3: the time begins after the first question, which takes up to 3 seconds, and is looked at only between questions. The second reader saw 24.2 seconds on both systems.
+- Where the window that started an engine gives up first, a second one that waited starts its own and can wait 20 seconds more; the first then looks once more, and can wait as long again for the second's.
+- An entry that appears during the wait has its own time.
+- Closing the window, not Quit, during the wait takes up to 3 seconds: the window waits so long for its thread, and does not call the wait off before.
+
+**No window waits without end for entries that appear** (by reading). An entry appears only when a window starts an engine, and a window does so only where it sees no living entry of the folder. So each new entry costs a window that waited, or that came at the same moment, its place in the queue: it gives up after its time, and a first start that failed is not tried again by itself. One after an engine that ended is, five times in ten minutes, and five starts with their waits are over within that time. The wait is as long as there are windows that start, 20 seconds for each, and only hands or scripts that start ever new windows could go on with it.
 
 The record can name two engines of one folder for a moment; only one of them can serve.
 
@@ -75,11 +82,30 @@ The record can name two engines of one folder for a moment; only one of them can
 | `connect` does not end what it replaces | `an_engine_that_hangs_is_ended_and_another_started_in_its_place` |
 | The lock is let go before the process is started | `no_engine_is_seen_unnoted_while_nobody_holds_the_record` |
 | Another folder or Quit does not end the wait | `a_wait_for_anothers_engine_ends_when_the_window_wants_it_no_more` |
-| What is ended is told by the number alone, or is of any folder | `when_the_time_is_up_only_a_process_that_the_record_names_is_ended` |
+| What is ended is of any folder (`living` does not look at the folder's name) | `when_the_time_is_up_only_a_process_that_the_record_names_is_ended`, and one more |
 
-Seen green only: `a_wait_for_an_engine_on_its_way_is_told_before_its_end` (`engine/tests.rs`), `that_another_windows_engine_is_waited_for_is_kept_until_the_next_start` (`update/tests.rs`), `the_page_says_that_another_windows_engine_is_waited_for` (`view/tests.rs`), and `that_the_engine_was_not_started_by_this_window_is_said_where_one_was_wanted` (`desktop/src/view/tests.rs`).
+**"Told by the number alone", planted twice,** since the second reader could not repeat what this file said. Both change `is_of` in `started.rs` to compare only the number (`now.is_some_and(|now| now.id == self.process)`):
 
-**The tests start** `desktop/examples/stand_in.rs`, the library's engine as a process of its own that serves in the test's folder. `cargo test` builds it; with the name of a test, or with `--bin`, cargo does not: `cargo build --examples` first. The tests of `engine::link` ran 20 times in a row at the end of the second round, green on Windows and in the Linux container.
+- That alone: seen by `a_record_whose_process_started_at_another_time_is_not_ours`, `what_was_started_is_found_again_by_its_folder` and `the_engines_that_are_left_are_ended_and_no_other_process`; not by `when_the_time_is_up_only_a_process_that_the_record_names_is_ended`, since the end compares the beginning a second time. So it is as the reader says.
+- That, and `all_living` hands on the process that has the number now in place of the recorded one, so that the second comparison has nothing to compare: seen by those three and by `when_the_time_is_up_only_a_process_that_the_record_names_is_ended`. This is what I had planted in the second round, and had not said.
+
+**The third round.** The second reader's second look: the page went on naming another window's engine while the window waited for its own. Red first on both systems (`dc672c1`): `the_page_speaks_of_no_other_window_once_this_one_has_started_its_own_engine`. Each fault planted alone, on Windows, and seen; none of the tests needs luck with the time, each has a second or more between right and wrong:
+
+| Fault | Seen by |
+|---|---|
+| A start of its own after another's that hung is not told | `an_engine_that_hangs_is_ended_and_another_started_in_its_place` |
+| The end of another's engine during the wait is not told | `that_another_windows_engine_has_ended_is_told_during_the_wait` |
+| `begin()` does not take the call-off back | `a_stop_is_for_the_start_before_and_quit_for_every_one` |
+| `begin()` does not look at Quit | the same |
+| The starter's own time halved | `the_window_that_started_an_engine_and_a_second_wait_for_it_as_long` |
+| The second window's time tripled | the same |
+| An engine that holds its place and is noted gets 3 seconds | `an_engine_that_cannot_be_asked_has_its_time_only_if_it_is_noted` |
+| One that nobody noted gets 20 seconds | the same |
+| A later entry gets no time of its own | `an_engine_that_is_noted_during_the_wait_has_its_own_time` |
+
+Seen green only by me, and each red for a fault of its own by the second reader: `a_wait_for_an_engine_on_its_way_is_told_before_its_end` (`engine/tests.rs`), `that_another_windows_engine_is_waited_for_is_kept_until_the_next_start` (`update/tests.rs`), `the_page_says_that_another_windows_engine_is_waited_for` (`view/tests.rs`), and `that_the_engine_was_not_started_by_this_window_is_said_where_one_was_wanted` (`desktop/src/view/tests.rs`).
+
+**The tests start** `desktop/examples/stand_in.rs`, the library's engine as a process of its own that serves in the test's folder. `cargo test` builds it; with the name of a test, or with `--bin`, cargo does not: `cargo build --examples` first. The tests of `engine::link` ran 20 times in a row at the end of the second and of the third round, green on Windows and in the Linux container.
 
 **A slip.** In the second round I ran a script `red2.py` from the temp folder that the agents share, which was another's: my own had not been written. It stopped at its first check and changed nothing in this worktree. I also wrote a `red2.ps1` there and moved it away; if another agent had a file of that name, it is gone. My scripts have a folder of their own since.
 
@@ -97,7 +123,7 @@ Seen green only: `a_wait_for_an_engine_on_its_way_is_told_before_its_end` (`engi
 | K-DK-F4-4 | 2027-01-02, by the run; rule: simpler | Of two windows without a record that start at once the second has no engine, and the page says so | Without a record nobody can know whose an engine is | To use the first's as somebody else's | `desktop/README.md` |
 | K-DK-F4-5 | 2027-01-02, by the run; rule: honest | Whose an engine is comes from the process number in its status; an engine is noted right after its start, and a start that failed takes away only its own entry | A window can be ended from outside at any moment | To note it after its first answer | `desktop/src/engine/link/look.rs` |
 | K-DK-F4-6 | 2027-01-02, by the run; rule: honest | No window ends a noted engine of Kojast's own that runs and does not serve yet before the time its own window gives it; one number for both, 20 seconds; then it does and says what that window does | An engine that its own window waits for was ended by another, and a window was left without one | 3 seconds, as at `c2bb6a0` | `desktop/src/engine/link.rs` |
-| K-DK-F4-7 | 2027-01-02, by the run; rule: honest | The page says what is waited for, another folder or Quit ends the wait, and the line to stop at is raised to 410 lines for it | A wait that nothing can end would hold the engine's thread for up to 20 seconds | The rule alone, in some 60 lines | `desktop/src/engine/link/look.rs` |
+| K-DK-F4-7 | 2027-01-02, by the run; rule: honest | The page says what is waited for, another folder or Quit ends the wait, and the line to stop at is raised to 410 lines for it, and to 415 for the third round | A wait that nothing can end would hold the engine's thread for up to 20 seconds | The rule alone, in some 60 lines | `desktop/src/engine/link/look.rs` |
 
 ## Findings
 | X-DK-F4-1 | DK-F4 | An engine that was just ended seems for a moment to hold its place and not to answer, on Windows and on Linux; "Start the engine again" on one of an earlier window could fail by it. Older than this task | repaired in this task |
