@@ -1577,7 +1577,7 @@ fn is_dropped(news: News) -> TestResult {
     assert_eq!((&engine.phase, &engine.which), (&Phase::Connecting, &None));
     assert!(engine.seen.is_none() && engine.health.before.is_none());
     assert!(shown.list.is_none(), "rows of the folder before");
-    assert_eq!(shown.last, Last::Answered);
+    assert_eq!((&shown.last, &engine.no_status), (&Last::Answered, &None));
     assert_eq!(shown.waiting.since, Some(now));
     assert_eq!(model.changes_at(), None);
     Ok(())
@@ -1621,6 +1621,11 @@ fn that_the_folder_before_has_no_more_rows_is_dropped() -> TestResult {
 #[test]
 fn a_question_unanswered_in_the_folder_before_is_dropped() -> TestResult {
     is_dropped(News::Unanswered(tried("", Cause::Key), "made up".into()))
+}
+
+#[test]
+fn a_status_that_failed_in_the_folder_before_is_dropped() -> TestResult {
+    is_dropped(News::NoStatus("made up".into()))
 }
 
 #[test]
@@ -1752,6 +1757,27 @@ fn a_list_of_another_search_is_read_from_its_top_whatever_asked_for_it() -> Test
                 "\"{next}\" after \"rep\", {cause:?}: (shown from its top, the picked row)"
             );
         }
+    }
+    Ok(())
+}
+
+/// The same text in another view or another order is another search.
+#[test]
+fn a_list_in_another_view_or_order_is_read_from_its_top() -> TestResult {
+    let now = Instant::now();
+    let by_size = Order {
+        by: By::Size,
+        descending: true,
+    };
+    for (view, order) in [(View::Tidy, Order::USUAL), (View::All, by_size)] {
+        let mut model = with_rows(5)?;
+        update(&mut model, Message::RowsInView(Some(4)), now);
+        update(&mut model, Message::Picked(3), now);
+        let mut list = list_of("", 5, 5)?;
+        (list.cause, list.asked.view, list.asked.order) = (Cause::Renewed, view, order);
+        update(&mut model, Message::News(1, News::List(list)), now);
+        let shown = &model.results;
+        assert_eq!((shown.picked, shown.scroll.to_top), (None, true));
     }
     Ok(())
 }
