@@ -1206,3 +1206,112 @@ fn the_page_says_that_another_windows_engine_is_waited_for() {
     let said = drawn(&egui::Context::default(), &model).0;
     assert!(said.contains(finds) && !said.contains(waits), "{said}");
 }
+
+/// A window with the panel open, whose engine is `whose` and says of its first scan what
+/// `scan` adds to its status, in `state`.
+fn with_a_scan(whose: Whose, state: &str, scan: &str) -> Result<Model, String> {
+    let mut model = model();
+    let engine = Engine {
+        root: "made up".into(),
+        whose,
+        note: None,
+        version: None,
+        protocol: None,
+    };
+    told(&mut model, News::Engine(engine));
+    let trust = trust(true).replace("\"live\"", &format!("\"{state}\""));
+    let status = format!(r#"{{{trust},"entries":16,"marker":null,"events":3,"lost":0{scan}}}"#);
+    let seen = seen_from(&status, Usage::default())?;
+    told(&mut model, News::Status(seen));
+    model.screen.is_panel_open = true;
+    Ok(model)
+}
+
+/// What the panel says beside "First scan took".
+fn first_scan_took(model: &Model) -> Result<String, &'static str> {
+    let said = texts_of(model);
+    let mut lines = said.lines().skip_while(|line| *line != "First scan took");
+    Ok(lines.nth(1).ok_or("the panel has no such line")?.into())
+}
+
+/// Issue 214. Whoever started the engine: each says itself how long its first scan took.
+#[test]
+fn the_time_of_the_first_scan_is_the_engines_own_figure() -> TestResult {
+    let own = Whose::Own {
+        program: "kojast".into(),
+        process: 42,
+        stays: true,
+    };
+    for whose in [own, Whose::Earlier { process: 42 }, Whose::Served] {
+        let model = with_a_scan(whose.clone(), "live", r#","scan_ms":4321"#)?;
+        assert_eq!(first_scan_took(&model)?, "4.32 s", "{whose:?}");
+    }
+    Ok(())
+}
+
+/// While the scan runs the engine gives no time for it, and one from before it had the figure
+/// gives none at all. Then the panel has none either.
+#[test]
+fn no_time_of_the_first_scan_is_shown_that_the_engine_does_not_give() -> TestResult {
+    let own = || Whose::Own {
+        program: "kojast".into(),
+        process: 42,
+        stays: true,
+    };
+    let runs = first_scan_took(&with_a_scan(own(), "scanning", "")?)?;
+    assert_eq!(runs, "not over");
+    for state in ["behind", "degraded", "live", "saved"] {
+        let said = first_scan_took(&with_a_scan(own(), state, "")?)?;
+        assert_eq!(said, "the engine does not say it", "{state}");
+    }
+    Ok(())
+}
+
+/// What is drawn while the pointer rests on the value beside `name`.
+fn drawn_on_hover(model: &Model, name: &str) -> Result<String, &'static str> {
+    let ctx = egui::Context::default();
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let (mut pointer, mut texts) = (None, Vec::new());
+    for frame in 1..=6 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1180.0, 3000.0),
+            )),
+            time: Some(f64::from(frame)),
+            events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| super::draw(model, ui, &mut Vec::new()));
+        output.textures_delta.clear();
+        texts.clear();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                if text.galley.text() == name {
+                    // Its value begins after the name's own room.
+                    let at = text.visual_bounding_rect().left_center();
+                    pointer = Some(at + egui::vec2(146.0, 0.0));
+                }
+                texts.push(text.galley.text().to_string());
+            }
+        }
+    }
+    pointer.ok_or("the name is not drawn")?;
+    Ok(texts.join("\n"))
+}
+
+/// The figure is the engine's, so the hover does not explain a count of the window's.
+#[test]
+fn the_hover_says_that_the_time_of_the_first_scan_is_from_the_engine() -> TestResult {
+    let model = with_a_scan(Whose::Served, "live", r#","scan_ms":4321"#)?;
+    let said = drawn_on_hover(&model, "First scan took")?;
+    assert!(
+        !said.contains("Measured by this window, of its own"),
+        "{said}"
+    );
+    assert!(said.contains("in the engine's answer to status"), "{said}");
+    Ok(())
+}
