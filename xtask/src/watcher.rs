@@ -502,6 +502,22 @@ mod tests {
         Ok(())
     }
 
+    /// The questions of churn and of shadow mode are about folders that are on the disk. An
+    /// engine that refuses one, and says that it has everything, has lost it; taken for an answer
+    /// with no rows, that would be seen by nobody.
+    #[test]
+    fn a_folder_that_a_whole_index_refuses_is_not_taken_for_found() -> Result<()> {
+        let (output, _out) = std::io::pipe()?;
+        let mut held = held(output, thread::spawn(|| Ok(())))?;
+        let words = r#""error":"the index of /r has no folder /r/d","code":"not_in_index""#;
+        let line = format!(r#"{{{words},"state":"live","status":"complete"}}"#);
+        held.lines.send(Ok(line))?;
+        let found = held.watcher.found().map_err(|e| e.to_string());
+        let wrong = found.err().ok_or("it was taken for found")?;
+        assert!(wrong.contains("not_in_index"), "{wrong}");
+        Ok(())
+    }
+
     /// The program lists its first folder when it has written its first line. Whoever makes the
     /// changes must go on then, or none of them falls into the first scan.
     #[test]
