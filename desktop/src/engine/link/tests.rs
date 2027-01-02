@@ -4,6 +4,8 @@
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use kojast::Why;
+
 use super::*;
 use crate::settings::tests::Folder;
 
@@ -273,6 +275,11 @@ impl Window {
 #[cfg(any(windows, target_os = "linux"))]
 impl Place {
     fn new(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_root(name, "root")
+    }
+
+    /// The same, whose folder to search has this name.
+    fn with_root(name: &str, root: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let folder = Folder::new(name)?;
         // The library serves only in a folder that nobody else can enter.
         #[cfg(unix)]
@@ -280,7 +287,7 @@ impl Place {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
         }
-        let (root, record) = (folder.0.join("root"), folder.0.join("engines.json"));
+        let (root, record) = (folder.0.join(root), folder.0.join("engines.json"));
         std::fs::create_dir(&root)?;
         let places = Places {
             service: Ok(folder.0.join("s")),
@@ -1414,4 +1421,103 @@ fn the_window_does_not_wait_for_the_end_of_an_engine() -> TestResult {
     is_waited_for.map_err(|_| "nobody waits for the engine")?;
     has_gone_on.map_err(|_| "the window waits until the engine has ended")?;
     Ok(())
+}
+
+/// Issue 228, point 1. What the library says of an engine of another protocol, and of a folder
+/// for which no engine runs yet, names the folder. This one is called as the words by which
+/// the first is known.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_is_started_for_a_folder_that_is_named_like_an_error() -> TestResult {
+    let place = Place::with_root("like-an-error", "minutes of the protocol and notes")?;
+    let waits = place.folder.0.join("waits");
+    std::fs::write(&waits, "")?;
+    let (served, window) = std::thread::scope(|scope| {
+        let window = scope.spawn(|| place.window(Connect::Auto));
+        // For the window to ask before the engine serves, and to give up if it does. If it is
+        // later than this, this test sees less and is right too.
+        let until = Instant::now() + TO_FIND;
+        while !window.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (std::fs::remove_file(&waits), window.join())
+    });
+    served?;
+    let mut window = window.map_err(|_| "the start went down")??;
+    window.asks()?.ok_or("it does not name its process")?;
+    Ok(())
+}
+
+/// Ends an engine of `place`, writes `text` into the file it has left and holds that, as one
+/// does that says so.
+#[cfg(any(windows, target_os = "linux"))]
+fn says_of_itself(place: &Place, text: &str) -> Result<std::fs::File, Box<dyn std::error::Error>> {
+    // Not by a window, which the words could keep from starting one.
+    let real = Process::of(place.serves_for_somebody_else()?)?.ok_or("it has gone")?;
+    real.end()?;
+    has_ended(&real);
+    let in_place = std::fs::read_dir(place.folder.0.join("s"))?;
+    let file = in_place
+        .filter_map(|item| Some(item.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|ending| ending == "engine"));
+    let file = file.ok_or("the engine has left no file")?;
+    // The system lets go of an engine's files a moment after its end.
+    let until = Instant::now() + TO_SEE_ITS_END;
+    while let Err(e) = std::fs::write(&file, text) {
+        if Instant::now() >= until {
+            return Err(e.into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    holds_the_place(place)
+}
+
+/// The same in the first look: an engine that cannot be asked for another reason, where the
+/// path that the library names with the reason has the words.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_is_not_understood_is_not_called_one_of_another_version() -> TestResult {
+    let place = Place::new("a of the protocol and b")?;
+    let _held = says_of_itself(&place, &format!(r#"{{"protocol":{}}}"#, kojast::PROTOCOL))?;
+    let why = place.window(Connect::Running).err();
+    let why = why.ok_or("it has an engine")?;
+    assert!(why.contains("is not understood"), "{why}");
+    assert!(!why.contains("of another version"), "{why}");
+    Ok(())
+}
+
+/// One that is of another protocol is known as that, by the library's own words, whatever its
+/// folder and the file that it holds are called.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_of_another_protocol_is_known_by_the_words_of_the_library() -> TestResult {
+    let place = Place::with_root(
+        "c of the protocol and d",
+        "minutes of the protocol and notes",
+    )?;
+    let _held = says_of_itself(&place, r#"{"protocol":99,"version":"9.8.7"}"#)?;
+    let why = place.window(Connect::Running).err();
+    let why = why.ok_or("it has an engine")?;
+    assert!(why.starts_with("An engine of another version"), "{why}");
+    assert!(
+        why.contains("version 99 ") && why.contains("9.8.7"),
+        "{why}"
+    );
+    Ok(())
+}
+
+/// A name can have quotation marks and, on Linux, backslashes before them.
+#[test]
+fn no_name_of_a_folder_makes_an_engine_one_of_another_version() {
+    let words = "speaks version 3 of the protocol and is kojast 9";
+    for name in [
+        words.to_string(),
+        format!("a\" {words} \"b"),
+        format!("a\\\" {words} \\\"b"),
+        format!("{words}\\"),
+    ] {
+        let of = |rest: &str| Why::Failed(format!("the engine of {name:?} {rest}"));
+        assert!(!look::is_of_another(&of("may not be asked")), "{name}");
+        assert!(look::is_of_another(&of(words)), "{name}");
+    }
 }

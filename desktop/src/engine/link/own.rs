@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use kojast::{Answered, Client, Report};
 
-use super::look::OF_ANOTHER;
+use super::look::is_of_another;
 use super::stopper::{Held, Stopper};
 use crate::format;
 use crate::process::Probe;
@@ -123,7 +123,9 @@ impl Own {
     ) -> Result<Answered<Report>, String> {
         let until = Instant::now() + most;
         loop {
-            let why = match client.status(1).and_then(|said| Ok((said.read()?, said))) {
+            let asked = client.status(1).and_then(|said| Ok((said.read()?, said)));
+            let is_of_another = asked.as_ref().is_err_and(|why| is_of_another(why.why()));
+            let why = match asked {
                 Ok((report, said)) if report.process() == Some(id) => return Ok(said),
                 // This one is then about to end, and says so.
                 Ok((report, _)) => match report.process() {
@@ -135,7 +137,7 @@ impl Own {
             if self.has_ended() {
                 return Err(self.ended(&why));
             }
-            if why.contains(OF_ANOTHER) {
+            if is_of_another {
                 let build = "Build the window and the engine from the same sources";
                 return Err(format!("The engine is of another version: {why}. {build}."));
             }
