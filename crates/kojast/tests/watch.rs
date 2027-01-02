@@ -735,15 +735,15 @@ mod on_a_real_tree {
     /// The commands of a program that asks one question before it lets the scan begin.
     /// `watch` reads on only when the first line is in the queue of the index.
     struct AskFirst<R> {
-        first: Option<&'static [u8]>,
+        first: Option<Vec<u8>>,
         queued: Option<std::sync::mpsc::Sender<()>>,
         later: R,
     }
 
     impl<R: Read> Read for AskFirst<R> {
         fn read(&mut self, room: &mut [u8]) -> std::io::Result<usize> {
-            if let Some(mut first) = self.first.take() {
-                return first.read(room);
+            if let Some(first) = self.first.take() {
+                return first.as_slice().read(room);
             }
             if let Some(queued) = self.queued.take() {
                 queued.send(()).map_err(std::io::Error::other)?;
@@ -771,19 +771,25 @@ mod on_a_real_tree {
         }
     }
 
+    /// An engine that was asked before its first scan began.
+    struct Held {
+        /// The next line is the answer to the first question.
+        answers: Answers,
+        commands: std::io::PipeWriter,
+        watch: std::thread::JoinHandle<Result<(), String>>,
+    }
+
     /// The first scan is held, not raced: `watch` writes its first line before it asks
     /// for the first folder, and that line is not taken until the search is queued. So
-    /// the search comes before every listing, and finds nothing although `file` is there.
-    #[test]
-    fn a_search_during_the_first_scan_says_so_and_a_later_one_is_complete() -> TestResult {
-        let folder = Folder(new_folder()?);
-        let root = folder.0.join("root");
+    /// the search comes before every listing.
+    fn held(root: PathBuf, first: &str) -> Result<Held, Box<dyn Error>> {
+        let first = format!("{first}\n").into_bytes();
         let (send, queued) = channel();
-        let (later, mut commands) = std::io::pipe()?;
+        let (later, commands) = std::io::pipe()?;
         let (answers, out) = std::io::pipe()?;
         let watch = std::thread::spawn(move || {
             let commands = AskFirst {
-                first: Some(b"search file\n"),
+                first: Some(first),
                 queued: Some(send),
                 later,
             };
@@ -796,6 +802,22 @@ mod on_a_real_tree {
         });
         let answers = Answers::of(answers);
         assert!(answers.json()?["watching"].is_string());
+        Ok(Held {
+            answers,
+            commands,
+            watch,
+        })
+    }
+
+    /// It finds nothing although `file` is there.
+    #[test]
+    fn a_search_during_the_first_scan_says_so_and_a_later_one_is_complete() -> TestResult {
+        let folder = Folder(new_folder()?);
+        let Held {
+            answers,
+            mut commands,
+            watch,
+        } = held(folder.0.join("root"), "search file")?;
         assert_held(&answers.json()?);
 
         let start = Instant::now();
@@ -806,6 +828,51 @@ mod on_a_real_tree {
                 assert_eq!(later["status"], "complete", "{later}");
                 assert_eq!(later["reasons"], serde_json::json!([]), "{later}");
                 assert_eq!(later["results"][0]["path"], "file", "{later}");
+                break;
+            }
+            assert_eq!(later["status"], "partial", "{later}");
+            assert!(start.elapsed() < LIMIT, "{later}");
+        }
+        drop(commands);
+        watch.join().map_err(|_| "it panicked")??;
+        Ok(())
+    }
+
+    /// DK-E2b. The folder is there and not listed yet, so the error says that the index is not
+    /// whole, and asked again later the same question is answered.
+    #[test]
+    fn a_folder_asked_for_while_the_scan_runs_is_an_error_that_says_the_index_is_not_whole()
+    -> TestResult {
+        let folder = Folder(new_folder()?);
+        let root = std::path::absolute(folder.0.join("root"))?;
+        fs::create_dir(root.join("sub"))?;
+        fs::write(root.join("sub/file below"), "")?;
+        let below = root.join("sub");
+        let below = below.to_str().ok_or("odd path")?;
+        let question = serde_json::json!({ "search": format!("\"{below}\" file") }).to_string();
+        let Held {
+            answers,
+            mut commands,
+            watch,
+        } = held(root.clone(), &question)?;
+        let error = answers.json()?;
+        assert_eq!(error["code"], "not_in_index", "{error}");
+        assert_eq!(error["state"], "scanning", "{error}");
+        assert_eq!(error["status"], "partial", "{error}");
+        let words = error["error"].as_str().ok_or("no words")?;
+        assert!(words.contains("has no folder"), "{words}");
+        assert!(words.contains(below), "{words}");
+        assert!(error.get("results").is_none(), "{error}");
+
+        let start = Instant::now();
+        loop {
+            writeln!(commands, "{question}")?;
+            let later = answers.json()?;
+            if later["state"] == "live" {
+                assert_eq!(later["status"], "complete", "{later}");
+                assert_eq!(later["total"], 1, "{later}");
+                let path = Path::new("sub").join("file below");
+                assert_eq!(later["results"][0]["path"], serde_json::json!(path));
                 break;
             }
             assert_eq!(later["status"], "partial", "{later}");
