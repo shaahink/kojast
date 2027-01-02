@@ -238,6 +238,7 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) ->
             link::connect(start, &places, &for_child, waits)
         },
         roots: Box::new(move || link::served_roots(&to_look)),
+        stopper: stopper.clone(),
         tempo: Default::default(),
         log,
         number: 0,

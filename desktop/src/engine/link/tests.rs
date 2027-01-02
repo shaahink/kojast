@@ -329,6 +329,8 @@ impl Place {
             connect,
         };
         let waits = |is| self.waited.store(is, std::sync::atomic::Ordering::SeqCst);
+        // As the thread does.
+        stopper.begin();
         let connected = super::connect(&start, &self.places, &stopper, &waits)?;
         if let Whose::Own { process, .. } = connected.engine.whose {
             self.saw(process)?;
@@ -1105,7 +1107,7 @@ fn an_engine_that_hangs_is_ended_and_another_started_in_its_place() -> TestResul
 
 /// Whoever holds the record and sees an engine that a window started finds its note, since
 /// that window holds the record from before the start. The window is stopped between the two
-/// by its own stopper, which waits here for a process that does not end.
+/// by its own stopper, whose lock is held here by a look at a made-up engine.
 #[test]
 #[cfg(any(windows, target_os = "linux"))]
 fn no_engine_is_seen_unnoted_while_nobody_holds_the_record() -> TestResult {
@@ -1115,12 +1117,15 @@ fn no_engine_is_seen_unnoted_while_nobody_holds_the_record() -> TestResult {
         program: Place::program()?,
         connect: Connect::Auto,
     };
-    let (slow, _input) = waits()?;
     let stopper = Stopper::default();
-    stopper.hold(Held::Child(slow), true);
+    let has_ended = || {
+        std::thread::sleep(stopper::TO_END);
+        true
+    };
+    stopper.hold(Held::Made(Box::new(has_ended)), true);
     let folder = place.folder.0.join("s");
     let (seen, window) = std::thread::scope(|scope| {
-        let settles = scope.spawn(|| stopper.settle());
+        let looks = scope.spawn(|| stopper.has_ended());
         // For the other to take its place. If it is later, this test sees less.
         std::thread::sleep(Duration::from_millis(100));
         let window =
@@ -1131,7 +1136,7 @@ fn no_engine_is_seen_unnoted_while_nobody_holds_the_record() -> TestResult {
         }
         let held = started::hold(&place.record);
         let seen = held.map(|_held| place.noted());
-        (seen, (settles.join(), window.join()).1)
+        (seen, (looks.join(), window.join()).1)
     });
     let window = window.map_err(|_| "the start went down")??;
     let Whose::Own { process, .. } = window.engine.whose else {
@@ -1368,5 +1373,45 @@ fn that_another_windows_engine_has_ended_is_told_during_the_wait() -> TestResult
     assert!(window.map_err(|_| "the start went down")?);
     let is_said = place.waited.load(std::sync::atomic::Ordering::SeqCst);
     assert!(!is_said, "it is still said to be waited for");
+    Ok(())
+}
+
+/// Issue 228, point 2. The window draws on the thread that asks these three, while the
+/// engine's own thread waits for an engine to end. This one is made up: a look at it lasts
+/// until the test lets go. So nothing here depends on how long anything takes: who waits for
+/// that look waits for the test, and the test waits for them first.
+#[test]
+fn the_window_does_not_wait_for_the_end_of_an_engine() -> TestResult {
+    use std::sync::mpsc::channel;
+
+    let (looks, is_looked_at) = channel();
+    let (holds, let_go) = channel::<()>();
+    let stopper = Stopper::default();
+    let has_ended = move || {
+        // Dropped: nothing. The test holds the other end for as long as it runs.
+        _ = looks.send(());
+        // The error is that the test has let go.
+        let_go.recv().is_err()
+    };
+    stopper.hold(Held::Made(Box::new(has_ended)), true);
+    let (is_waited_for, has_gone_on) = std::thread::scope(|scope| {
+        scope.spawn(|| stopper.settle());
+        let is_waited_for = is_looked_at.recv_timeout(PATIENCE);
+        let (says, said) = channel();
+        let window = &stopper;
+        scope.spawn(move || {
+            window.stays();
+            window.stop();
+            window.stop_for_good();
+            // Dropped: the error that the test has given up.
+            _ = says.send(());
+        });
+        let has_gone_on = said.recv_timeout(PATIENCE);
+        // Before the scope ends, which waits for both.
+        drop(holds);
+        (is_waited_for, has_gone_on)
+    });
+    is_waited_for.map_err(|_| "nobody waits for the engine")?;
+    has_gone_on.map_err(|_| "the window waits until the engine has ended")?;
     Ok(())
 }

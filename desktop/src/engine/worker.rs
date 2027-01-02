@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use kojast::State;
 
-use super::link::{Connected, Link, Start};
+use super::link::{Connected, Link, Start, Stopper};
 use super::{Asked, Cause, News, TimingLog, Wish};
 use crate::pace::{self, Attention, Change};
 use crate::process::Probe;
@@ -48,6 +48,8 @@ pub struct Worker<C> {
     pub connect: C,
     /// Looks for the folders that engines serve.
     pub roots: Box<dyn Fn() -> Vec<std::path::PathBuf> + Send>,
+    /// Told of each start before the engine before is let go of.
+    pub stopper: Stopper,
     /// How often to ask unbidden.
     pub tempo: Tempo,
     /// Where the timings go, if anywhere.
@@ -226,6 +228,7 @@ impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
 
     /// Lets go of the engine before, and finds or starts the one that is wished for.
     fn start(&mut self, start: &Start, turn: &mut Turn, held: &mut Held) {
+        self.stopper.begin();
         // The engine before is let go of first: its child ends, its place is free.
         held.session = None;
         held.made = None;

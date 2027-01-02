@@ -19,6 +19,9 @@ pub enum Held {
     Child(Child),
     /// An earlier window did.
     Earlier(Process),
+    /// Made up by a test, which says whether it has ended. Nothing ends it from here.
+    #[cfg(test)]
+    Made(Box<dyn FnMut() -> bool + Send>),
 }
 
 impl Held {
@@ -27,6 +30,8 @@ impl Held {
         match self {
             Held::Child(child) => drop(child.kill()),
             Held::Earlier(process) => drop(process.end()),
+            #[cfg(test)]
+            Held::Made(_) => {}
         }
     }
 
@@ -34,6 +39,8 @@ impl Held {
         match self {
             Held::Child(child) => !matches!(child.try_wait(), Ok(None)),
             Held::Earlier(process) => !process.lives(),
+            #[cfg(test)]
+            Held::Made(has_ended) => has_ended(),
         }
     }
 }
@@ -72,7 +79,8 @@ impl Stopper {
         state.held = Some(held);
     }
 
-    /// From now on an engine is looked for, until [`Stopper::stop`].
+    /// From now on an engine is looked for, until [`Stopper::stop`]. Said before the engine
+    /// before is let go of: a stop during the wait for its end is for this look.
     pub fn begin(&self) {
         let mut state = self.state();
         state.is_called_off = state.is_over;
@@ -131,11 +139,14 @@ impl Stopper {
         }
     }
 
-    /// Waits for the engine to end, and ends it if it has not after [`TO_END`].
+    /// Waits for the engine to end, and ends it if it has not after [`TO_END`]. The lock is
+    /// not held meanwhile: the thread that draws takes it in [`Stopper::stop`], and would wait
+    /// for the engine's end too.
     pub fn settle(&self) {
         let until = Instant::now() + TO_END;
-        let mut state = self.state();
-        let Some(mut held) = state.held.take() else {
+        // A statement of its own: the lock goes at its end.
+        let held = self.state().held.take();
+        let Some(mut held) = held else {
             return;
         };
         while !held.has_ended() {
