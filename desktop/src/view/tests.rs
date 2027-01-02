@@ -9,7 +9,7 @@ use super::{look, top};
 use crate::args::Connect;
 use crate::engine::link::{Engine, Start, Whose};
 use crate::engine::tests::{list_from, list_of, seen_from, seen_of};
-use crate::engine::{Cause, News, Refusal, Wish};
+use crate::engine::{Asked, Cause, News, Refusal, Tried, Wish};
 use crate::format::{self, Steady};
 use crate::listing::By;
 use crate::message::{Effect, Message};
@@ -172,10 +172,7 @@ fn a_refused_search_keeps_the_last_list_and_names_it_as_the_earlier_texts() -> T
         why: "a word with a colon is not built".into(),
         code: None,
     };
-    let refused = News::Refused {
-        text: "rep:".into(),
-        refusal,
-    };
+    let refused = News::Refused(tried(&model, "rep:", Cause::Key), refusal);
     told(&mut model, refused);
     let list = model.results.list.as_deref().ok_or("the list is gone")?;
     assert_eq!((list.asked.text.as_str(), list.listing.len()), ("rep", 3));
@@ -488,14 +485,37 @@ fn each_designed_state_draws_its_recorded_picture() -> TestResult {
     Ok(())
 }
 
+/// A question for `text` in the view and the order that are chosen, which brought no list.
+fn tried(model: &Model, text: &str, cause: Cause) -> Tried {
+    let (view, order) = (model.search.view, model.search.order);
+    let asked = Asked {
+        text: text.into(),
+        view,
+        order,
+        at: Instant::now(),
+    };
+    Tried { asked, cause }
+}
+
+/// The engine does not answer a question for what is in the search box.
+fn leave_unanswered(model: &mut Model, cause: Cause) {
+    let question = tried(model, &model.search.text, cause);
+    told(model, News::Unanswered(question, NOT_IN_TIME.into()));
+}
+
 /// The engine refuses `text`, as the thread tells it.
 fn refuse(model: &mut Model, text: &str, code: Option<Code>) {
+    refuse_for(model, text, Cause::Key, code);
+}
+
+/// The same of a question that was asked for this cause.
+fn refuse_for(model: &mut Model, text: &str, cause: Cause, code: Option<Code>) {
     let refusal = Refusal {
         why: "a made-up refusal".into(),
         code,
     };
-    let text = text.into();
-    told(model, News::Refused { text, refusal });
+    let question = tried(model, text, cause);
+    told(model, News::Refused(question, refusal));
 }
 
 /// A window with the first `rows` of `total` rows of "rep" by path, in the view of everything.
@@ -528,7 +548,7 @@ fn rows_after_a_search_without_an_answer_are_named_as_the_earlier_texts() -> Tes
         peak_resident: None,
         busy: Duration::ZERO,
     };
-    let unanswered = News::Unanswered("No answer from the engine: it took too long".into());
+    let unanswered = News::Unanswered(tried(&model, "repo", Cause::Key), NOT_IN_TIME.into());
     for news in [unanswered, News::Status(seen_of(usage)?)] {
         told(&mut model, news);
         let (line, _) = said_of_the_rows(&model)?;
@@ -593,7 +613,7 @@ fn rows_that_stay_after_a_refusal_promise_no_more_of_them() -> TestResult {
 fn rows_whose_next_ones_were_refused_promise_no_more_of_them() -> TestResult {
     let mut model = with_rep(200, 1000)?;
     update(&mut model, Message::RowsInView(Some(190)), Instant::now());
-    refuse(&mut model, "rep", Some(Code::Busy));
+    refuse_for(&mut model, "rep", Cause::More, Some(Code::Busy));
     let (line, _) = said_of_the_rows(&model)?;
     assert_eq!(
         line,
@@ -744,7 +764,7 @@ fn a_first_search_without_an_answer_is_still_said_after_a_status() -> TestResult
     let mut model = model();
     let typed = Message::TextChanged("rep".into());
     update(&mut model, typed, Instant::now());
-    told(&mut model, News::Unanswered(NOT_IN_TIME.into()));
+    leave_unanswered(&mut model, Cause::Key);
     let texts = texts_of(&model);
     assert!(texts.contains(UNANSWERED), "{texts}");
 
@@ -765,7 +785,7 @@ fn a_first_search_without_an_answer_is_still_said_after_a_status() -> TestResult
 fn next_rows_without_an_answer_are_still_said_after_a_status() -> TestResult {
     let mut model = with_rep(200, 1000)?;
     assert!(asks_as_scrolled(&mut model));
-    told(&mut model, News::Unanswered(NOT_IN_TIME.into()));
+    leave_unanswered(&mut model, Cause::More);
     let texts = texts_of(&model);
     assert!(texts.contains(UNANSWERED), "{texts}");
 
@@ -860,5 +880,84 @@ fn nothing_is_said_of_a_list_while_an_engine_starts() -> TestResult {
         !texts.contains("The list below"),
         "a list is spoken of, and there is none:\n{texts}"
     );
+    Ok(())
+}
+
+/// Issue 226, 3: the same of an earlier search that went without an answer. The other way
+/// round nothing is waited for: it is the search in the box that got none.
+#[test]
+fn an_earlier_search_without_an_answer_does_not_end_the_waiting_for_this_one() -> TestResult {
+    let waits = "The engine has not answered for";
+    let (mut model, then) = (with_rep(3, 3)?, long_ago()?);
+    for text in ["a", "ab"] {
+        update(&mut model, Message::TextChanged(text.into()), then);
+    }
+    let earlier = tried(&model, "a", Cause::Key);
+    told(&mut model, News::Unanswered(earlier, NOT_IN_TIME.into()));
+    let texts = texts_of(&model);
+    assert!(
+        texts.contains(waits) && !texts.contains(UNANSWERED),
+        "that \"ab\" is still waited for is not said:\n{texts}"
+    );
+
+    leave_unanswered(&mut model, Cause::Key);
+    let texts = texts_of(&model);
+    assert!(
+        !texts.contains(waits) && texts.contains(UNANSWERED),
+        "{texts}"
+    );
+    Ok(())
+}
+
+/// A late refusal of the same text in the view before is one of an earlier search too.
+#[test]
+fn a_refusal_in_the_view_before_does_not_end_the_waiting() -> TestResult {
+    let (mut model, then) = (with_rep(3, 3)?, long_ago()?);
+    let in_all = tried(&model, "rep", Cause::Renewed);
+    update(&mut model, Message::ViewChosen(View::Tidy), then);
+    let refusal = Refusal {
+        why: "a made-up refusal".into(),
+        code: Some(Code::Busy),
+    };
+    told(&mut model, News::Refused(in_all, refusal));
+    let texts = texts_of(&model);
+    assert!(
+        texts.contains("The engine has not answered for") && !texts.contains("made-up"),
+        "{texts}"
+    );
+    Ok(())
+}
+
+/// A status that failed and a search that did are two lines, and a status that is answered
+/// takes away only its own.
+#[test]
+fn a_status_without_an_answer_is_not_taken_for_a_search_without_one() -> TestResult {
+    let no_status = "No status from the engine: it took too long";
+    let mut model = with_rep(3, 3)?;
+    told(&mut model, News::NoStatus(no_status.into()));
+    let texts = texts_of(&model);
+    assert!(
+        texts.contains(no_status) && !texts.contains(UNANSWERED),
+        "{texts}"
+    );
+
+    leave_unanswered(&mut model, Cause::Renewed);
+    answer_a_status(&mut model)?;
+    let texts = texts_of(&model);
+    assert!(
+        !texts.contains(no_status) && texts.contains(UNANSWERED),
+        "{texts}"
+    );
+    Ok(())
+}
+
+/// That the engine sends no more rows holds also when the same list is made again, as it is
+/// each time the index changes: the question would be refused each time.
+#[test]
+fn that_there_are_no_more_rows_is_still_said_of_the_same_list_renewed() -> TestResult {
+    let mut model = with_no_more_rows()?;
+    told(&mut model, second_list("rep", Cause::Renewed)?);
+    assert!(texts_of(&model).contains("No more rows"));
+    assert!(!asks_as_scrolled(&mut model));
     Ok(())
 }

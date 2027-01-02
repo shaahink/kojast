@@ -102,6 +102,15 @@ pub enum Cause {
     Renewed,
 }
 
+/// A question for a list that brought none: what was asked, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tried {
+    /// What was to be answered.
+    pub asked: Asked,
+    /// Why it was asked: for the next rows of a list, or for a list.
+    pub cause: Cause,
+}
+
 /// Why the engine gives no answer to a question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -167,16 +176,13 @@ pub enum News {
     /// A list.
     List(Box<List>),
     /// The engine did not answer this search, and says why. The list before it stays.
-    Refused {
-        /// The text that was searched for.
-        text: String,
-        /// The engine's words, and their kind if it names one.
-        refusal: Refusal,
-    },
+    Refused(Tried, Refusal),
     /// More rows were wanted and cannot be had; the list stays as it is.
     NoMore(String),
-    /// A question went without an answer; the engine may still be there.
-    Unanswered(String),
+    /// A search went without an answer, and why; the engine may still be there.
+    Unanswered(Tried, String),
+    /// The same of a question for the status.
+    NoStatus(String),
     /// The engine that answered is gone, and how.
     Ended(String),
     /// None could be had, and why.

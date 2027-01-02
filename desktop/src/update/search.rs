@@ -8,7 +8,7 @@ use crate::engine::link::Start;
 use crate::engine::{Asked, Wish};
 use crate::listing::By;
 use crate::message::Effect;
-use crate::model::{Engine, Health, Phase, Restarts, Results, Screen, Search};
+use crate::model::{Engine, Health, Last, Phase, Restarts, Results, Screen, Search};
 
 /// Wishes for the list of what is typed and chosen now, if an engine was wished for. `now`
 /// is the beginning of the frame that read the key.
@@ -80,9 +80,8 @@ pub fn begin(
 ) -> Vec<Effect> {
     engine.phase = Phase::Connecting;
     engine.start += 1;
-    (engine.which, engine.seen) = (None, None);
-    (shown.list, shown.refused, shown.unanswered) = (None, None, None);
-    shown.is_left = false;
+    (engine.which, engine.seen, engine.no_status) = (None, None, None);
+    (shown.list, shown.last) = (None, Last::default());
     engine.health = Health::default();
     // An engine of our own that does not answer is ended first, since the thread may be
     // waiting for it.
