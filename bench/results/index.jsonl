@@ -34,3 +34,6 @@
 {"run":"2026-12-31-1246-aa30303-code-windows","started":"2026-12-31T12:46:37+0000","commit":"aa30303","scenario":"code","system":"windows","record":"raw/2026-12-31-1246-aa30303-code-windows.json"}
 {"run":"2026-12-31-1312-aa30303-whole-drive-windows","started":"2026-12-31T13:12:34+0000","commit":"aa30303","scenario":"whole-drive","system":"windows","record":"raw/2026-12-31-1312-aa30303-whole-drive-windows.json"}
 {"run":"2026-12-31-1322-aa30303-linux-linux","started":"2026-12-31T13:23:52+0000","commit":"aa30303","scenario":"linux","system":"linux","record":"raw/2026-12-31-1322-aa30303-linux-linux.json"}
+{"run":"2027-01-02-0106-8a6c0a3-code-windows","started":"2027-01-02T01:09:17+0000","commit":"8a6c0a3","scenario":"code","system":"windows","record":"raw/2027-01-02-0106-8a6c0a3-code-windows.json"}
+{"run":"2027-01-02-0135-8a6c0a3-whole-drive-windows","started":"2027-01-02T01:35:33+0000","commit":"8a6c0a3","scenario":"whole-drive","system":"windows","record":"raw/2027-01-02-0135-8a6c0a3-whole-drive-windows.json"}
+{"run":"2027-01-02-0149-8a6c0a3-linux-linux","started":"2027-01-02T01:50:29+0000","commit":"8a6c0a3","scenario":"linux","system":"linux","record":"raw/2027-01-02-0149-8a6c0a3-linux-linux.json"}
