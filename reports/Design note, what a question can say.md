@@ -13,7 +13,7 @@ N1 of phase four (`tracker/phase-4/plan.md`, section 9). 2027-01-01, on `phase-4
 **The answer** gets one field, `read`: how the engine took the text.
 
 ```
-"read": { "words": ["report"], "below": "C:\\work\\2026", "endings": ["pdf"], "kind": "file",
+"read": { "words": ["report"], "below": "C:\\work\\2026", "endings": ["pdf"], "name_ends": ".pdf", "kind": "file",
           "size": [104857600, null], "modified": [1798761600, null],
           "sort": "modified", "descending": true }
 ```
@@ -21,6 +21,7 @@ N1 of phase four (`tracker/phase-4/plan.md`, section 9). 2027-01-01, on `phase-4
 - `words`: every word the text named, split and lowered as the engine does it, also one that stands within another (`e readme`) and need not be looked for. Each stands in every row's name, so a client marks names by this list and takes no text apart.
 - `below`: the folder in full, as the text named it, with the system's separator and none at its end; for the root, the root as it was given. (Changed 2027-01-02 to what is built, K-DK-C4-1-2: this note had said "as the index writes it", a path relative to the root.) Bounds are numbers, bytes and seconds since 1970: what was applied, not what was typed.
 - `sort`, `descending`: the order that was applied. `sort:` in the text beats the request's fields, so a client shows the order from `read`, not the one it asked for.
+- `endings`: what `ext:` or a kind such as `audio:` asked for, without the dot; every row is a file. `name_ends`: what `*.pdf` asked for, `.pdf` with its dot, folders too. `kind`: what `file:` or `folder:` asked for, and not said for `ext:` alone. `nothing_fits`: `true` if the terms exclude each other, as in `folder: ext:rs`, and else left out; beside it, a part is left out only when its own terms exclude each other; every other part says what was read. (Added 2027-01-02, as built: K-DK-C4-2-6, K-DK-C4-2-7.)
 - A part the text did not name is left out. `kojast search` prints `read` for people and passes it on with `--json`.
 
 **An error** gets two new words of `code`. `unsupported`: the text holds something this engine has not built; the words name it and say that quotes make it plain letters. `not_in_index`: the folder named is not a folder of this index (section 2). It carries the index's state and whether it is whole: during the first scan, or below a folder that was refused, the folder may exist and not be listed yet, and asking again can help.
@@ -35,11 +36,13 @@ Judged by the owner's test: does it help find a file, or know that there is none
 |---|---|---|---|
 | `c:\dir words`, `c:\dir\ words`, `"c:\my dir" words`, `/srv/dir words` | Below that folder, at any depth. Case is ignored; two folders that differ only in case are both searched | F12: 0.02 to 0.65 / 0.03 to 3.06, by the folder's share of the index; another case (F14) up to 0.1 more | Everything matches the text anywhere in a path, so `c:\cod` finds what is below `c:\code`. Kojast wants a whole folder, from the top |
 | `ext:rs`, `ext:.rs`, `ext:mp3;flac` | Files whose name ends in a dot and one of these; a leading `.` or `*.` is passed over, as in 1.5 | F15, one ending, looked for as a word first: 0.88 / 2.62. F16, two, the plain way: 2.27 / 9.30 | `ext:mp*` and `ext:` alone (no ending), which 1.5 takes, are refused |
-| `*.rs` | Names that end so, folders too | the way of F15 | any other `*` or `?` is refused |
+| `*.rs` | Names that end so, folders too. `read` has it as `name_ends` (as built 2027-01-02, K-DK-C4-2-6) | the way of F15 | any other `*` or `?` is refused |
 | `file:`, `folder:` | The kind | F17, only folders: 0.48 / 1.36 | |
 | `size:>100mb`, `size:<1kb`, `size:empty` | By size, in units of 1024 | F18: 0.68 / 2.26; on top of a word (F20) 0.2 to 0.4 / 0.6 to 1.6 more | |
 | `dm:7days`, `dm:2hours` | Changed within that span, counted back from now | F19: 0.64 / 1.79 and 0.61 / 1.78 | names of months and weekdays, `lastweek` and its kin are refused |
 | `sort:name`, `sort:dm`, `sort:size`, `sort:path`, with `-ascending` or `-descending` | The order | F21, `e`: by name 4.30 / 11.82, by time 2.31 / 8.78 | Everything keeps such lists ready [claimed]; Kojast makes one pass that keeps the best rows |
+
+**Terms narrow each other,** also two of one form: `audio: *.mp3` are the audio files that end in `.mp3`, `ext:mp3 ext:flac` is nothing, and `read` says so. (Added 2027-01-02, as built: K-DK-C4-2-7.)
 
 **Three rules of reading, each a red test first:**
 
@@ -54,7 +57,7 @@ Judged by the owner's test: does it help find a file, or know that there is none
 | `size:1mb..10mb`; the words `tiny` to `gigantic` | E1 tried "larger than", not a range |
 | `dm:today`, `dm:yesterday`, `dm:2026-12-31`, `dm:2026-12`, ranges | the look is F19's; the reading of days is new, and whose day it is: section 4 |
 | Smallest, oldest, last name first (F37) | F21's pass, kept from the other end [estimate] |
-| `audio:` `zip:` `doc:` `exe:` `image:` `video:`, tables of some twenty endings | two endings cost 9.30 the plain way; twenty were not tried |
+| `audio:` `zip:` `doc:` `exe:` `image:` `video:`, tables of some twenty endings (built 2027-01-02: files with an ending of the table, which is Kojast's own and is listed in `docs/matches.md`; `read.endings` has it) | two endings cost 9.30 the plain way; twenty were not tried |
 | An order for more than the first 100 rows | E1 timed 100. Every match in order by name is 165 / 804 (F23) |
 
 **Not taken, and refused:** "or", "not", groups, a word of the path, several folders at once (F13, F24, F25: their experiment is scheduled for when the forms have landed, and "not" is built first). `*` and `?` elsewhere (F27, EX3). `case:`, `ww:`, `wfn:`, `startwith:`, `len:`, `depth:`, `empty:` (F30 to F35: held, not measured). `regex:` (the owner's word, O4). `dc:`, `da:`, `attrib:` (F38, F39: bytes more for each entry). `dupe:`, `content:`, properties (F41, F42, F47).

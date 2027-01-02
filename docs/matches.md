@@ -122,14 +122,16 @@ The text of a question is read by one parser, in the engine, for every client (`
 
 - **A dot, or a star and a dot, before an ending is passed over:** `ext:.rs` and `ext:*.rs` are `ext:rs`. `read.endings` has each ending once, in lower case, without the dot and in order.
 - **Only the end of the name counts:** `main.rs.bak`, `main.rsx` and `mainrs` do not end in `.rs`. A name that is nothing else (`.rs`) does, and `y.tar.gz` ends in `gz` and in `tar.gz`.
-- **Each part narrows the rest:** `song audio: /srv/music` finds what holds `song`, is an audio file and is below that folder. So `folder: ext:rs` is allowed and finds nothing, and `folder: *.rs` finds folders named so.
+- **Each part narrows the rest:** `song audio: /srv/music` finds what holds `song`, is an audio file and is below that folder. A second term of the same form narrows too: `audio: *.mp3` finds the audio files that end in `.mp3`, `ext:gz ext:tar.gz` what ends in `.tar.gz`, and `file: file:` is `file:`. `ext:mp3;flac` in one term is "one of them"; `ext:mp3 ext:flac` in two is "both", which no name is.
+- **Terms that exclude each other find nothing, and that is an answer and no error.** `read` then has `"nothing_fits":true`: no entry of any index can match. Of the parts beside it, a part is left out only when its own terms exclude each other; every other part says what was read. So `ext:mp3 ext:flac`, `*.mp3 *.flac` and `file: folder:` are read as `{"nothing_fits":true}`; `folder: ext:rs` has its `kind` and its `endings` too, and `audio: *.rs` its `endings`, the whole table, and its `name_ends`.
 - **`read` says what the text asked for:** of `ext:rs` it names no `kind`, though every row is a file. None of these parts is in `read.words`, so a client marks an ending by `endings` or `name_ends`.
-- **What is typed otherwise is refused, and the error says what to write:** `ext:` without an ending, also within a list (`ext:mp3;`); a sign or a separator in one (`ext:mp*`); something right behind the colon of a kind (`folder:src`, for which it is `folder: src`); a second term of endings (`ext:mp3 ext:flac`, `audio: *.mp3`), since no name ends in both and `ext:mp3;flac` is what is meant; `file:` or `folder:` a second time.
+- **What is typed otherwise is refused, and the error says what to write:** `ext:` without an ending, also within a list (`ext:mp3;`); a sign or a separator in one (`ext:mp*`); a quotation mark behind `ext:` (`ext:"a b"`), where it would be a letter and the space would end the term; something right behind the colon of a kind (`folder:src`, for which it is `folder: src`). In `*.a"b` the quotation mark stays a letter, as inside any term that does not begin with one: a name on Linux can hold it.
+- **The tables are Kojast's own** and follow no standard. An ending is in one at the most, and one that as often means something else is in none (`ts`, `iso`).
 
 | Kind | Endings (`crates/kojast-core/src/kinds.rs`) |
 |---|---|
 | `audio:` | aac, aif, aiff, amr, ape, au, flac, m4a, m4b, mid, midi, mka, mp2, mp3, oga, ogg, opus, wav, wma |
-| `doc:` | csv, doc, docm, docx, dot, dotx, epub, odp, ods, odt, pdf, potx, pps, ppsx, ppt, pptm, pptx, rtf, xls, xlsb, xlsm, xlsx |
+| `doc:` | csv, doc, docm, docx, dot, dotx, epub, htm, html, odp, ods, odt, pdf, potx, pps, ppsx, ppt, pptm, pptx, rtf, txt, xls, xlsb, xlsm, xlsx |
 | `exe:` | appimage, bat, cmd, com, exe, msi, msix, msp, scr |
 | `image:` | avif, bmp, cr2, dng, gif, heic, heif, ico, jfif, jpeg, jpg, jxl, nef, png, psd, svg, tga, tif, tiff, webp |
 | `video:` | 3gp, asf, avi, flv, m2ts, m4v, mkv, mov, mp4, mpeg, mpg, mts, ogv, vob, webm, wmv |

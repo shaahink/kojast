@@ -121,8 +121,10 @@ pub struct Wanted {
     /// What a name can end in, in lower case, each with its dot before it, in order. Empty if it
     /// may end in anything.
     pub(crate) endings: Vec<String>,
-    /// An entry has to be of each of these kinds: of none if they are two (`folder: ext:rs`).
-    pub(crate) kinds: Vec<Kind>,
+    /// The one kind an entry has to be of.
+    pub(crate) kind: Option<Kind>,
+    /// No entry can match, whatever the rest says. A folder that is not there is still an error.
+    pub(crate) nothing_fits: bool,
     pub(crate) sort: Sort,
     /// The most rows.
     pub(crate) most: usize,
@@ -148,9 +150,13 @@ impl Wanted {
     pub fn new(query: &Query) -> Result<Self, Unread> {
         let read = question::read(query.text).map_err(Unread::NotBuilt)?;
         let words = looked_for(&read.words)?;
-        let of_files = read.endings.iter().map(|ending| format!(".{ending}"));
-        let mut endings: Vec<String> = of_files.chain(read.name_ends.clone()).collect();
-        endings.sort_unstable(); // With the dots, as they are searched.
+        let with_dot = |ending: &String| format!(".{ending}");
+        let endings: Vec<String> = read.endings.iter().map(with_dot).collect();
+        let endings = match &read.name_ends {
+            Some(end) if endings.is_empty() => vec![end.clone()],
+            Some(end) => question::ends_in_both(&endings, std::slice::from_ref(end)),
+            None => endings,
+        };
         let of_files = (!read.endings.is_empty()).then_some(Kind::File);
         let the_only = (endings.len() == 1).then_some(&endings);
         let mut held: Vec<&String> = words.iter().chain(the_only.into_iter().flatten()).collect();
@@ -160,7 +166,8 @@ impl Wanted {
             finders: held.into_iter().map(ready).collect(),
             words,
             endings,
-            kinds: read.kind.into_iter().chain(of_files).collect(),
+            kind: read.kind.or(of_files),
+            nothing_fits: read.nothing_fits,
             below: read.below.is_none().then(Vec::new),
             read,
             sort: query.sort,

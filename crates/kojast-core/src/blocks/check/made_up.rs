@@ -347,7 +347,10 @@ pub fn some_ending(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> S
         1 => format!("ext:{ending}"),
         _ => format!("ext:b;{ending};.txt;e"),
     };
-    let text = format!("{form} {}", random.pick(&["", "", "a", "folder:", "file:"]));
+    let text = format!(
+        "{form} {}",
+        random.pick(&["", "", "a", "folder:", "file:", "*.a", "ext:b;a.b"])
+    );
     // Refused, if what follows the dot is nothing or has a sign in it.
     question::read(&text).map_or("ext:a;e;t".into(), |_| text)
 }

@@ -173,7 +173,8 @@ impl Reply {
                     .into_iter()
                     .chain(name_ends)
                     .chain(kind)
-                    .chain(below);
+                    .chain(below)
+                    .chain(read.nothing_fits().then(|| " (nothing can match)".into()));
                 read.words().iter().map(word).chain(forms).collect()
             }
             None => String::new(),

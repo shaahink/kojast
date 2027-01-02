@@ -213,10 +213,10 @@ impl Shadow {
         }
         let (words, sort, view) = (&what.words, what.sort, what.view);
         let below = &what.below;
-        let (endings, kinds) = (&what.endings, &what.kinds);
+        let (endings, kind, nothing_fits) = (&what.endings, what.kind, what.nothing_fits);
         let doing = format!(
-            "search for {words:?}, endings {endings:?}, kinds {kinds:?}, by {sort:?}, view {view:?}, \
-             below {below:?}"
+            "search for {words:?}, endings {endings:?}, kind {kind:?}, by {sort:?}, view {view:?}, \
+             below {below:?}, nothing fits: {nothing_fits}"
         );
         self.judge(&doing, || {
             let Some(expected) = &expected else {

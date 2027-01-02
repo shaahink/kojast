@@ -174,8 +174,9 @@ impl Map {
                 is_known |= entry.kind == Kind::Folder;
                 continue;
             }
-            let is_of_kinds = what.kinds.iter().all(|kind| *kind == entry.kind);
-            if !is_of_kinds || !name_contains(path, &what.words) || !ends_so(path, &what.endings) {
+            let is_of_kind = what.kind.is_none_or(|kind| kind == entry.kind);
+            let can_be = is_of_kind && !what.nothing_fits;
+            if !can_be || !name_contains(path, &what.words) || !ends_so(path, &what.endings) {
                 continue;
             }
             if is_hidden.is_some_and(|is| is || Tidy::hides_file(path, entry)) {

@@ -13,8 +13,9 @@ const TABLES: [(&str, &[&str]); 6] = [
         "mp2", "mp3", "oga", "ogg", "opus", "wav", "wma",
     ]),
     ("doc", &[
-        "csv", "doc", "docm", "docx", "dot", "dotx", "epub", "odp", "ods", "odt", "pdf", "potx",
-        "pps", "ppsx", "ppt", "pptm", "pptx", "rtf", "xls", "xlsb", "xlsm", "xlsx",
+        "csv", "doc", "docm", "docx", "dot", "dotx", "epub", "htm", "html", "odp", "ods", "odt",
+        "pdf", "potx", "pps", "ppsx", "ppt", "pptm", "pptx", "rtf", "txt", "xls", "xlsb", "xlsm",
+        "xlsx",
     ]),
     ("exe", &["appimage", "bat", "cmd", "com", "exe", "msi", "msix", "msp", "scr"]),
     ("image", &[

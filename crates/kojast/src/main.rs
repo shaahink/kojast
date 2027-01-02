@@ -57,7 +57,7 @@ search  asks the running engine (watch --serve), the one for DIR if there are se
         system resolves it, and one that the index does not have is an error
         ext:rs or 'ext:mp3;flac' finds files whose name ends so, '*.rs' folders too;
         audio: zip: doc: exe: image: video: find the files with the endings of that kind;
-        file: finds files alone and folder: folders alone
+        file: finds files alone and folder: folders alone; each of these narrows the others
         not built, and refused by name so that none is looked for as letters by chance:
         the signs | ! < > * ?, any other word with a colon (size:1mb, regex:x), a part of
         a path (src/main) and a second folder; in double quotes each but the last is

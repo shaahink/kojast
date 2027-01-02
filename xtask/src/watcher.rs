@@ -395,7 +395,7 @@ impl Drop for Watcher {
 
 /// What is wrong with the `read` of an answer to a search: it is missing, or it names a word
 /// that does not stand in the name of a row, a folder that a row is not below, or an ending or a
-/// kind that a row does not have. A client marks names by these words, so every
+/// kind that a row does not have, or that nothing fits though something was found. A client marks names by these words, so every
 /// search of churn and of shadow mode is held to it. Lower case is made letter by letter, as
 /// the engine does it. A name that is not Unicode is no text in JSON and is passed over.
 fn misread(answer: &Value) -> Option<String> {
@@ -411,6 +411,12 @@ fn misread(answer: &Value) -> Option<String> {
     // Endings are of files alone.
     let kind = answer["read"]["kind"].as_str();
     let kinds = [kind, endings.map(|_| "file")];
+    if answer["read"]["nothing_fits"] == true && answer["total"] != 0 {
+        return Some(format!(
+            "says that nothing fits, and has {}",
+            answer["total"]
+        ));
+    }
     for row in answer["results"].as_array()? {
         if let (Some(below), Some(path)) = (&below, row["path"].as_str()) {
             let path = lower(&Path::new(root).join(path).to_string_lossy());
@@ -506,6 +512,8 @@ mod tests {
             let said = misread(&answer(wrong.clone()));
             assert!(said.is_some_and(|said| said.contains(why)), "{wrong}");
         }
+        let nothing = answer(serde_json::json!({"nothing_fits": true}));
+        assert!(misread(&nothing).is_some_and(|said| said.contains("nothing")));
         let folder = serde_json::json!({
             "read": {"endings": ["rs"]}, "results": [{"path": "a.rs", "kind": "folder"}],
         });

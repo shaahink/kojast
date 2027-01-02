@@ -112,11 +112,14 @@ impl Part {
         what: &Wanted,
         hidden: &Hidden,
     ) {
+        if what.nothing_fits {
+            return;
+        }
         let mut found = std::mem::take(&mut self.found);
         block.search(&what.finders, &mut found);
-        what.kinds
-            .iter()
-            .for_each(|kind| block.keep_kind(*kind, &mut found));
+        if let Some(kind) = what.kind {
+            block.keep_kind(kind, &mut found);
+        }
         if to - from < block.len() {
             for (i, word) in found.iter_mut().enumerate() {
                 *word &= bits::within(i, from, to);

@@ -77,12 +77,13 @@ fn say(watcher: &mut Watcher, when: &str) -> Result<Value> {
 /// Texts that match much, little and nothing, one with a quoted space, and some in the case
 /// that a name does not have, with letters that are not ASCII too. The last has a sign in
 /// quotes, which is looked for as a letter: refused, it would be an error line and no answer.
-/// `"FOLDER"` is a folder, in the case it has on the disk and in another. The last four ask for
-/// endings and kinds.
+/// `"FOLDER"` is a folder, in the case it has on the disk and in another. The last seven ask
+/// for endings and kinds.
 #[rustfmt::skip]
-const TEXTS: [&str; 18] = [
+const TEXTS: [&str; 21] = [
     "", "e", "1", "d 1", ".js", "zqxjkvbw", "\"a b\"", "READ me", "\u{e4}", "\u{c4}RGER", "\u{424}",
     "\"!\" e", "\"FOLDER\"", "\"folder\" e", "ext:txt", "*.git", "folder: e", "file: ext:js;tx;TOML",
+    "\"FOLDER\" ext:txt;rs", "audio: *.mp3", "folder: *.git",
 ];
 
 /// The number of different questions for one seed.
@@ -307,6 +308,10 @@ mod tests {
             "*.git",
             "folder: e",
             "file: ext:js;tx;TOML",
+            // Joined: with a folder, and with another of the same form.
+            "\"/Tmp/A\" ext:txt;rs",
+            "audio: *.mp3",
+            "folder: *.git",
         ] {
             for sort in ["path", "size"] {
                 for view in ["all", "tidy"] {

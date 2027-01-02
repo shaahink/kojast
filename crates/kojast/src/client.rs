@@ -124,6 +124,36 @@ impl Question {
         })
     }
 
+    /// Only files whose name ends in one of these, as `ext:` in the text asks for. This and the
+    /// text narrow each other, and so does each further call. An ending that a text cannot say,
+    /// such as one with a space in it, is refused when the question is asked, and so is none.
+    #[must_use]
+    pub fn endings(self, endings: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let endings: Vec<_> = endings.into_iter().collect();
+        let list: Vec<&str> = endings.iter().map(AsRef::as_ref).collect();
+        let is_split = list.iter().any(|ending| ending.contains([' ', ';']));
+        let list = list.join(";");
+        // In the text these part one ending from another or from a word. With a quotation mark
+        // behind `ext:` the whole is refused.
+        self.after(&if is_split {
+            format!("ext:\"{list}\"")
+        } else {
+            format!("ext:{list}")
+        })
+    }
+
+    /// Only what this says, as its word in the text asks for. It narrows the rest.
+    #[must_use]
+    pub fn only(self, only: Only) -> Self {
+        self.after(only.word())
+    }
+
+    /// Puts a term before the text: behind it, a quotation mark left open would swallow it.
+    fn after(mut self, term: &str) -> Self {
+        self.0.search = format!("{term} {}", self.0.search);
+        self
+    }
+
     /// The most rows to send, 0 for all.
     #[must_use]
     pub fn limit(mut self, limit: usize) -> Self {
@@ -155,6 +185,45 @@ impl Question {
     /// The same for [`search`](crate::search), which searches a saved index.
     pub fn query(&self) -> Query<'_> {
         (&self.0).into()
+    }
+}
+
+/// What a [`Question`] can be kept to. Of the last six each stands for a table of endings, which
+/// the answer names in [`HowRead::endings`](crate::HowRead::endings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Only {
+    /// Files: no folder, link or other entry.
+    Files,
+    /// Folders alone.
+    Folders,
+    /// Music and other sound.
+    Audio,
+    /// Archives.
+    Zip,
+    /// Documents.
+    Doc,
+    /// Programs.
+    Exe,
+    /// Pictures.
+    Image,
+    /// Films.
+    Video,
+}
+
+impl Only {
+    /// The term that a person would type.
+    fn word(self) -> &'static str {
+        match self {
+            Only::Files => "file:",
+            Only::Folders => "folder:",
+            Only::Audio => "audio:",
+            Only::Zip => "zip:",
+            Only::Doc => "doc:",
+            Only::Exe => "exe:",
+            Only::Image => "image:",
+            Only::Video => "video:",
+        }
     }
 }
 

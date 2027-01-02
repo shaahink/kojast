@@ -112,7 +112,7 @@ const BELOW: [&str; 8] = [
 
 /// Endings and kinds. One that stands only in the middle of names, or is only the beginning of
 /// one, finds nothing.
-const FORMS: [&str; 9] = [
+const FORMS: [&str; 11] = [
     "ext:txt",
     "*.TXT",
     "ext:tx;b;db",
@@ -122,6 +122,8 @@ const FORMS: [&str; 9] = [
     "folder: *.csproj",
     "/a ext:txt;b",
     "ext:toml /target",
+    "*.txt ext:txt;b",
+    "ext:a ext:b",
 ];
 
 /// The questions asked after every change.

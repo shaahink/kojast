@@ -217,7 +217,8 @@ pub fn write(seed: u64, count: usize, tree: usize) -> Script {
         left: 0,
         second: 1_600_000_000,
     };
-    let before = writer.tree(tree);
+    let mut before = writer.tree(tree);
+    before.extend(for_the_forms());
     let mut ops = Vec::new();
     while ops.len() < count {
         let held = writer.names(|_, node| node == Node::Held);
@@ -234,6 +235,33 @@ pub fn write(seed: u64, count: usize, tree: usize) -> Script {
         }
     }
     Script { before, ops }
+}
+
+/// Names that the questions about endings and kinds need (`FORMS` in `churn.rs`), and that the
+/// changes have none of: an ending without its dot, of two dots, of a kind's table, of a folder, in
+/// the middle. No change touches them and they draw no random number, so the changes of a seed are
+/// those it had without them.
+fn for_the_forms() -> Vec<Op> {
+    let folder = |path: &str| Op::Folder(format!("forms{path}"));
+    let file = |(path, second): (&str, i128)| Op::File {
+        path: format!("forms/{path}"),
+        size: 1,
+        second,
+    };
+    let files = [
+        "Song.MP3",
+        "a.b.rs",
+        "ars.txt",
+        "film.mp4",
+        "main.rs",
+        "main.rs.bak",
+        "src.rs/inside.rs",
+        "src.rs/inside.txt",
+        "xrs",
+    ];
+    let folders = ["", "/old.git", "/src.rs"].map(folder);
+    let files = files.into_iter().zip(1_500_000_000..).map(file);
+    folders.into_iter().chain(files).collect()
 }
 
 impl Writer {
@@ -485,7 +513,11 @@ mod tests {
     fn a_seed_always_gives_the_same_script() {
         let script = write(1, 200, 1);
         let text = text(&script.before) + &text(&script.ops);
-        assert_eq!(hash(&text), 8_814_338_387_489_639_163, "{text}");
+        assert_eq!(hash(&text), 6_658_992_710_282_332_913, "{text}");
+        // And without the names that no change touches it is the script from before they came.
+        let others = text.lines().filter(|line| !line.contains(" forms"));
+        let others: String = others.map(|line| format!("{line}\n")).collect();
+        assert_eq!(hash(&others), 8_814_338_387_489_639_163);
     }
 
     /// The gate runs the same seed again on a larger tree, and that can go red too.

@@ -6,7 +6,7 @@ use super::search::tests::Many;
 use super::tests::{file, folder, row, tree};
 use super::{Blocks, Limits, fault};
 use crate::model::{Model, go_on, wanted};
-use crate::{Caller, Entry, Kind, Query, Row, Sort, View};
+use crate::{Caller, Entry, Kind, Query, Row, Sort, Stopped, View};
 
 /// Endings in the middle, alone, without a dot, at a dot that ends the name, in capitals, not
 /// ASCII, one the beginning of another; on files, folders and a link.
@@ -50,7 +50,7 @@ fn nasty() -> Vec<Row> {
 }
 
 /// Each with how many of [`nasty`] are right, counted by hand.
-const TEXTS: [(&str, usize); 29] = [
+const TEXTS: [(&str, usize); 36] = [
     ("ext:rs", 8),
     ("*.rs", 10),
     ("ext:RS a", 4),
@@ -80,6 +80,13 @@ const TEXTS: [(&str, usize); 29] = [
     ("/src.rs ext:rs", 2),
     ("ext:rs /SRC.rs b", 1),
     ("/src.rs folder:", 1),
+    ("ext:rs *.rs", 8),
+    ("ext:rs;c ext:c;gz", 2),
+    ("*.rs *.b.rs", 1),
+    ("ext:gz ext:tar.gz;rs", 1),
+    ("ext:rs ext:c", 0),
+    ("*.rs *.c", 0),
+    ("/src.rs file: folder:", 0),
 ];
 
 /// In blocks of every small size and of the usual one, each text in both views and orders, with
@@ -122,6 +129,49 @@ fn what_an_ending_and_a_kind_find_is_what_the_map_has() -> Result<(), String> {
     Ok(())
 }
 
+/// Terms that leave nothing do not hide that the folder is not there.
+#[test]
+fn a_folder_that_is_not_there_is_an_error_though_nothing_fits() -> Result<(), String> {
+    let map = Model::from_rows(nasty()).map_err(|why| why.to_string())?;
+    let blocks = Blocks::from_rows(nasty()).map_err(|why| why.to_string())?;
+    for (text, is_there) in [("/src.rs *.a *.b", true), ("/none *.a *.b", false)] {
+        let query = Query::new(text);
+        let what = wanted(&query).map_err(|why| why.to_string())?;
+        let given = blocks
+            .search(&what, &Caller, &go_on())
+            .map(|hits| hits.total());
+        assert_eq!(
+            given,
+            if is_there {
+                Ok(0)
+            } else {
+                Err(Stopped::NotInIndex)
+            },
+            "{text}"
+        );
+        assert_eq!(map.answer(&query)?.has_folder, is_there, "{text}");
+    }
+    Ok(())
+}
+
+/// The longer of a word and the ending is looked for first, as fewer names have it: one look for
+/// each name that has it, and one that finds no more.
+#[test]
+fn a_word_that_is_longer_than_the_ending_is_looked_for_first() -> Result<(), String> {
+    let blocks = Blocks::from_rows(tree(1, 400)).map_err(|why| why.to_string())?;
+    let blocks_of_it = blocks.list.len();
+    for text in ["ext:txt 00001", "00001 ext:txt"] {
+        let what = wanted(&Query::new(text)).map_err(|why| why.to_string())?;
+        let mut total = 0;
+        let looks = fault::looks(|| {
+            let hits = blocks.search(&what, &Caller, &go_on());
+            total = hits.map_or(0, |hits| hits.total());
+        });
+        assert_eq!((total, looks), (1, 1 + blocks_of_it), "{text}");
+    }
+    Ok(())
+}
+
 /// A name that has another ending now is found by that one and no more by the old one, in the
 /// index as it is changed; so is one that is a folder now.
 #[test]
@@ -145,7 +195,7 @@ fn a_changed_name_is_found_by_its_new_ending() -> Result<(), String> {
 }
 
 /// The fast way: one ending is looked for as a word, and only the names that have it are
-/// compared; a word beside it is looked for first if it is longer; and whatever is asked for, the
+/// compared; and whatever is asked for, the
 /// only paths that are built are those of the rows.
 #[test]
 fn names_are_compared_only_where_the_ending_was_found_as_a_word() -> Result<(), String> {
