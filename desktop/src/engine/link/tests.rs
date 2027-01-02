@@ -1120,3 +1120,48 @@ fn no_engine_is_seen_unnoted_while_nobody_holds_the_record() -> TestResult {
     assert_eq!(seen?.map(|one| one.id), Some(process), "it is not noted");
     Ok(())
 }
+
+/// What is ended when the time is up is a process that the record names for this folder, by
+/// its number and its beginning: not one that the system has given the number since, not the
+/// engine of another folder, and not one that the record does not name.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn when_the_time_is_up_only_a_process_that_the_record_names_is_ended() -> TestResult {
+    let mut place = Place::new("only-the-named")?;
+    place.places.to_serve = Duration::from_millis(700);
+    let (ours, _input) = waits()?;
+    let (renumbered, _input_2) = waits()?;
+    let (of_another_folder, _input_3) = waits()?;
+    let (unnamed, _input_4) = waits()?;
+    for child in [&ours, &renumbered, &of_another_folder, &unnamed] {
+        place.saw(child.id())?;
+    }
+    let (root, other) = (&place.root, &place.folder.0);
+    for (root, child) in [
+        (root, &ours),
+        (root, &renumbered),
+        (other, &of_another_folder),
+    ] {
+        started::note(&place.record, root, child.id(), None, kojast::PROTOCOL)?;
+    }
+    let text = std::fs::read_to_string(&place.record)?;
+    let mut all: Vec<serde_json::Value> = serde_json::from_str(&text)?;
+    for one in &mut all {
+        if one["process"].as_u64() == Some(u64::from(renumbered.id())) {
+            one["began"] = "another moment".into();
+        }
+    }
+    std::fs::write(&place.record, serde_json::to_string(&all)?)?;
+
+    let why = place
+        .window(Connect::Auto)
+        .err()
+        .ok_or("it has an engine")?;
+    assert!(why.contains("was started and does not answer"), "{why}");
+    let lives = |child: &Child| Process::of(child.id()).map(|now| now.is_some_and(|p| p.lives()));
+    assert!(!lives(&ours)?, "ours goes on");
+    for child in [&renumbered, &of_another_folder, &unnamed] {
+        assert!(lives(child)?, "another was ended");
+    }
+    Ok(())
+}
