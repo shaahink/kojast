@@ -1717,3 +1717,35 @@ fn news_from_two_starts_back_is_dropped() -> TestResult {
     }
     Ok(())
 }
+
+/// Issue 202: a list of another search than the one on the screen is shown from its top,
+/// whatever asked for it: a search that the engine was too busy for is answered when the
+/// index changes, or by F5. A list of the same search keeps the place.
+#[test]
+fn a_list_of_another_search_is_read_from_its_top_whatever_asked_for_it() -> TestResult {
+    let now = Instant::now();
+    for cause in [Cause::Renewed, Cause::Again] {
+        for (next, is_another) in [("rep", false), ("repo", true)] {
+            let mut model = model();
+            update(&mut model, Message::TextChanged("rep".into()), now);
+            let rows = News::List(list_of("rep", FIRST_ROWS, 1000)?);
+            update(&mut model, Message::News(1, rows), now);
+            // The list was drawn from its top, and a row further down was picked since.
+            update(&mut model, Message::RowsInView(Some(20)), now);
+            update(&mut model, Message::Picked(50), now);
+
+            update(&mut model, Message::TextChanged(next.into()), now);
+            let mut list = list_of(next, FIRST_ROWS, 1000)?;
+            (list.serial, list.cause) = (2, cause);
+            update(&mut model, Message::News(1, News::List(list)), now);
+            let (to_top, picked) = (model.results.scroll.to_top, model.results.picked);
+            let wanted = if is_another { None } else { Some(50) };
+            assert_eq!(
+                (to_top, picked),
+                (is_another, wanted),
+                "\"{next}\" after \"rep\", {cause:?}: (shown from its top, the picked row)"
+            );
+        }
+    }
+    Ok(())
+}
