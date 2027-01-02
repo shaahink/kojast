@@ -7,7 +7,7 @@ use kojast::{Code, Reply, Sort};
 
 use super::link::{Connected, Lost, Start};
 use super::worker::{Made, Session, Wanted, Worker};
-use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Refusal, Tried, Wish};
+use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Next, Refusal, Tried, Wish};
 use crate::figures::Timing;
 use crate::listing::{Listing, Order, Step, settle};
 use crate::query::{MOST_ROWS, Want, one_line};
@@ -244,6 +244,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             source,
             timing,
             made,
+            next: Next::default(),
         })));
         Made {
             asked: question.asked.clone(),

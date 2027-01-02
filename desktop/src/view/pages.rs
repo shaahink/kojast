@@ -145,7 +145,15 @@ fn refused(text: &str, refusal: &Refusal, ui: &mut Ui) {
             }
             _ => {}
         }
-        ui.weak(format!("Searched for: {}", format::plain(text)));
+        searched_for(text, ui);
+    });
+}
+
+/// What the search was for that the page is about.
+fn searched_for(text: &str, ui: &mut Ui) {
+    ui.weak(match text.trim() {
+        "" => "Searched for: what the empty search box lists".to_string(),
+        _ => format!("Searched for: {}", format::plain(text)),
     });
 }
 
@@ -155,7 +163,7 @@ fn unanswered(text: &str, why: &str, ui: &mut Ui) {
     page(ui, |ui| {
         ui.heading("The engine did not answer this search");
         ui.colored_label(look::tone(ui, Tone::Bad), format::plain(why));
-        ui.weak(format!("Searched for: {}", format::plain(text)));
+        searched_for(text, ui);
     });
 }
 

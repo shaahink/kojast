@@ -4,10 +4,10 @@
 use std::path::Path;
 use std::time::Instant;
 
-use crate::engine::{List, Wish};
+use crate::engine::{List, Next, Wish};
 use crate::format;
 use crate::message::{Act, Effect, Move};
-use crate::model::{Last, Results, Screen, Scroll, Search};
+use crate::model::{Results, Screen, Scroll, Search};
 use crate::query;
 
 /// How near the end of the loaded rows the view must come for more to be asked for.
@@ -137,7 +137,7 @@ pub fn rows_in_view(
     last_in_view: Option<usize>,
 ) -> Vec<Effect> {
     shown.scroll = Scroll::default();
-    let Some(list) = &shown.list else {
+    let Some(list) = &mut shown.list else {
         shown.in_view = None;
         return Vec::new();
     };
@@ -146,9 +146,9 @@ pub fn rows_in_view(
     let is_near = last_in_view.is_some_and(|last| last + NEAR_THE_END >= held);
     let can = sought.is_answered_by(list)
         && query::more_rows(held, list.limit, list.total as usize).is_some();
-    if !(is_near && can) || shown.has_wished_more() {
+    if !(is_near && can) || list.next != Next::AsScrolled {
         return Vec::new();
     }
-    shown.last = Last::MoreWished;
+    list.next = Next::Wished;
     vec![Effect::Ask(Wish::More)]
 }

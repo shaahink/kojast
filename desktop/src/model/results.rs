@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use crate::engine::{Cause, List, Refusal, Tried};
+use crate::engine::{List, Refusal, Tried};
 use crate::figures::Figures;
 
 /// Where the table is to be scrolled to before it is drawn.
@@ -28,17 +28,14 @@ pub struct Waiting {
 }
 
 /// How the last question for rows ended. It holds while the next one is on its way, so that
-/// no line comes and goes with every key, and is then replaced whole. Only the wish for the
-/// next rows takes its place at once, since they are wished for once.
+/// no line comes and goes with every key, and is then replaced whole. What becomes of the next
+/// rows of a list is no part of it: that is true of the list, whatever is asked after it, and
+/// is kept there (`List::next`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub enum Last {
     /// With a list; or nothing was asked yet.
     #[default]
     Answered,
-    /// The next rows of the list on the screen are wished for.
-    MoreWished,
-    /// The engine sends no more rows of that list, and this is why.
-    NoMore(String),
     /// The engine refused it. The list before it stays on the screen.
     Refused(Tried, Refusal),
     /// It went without an answer, and this is why. The list before it stays too.
@@ -78,14 +75,7 @@ impl Results {
     pub fn tried(&self) -> Option<&Tried> {
         match &self.last {
             Last::Refused(tried, _) | Last::Unanswered(tried, _) => Some(tried),
-            Last::Answered | Last::MoreWished | Last::NoMore(_) => None,
+            Last::Answered => None,
         }
-    }
-
-    /// Whether the last question was for the next rows of the list on the screen, whatever
-    /// became of it: they are not asked for again.
-    pub fn has_wished_more(&self) -> bool {
-        matches!(self.last, Last::MoreWished | Last::NoMore(_))
-            || self.tried().is_some_and(|tried| tried.cause == Cause::More)
     }
 }

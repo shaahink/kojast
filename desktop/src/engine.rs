@@ -65,6 +65,11 @@ impl Asked {
     pub fn is_the_search(&self, text: &str, view: View, order: Order) -> bool {
         (self.text.as_str(), self.view, self.order) == (text, view, order)
     }
+
+    /// The same of another question.
+    pub fn is_as(&self, other: &Asked) -> bool {
+        self.is_the_search(&other.text, other.view, other.order)
+    }
 }
 
 /// What the window wants of the thread.
@@ -120,6 +125,20 @@ pub struct Refusal {
     pub code: Option<Code>,
 }
 
+/// What becomes of the next rows of a list. It belongs to its list and goes with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Next {
+    /// They are asked for when the end of the list comes into view.
+    #[default]
+    AsScrolled,
+    /// They are asked for, once.
+    Wished,
+    /// That question was refused, or went without an answer: it is not asked again.
+    NotHad,
+    /// The engine does not send so many rows at once, and this is why.
+    NotSent(String),
+}
+
 /// One answer to a search, ready to be shown.
 #[derive(Debug)]
 pub struct List {
@@ -147,6 +166,8 @@ pub struct List {
     pub timing: Timing,
     /// When it was ready.
     pub made: Instant,
+    /// Its next rows: the thread leaves this to the window.
+    pub next: Next,
 }
 
 /// One answer to `status`, with what the processes used at that moment.

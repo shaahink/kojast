@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use crate::args::Connect;
-use crate::engine::{Asked, Cause, List, News, Seen};
+use crate::engine::{Cause, List, News, Next, Seen, Tried};
 use crate::health;
 use crate::message::Effect;
 use crate::model::{Engine, Last, Phase, Results, Search};
@@ -23,6 +23,9 @@ pub fn take(
     if of != engine.start && !matches!(told, News::Roots(_)) {
         return Vec::new();
     }
+    if let News::Refused(tried, _) | News::Unanswered(tried, _) = &told {
+        brought_nothing(shown, tried);
+    }
     match told {
         News::Engine(which) => {
             let title = format!("Kojast: {}", which.root.display());
@@ -41,7 +44,11 @@ pub fn take(
         News::Unanswered(tried, why) => {
             (shown.last, shown.waiting.since) = (Last::Unanswered(tried, why), None);
         }
-        News::NoMore(why) => shown.last = Last::NoMore(why),
+        News::NoMore(why) => {
+            if let Some(list) = &mut shown.list {
+                list.next = Next::NotSent(why);
+            }
+        }
         News::NoStatus(why) => engine.no_status = Some(why),
         // The end of an engine that Quit ended is no news.
         News::Ended(_) if engine.phase != Phase::Running => {}
@@ -62,6 +69,20 @@ pub fn take(
         News::Roots(roots) => engine.served = roots,
     }
     Vec::new()
+}
+
+/// A question for rows brought none. If it was for the next rows of the list on the screen,
+/// they are not asked for again. After any other, a wish for them that the thread passed over
+/// meanwhile may be made again.
+fn brought_nothing(shown: &mut Results, tried: &Tried) {
+    let Some(list) = &mut shown.list else {
+        return;
+    };
+    match (tried.cause, &list.next) {
+        (Cause::More, _) if tried.asked.is_as(&list.asked) => list.next = Next::NotHad,
+        (Cause::Key | Cause::Again | Cause::Renewed, Next::Wished) => list.next = Next::AsScrolled,
+        _ => {}
+    }
 }
 
 /// There is no engine, and this is why. What a dead engine said is shown nowhere: neither
@@ -98,30 +119,27 @@ fn status(engine: &mut Engine, seen: Box<Seen>) {
 /// A list. The row that was picked stays picked if the new list still has it, unless a key
 /// asked for the list or it is of another search than the one before: then it is a new list,
 /// read from its top.
-fn list(sought: &Search, shown: &mut Results, list: Box<List>) {
+fn list(sought: &Search, shown: &mut Results, mut list: Box<List>) {
     let path = shown
         .picked
         .and_then(|at| shown.list.as_ref()?.listing.row(at));
     let path = path.map(|row| row.path.clone());
-    let Asked {
-        text, view, order, ..
-    } = &list.asked;
     let before = shown.list.as_ref();
-    let is_the_same = before.is_some_and(|one| one.asked.is_the_search(text, *view, *order));
+    let is_the_same = before.is_some_and(|before| before.asked.is_as(&list.asked));
     if list.cause == Cause::Key {
         shown.figures.add(list.timing);
         shown.waiting.first_drawn = Some((list.serial, list.asked.at));
     }
     if list.cause == Cause::Key || !is_the_same {
         (shown.picked, shown.scroll.to_top) = (None, true);
-        shown.last = Last::Answered;
     } else {
         shown.picked = path.and_then(|path| list.listing.place_of(&path));
         // That the engine sends no more rows holds for the same list made again.
-        if !matches!(shown.last, Last::NoMore(_)) {
-            shown.last = Last::Answered;
+        if let Some(Next::NotSent(why)) = shown.list.take().map(|before| before.next) {
+            list.next = Next::NotSent(why);
         }
     }
+    shown.last = Last::Answered;
     if sought.is_answered_by(&list) {
         shown.waiting.since = None;
     }

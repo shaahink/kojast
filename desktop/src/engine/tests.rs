@@ -1150,6 +1150,7 @@ pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
         listing: Listing::as_sent(reply),
         timing,
         made: Instant::now(),
+        next: Next::default(),
     }))
 }
 

@@ -733,6 +733,7 @@ fn with_no_more_rows() -> Result<Model, String> {
     told(&mut model, News::NoMore(why.into()));
     let texts = texts_of(&model);
     assert!(texts.contains("No more rows"), "{texts}");
+    assert!(texts.contains(SENDS_NO_MORE), "{texts}");
     Ok(model)
 }
 
@@ -754,6 +755,7 @@ fn has_more_rows(model: &mut Model) {
     );
 }
 
+const SENDS_NO_MORE: &str = "the engine sends no more at once";
 const UNANSWERED: &str = "A question went without an answer";
 const NOT_IN_TIME: &str = "No answer from the engine: it took too long";
 
@@ -959,5 +961,200 @@ fn that_there_are_no_more_rows_is_still_said_of_the_same_list_renewed() -> TestR
     told(&mut model, second_list("rep", Cause::Renewed)?);
     assert!(texts_of(&model).contains("No more rows"));
     assert!(!asks_as_scrolled(&mut model));
+    Ok(())
+}
+
+/// Has a question for what is in the search box, asked for this cause, bring no list.
+type Fail = fn(&mut Model, Cause);
+
+/// Each way in which a question for what is in the search box brings no list, with what is
+/// then drawn of it.
+fn failures() -> [(Fail, &'static str); 2] {
+    fn refused(model: &mut Model, cause: Cause) {
+        let text = model.search.text.clone();
+        refuse_for(model, &text, cause, None);
+    }
+    [
+        (refused, "a made-up refusal"),
+        (leave_unanswered, UNANSWERED),
+    ]
+}
+
+/// That the engine sends no more rows of a list holds also when the list could not be made
+/// again: both are said, and the question that was refused is not asked once more.
+#[test]
+fn that_there_are_no_more_rows_is_still_said_when_the_same_list_cannot_be_renewed() -> TestResult {
+    for cause in [Cause::Renewed, Cause::Again] {
+        for (fail, line) in failures() {
+            let mut model = with_no_more_rows()?;
+            fail(&mut model, cause);
+            let texts = texts_of(&model);
+            let said = ["No more rows: ", SENDS_NO_MORE, line].map(|part| texts.contains(part));
+            let asks = asks_as_scrolled(&mut model);
+            assert_eq!(
+                (said, asks),
+                ([true; 3], false),
+                "{cause:?}: (\"No more rows\", the line above the rows and the failure are said, \
+                 scrolling asks for more):\n{texts}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// With no list: what is said of the first search is not said of the text that took its place
+/// in the box, which is on its way.
+#[test]
+fn a_text_on_its_way_is_not_said_to_have_no_answer() -> TestResult {
+    let (none, waits) = ("No answer to this search", "Waiting for the first answer");
+    for (fail, _) in failures() {
+        let mut model = model();
+        update(
+            &mut model,
+            Message::TextChanged("rep".into()),
+            Instant::now(),
+        );
+        fail(&mut model, Cause::Key);
+        let texts = texts_of(&model);
+        assert!(texts.contains(none) && !texts.contains(waits), "{texts}");
+
+        update(&mut model, Message::TextChanged("repo".into()), long_ago()?);
+        let texts = texts_of(&model);
+        assert_eq!(
+            (texts.contains(none), texts.contains(waits)),
+            (false, true),
+            "(\"repo\" is said to have no answer, its answer is waited for):\n{texts}"
+        );
+    }
+    Ok(())
+}
+
+/// The first search of a window is most often that of the empty box.
+#[test]
+fn the_page_of_an_empty_search_without_an_answer_says_so() {
+    for (fail, _) in failures() {
+        let mut model = model();
+        fail(&mut model, Cause::Again);
+        let texts = texts_of(&model);
+        let names_nothing = texts.lines().any(|line| line.trim() == "Searched for:");
+        assert!(
+            !names_nothing,
+            "what was searched for is left out:\n{texts}"
+        );
+        assert!(texts.contains("the empty search box"), "{texts}");
+    }
+}
+
+/// F5 brought nothing, so the rows are older than they could be. That is said until a list
+/// comes: neither the wish for more rows nor that there are none takes it away.
+#[test]
+fn that_f5_brought_nothing_is_said_until_a_list_comes() -> TestResult {
+    for (fail, line) in failures() {
+        let mut model = with_rep(200, 1000)?;
+        fail(&mut model, Cause::Again);
+        assert!(asks_as_scrolled(&mut model));
+        let texts = texts_of(&model);
+        assert!(
+            texts.contains(line) && texts.contains("more as you scroll"),
+            "more rows are wished for, and the line of the failed F5 is gone:\n{texts}"
+        );
+        told(&mut model, News::NoMore("made up".into()));
+        let texts = texts_of(&model);
+        assert!(
+            texts.contains(line) && texts.contains("No more rows"),
+            "{texts}"
+        );
+        told(&mut model, second_list("rep", Cause::Again)?);
+        assert!(!texts_of(&model).contains(line));
+    }
+    Ok(())
+}
+
+/// Whatever failed, and in whatever order: more rows are promised if scrolling asks for them,
+/// and only then.
+#[test]
+fn more_rows_are_promised_only_where_scrolling_asks_for_them() -> TestResult {
+    let causes = [Cause::More, Cause::Again, Cause::Renewed, Cause::Key];
+    for first in causes {
+        for second in causes {
+            for (fail, _) in failures() {
+                let mut model = with_rep(200, 1000)?;
+                assert!(asks_as_scrolled(&mut model));
+                for cause in [first, second] {
+                    fail(&mut model, cause);
+                }
+                let promises = texts_of(&model).contains("more as you scroll");
+                let asks = asks_as_scrolled(&mut model);
+                assert_eq!(promises, asks, "{first:?}, then {second:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A list of the same search, whatever asked for it, is a new list: its next rows are asked
+/// for like those of the one before, and what failed before it is said no more.
+#[test]
+fn more_rows_are_asked_for_again_of_each_list_of_a_search() -> TestResult {
+    for cause in [Cause::More, Cause::Again, Cause::Renewed] {
+        for (fail, line) in failures() {
+            let mut model = with_rep(200, 1000)?;
+            assert!(asks_as_scrolled(&mut model));
+            told(&mut model, second_list("rep", cause)?);
+            assert!(asks_as_scrolled(&mut model), "{cause:?}");
+
+            fail(&mut model, Cause::More);
+            assert!(!asks_as_scrolled(&mut model), "{cause:?}");
+            let News::List(mut list) = second_list("rep", cause)? else {
+                return Err("no list".into());
+            };
+            list.serial = 3;
+            told(&mut model, News::List(list));
+            let texts = texts_of(&model);
+            assert!(!texts.contains(line), "{cause:?}:\n{texts}");
+            assert!(asks_as_scrolled(&mut model), "{cause:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A status that fails while a search is on its way says nothing of the search.
+#[test]
+fn a_status_without_an_answer_does_not_end_the_waiting() -> TestResult {
+    let mut model = with_rep(3, 3)?;
+    update(&mut model, Message::TextChanged("repo".into()), long_ago()?);
+    told(&mut model, News::NoStatus("made up".into()));
+    let texts = texts_of(&model);
+    assert!(texts.contains("The engine has not answered for"), "{texts}");
+    Ok(())
+}
+
+/// A late refusal of the same text in the order before is one of an earlier search too.
+#[test]
+fn a_refusal_in_the_order_before_does_not_end_the_waiting() -> TestResult {
+    let (mut model, then) = (with_rep(3, 3)?, long_ago()?);
+    let by_path = tried(&model, "rep", Cause::Renewed);
+    update(&mut model, Message::ColumnChosen(By::Name), then);
+    let refusal = Refusal {
+        why: "a made-up refusal".into(),
+        code: Some(Code::Busy),
+    };
+    told(&mut model, News::Refused(by_path, refusal));
+    let texts = texts_of(&model);
+    assert!(
+        texts.contains("The engine has not answered for") && !texts.contains("made-up"),
+        "{texts}"
+    );
+    Ok(())
+}
+
+/// That an engine gave no status is not said of the engine of another folder.
+#[test]
+fn a_failed_status_is_not_said_of_another_folder() -> TestResult {
+    let mut model = with_rep(3, 3)?;
+    told(&mut model, News::NoStatus("a made-up silence".into()));
+    assert!(texts_of(&model).contains("a made-up silence"));
+    begin_another_folder(&mut model, Instant::now());
+    assert!(!texts_of(&model).contains("a made-up silence"));
     Ok(())
 }

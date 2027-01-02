@@ -5,7 +5,7 @@ use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 use kojast::{Code, Status, View};
 
 use super::look::{self, Tone};
-use crate::engine::{BUSY_ASKS_AGAIN, List};
+use crate::engine::{BUSY_ASKS_AGAIN, List, Next};
 use crate::format;
 use crate::message::Message;
 use crate::model::{Last, Model, Phase};
@@ -118,11 +118,11 @@ fn more_of(model: &Model, list: &List) -> More {
     let held = list.listing.len();
     // Of rows that stay after a refusal, or after a search without an answer, none is asked
     // for, and the next of a list only once.
-    let is_still = has_earlier_rows(model)
-        && (!model.search.is_answered_by(list) || model.results.has_wished_more());
+    let is_still = list.next == Next::NotHad
+        || (has_earlier_rows(model) && !model.search.is_answered_by(list));
     if held as u64 >= list.total {
         More::AllHeld
-    } else if matches!(model.results.last, Last::NoMore(_)) {
+    } else if matches!(list.next, Next::NotSent(_)) {
         More::EngineRefuses
     } else if query::more_rows(held, list.limit, list.total as usize).is_none() {
         More::WindowFull
@@ -168,7 +168,10 @@ pub(super) fn list_line(model: &Model, list: &List) -> String {
 fn result_line(model: &Model, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let Some(list) = &model.results.list else {
-            let text = match (model.results.tried(), &model.engine.phase) {
+            // What the last question ended with is not said of one that is on its way.
+            let is_on_its_way = model.results.waiting.since.is_some();
+            let tried = model.results.tried().filter(|_| !is_on_its_way);
+            let text = match (tried, &model.engine.phase) {
                 (Some(_), _) => "No answer to this search",
                 (None, Phase::Connecting) => "Finding or starting the engine",
                 (None, _) => "Waiting for the first answer",
@@ -259,14 +262,14 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
             say(ui, text).on_hover_text(hover(model, list));
         }
         // With no list the refusal has the page in the middle.
-        (Last::Refused(..), None) | (Last::Answered | Last::MoreWished, _) => {}
+        (Last::Refused(..), None) | (Last::Answered, _) => {}
         (Last::Unanswered(_, why), _) => {
             let text = format!("A question went without an answer: {why}. F5 asks again.");
             say(ui, text);
         }
-        (Last::NoMore(why), _) => {
-            say(ui, format!("No more rows: {why}"));
-        }
+    }
+    if let Some(Next::NotSent(why)) = results.list.as_ref().map(|list| &list.next) {
+        say(ui, format!("No more rows: {why}"));
     }
     if let Some(why) = &model.engine.no_status {
         say(ui, format!("{why}. It is asked for again by itself."));

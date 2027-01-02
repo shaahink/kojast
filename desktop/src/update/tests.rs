@@ -10,7 +10,7 @@ use super::update;
 use crate::args::Connect;
 use crate::engine::link::{self, Start, Whose};
 use crate::engine::tests::{list_of, seen_after_losses, seen_of};
-use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Refusal, Tried, Wish};
+use crate::engine::{Asked, Cause, List, News, Next, PROBLEMS_NAMED, Refusal, Tried, Wish};
 use crate::format::Steady;
 use crate::health::Recovery;
 use crate::listing::{By, Listing, Order};
@@ -152,7 +152,8 @@ fn what_the_processes_did_is_worked_out_between_two_statuses() -> TestResult {
 fn a_list_that_a_key_asked_for_is_read_from_its_top() -> TestResult {
     let mut model = with_rows(5)?;
     model.results.picked = Some(3);
-    model.results.last = Last::NoMore("no more".into());
+    let no_more = News::NoMore("no more".into());
+    update(&mut model, Message::News(1, no_more), Instant::now());
     let count = model.results.figures.count();
 
     model.search.text = "f".into();
@@ -169,7 +170,11 @@ fn a_list_that_a_key_asked_for_is_read_from_its_top() -> TestResult {
     );
     let shown = &model.results;
     assert_eq!((shown.picked, shown.scroll.to_top), (None, true));
-    assert_eq!(shown.last, Last::Answered);
+    let next = shown.list.as_ref().map(|list| &list.next);
+    assert_eq!(
+        (&shown.last, next),
+        (&Last::Answered, Some(&Next::AsScrolled))
+    );
     assert_eq!(shown.figures.count(), count + 1);
     assert_eq!(shown.waiting.first_drawn, Some((serial, key_at)));
     // It answers what is typed, so nothing is waited for.
@@ -261,7 +266,8 @@ fn what_the_engine_did_not_do_is_kept_for_its_line() -> TestResult {
         update(&mut model, Message::News(1, no_more), Instant::now()),
         []
     );
-    assert!(matches!(model.results.last, Last::NoMore(_)));
+    let next = model.results.list.as_ref().map(|list| &list.next);
+    assert!(matches!(next, Some(Next::NotSent(_))));
     assert!(model.results.waiting.since.is_some());
 
     let why = "No answer from the engine".to_string();
@@ -576,7 +582,8 @@ fn more_rows_are_wished_once_for_a_list() -> TestResult {
 
     // Not at all once the engine has said that it sends no more, and not of a list that
     // is whole.
-    model.results.last = Last::NoMore("no more".into());
+    let no_more = News::NoMore("no more".into());
+    assert_eq!(update(&mut model, Message::News(1, no_more), now), []);
     assert_eq!(update(&mut model, Message::RowsInView(last), now), []);
     let mut whole = with_rows(3)?;
     assert_eq!(update(&mut whole, Message::RowsInView(Some(2)), now), []);
@@ -1098,7 +1105,8 @@ fn more_rows_are_wished_forty_rows_before_the_last_one_loaded() -> TestResult {
     assert_eq!(update(&mut model, Message::News(1, list), now), []);
     let in_view = |before_the_end: usize| Message::RowsInView(Some(FIRST_ROWS - before_the_end));
     assert_eq!(update(&mut model, in_view(41), now), []);
-    assert_eq!(model.results.last, Last::Answered);
+    let next = model.results.list.as_ref().map(|list| &list.next);
+    assert_eq!(next, Some(&Next::AsScrolled));
     assert_eq!(
         update(&mut model, in_view(40), now),
         [Effect::Ask(Wish::More)]
@@ -1577,7 +1585,7 @@ fn is_dropped(news: News) -> TestResult {
     assert_eq!((&engine.phase, &engine.which), (&Phase::Connecting, &None));
     assert!(engine.seen.is_none() && engine.health.before.is_none());
     assert!(shown.list.is_none(), "rows of the folder before");
-    assert_eq!(shown.last, Last::Answered);
+    assert_eq!((&shown.last, &engine.no_status), (&Last::Answered, &None));
     assert_eq!(shown.waiting.since, Some(now));
     assert_eq!(model.changes_at(), None);
     Ok(())
@@ -1621,6 +1629,11 @@ fn that_the_folder_before_has_no_more_rows_is_dropped() -> TestResult {
 #[test]
 fn a_question_unanswered_in_the_folder_before_is_dropped() -> TestResult {
     is_dropped(News::Unanswered(tried("", Cause::Key), "made up".into()))
+}
+
+#[test]
+fn a_status_that_failed_in_the_folder_before_is_dropped() -> TestResult {
+    is_dropped(News::NoStatus("made up".into()))
 }
 
 #[test]
@@ -1752,6 +1765,27 @@ fn a_list_of_another_search_is_read_from_its_top_whatever_asked_for_it() -> Test
                 "\"{next}\" after \"rep\", {cause:?}: (shown from its top, the picked row)"
             );
         }
+    }
+    Ok(())
+}
+
+/// The same text in another view or another order is another search.
+#[test]
+fn a_list_in_another_view_or_order_is_read_from_its_top() -> TestResult {
+    let now = Instant::now();
+    let by_size = Order {
+        by: By::Size,
+        descending: true,
+    };
+    for (view, order) in [(View::Tidy, Order::USUAL), (View::All, by_size)] {
+        let mut model = with_rows(5)?;
+        update(&mut model, Message::RowsInView(Some(4)), now);
+        update(&mut model, Message::Picked(3), now);
+        let mut list = list_of("", 5, 5)?;
+        (list.cause, list.asked.view, list.asked.order) = (Cause::Renewed, view, order);
+        update(&mut model, Message::News(1, News::List(list)), now);
+        let shown = &model.results;
+        assert_eq!((shown.picked, shown.scroll.to_top), (None, true));
     }
     Ok(())
 }
