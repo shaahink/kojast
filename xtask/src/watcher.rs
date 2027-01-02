@@ -259,10 +259,14 @@ impl Watcher {
     }
 
     /// The next answer, which must be one to a search and not an error line, and must say
-    /// how it read the text, with no word that a row's name lacks. How many entries match.
+    /// how it read the text, with no word that a row's name lacks. How many entries match: none
+    /// below a folder that the index does not have, as one that is not listed yet.
     pub fn found(&mut self) -> Result<u64> {
         let text = self.answer()?;
         let answer: Value = serde_json::from_str(&text)?;
+        if answer["code"] == "not_in_index" {
+            return Ok(0);
+        }
         let total = answer["total"].as_u64();
         let total = total.ok_or_else(|| format!("kojast watch gave no answer: {text}"))?;
         match misread(&answer) {
@@ -379,7 +383,7 @@ impl Drop for Watcher {
 }
 
 /// What is wrong with the `read` of an answer to a search: it is missing, or it names a word
-/// that does not stand in the name of a row. A client marks names by these words, so every
+/// that does not stand in the name of a row, or a folder that a row is not below. A client marks names by these words, so every
 /// search of churn and of shadow mode is held to it. Lower case is made letter by letter, as
 /// the engine does it. A name that is not Unicode is no text in JSON and is passed over.
 fn misread(answer: &Value) -> Option<String> {
@@ -387,8 +391,19 @@ fn misread(answer: &Value) -> Option<String> {
     if !answer["read"].is_object() {
         return Some("does not say how it read the text".into());
     }
-    let words = answer["read"]["words"].as_array()?;
+    let (none, root) = (Vec::new(), answer["root"].as_str().unwrap_or_default());
+    let words = answer["read"]["words"].as_array().unwrap_or(&none);
+    let below = answer["read"]["below"].as_str().map(lower);
     for row in answer["results"].as_array()? {
+        if let (Some(below), Some(path)) = (&below, row["path"].as_str()) {
+            let path = lower(&Path::new(root).join(path).to_string_lossy());
+            let is_below = Path::new(&path).starts_with(below) && path != *below;
+            if !is_below {
+                return Some(format!(
+                    "names the folder {below}, and {path} is not below it"
+                ));
+            }
+        }
         let name = row["path"]
             .as_str()
             .and_then(|path| Path::new(path).file_name());
@@ -418,6 +433,12 @@ mod tests {
         };
         let words = |words: &[&str]| answer(serde_json::json!({ "words": words }));
         assert_eq!(misread(&words(&["readme", "e", ".md"])), None);
+        let below = |folder: &str| {
+            let row = serde_json::json!({"path": Path::new("d").join("x")});
+            serde_json::json!({"root": "/r", "read": {"below": folder}, "results": [row]})
+        };
+        assert_eq!(misread(&below("/R/D")), None);
+        assert!(misread(&below("/r/x")).is_some_and(|why| why.contains("not below it")));
         assert_eq!(misread(&answer(serde_json::json!({}))), None);
         for wrong in [words(&["ReadMe"]), words(&["e", "d/"]), words(&["x"])] {
             assert!(

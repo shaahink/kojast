@@ -40,8 +40,9 @@ use crate::{Error, unix_seconds};
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
 /// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`. The answer to `status`
 /// ends with the engine's `version` and `protocol`, as in the first line. The answer to a search
-/// also says in `read`, before its rows, how the text was read: `{"words":[...]}` names every
-/// word of it ([`HowRead`](crate::HowRead)), and `{}` is a text that names nothing.
+/// also says in `read`, before its rows, how the text was read: `{"words":[...],"below":FOLDER}`
+/// names every word of it and the folder ([`HowRead`](crate::HowRead)), and `{}` is a text that
+/// names nothing.
 ///
 /// `search` sends at most [`DEFAULT_LIMIT`](crate::DEFAULT_LIMIT) rows. `{"search":"QUERY","limit":N}` is the
 /// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`
@@ -49,16 +50,19 @@ use crate::{Error, unix_seconds};
 /// `"problems":N` is how many paths each of the last three lists may name, 0 for all, else
 /// [`DEFAULT_PROBLEMS`](crate::DEFAULT_PROBLEMS); `{"status":true,"problems":N}` is `status` with such a number.
 /// A line that is not understood is answered with `{"error": WHY}`, and so is a search with
-/// more than 64 words, one whose text holds something that is not built, or one that was stopped
+/// more than 64 words, one whose text holds something that is not built or a folder that is not there, or one that was stopped
 /// because it took 5 seconds before the first byte of its answer. Rows are sent as they are
 /// made, so **a line without its end is no answer**: something failed, or a client took over
-/// 10 seconds to read. WHY is for people, and its words can change. Three errors also have a field `code`, for programs:
+/// 10 seconds to read. WHY is for people, and its words can change. Four errors also have a field `code`, for programs:
 ///
 /// - `too_large`: the answer to a client is over 32 MB ([`Bounds::answer`](crate::Bounds)).
 ///   Asked again it is the same.
-/// - `unsupported`: the text holds a sign, a word with a colon, a folder or a part of a path
-///   ([`NotBuilt`](crate::NotBuilt)), and WHY names it. Asked again it is the same. In double
-///   quotes its letters are looked for, but for a full path.
+/// - `unsupported`: the text holds a sign, a word with a colon, a second folder or a part of a
+///   path ([`NotBuilt`](crate::NotBuilt)), and WHY names it. Asked again it is the same. In
+///   double quotes its letters are looked for, but for a folder.
+/// - `not_in_index`: the text names a folder, and the index has none of that name. Beside it are
+///   the `state` and the `status` of the index, as in an answer: while that is `partial` the
+///   folder can still be there, and asked again it may be.
 /// - `busy`: answers over 256 KB are prepared one at a time, and this one had to wait, however
 ///   short the wait, and was not ready within the 5 seconds. Asked again it may be. But one that needs 5 seconds
 ///   by itself never is, so ask again a few times at the most, and then for less.
@@ -125,7 +129,7 @@ fn run(
     #[cfg(feature = "counts")]
     crate::counts::report(Arc::clone(&latest))?;
     let known = Arc::clone(&latest);
-    let questions = Questions::new(&root.shown, known, usual_count(), or_else, post.clone())?;
+    let questions = Questions::new(&root, known, usual_count(), or_else, post.clone())?;
     let questions = Arc::new(questions);
 
     let (feed_post, known) = (post.clone(), Arc::clone(&latest));

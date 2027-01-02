@@ -93,15 +93,24 @@ The text of a question is read by one parser, in the engine, for every client (`
 
 **Words.** A term is a word unless a rule below makes it something else. An entry matches if its name, not its folder, contains every word, in any order, ignoring case. `read.words` has every word in lower case, the longest first, counted in bytes of UTF-8, and none twice, also one that stands within another and is not looked for by itself (`e readme`). Each of them stands in the name of every row, so a client marks names by this list and takes no text apart. More than 64 words, not counting those within another, are refused.
 
-**What is no word is refused by name and never looked for as letters.** The error has the `code` `unsupported`. Nothing but words is built so far (2027-01-01, DK-E2a): the forms that the design takes are told apart from the rest, so that the task which builds one turns its refusal into an answer and into a part of `read`. The rules are tried in this order:
+**What is no word is refused by name and never looked for as letters.** The error has the `code` `unsupported`. Nothing but words and a folder is built so far (2027-01-02, DK-E2b): the forms that the design takes are told apart from the rest, so that the task which builds one turns its refusal into an answer and into a part of `read`. The rules are tried in this order:
 
 | A term that | Is | Today |
 |---|---|---|
-| begins as a full path: with `/`, with two backslashes, or with a letter of `a` to `z` in either case, a colon and a separator; and, without quotes, that is such a letter and a colon alone (`c:`) | a folder: what is below it. Quotes keep its spaces, and it is still a folder | refused: "below a folder is not built" |
+| begins as a full path: with `/`, with two backslashes, or with a letter of `a` to `z` in either case, a colon and a separator; and, without quotes, that is such a letter and a colon alone (`c:`) | a folder: what is below it. Quotes keep its spaces, and it is still a folder | built, see below; a second one in the same text is refused: "below several folders is not built" |
 | without quotes, begins with a letter, goes on with letters, digits or hyphens, and then has a colon | a word with a colon. The design takes `ext:`, `file:`, `folder:`, `size:`, `dm:`, `sort:` and the kinds `audio:`, `zip:`, `doc:`, `exe:`, `image:`, `video:` | refused and named, whatever the word: `ext:`, `regex:`, `nosuchword:`. No list of the words that other programs know is kept |
 | without quotes, is `*.` and an ending that has no sign and no separator | names that end so | refused by that name |
 | without quotes, holds one of the signs `!`, `*`, `?`, `<`, `>` or the upright bar | "not", any letters, any letter, a group, "or" | refused; the first sign of the term is named |
 | without quotes, holds a backslash or `/` and is no full path (`src/main`) | a part of a path | refused |
+
+**Below a folder.** `c:\code report`, `"c:\my dir" report` and `/srv/dir report` find what is below that folder, at any depth; the folder itself is not below itself. With or without a closing separator it is the same, and the root as the folder is the whole index. Case is ignored name by name, as for words, so of folders that differ only in case all are searched.
+
+- **By which root.** A folder is told by the root as the engine was given it, or as the system resolves it (on Windows with the `\\?\` in front or without it), and by no other spelling: one through another link, a short name (`PROGRA~1`), a mapped drive or `..` is not in the index. A saved index knows only the root as it was given.
+- **`read.below`** is the folder as the text named it, with the system's separator and none at its end, and for the root the root as it was given. A client leaves the folder out of what it marks: only `read.words` stand in the names.
+- **A folder that the index does not have is an error and never an empty answer:** "the index of ROOT has no folder X", with the `code` `not_in_index`. That is also said of a file, and of a folder outside the root. Whether it is on the disk the engine does not know. The error has the index's `state` and `status` as an answer has them: while the `status` is `partial`, as during the first scan or beside a folder that was refused, the folder can still be there, and asking again can help.
+- **The `status` of an answer stays that of the whole index:** it can say `partial` for a problem elsewhere.
+
+Of all the rules:
 
 - **Because of the order,** what follows a word with a colon may hold a sign: `size:>1mb` names `size:`, and `regex:a|b` names `regex:`.
 - **A colon alone makes no rule.** `12:30`, `a_b:c` and `.ext:rs` are words: no word of letters, digits and hyphens stands before the colon from the start of the term. A letter is one of any script.

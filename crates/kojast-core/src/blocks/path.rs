@@ -99,6 +99,12 @@ pub fn first_names(path: &[u8], count: usize) -> &[u8] {
     &path[..ends.nth(before_last).unwrap_or(path.len())]
 }
 
+/// Whether a path is below `folder`, which is not the root.
+pub fn is_below(path: &[u8], folder: &[u8]) -> bool {
+    let rest = path.strip_prefix(folder);
+    rest.is_some_and(|rest| rest.first() == Some(&SEPARATOR))
+}
+
 /// The order of `Path`, which is that of the product's map: name by name, each byte by
 /// byte. So it is the order of the bytes with the separator below every other one.
 pub fn compare(a: &[u8], b: &[u8]) -> Ordering {

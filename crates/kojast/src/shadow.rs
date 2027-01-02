@@ -19,8 +19,9 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use kojast_core::live::Live;
-use kojast_core::{Caller, Compared, Index, Shadow, Stop, Wanted};
+use kojast_core::{Caller, Compared, Index, Roots, Shadow, Stop, Wanted};
 
+use crate::engine::Root;
 use crate::pool::Pool;
 use crate::protocol::Request;
 use crate::{Error, Query};
@@ -45,9 +46,15 @@ pub fn live() -> Result<Live, Error> {
     Ok(Live::over(Index::in_shadow(compared)))
 }
 
-/// Asks both what `line` searches for, the blocks by one thread or by `searchers`, or gives `reply` what has been compared if it is
-/// [`COMPARE`].
-pub fn ask_both(live: &Live, line: &str, searchers: Option<&Pool>, reply: &Sender<Vec<u8>>) {
+/// Asks both, of `root`, what `line` searches for, the blocks by one thread or by `searchers`,
+/// or gives `reply` what has been compared if it is [`COMPARE`].
+pub fn ask_both(
+    live: &Live,
+    root: &Root,
+    line: &str,
+    searchers: Option<&Pool>,
+    reply: &Sender<Vec<u8>>,
+) {
     if line == COMPARE {
         let _ = reply.send(compare(live)); // Dropped: who asked may have left.
     } else if let Ok(Request::Search(request)) = Request::read(line) {
@@ -58,7 +65,9 @@ pub fn ask_both(live: &Live, line: &str, searchers: Option<&Pool>, reply: &Sende
             None => live.index().search(&wanted, &Caller, &go_on).is_ok(),
         };
         // Dropped: a difference is kept by the index, and all else the client is told.
-        let _ = Wanted::new(&query).map(asked);
+        let _ = Wanted::new(&query)
+            .map(|wanted| wanted.within(&Roots::new(&root.shown, Some(&root.disk))))
+            .map(asked);
     }
 }
 

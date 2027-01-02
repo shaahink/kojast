@@ -61,6 +61,15 @@ pub(crate) struct Root {
     pub disk: PathBuf,
 }
 
+#[cfg(test)]
+impl Root {
+    pub fn of(path: impl Into<PathBuf>) -> Self {
+        let shown = path.into();
+        let disk = shown.clone();
+        Root { shown, disk }
+    }
+}
+
 /// How many blocks are packed in one step, for which a change may have to wait: about 10 ms
 /// (`docs/decisions.md`, K62).
 const PACKED_AT_ONCE: usize = 32;
@@ -221,7 +230,7 @@ impl Watcher {
                 #[cfg(feature = "shadow-mode")]
                 Some(Message::Compare(line, by_one, reply)) => {
                     let searchers = (!by_one).then_some(&self.searchers);
-                    shadow::ask_both(&self.live, &line, searchers, &reply);
+                    shadow::ask_both(&self.live, &self.root, &line, searchers, &reply);
                 }
             }
             // In a check the owner is hardly ever idle, so it packs after each turn too. No
@@ -934,7 +943,7 @@ mod tests {
         let look = move || may_look(&disk).and_then(|()| place.look());
         let latest = Arc::new(Latest::new(first, || 0, look));
         let known = Arc::clone(&latest);
-        let questions = Questions::new(&root.shown, known, usual_count(), String::new(), owner)?;
+        let questions = Questions::new(&root, known, usual_count(), String::new(), owner)?;
         Ok((Watcher::new(root, feed, listers, latest)?, questions))
     }
 
@@ -1086,7 +1095,7 @@ mod tests {
         })?;
         feed.watch(Path::new(""))?;
         let asks = Arc::clone(&latest);
-        let questions = Questions::new(&folder, asks, 2, String::new(), channel().0)?;
+        let questions = Questions::new(&root, asks, 2, String::new(), channel().0)?;
         let mut watcher = Watcher::new(root, feed, listers, latest)?;
         let says = || -> Result<(String, String, u64, u64), Box<dyn Error>> {
             // The system can give one more batch between two questions. Only this thread takes

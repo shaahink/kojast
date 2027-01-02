@@ -17,20 +17,20 @@
 use std::collections::VecDeque;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kojast_core::{Caller, Stop, Stopped, Wanted};
+use kojast_core::{Caller, Roots, Stop, Stopped, Wanted};
 
 use crate::answer::search_trusting;
-use crate::engine::Message;
+use crate::engine::{Message, Root};
 use crate::pool::Pool;
 use crate::protocol::{
     LEAST_ROW, Line, Refusal, Request, StatusRequest, Taken, To, Written, length_of, line_of,
-    send_line,
+    no_folder, send_line,
 };
 use crate::snapshot::{Latest, Reading};
 use crate::{Error, Query};
@@ -157,6 +157,8 @@ impl Spent<'_> {
 pub(crate) struct Questions {
     /// The root as answers show it.
     root: PathBuf,
+    /// The same as a text can name it.
+    roots: Roots,
     latest: Arc<Latest>,
     searchers: Pool,
     turns: Turns,
@@ -175,14 +177,15 @@ pub(crate) struct Questions {
 impl Questions {
     /// About `root`, searched by as many threads as `searchers`, with the one that asks.
     pub fn new(
-        root: &Path,
+        root: &Root,
         latest: Arc<Latest>,
         searchers: usize,
         or_else: String,
         owner: Sender<Message>,
     ) -> Result<Self, Error> {
         Ok(Questions {
-            root: root.to_path_buf(),
+            root: root.shown.clone(),
+            roots: Roots::new(&root.shown, Some(&root.disk)),
             latest,
             searchers: Pool::new(searchers)?,
             turns: Turns::default(),
@@ -267,9 +270,10 @@ impl Questions {
         // Its lists are filled when it is known that they fit; here they only count.
         let trust = snapshot.trust(reading.unapplied, 1, taken.clone());
         let wanted = match Wanted::new(query) {
-            Ok(wanted) => wanted,
+            Ok(wanted) => wanted.within(&self.roots),
             Err(why) => return Ok(Some(Made::Line(Refusal::Unread(why).line()))),
         };
+        let stands = (trust.state, trust.status);
         let stop = self.stop(spent.begin());
         let index = &snapshot.index;
         let found = match reading.is_catching_up() {
@@ -279,6 +283,10 @@ impl Questions {
         let mut found = match found {
             Ok(found) => found,
             Err(Stopped::Asked) => return Ok(Some(Made::Line(self.stopped(spent)))),
+            Err(Stopped::NotInIndex) => {
+                let why = no_folder(&self.root, wanted.read());
+                return Ok(Some(Made::Line(Refusal::NotInIndex(why, stands).line())));
+            }
             Err(why) => return Err(Error::Search(why)),
         };
         let rows = match query.limit {
@@ -449,6 +457,7 @@ impl Questions {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::path::Path;
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, channel};
@@ -483,7 +492,7 @@ mod tests {
         let latest = Latest::new(snapshot_about(names_in)?, || 1, || Ok(None));
         let (owner, messages) = channel();
         let or_else = String::new();
-        let questions = Questions::new(Path::new("r"), Arc::new(latest), 2, or_else, owner)?;
+        let questions = Questions::new(&Root::of("r"), Arc::new(latest), 2, or_else, owner)?;
         Ok((questions, messages))
     }
 
@@ -583,7 +592,7 @@ mod tests {
         // Nobody reads the messages: there are none.
         let owner = channel().0;
         let mut questions =
-            Questions::new(Path::new("r"), Arc::new(latest), 1, String::new(), owner)?;
+            Questions::new(&Root::of("r"), Arc::new(latest), 1, String::new(), owner)?;
         questions.patience = Duration::ZERO;
         Ok(questions)
     }

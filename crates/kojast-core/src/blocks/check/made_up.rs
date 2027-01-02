@@ -228,6 +228,10 @@ pub fn fixed_questions(random: &mut Random) -> Vec<Question> {
         "\"!\" -",
         "\t",
         "o",
+        // Folders that are there from the beginning; the two are neighbours.
+        "/MANY e",
+        "\"/Many \"",
+        "/long",
     ];
     let texts = TEXTS.iter().chain(&more).map(|text| text.to_string());
     let mut all: Vec<_> = texts.map(|text| some_question(random, text)).collect();
@@ -299,6 +303,22 @@ pub fn some_text(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> Str
             }
         }
     }
+}
+
+/// A text that names the folder of an entry, in the case of the disk or in another, alone or
+/// with a word. Now and then it is the entry itself, which can be no folder.
+pub fn some_folder(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> String {
+    let entry = entries.keys().nth(random.below(entries.len().max(1)));
+    let entry = entry.map_or_else(PathBuf::new, PathBuf::clone);
+    let folder = match random.once_in(4) {
+        true => entry,
+        false => entry.parent().map_or_else(PathBuf::new, PathBuf::from),
+    };
+    let mut folder = folder.to_string_lossy().replace('"', "\"\"");
+    if random.once_in(2) {
+        folder = folder.to_uppercase();
+    }
+    format!("\"/{folder}\" {}", random.pick(&["", "", "e", "a"]))
 }
 
 /// Where `/` separates, a backslash is a letter of a name, and two of them can come together.
