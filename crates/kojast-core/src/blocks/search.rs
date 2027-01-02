@@ -112,12 +112,21 @@ impl Part {
         what: &Wanted,
         hidden: &Hidden,
     ) {
+        if what.nothing_fits {
+            return;
+        }
         let mut found = std::mem::take(&mut self.found);
         block.search(&what.finders, &mut found);
+        if let Some(kind) = what.kind {
+            block.keep_kind(kind, &mut found);
+        }
         if to - from < block.len() {
             for (i, word) in found.iter_mut().enumerate() {
                 *word &= bits::within(i, from, to);
             }
+        }
+        if !what.endings.is_empty() {
+            block.keep_endings(&what.endings, &mut found);
         }
         if what.view == View::Tidy && !crate::fault::BLOCKS_HIDE_NOTHING {
             self.hidden += hidden.take_from(at, block, &mut found);
@@ -261,6 +270,8 @@ impl<'a> Paths<'a> {
     }
 
     fn of(&mut self, number: usize, at: usize) -> &[u8] {
+        #[cfg(test)]
+        super::fault::count_path();
         let block = &*self.list[number];
         self.path.clear();
         if at == 0 {

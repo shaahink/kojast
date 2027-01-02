@@ -232,6 +232,10 @@ pub fn fixed_questions(random: &mut Random) -> Vec<Question> {
         "/MANY e",
         "\"/Many \"",
         "/long",
+        "ext:csproj;db",
+        "*.ds_store",
+        "folder: e",
+        "file:",
     ];
     let texts = TEXTS.iter().chain(&more).map(|text| text.to_string());
     let mut all: Vec<_> = texts.map(|text| some_question(random, text)).collect();
@@ -319,6 +323,36 @@ pub fn some_folder(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> S
         folder = folder.to_uppercase();
     }
     format!("\"/{folder}\" {}", random.pick(&["", "", "e", "a"]))
+}
+
+/// A text that asks for what follows a dot in some name, whole or without its last letter, alone
+/// or among others, and now and then for a word or a kind too.
+pub fn some_ending(random: &mut Random, entries: &BTreeMap<PathBuf, Entry>) -> String {
+    let names = entries.keys().filter_map(|path| path.file_name()?.to_str());
+    let with_dot: Vec<&str> = names.filter(|name| name.contains('.')).collect();
+    if with_dot.is_empty() {
+        return "ext:a".into();
+    }
+    let name = random.pick(&with_dot);
+    let dots: Vec<usize> = name.match_indices('.').map(|(at, _)| at + 1).collect();
+    let mut ending = name[*random.pick(&dots)..].to_string();
+    if random.once_in(4) {
+        ending.pop();
+    }
+    if random.once_in(2) {
+        ending = ending.to_uppercase();
+    }
+    let form = match random.below(3) {
+        0 => format!("*.{ending}"),
+        1 => format!("ext:{ending}"),
+        _ => format!("ext:b;{ending};.txt;e"),
+    };
+    let text = format!(
+        "{form} {}",
+        random.pick(&["", "", "a", "folder:", "file:", "*.a", "ext:b;a.b"])
+    );
+    // Refused, if what follows the dot is nothing or has a sign in it.
+    question::read(&text).map_or("ext:a;e;t".into(), |_| text)
 }
 
 /// Where `/` separates, a backslash is a letter of a name, and two of them can come together.

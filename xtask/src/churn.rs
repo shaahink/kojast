@@ -215,6 +215,15 @@ fn change_and_compare(
     if verdict == Verdict::Match {
         verdict = ask_for_folders(&mut watcher, &tree.tree, &root)?;
     }
+    if verdict == Verdict::Match {
+        let root = root.to_string_lossy().replace('"', "\"\"");
+        verdict = ask_for_forms(&tree.tree, |text| {
+            let text = text.replace("ROOT", &root);
+            let asked = json!({"search": text, "view": "all", "limit": 100, "problems": 1});
+            watcher.send(&asked.to_string())?;
+            watcher.found()
+        })?;
+    }
     if let Some(totals) = &options.shadow {
         totals.compare(&mut watcher)?;
     }
@@ -273,6 +282,116 @@ fn ask_for_folders(watcher: &mut Watcher, tree: &Tree, root: &Path) -> Result<Ve
         "  below each of {there} folders is what is on the disk, and {not_there} are refused, \
          which are not in the index"
     );
+    Ok(Verdict::Match)
+}
+
+/// Whether an entry with this name, in lower case, and this kind is asked for.
+type IsAskedFor = fn(&str, Kind) -> bool;
+
+/// Texts that ask for an ending or a kind, each with the folder it is below, if any, and with what
+/// it means, said here once more and not taken from Kojast. `ROOT` is the root of the tree.
+///
+/// Some have to find nothing: an ending that the tree has only in part (`tx` of `.TXT`) or only on
+/// folders (`git`), and two that exclude each other. Others find less than an engine that is wrong
+/// would: `xrs` has the letters of `rs` and no dot, `a.b.rs` has two dots, and of two terms, or of
+/// a term and a folder, none may be dropped.
+const FORMS: [(&str, &str, IsAskedFor); 18] = [
+    ("ext:txt", "", |name, kind| {
+        is_file(kind) && name.ends_with(".txt")
+    }),
+    ("ext:toml;.TXT", "", |name, kind| {
+        is_file(kind) && (name.ends_with(".txt") || name.ends_with(".toml"))
+    }),
+    ("ext:tx", "", |name, kind| {
+        is_file(kind) && name.ends_with(".tx")
+    }),
+    ("ext:tom;tx", "", |name, kind| {
+        is_file(kind) && (name.ends_with(".tom") || name.ends_with(".tx"))
+    }),
+    ("ext:git", "", |name, kind| {
+        is_file(kind) && name.ends_with(".git")
+    }),
+    ("*.Git", "", |name, _| name.ends_with(".git")),
+    ("ext:rs", "", |name, kind| {
+        is_file(kind) && name.ends_with(".rs")
+    }),
+    ("*.rs", "", |name, _| name.ends_with(".rs")),
+    // The one ending of its table that the tree has.
+    ("audio:", "", |name, kind| {
+        is_file(kind) && name.ends_with(".mp3")
+    }),
+    ("folder:", "", |_, kind| kind == Kind::Folder),
+    ("file:", "", |_, kind| is_file(kind)),
+    ("folder: e", "", |name, kind| {
+        kind == Kind::Folder && name.contains('e')
+    }),
+    ("folder: *.rs", "", |name, kind| {
+        kind == Kind::Folder && name.ends_with(".rs")
+    }),
+    ("ext:rs;txt *.b.rs", "", |name, kind| {
+        is_file(kind) && name.ends_with(".b.rs")
+    }),
+    ("ext:mp3;rs audio:", "", |name, kind| {
+        is_file(kind) && name.ends_with(".mp3")
+    }),
+    ("ext:rs ext:txt", "", |_, _| false),
+    (
+        "\"ROOT/forms/src.rs\" ext:rs",
+        "forms/src.rs",
+        |name, kind| is_file(kind) && name.ends_with(".rs"),
+    ),
+    ("\"ROOT/forms\" *.txt file:", "forms", |name, kind| {
+        is_file(kind) && name.ends_with(".txt")
+    }),
+];
+
+fn is_file(kind: Kind) -> bool {
+    kind == Kind::File
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many of [`FORMS`] this thread has asked for.
+    static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Asks a quiet index, which is the same as the tree, for each of [`FORMS`]: how many entries
+/// there are. What the map and the blocks both take wrongly is no difference between the two, so
+/// shadow mode does not see it; this does.
+fn ask_for_forms(tree: &Tree, mut ask: impl FnMut(&str) -> Result<u64>) -> Result<Verdict> {
+    let unlisted = tree.unlisted.iter().map(OsString::as_os_str).collect();
+    let listed = tree.entries.iter();
+    let listed = listed.filter(|(path, _)| !is_below_an_unlisted_folder(path, &unlisted));
+    let listed: Vec<(&Path, String, Kind)> = listed
+        .map(|(path, entry)| {
+            let path = Path::new(path);
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = name.chars().flat_map(char::to_lowercase).collect();
+            (path, name, entry.kind)
+        })
+        .collect();
+    let mut said = Vec::new();
+    for (text, below, is_asked_for) in FORMS {
+        // Only a test makes a tree without it; the trees of churn's scripts have each.
+        if !below.is_empty() && !listed.iter().any(|(path, ..)| *path == Path::new(below)) {
+            continue;
+        }
+        let is_it = |(path, name, kind): &&(&Path, String, Kind)| {
+            let is_below =
+                below.is_empty() || (path.starts_with(below) && *path != Path::new(below));
+            is_below && is_asked_for(name, *kind)
+        };
+        let wanted = listed.iter().filter(is_it).count() as u64;
+        let found = ask(text)?;
+        #[cfg(test)]
+        ASKED.set(ASKED.get() + 1);
+        if found != wanted {
+            println!("  WRONG for {text:?}: {found} are found and {wanted} are on the disk");
+            return Ok(Verdict::ProductFault);
+        }
+        said.push(format!("{text} {wanted}"));
+    }
+    println!("  as many as on the disk: {}", said.join(", "));
     Ok(Verdict::Match)
 }
 
@@ -390,13 +509,191 @@ fn said_by(program: &str, args: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
-    use crate::compare::Kind;
+    use crate::compare::Expected;
     use crate::fixture::system_path;
     use crate::watcher::{LIMIT, PAUSE, Status};
     use std::collections::BTreeSet;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Names and kinds as in the trees of churn. `/` ends a folder.
+    fn tree_of(names: &[&str]) -> Tree {
+        let mut tree = Tree::default();
+        for name in names {
+            let (path, kind) = match name.strip_suffix('/') {
+                Some(folder) => (folder, Kind::Folder),
+                None => (*name, Kind::File),
+            };
+            let entry = Expected {
+                kind,
+                size: None,
+                modified: None,
+                exempt: None,
+            };
+            tree.entries.insert(system_path(path), entry);
+        }
+        tree
+    }
+
+    /// An engine that is wrong by one entry in a single answer, whichever it is. So every form is
+    /// asked for and compared.
+    #[test]
+    fn one_wrong_answer_to_a_form_is_seen() -> Result<()> {
+        let tree = at_the_beginning();
+        for (form, ..) in FORMS {
+            let verdict = ask_for_forms(&tree, |text| {
+                Ok(by_engine(&tree, text, Wrong::Nothing)? + u64::from(text == form))
+            })?;
+            assert_eq!(verdict, Verdict::ProductFault, "{form}");
+        }
+        Ok(())
+    }
+
+    /// What an engine can do wrong with the form, in the map and the blocks alike.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Wrong {
+        Nothing,
+        /// `main.rs.bak` has `.rs` in it.
+        Anywhere,
+        /// `xrs` ends in `rs`.
+        NoDot,
+        /// Of `a.b.rs` only `.b.rs` is compared.
+        FirstDotOnly,
+        /// Of two terms of the form the second is dropped.
+        FirstTermOnly,
+        /// Below a folder no ending is asked for.
+        NoEndingBelow,
+    }
+
+    /// How many entries of `tree` such an engine finds. It reads the few forms that churn asks for
+    /// with its own code; a folder is `"ROOT/its/path"`, which churn makes a full path of.
+    fn by_engine(tree: &Tree, text: &str, wrong: Wrong) -> Result<u64> {
+        const AUDIO: &str = "mp3;flac;wav;ogg;m4a";
+        let (below, rest) = match text.strip_prefix("\"ROOT/") {
+            Some(rest) => rest.split_once('"').ok_or("no end of the folder")?,
+            None => ("", text),
+        };
+        let mut is_first = true;
+        let mut terms = Vec::new();
+        for term in rest.split(' ').filter(|term| !term.is_empty()) {
+            let is_form = term.contains([':', '*']);
+            if is_form && !is_first && wrong == Wrong::FirstTermOnly {
+                continue;
+            }
+            is_first &= !is_form;
+            terms.push(term.to_lowercase());
+        }
+        let ends = |name: &str, ending: &str| match wrong {
+            Wrong::NoEndingBelow if !below.is_empty() => true,
+            Wrong::Anywhere => name.contains(&format!(".{ending}")),
+            Wrong::NoDot => name.ends_with(ending),
+            Wrong::FirstDotOnly => name.split_once('.').is_some_and(|(_, end)| end == ending),
+            _ => name.ends_with(&format!(".{ending}")),
+        };
+        let mut found = 0;
+        for (path, entry) in &tree.entries {
+            let path = Path::new(path);
+            let name = path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().to_lowercase();
+            let fits = |term: &String| match &**term {
+                "file:" => entry.kind == Kind::File,
+                "folder:" => entry.kind == Kind::Folder,
+                "audio:" => {
+                    entry.kind == Kind::File && AUDIO.split(';').any(|ending| ends(&name, ending))
+                }
+                term => match (term.strip_prefix("ext:"), term.strip_prefix("*.")) {
+                    (Some(list), _) => {
+                        let is_one = |ending: &str| ends(&name, ending.trim_start_matches('.'));
+                        entry.kind == Kind::File && list.split(';').any(is_one)
+                    }
+                    (_, Some(ending)) => ends(&name, ending),
+                    _ => name.contains(term),
+                },
+            };
+            let is_below = below.is_empty() || (path != below && path.starts_with(below));
+            found += u64::from(is_below && terms.iter().all(fits));
+        }
+        Ok(found)
+    }
+
+    /// The tree that churn begins with, as the script of its first seed makes it.
+    fn at_the_beginning() -> Tree {
+        let mut names = Vec::new();
+        for op in script::write(1, 200, 1).before {
+            match op {
+                Op::Folder(path) => names.push(path + "/"),
+                Op::File { path, .. } => names.push(path),
+                _ => {}
+            }
+        }
+        tree_of(&names.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    #[track_caller]
+    fn assert_seen(wrong: Wrong) -> Result<()> {
+        let tree = at_the_beginning();
+        let right = ask_for_forms(&tree, |text| by_engine(&tree, text, Wrong::Nothing))?;
+        assert_eq!(right, Verdict::Match, "an engine that is right");
+        let verdict = ask_for_forms(&tree, |text| by_engine(&tree, text, wrong))?;
+        assert_eq!(verdict, Verdict::ProductFault, "{wrong:?} is not seen");
+        Ok(())
+    }
+
+    #[test]
+    fn an_ending_matched_anywhere_is_seen() -> Result<()> {
+        assert_seen(Wrong::Anywhere)
+    }
+
+    #[test]
+    fn an_ending_taken_without_its_dot_is_seen() -> Result<()> {
+        assert_seen(Wrong::NoDot)
+    }
+
+    #[test]
+    fn a_name_of_two_dots_of_which_only_the_first_is_looked_at_is_seen() -> Result<()> {
+        assert_seen(Wrong::FirstDotOnly)
+    }
+
+    #[test]
+    fn a_second_term_of_the_form_that_is_dropped_is_seen() -> Result<()> {
+        assert_seen(Wrong::FirstTermOnly)
+    }
+
+    #[test]
+    fn an_ending_that_is_not_asked_for_below_a_folder_is_seen() -> Result<()> {
+        assert_seen(Wrong::NoEndingBelow)
+    }
+
+    /// A form that no file of the tree answers to is compared as 0 with 0, whatever its table is.
+    #[test]
+    fn a_kind_of_file_has_rows_in_the_tree() -> Result<()> {
+        let tree = at_the_beginning();
+        let mut rows = None;
+        ask_for_forms(&tree, |text| {
+            let found = by_engine(&tree, text, Wrong::Nothing)?;
+            if text == "audio:" {
+                rows = Some(found);
+            }
+            Ok(found)
+        })?;
+        assert!(
+            rows.is_some_and(|rows| rows > 0),
+            "audio: has {rows:?} rows"
+        );
+        Ok(())
+    }
+
+    /// Green before and after: what is below a folder that cannot be listed is not in the index.
+    #[test]
+    fn what_is_below_an_unlisted_folder_is_not_counted() -> Result<()> {
+        let mut tree = tree_of(&["open/", "open/a.txt", "shut/", "shut/b.txt"]);
+        let mut index = tree_of(&["open/", "open/a.txt", "shut/"]);
+        tree.unlisted.insert("shut".into());
+        index.unlisted.insert("shut".into());
+        let verdict = ask_for_forms(&tree, |text| by_engine(&index, text, Wrong::Nothing))?;
+        assert_eq!(verdict, Verdict::Match);
+        Ok(())
+    }
 
     struct Live {
         tree: Driver,
@@ -857,8 +1154,11 @@ mod tests {
                     shadow: None,
                     record: None,
                 };
+                let before = ASKED.get();
                 let verdict = run_in(workspace, kojast()?, &options)?;
                 assert_eq!(verdict, Verdict::Match, "seed {seed}");
+                // Nobody would see it if a run did not ask for endings and kinds any more.
+                assert_eq!(ASKED.get() - before, FORMS.len(), "seed {seed}");
                 Ok(())
             })?;
         }

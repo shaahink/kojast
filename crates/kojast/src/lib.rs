@@ -35,7 +35,7 @@ mod walk;
 mod watch;
 
 pub use answer::{Hints, OUTPUT_BUFFER, search, status, status_text};
-pub use client::{Answered, Client, Question, Refused, Unanswered, Why};
+pub use client::{Answered, Client, Only, Question, Refused, Unanswered, Why};
 pub use error::Error;
 pub use kojast_core::{
     Entry, Hits, HowRead, Index, Kind, Misfit, NotBuilt, Problem, Query, Row, Sort, TooManyWords,
@@ -54,3 +54,8 @@ pub use watch::{watch, watch_and_serve};
 #[cfg(doctest)]
 #[doc = include_str!("../tests/closed.md")]
 struct Closed;
+
+/// What a question can say by its methods; read by `cargo test` alone.
+#[cfg(doctest)]
+#[doc = include_str!("../tests/question.md")]
+struct Asked;

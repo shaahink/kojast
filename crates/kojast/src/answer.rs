@@ -161,7 +161,21 @@ impl Reply {
             Some(read) => {
                 let below = read.below().map(|folder| shown(Path::new(folder)));
                 let below = below.map(|folder| format!(" below {folder}"));
-                read.words().iter().map(word).chain(below).collect()
+                let ends = |ending: &String| format!("{:?}", format!(".{ending}"));
+                let endings: Vec<String> = read.endings().iter().map(ends).collect();
+                let endings = (!endings.is_empty())
+                    .then(|| format!(" files ending in {}", endings.join(" or ")));
+                let name_ends = read
+                    .name_ends()
+                    .map(|end| format!(" names ending in {end:?}"));
+                let kind = read.kind().map(|kind| format!(" {}s only", kind.word()));
+                let forms = endings
+                    .into_iter()
+                    .chain(name_ends)
+                    .chain(kind)
+                    .chain(below)
+                    .chain(read.nothing_fits().then(|| " (nothing can match)".into()));
+                read.words().iter().map(word).chain(forms).collect()
             }
             None => String::new(),
         };

@@ -4,6 +4,7 @@
 //! `reports/Design note, what a question can say.md`.
 
 mod below;
+mod endings;
 
 use std::fs;
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
@@ -33,6 +34,10 @@ impl Item {
     /// Whether it is below `folder`, at any depth. A folder is not below itself.
     pub fn is_below(&self, folder: &str) -> bool {
         self.path != Path::new(folder) && self.path.starts_with(folder)
+    }
+
+    pub fn is_file(&self) -> bool {
+        self.kind == Kind::File
     }
 }
 

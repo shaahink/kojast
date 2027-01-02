@@ -40,9 +40,9 @@ use crate::{Error, unix_seconds};
 /// can be trusted at that moment, in the same fields: `status`, `state`, `reasons`,
 /// `pending`, `unwatched_folders`, `refused_folders` and `failed_entries`. The answer to `status`
 /// ends with the engine's `version` and `protocol`, as in the first line. The answer to a search
-/// also says in `read`, before its rows, how the text was read: `{"words":[...],"below":FOLDER}`
-/// names every word of it and the folder ([`HowRead`](crate::HowRead)), and `{}` is a text that
-/// names nothing.
+/// also says in `read`, before its rows, how the text was read: a part for each thing that it
+/// named, as in `{"words":[...],"below":FOLDER,"endings":[...]}` ([`HowRead`](crate::HowRead) has
+/// them all), and `{}` is a text that names nothing.
 ///
 /// `search` sends at most [`DEFAULT_LIMIT`](crate::DEFAULT_LIMIT) rows. `{"search":"QUERY","limit":N}` is the
 /// same search with a limit of its own, 0 for all rows; `"view":"tidy"` or `"view":"all"`

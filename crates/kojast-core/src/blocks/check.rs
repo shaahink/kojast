@@ -110,6 +110,22 @@ const BELOW: [&str; 8] = [
     "\"/a name that is longer than sixty-four letters, so that its upper case letters need two\"",
 ];
 
+/// Endings and kinds. One that stands only in the middle of names, or is only the beginning of
+/// one, finds nothing.
+const FORMS: [&str; 11] = [
+    "ext:txt",
+    "*.TXT",
+    "ext:tx;b;db",
+    "folder:",
+    "file: a",
+    "a ext:a",
+    "folder: *.csproj",
+    "/a ext:txt;b",
+    "ext:toml /target",
+    "*.txt ext:txt;b",
+    "ext:a ext:b",
+];
+
 /// The questions asked after every change.
 fn questions() -> Vec<Query<'static>> {
     let ask = |text, sort, view, limit| Query {
@@ -129,6 +145,13 @@ fn questions() -> Vec<Query<'static>> {
             [View::All, View::Tidy][i / 2 % 2],
         );
         all.push(ask(text, sort, view, [0, 3][i % 2]));
+    }
+    for (i, text) in FORMS.into_iter().enumerate() {
+        let (sort, view) = (
+            [Sort::Path, Sort::Size][i % 2],
+            [View::All, View::Tidy][i / 2 % 2],
+        );
+        all.push(ask(text, sort, view, [0, 0, 2][i % 3]));
     }
     for text in ["", "a", "txt"] {
         for limit in [0, 3] {
@@ -349,6 +372,9 @@ fn compare(
             counts.below += expected.total;
             counts.no_folder += usize::from(!expected.has_folder);
         }
+        if FORMS.contains(&query.text) {
+            counts.forms += expected.total;
+        }
         counts.hidden += expected.hidden;
     }
     Ok(())
@@ -364,6 +390,8 @@ struct Counts {
     /// Matches of a text that names a folder, and how many of those texts named none there is.
     below: usize,
     no_folder: usize,
+    /// Matches of a text that asks for an ending or a kind.
+    forms: usize,
     /// Matches that the view `tidy` has hidden.
     hidden: usize,
     snapshots: usize,
@@ -506,6 +534,11 @@ fn a_capital_lost_is_found() {
 #[test]
 fn a_folder_that_ends_one_entry_early_is_found() {
     assert_found(Fault::FolderEndsEarly);
+}
+
+#[test]
+fn an_ending_matched_in_the_middle_of_a_name_is_found() {
+    assert_found(Fault::EndingAnywhere);
 }
 
 #[test]

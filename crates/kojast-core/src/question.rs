@@ -3,18 +3,19 @@
 //! them for whoever types.
 //!
 //! A text is taken apart into terms (at [`terms`]). A term is a word, which a name must hold,
-//! or something else. **Only one more is built yet, a folder:** a word with a colon, a sign and
-//! a part of a path are each told apart here and refused by name, never looked for as
-//! letters. The task that builds one turns its refusal into a part of [`HowRead`].
+//! or something else. **Three more are built yet:** a folder, the endings of a name (`ext:rs`,
+//! `*.rs`, `audio:`) and a kind (`file:`, `folder:`). Any other word with a colon, a sign and a
+//! part of a path are each told apart here and refused by name, never looked for as letters.
+//! The task that builds one turns its refusal into a part of [`HowRead`].
 
 use std::borrow::Cow;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::TooManyWords;
 use crate::below::regular;
 use crate::search::lower;
+use crate::{Kind, TooManyWords, kinds};
 
 /// How a text was read: what was looked for. A part that the text did not name is left out
 /// of the JSON, and one that a later engine adds is passed over.
@@ -24,9 +25,44 @@ pub struct HowRead {
     pub(crate) words: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) below: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) endings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) name_ends: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<Kind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) nothing_fits: bool,
 }
 
+/// Every term narrows what the others leave. A part is left out if the text did not ask for it,
+/// or if its own terms exclude each other (`ext:mp3 ext:flac`); every other part says what was
+/// read.
 impl HowRead {
+    /// Whether the terms of the text exclude each other (`folder: ext:rs`), so that no entry of
+    /// any index can match.
+    pub fn nothing_fits(&self) -> bool {
+        self.nothing_fits
+    }
+
+    /// The endings the text asked for, by `ext:` or by a kind such as `audio:`, in lower case
+    /// and without the dot before them, none twice. Every row is a file whose name ends in a
+    /// dot and one of them. Empty if it asked for none.
+    pub fn endings(&self) -> &[String] {
+        &self.endings
+    }
+
+    /// What every row's name ends in, a file's or any other's, if the text asked for that: of
+    /// `*.rs` it is `.rs`, in lower case and with its dot.
+    pub fn name_ends(&self) -> Option<&str> {
+        self.name_ends.as_deref()
+    }
+
+    /// The kind of every row, if the text named one by `file:` or `folder:`.
+    pub fn kind(&self) -> Option<Kind> {
+        self.kind
+    }
+
     /// The folder below which was looked, if the text named one: its full path as the text
     /// named it, with the system's separator and none at its end. Of the root it is the root
     /// as the index was given it.
@@ -80,6 +116,8 @@ pub struct NotBuilt {
 enum What {
     /// A full path after another. Quotes do not make letters of it.
     SecondFolder,
+    /// A form that is built, but not as it was typed, with what to write in its place.
+    Instead(&'static str),
     /// Anything else, with what it asks for, or nothing for a word that asks for nothing
     /// known. In quotes it is letters.
     Other(&'static str),
@@ -91,6 +129,7 @@ impl fmt::Display for NotBuilt {
         let in_quotes = "in quotes it is looked for as letters";
         match self.what {
             What::SecondFolder => write!(f, "below several folders is not built: {named}"),
+            What::Instead(form) => write!(f, "{named} is not built: {form}; {in_quotes}"),
             What::Other("") => write!(f, "{named} is not built; {in_quotes}"),
             What::Other(asks) => write!(f, "{named} ({asks}) is not built; {in_quotes}"),
         }
@@ -120,45 +159,170 @@ const SIGNS: [(char, &str); 6] = [
     ('?', "any letter"),
 ];
 
-/// The words with a colon that the design takes, each with what it asks for. Any other such
-/// word is refused as well, so no list of what other programs know is kept.
-const FORMS: [(&str, &str); 12] = [
-    ("ext", "an ending"),
-    ("file", "files only"),
-    ("folder", "folders only"),
+/// The words with a colon that the design takes and that are not built yet, each with what it
+/// asks for. Any other such word is refused as well, so no list of what other programs know is
+/// kept.
+const FORMS: [(&str, &str); 3] = [
     ("size", "a size"),
     ("dm", "a time of change"),
     ("sort", "an order"),
-    ("audio", "a kind of file"),
-    ("zip", "a kind of file"),
-    ("doc", "a kind of file"),
-    ("exe", "a kind of file"),
-    ("image", "a kind of file"),
-    ("video", "a kind of file"),
 ];
+
+/// What to write in place of a form that is built but was not typed so.
+const WRITE_ENDING: &str = "write the ending behind the colon, as in ext:rs";
+const WRITE_WHOLE: &str = "write each ending in full, without a sign, as in ext:mp3;flac";
+const WRITE_EACH: &str = "an ending of the list is empty, write it as in ext:mp3;flac";
+const WRITE_BARE: &str = "write endings without quotation marks, as in ext:mp3;flac";
+const WRITE_SPACE: &str = "write a space behind the colon, as in folder: src";
 
 /// What separates the parts of a path, on any system: a text reads the same for every engine.
 const SEPARATORS: [char; 2] = ['\\', '/'];
 
-/// Reads `text`. Every term of it is a word or the one folder, or the text is refused.
+/// Reads `text`. Every term of it is a word or one of the forms that are built, or the text is
+/// refused.
 pub(crate) fn read(text: &str) -> Result<HowRead, NotBuilt> {
-    let (mut words, mut below) = (Vec::new(), None);
+    let (mut read, mut asked) = (HowRead::default(), Asked::default());
     for (term, is_quoted) in terms(text) {
         if is_folder(&term, is_quoted) {
-            if below.replace(regular(&term)).is_some() {
+            if read.below.replace(regular(&term)).is_some() {
                 return Err(not_built(&term, What::SecondFolder));
             }
-        } else if let Some(not_built) = not_a_word(&term, is_quoted) {
-            return Err(not_built);
+        } else if is_quoted {
+            read.words.push(lower(&term)); // Quotes make letters of everything else.
         } else {
-            words.push(lower(&term));
+            match word_with_colon(&term) {
+                Some(word) => asked.take_form(&term, word)?,
+                None => asked.take_end_of_name(&term, &mut read.words)?,
+            }
         }
     }
+    asked.narrow(&mut read);
     // All of them have to be in a name, so order and repeats change no answer. The longest
     // in bytes are first: they are likely in the fewest names.
+    let words = &mut read.words;
     words.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     words.dedup();
-    Ok(HowRead { words, below })
+    Ok(read)
+}
+
+/// What the terms asked for that are neither words nor a folder, each for itself.
+#[derive(Default)]
+struct Asked {
+    /// Of each `ext:` or kind its endings, each with its dot before it.
+    endings: Vec<Vec<String>>,
+    /// Of each `*.rs` the one end.
+    name_ends: Vec<Vec<String>>,
+    kinds: Vec<Kind>,
+}
+
+impl Asked {
+    /// Takes in `*.` with an ending; else `term` is a word, or refused.
+    fn take_end_of_name(&mut self, term: &str, words: &mut Vec<String>) -> Result<(), NotBuilt> {
+        if let Some(ending) = term.strip_prefix("*.")
+            && is_ending(ending)
+        {
+            self.name_ends.push(vec![format!(".{}", lower(ending))]);
+            return Ok(());
+        }
+        if let Some((sign, asks)) = term.chars().find_map(sign_of) {
+            return Err(not_built(&sign.to_string(), What::Other(asks)));
+        }
+        if term.contains(SEPARATORS) {
+            return Err(not_built(term, What::Other("a part of a path")));
+        }
+        words.push(lower(term));
+        Ok(())
+    }
+
+    /// Takes in a term that begins with `word`, which ends with a colon. What follows the colon
+    /// may hold a sign, so this is asked first.
+    fn take_form(&mut self, term: &str, word: &str) -> Result<(), NotBuilt> {
+        let form = word[..word.len() - 1].to_ascii_lowercase();
+        let value = &term[word.len()..];
+        if form == "ext" {
+            let endings = endings_in(value).map_err(|write| not_built(term, What::Instead(write)));
+            self.endings.push(endings?);
+            return Ok(());
+        }
+        let kind = match &*form {
+            "file" => Some(Kind::File),
+            "folder" => Some(Kind::Folder),
+            _ => None,
+        };
+        let table = kinds::endings_of(&form);
+        if kind.is_none() && table.is_none() {
+            let asks = FORMS.iter().find(|(known, _)| *known == form);
+            let asks = asks.map_or("", |(_, asks)| asks);
+            return Err(not_built(word, What::Other(asks)));
+        }
+        if !value.is_empty() {
+            return Err(not_built(term, What::Instead(WRITE_SPACE)));
+        }
+        self.kinds.extend(kind);
+        let with_dots = |table: &[&str]| table.iter().map(|ending| format!(".{ending}")).collect();
+        self.endings.extend(table.map(with_dots));
+        Ok(())
+    }
+
+    /// Puts into `read` what is left of each part when its own terms have narrowed each other, and
+    /// whether the parts leave anything together.
+    fn narrow(self, read: &mut HowRead) {
+        let endings = self.endings.into_iter().reduce(|a, b| ends_in_both(&a, &b));
+        let name_ends = self
+            .name_ends
+            .into_iter()
+            .reduce(|a, b| ends_in_both(&a, &b));
+        let is_one_kind = self.kinds.iter().all(|kind| *kind == self.kinds[0]);
+        read.kind = self.kinds.first().copied().filter(|_| is_one_kind);
+        let is_empty = |ends: &Option<Vec<String>>| ends.as_ref().is_some_and(Vec::is_empty);
+        let of_both = endings.as_ref().zip(name_ends.as_ref());
+        read.nothing_fits = !is_one_kind
+            || is_empty(&endings)
+            || is_empty(&name_ends)
+            || is_empty(&of_both.map(|(a, b)| ends_in_both(a, b)))
+            || (endings.is_some() && read.kind == Some(Kind::Folder));
+        let bare = |ending: String| ending[1..].to_string();
+        read.endings = endings.into_iter().flatten().map(bare).collect();
+        read.name_ends = name_ends.and_then(|mut ends| ends.pop());
+    }
+}
+
+/// The endings of a list behind `ext:`, in lower case and in order, each with a dot before it; or
+/// what to write in place of the list.
+fn endings_in(list: &str) -> Result<Vec<String>, &'static str> {
+    if list.contains('"') {
+        return Err(WRITE_BARE); // A letter in it, and the term would end at a space.
+    }
+    let mut endings = Vec::new();
+    for ending in list.split(';') {
+        let bare = ending.strip_prefix("*.").or(ending.strip_prefix('.'));
+        let ending = bare.unwrap_or(ending);
+        if !is_ending(ending) {
+            return Err(match (ending.is_empty(), list.contains(';')) {
+                (true, true) => WRITE_EACH,
+                (true, false) => WRITE_ENDING,
+                (false, _) => WRITE_WHOLE,
+            });
+        }
+        endings.push(format!(".{}", lower(ending)));
+    }
+    endings.sort_unstable();
+    endings.dedup();
+    Ok(endings)
+}
+
+/// What a name ends in that ends in one of `some` and in one of `others`, in order: of `.gz` and
+/// `.tar.gz` the longer. Empty if no name can.
+pub(crate) fn ends_in_both(some: &[String], others: &[String]) -> Vec<String> {
+    let pairs = some.iter().flat_map(|a| others.iter().map(move |b| (a, b)));
+    let longer = pairs.filter_map(|(a, b)| match a.ends_with(b.as_str()) {
+        true => Some(a),
+        false => Some(b).filter(|b| b.ends_with(a.as_str())),
+    });
+    let mut both: Vec<String> = longer.cloned().collect();
+    both.sort_unstable();
+    both.dedup();
+    both
 }
 
 /// The terms of a text, none empty, each with whether it stood in quotes:
@@ -217,35 +381,13 @@ fn is_folder(term: &str, is_quoted: bool) -> bool {
         || (!is_quoted && after_drive == Some(""))
 }
 
-/// What `term`, which is no folder, is if it is no word. The order is part of the rules: what
-/// follows a word with a colon may hold a sign.
-fn not_a_word(term: &str, is_quoted: bool) -> Option<NotBuilt> {
-    let not_built = |named: &str, what| Some(not_built(named, what));
-    // Quotes make letters of everything else.
-    if is_quoted {
-        return None;
-    }
-    if let Some(word) = word_with_colon(term) {
-        let is_it = |(form, _): &&(&str, &str)| word[..word.len() - 1].eq_ignore_ascii_case(form);
-        let asks = FORMS.iter().find(is_it).map_or("", |(_, asks)| asks);
-        return not_built(word, What::Other(asks));
-    }
-    let sign_of = |letter: char| SIGNS.iter().find(|(sign, _)| *sign == letter);
-    let is_plain =
-        |text: &str| !text.contains(SEPARATORS) && !text.chars().any(|l| sign_of(l).is_some());
-    if let Some(ending) = term.strip_prefix("*.")
-        && !ending.is_empty()
-        && is_plain(ending)
-    {
-        return not_built(term, What::Other("names that end so"));
-    }
-    if let Some((sign, asks)) = term.chars().find_map(sign_of) {
-        return not_built(sign.encode_utf8(&mut [0; 4]), What::Other(asks));
-    }
-    if term.contains(SEPARATORS) {
-        return not_built(term, What::Other("a part of a path"));
-    }
-    None
+fn sign_of(letter: char) -> Option<&'static (char, &'static str)> {
+    SIGNS.iter().find(|(sign, _)| *sign == letter)
+}
+
+/// Whether `text` can be what a name ends in after a dot: no sign in it, and no separator.
+fn is_ending(text: &str) -> bool {
+    !text.is_empty() && !text.contains(SEPARATORS) && text.chars().all(|l| sign_of(l).is_none())
 }
 
 /// What follows the letter of a drive and its colon, if `term` begins with them.
@@ -398,26 +540,128 @@ mod tests {
     #[test]
     fn a_form_that_is_not_built_yet_is_refused_by_its_name() -> TestResult {
         for (text, form, asks) in [
-            ("ext:rs", "ext:", "an ending"),
-            ("EXT:.rs", "EXT:", "an ending"),
-            ("e ext:mp3;flac", "ext:", "an ending"),
-            ("file:", "file:", "files only"),
-            ("folder:", "folder:", "folders only"),
             ("size:>100mb", "size:", "a size"),
             ("dm:7days", "dm:", "a time of change"),
             ("sort:name-descending", "sort:", "an order"),
-            ("audio:", "audio:", "a kind of file"),
-            ("zip:", "zip:", "a kind of file"),
-            ("doc:", "doc:", "a kind of file"),
-            ("exe:", "exe:", "a kind of file"),
-            ("image:", "image:", "a kind of file"),
-            ("video:", "video:", "a kind of file"),
-            ("*.rs", "*.rs", "names that end so"),
-            ("*.tar.gz", "*.tar.gz", "names that end so"),
+            ("ext:rs Size:1", "Size:", "a size"),
         ] {
             let (named, words) = refused(text)?;
             assert_eq!(named, form, "{text}");
             for part in [form, asks, "not built", "quotes"] {
+                assert!(words.contains(part), "{text}: {words}");
+            }
+        }
+        Ok(())
+    }
+
+    /// DK-E3. What each text is read as, whole: what a part does not name is not there.
+    #[test]
+    fn endings_and_kinds_are_read_as_what_they_ask_for() -> TestResult {
+        let endings = |endings: &[&str]| HowRead {
+            endings: endings.iter().map(ToString::to_string).collect(),
+            ..HowRead::default()
+        };
+        let name_ends = |end: &str| HowRead {
+            name_ends: Some(end.into()),
+            ..HowRead::default()
+        };
+        let kind = |kind| HowRead {
+            kind: Some(kind),
+            ..HowRead::default()
+        };
+        let audio = kinds::endings_of("audio").ok_or("no table")?;
+        for (text, expected) in [
+            ("ext:rs", endings(&["rs"])),
+            ("EXT:.Rs", endings(&["rs"])),
+            ("ext:*.rs", endings(&["rs"])),
+            ("ext:mp3;.FLAC;*.mp3;Mp3", endings(&["flac", "mp3"])),
+            ("ext:c;cs;css", endings(&["c", "cs", "css"])),
+            ("ext:tar.gz", endings(&["tar.gz"])),
+            // Only one dot is passed over, and a colon is a letter here as in any name.
+            ("ext:..rs", endings(&[".rs"])),
+            ("ext:a:b", endings(&["a:b"])),
+            ("ext:\u{c4}\u{130}", endings(&["\u{e4}i\u{307}"])),
+            ("*.Rs", name_ends(".rs")),
+            ("*.tar.gz", name_ends(".tar.gz")),
+            ("*..rs", name_ends("..rs")),
+            ("*.\u{c4}", name_ends(".\u{e4}")),
+            // A quotation mark is a letter here, as in any name of Linux.
+            ("*.a\"b", name_ends(".a\"b")),
+            // Terms of one part: what is left of them, in whatever order.
+            ("ext:gz;rs ext:tar.gz;c", endings(&["tar.gz"])),
+            ("ext:tar.gz ext:gz;rs ext:z;gz", endings(&["tar.gz"])),
+            ("audio: ext:mp3;ogg;rs", endings(&["mp3", "ogg"])),
+            ("*.gz *.x.tar.gz *.tar.gz", name_ends(".x.tar.gz")),
+            ("*.rs *..rs", name_ends("..rs")),
+            ("file: FILE:", kind(Kind::File)),
+            ("file:", kind(Kind::File)),
+            ("FOLDER:", kind(Kind::Folder)),
+            ("Audio:", endings(audio)),
+        ] {
+            let read = |text: &str| read(text).map_err(|why| format!("{text}: {why}"));
+            assert_eq!(read(text)?, expected, "{text}");
+            // The order of the terms says nothing, and the other parts stay as they are.
+            for text in [format!("{text} B /a Word"), format!("word /a b {text}")] {
+                let words = vec!["word".into(), "b".into()];
+                let below = Some(regular("/a"));
+                let expected = HowRead {
+                    words,
+                    below,
+                    ..expected.clone()
+                };
+                assert_eq!(read(&text)?, expected, "{text}");
+            }
+        }
+        // Nothing is left, whatever comes after it.
+        for text in [
+            "*.a *.b",
+            "*.b *.a *.b",
+            "ext:a ext:b ext:a",
+            "file: folder: file:",
+        ] {
+            let nothing = HowRead {
+                nothing_fits: true,
+                ..HowRead::default()
+            };
+            assert_eq!(
+                read(text).map_err(|why| why.to_string())?,
+                nothing,
+                "{text}"
+            );
+        }
+        let both = read("folder: *.rs").map_err(|why| why.to_string())?;
+        assert_eq!(
+            (both.kind(), both.name_ends()),
+            (Some(Kind::Folder), Some(".rs"))
+        );
+        Ok(())
+    }
+
+    /// What the design gives no meaning to is refused, and the words say what to write in place
+    /// of it.
+    #[test]
+    fn a_form_that_is_typed_otherwise_is_refused_with_what_to_write() -> TestResult {
+        for (text, named, write) in [
+            ("ext:", "ext:", WRITE_ENDING),
+            ("song ext: x", "ext:", WRITE_ENDING),
+            ("ext:.", "ext:.", WRITE_ENDING),
+            ("ext:*.", "ext:*.", WRITE_ENDING),
+            ("ext:mp3;", "ext:mp3;", WRITE_EACH),
+            ("ext:;mp3", "ext:;mp3", WRITE_EACH),
+            ("ext:mp*", "ext:mp*", WRITE_WHOLE),
+            ("ext:mp3;fl?c", "ext:mp3;fl?c", WRITE_WHOLE),
+            ("ext:*", "ext:*", WRITE_WHOLE),
+            ("ext:a/b", "ext:a/b", WRITE_WHOLE),
+            ("ext:a\\b", "ext:a\\b", WRITE_WHOLE),
+            ("ext:\"rs", "ext:\"rs", WRITE_BARE),
+            ("ext:a\"*;", "ext:a\"*;", WRITE_BARE),
+            ("folder:src", "folder:src", WRITE_SPACE),
+            ("FILE:a|b", "FILE:a|b", WRITE_SPACE),
+            ("audio:song", "audio:song", WRITE_SPACE),
+        ] {
+            let (is_named, words) = refused(text)?;
+            assert_eq!(is_named, named, "{text}");
+            for part in [named, "not built", write, "quotes"] {
                 assert!(words.contains(part), "{text}: {words}");
             }
         }
@@ -465,7 +709,7 @@ mod tests {
         for (text, named) in [
             ("/ /a\u{202e}b\u{1b}[31m", r"/a\u{202e}b\u{1b}[31m"),
             ("/ \"c:\\x\u{202e} \u{1b}\"", r"c:\x\u{202e} \u{1b}"),
-            ("*.r\u{202e}s", r"*.r\u{202e}s"),
+            ("ext:r\u{202e}s*", r"ext:r\u{202e}s*"),
             ("a/\u{1b}", r"a/\u{1b}"),
             ("/ c:\\it's \u{e9}", r"c:\it's"),
         ] {

@@ -12,6 +12,7 @@ pub mod exact_path;
 pub mod fault;
 mod index;
 mod keys;
+mod kinds;
 pub mod live;
 #[cfg(test)]
 mod model;

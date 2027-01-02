@@ -550,16 +550,23 @@ mod on_a_real_tree {
         for (line, error) in [
             ("search a|b", format!("| (or) is not built; {in_quotes}")),
             (
-                r#"{"search":"file ext:rs"}"#,
-                format!("ext: (an ending) is not built; {in_quotes}"),
+                r#"{"search":"file size:1kb"}"#,
+                format!("size: (a size) is not built; {in_quotes}"),
             ),
             (
                 "search regex:x",
                 format!("regex: is not built; {in_quotes}"),
             ),
             (
-                "search *.rs",
-                format!("*.rs (names that end so) is not built; {in_quotes}"),
+                "search *.r*",
+                format!("* (any letters) is not built; {in_quotes}"),
+            ),
+            (
+                "search audio:song",
+                format!(
+                    "audio:song is not built: write a space behind the colon, as in folder: src; \
+                     {in_quotes}"
+                ),
             ),
             (
                 "search src/main",
