@@ -1,10 +1,10 @@
 ```
 task:     DK-F5b
-status:   in progress: the repair is green locally and not pushed; it waits for the orchestrator's word
-gated:    none yet   red: 80eebec and efaa303 (branch `task/dk-f5b-red`, pull request 245), hosted runs 53260008598 and 53260790945, red in the eight tests named below and in no other
-gate:     none yet
+status:   done
+gated:    8d7da42   red: 80eebec and efaa303 (branch `task/dk-f5b-red`, pull request 245), hosted runs 53260008598 and 53260790945, red in the first seven and in all eight of the tests named below, and in no other
+gate:     hosted full gate, run 53261983170: windows GREEN, linux GREEN
 lines:    product none; window +166 -104 (expected 150), README +4 -2; tests +433 -71
-closes:   #226, #202; of #201 its first three boxes
+closes:   #226, #202
 differs:  one `cargo fmt` ran outside `tools/slot.ps1`; it built nothing
 ```
 
@@ -42,13 +42,13 @@ differs:  one `cargo fmt` ran outside `tools/slot.ps1`; it built nothing
 | `a_refusal_in_the_view_before_does_not_end_the_waiting` | the same |
 | `a_status_without_an_answer_is_not_taken_for_a_search_without_one` | that `status` leaves `shown.last` alone |
 | `that_there_are_no_more_rows_is_still_said_of_the_same_list_renewed` | `if !matches!(shown.last, Last::NoMore(_))` in `list` |
-| `a_question_without_an_answer_is_told_for_what_it_was` (the thread, `engine/tests.rs`) | `tried` in `engine/fetch.rs`, `NoStatus` in `engine/status.rs`; no fault was planted; 20 times green in a row on Windows |
+| `a_question_without_an_answer_is_told_for_what_it_was` (the thread, `engine/tests.rs`) | `tried` in `engine/fetch.rs`, `NoStatus` in `engine/status.rs`; no fault was planted; 20 times green in a row on Windows, and green in each hosted run on both systems |
 
 **Older tests.** Those that made the news or read the five values now name the new forms; each asks for the same. One had its made-up data changed: `a_renewed_list_keeps_the_picked_row_by_its_path` gave the renewed list another order than the one on the screen, which is another search since #202; now only its rows are turned round.
 
-**Of #201 there stay** its last four boxes: that the rows are not renewed is said only in a hover; F5 after a search stopped for time; the help and the README on signs; a first search refused as `busy`.
+**Of #201** the first three boxes are done: earlier rows are named, they promise no more by scrolling, and a status does not take the line away. **There stay** the last four: that the rows are not renewed is said only in a hover; F5 after a search stopped for time; the help and the README on signs; a first search refused as `busy`.
 
-**What is next.** The push on the orchestrator's word, the hosted runs, the second reader.
+**Runs on `8d7da42`** (pull request 246): `desktop.yml` 53261365783 (`every commit` and both window jobs green; `quit.rs` ran on Linux, and has no test on Windows), `ci.yml` 53261365788.
 
 ## Changelog
 - L-DK-F5b-1, Fixed: The window goes on saying that a search got no answer until one comes, and no longer says "No more rows" of another search or folder (#226).
