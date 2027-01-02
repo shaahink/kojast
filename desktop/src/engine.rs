@@ -65,6 +65,11 @@ impl Asked {
     pub fn is_the_search(&self, text: &str, view: View, order: Order) -> bool {
         (self.text.as_str(), self.view, self.order) == (text, view, order)
     }
+
+    /// The same of another question.
+    pub fn is_as(&self, other: &Asked) -> bool {
+        self.is_the_search(&other.text, other.view, other.order)
+    }
 }
 
 /// What the window wants of the thread.
@@ -102,6 +107,15 @@ pub enum Cause {
     Renewed,
 }
 
+/// A question for a list that brought none: what was asked, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tried {
+    /// What was to be answered.
+    pub asked: Asked,
+    /// Why it was asked: for the next rows of a list, or for a list.
+    pub cause: Cause,
+}
+
 /// Why the engine gives no answer to a question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -109,6 +123,20 @@ pub struct Refusal {
     pub why: String,
     /// What kind of refusal it is, if the engine names one that the library knows.
     pub code: Option<Code>,
+}
+
+/// What becomes of the next rows of a list. It belongs to its list and goes with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Next {
+    /// They are asked for when the end of the list comes into view.
+    #[default]
+    AsScrolled,
+    /// They are asked for, once.
+    Wished,
+    /// That question was refused, or went without an answer: it is not asked again.
+    NotHad,
+    /// The engine does not send so many rows at once, and this is why.
+    NotSent(String),
 }
 
 /// One answer to a search, ready to be shown.
@@ -138,6 +166,8 @@ pub struct List {
     pub timing: Timing,
     /// When it was ready.
     pub made: Instant,
+    /// Its next rows: the thread leaves this to the window.
+    pub next: Next,
 }
 
 /// One answer to `status`, with what the processes used at that moment.
@@ -167,16 +197,13 @@ pub enum News {
     /// A list.
     List(Box<List>),
     /// The engine did not answer this search, and says why. The list before it stays.
-    Refused {
-        /// The text that was searched for.
-        text: String,
-        /// The engine's words, and their kind if it names one.
-        refusal: Refusal,
-    },
+    Refused(Tried, Refusal),
     /// More rows were wanted and cannot be had; the list stays as it is.
     NoMore(String),
-    /// A question went without an answer; the engine may still be there.
-    Unanswered(String),
+    /// A search went without an answer, and why; the engine may still be there.
+    Unanswered(Tried, String),
+    /// The same of a question for the status.
+    NoStatus(String),
     /// The engine that answered is gone, and how.
     Ended(String),
     /// None could be had, and why.

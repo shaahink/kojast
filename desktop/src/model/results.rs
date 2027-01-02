@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use crate::engine::{List, Refusal};
+use crate::engine::{List, Refusal, Tried};
 use crate::figures::Figures;
 
 /// Where the table is to be scrolled to before it is drawn.
@@ -27,6 +27,21 @@ pub struct Waiting {
     pub drawn: Option<(u64, Instant)>,
 }
 
+/// How the last question for rows ended. It holds while the next one is on its way, so that
+/// no line comes and goes with every key, and is then replaced whole. What becomes of the next
+/// rows of a list is no part of it: that is true of the list, whatever is asked after it, and
+/// is kept there (`List::next`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Last {
+    /// With a list; or nothing was asked yet.
+    #[default]
+    Answered,
+    /// The engine refused it. The list before it stays on the screen.
+    Refused(Tried, Refusal),
+    /// It went without an answer, and this is why. The list before it stays too.
+    Unanswered(Tried, String),
+}
+
 /// The list, and where one is in it.
 #[derive(Default)]
 pub struct Results {
@@ -34,16 +49,8 @@ pub struct Results {
     pub list: Option<Box<List>>,
     /// The words of the list's search, to mark them in the names.
     pub words: Vec<String>,
-    /// The text of the search that the engine refused last, and its refusal. The list of
-    /// the text before it stays on the screen.
-    pub refused: Option<(String, Refusal)>,
-    /// Why the engine sends no more rows of this list.
-    pub no_more: Option<String>,
-    /// A question that went without an answer.
-    pub unanswered: Option<String>,
-    /// The search in the box is one that got no answer: the rows stay those of the one before
-    /// it, until a list comes.
-    pub is_left: bool,
+    /// How the last question for rows ended.
+    pub last: Last,
     /// The row that is picked.
     pub picked: Option<usize>,
     /// Where the table goes before it is drawn next.
@@ -51,8 +58,6 @@ pub struct Results {
     /// What the table last said it drew: the number of its list, and the last row laid
     /// out. The table says so again only when one of the two is another.
     pub in_view: Option<(u64, Option<usize>)>,
-    /// The list for which more rows were asked for, so that they are asked for once.
-    pub more_wished: Option<u64>,
     /// What is on its way.
     pub waiting: Waiting,
     /// What the last searches took.
@@ -62,7 +67,15 @@ pub struct Results {
 impl Results {
     /// Whether the engine has refused `text`.
     pub fn refuses(&self, text: &str) -> bool {
-        let refused = self.refused.as_ref();
-        refused.is_some_and(|(refused, _)| refused == text)
+        matches!(&self.last, Last::Refused(tried, _) if tried.asked.text == text)
+    }
+
+    /// What the last question was, if it brought no rows: those on the screen are then of a
+    /// search before it, unless it asked for the same.
+    pub fn tried(&self) -> Option<&Tried> {
+        match &self.last {
+            Last::Refused(tried, _) | Last::Unanswered(tried, _) => Some(tried),
+            Last::Answered => None,
+        }
     }
 }

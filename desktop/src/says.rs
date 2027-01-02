@@ -19,7 +19,7 @@ pub enum More {
     /// More rows are asked for when the end of the list comes into view.
     AsScrolled,
     /// They are not asked for: the engine refused the search after these rows, or the next
-    /// of them.
+    /// of them, or did not answer.
     Still,
     /// The window holds as many as it ever does.
     WindowFull,

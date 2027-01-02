@@ -498,10 +498,10 @@ fn what_an_engine_did_not_answer_and_its_end_carry_its_number() -> TestResult {
     let search = |text: &str| Wish::Search(asked(text, Order::USUAL));
     let kinds: [(Wish, IsIt); 4] = [
         (Wish::More, |news| matches!(news, News::NoMore(_))),
-        (search("refused"), |news| {
-            matches!(news, News::Refused { .. })
+        (search("refused"), |news| matches!(news, News::Refused(..))),
+        (search("unread"), |news| {
+            matches!(news, News::Unanswered(..))
         }),
-        (search("unread"), |news| matches!(news, News::Unanswered(_))),
         (search("ends"), |news| matches!(news, News::Ended(_))),
     ];
     for (wish, is_it) in kinds {
@@ -588,7 +588,7 @@ fn a_search_the_engine_refuses_is_told_with_its_reason() -> TestResult {
     })?;
     assert_eq!(window.status()?.problems, 1);
     let refused = window.next(|news| match news {
-        News::Refused { text, refusal } => Some((text, refusal)),
+        News::Refused(tried, refusal) => Some((tried.asked.text, refusal)),
         _ => None,
     })?;
     let stopped = Refusal {
@@ -654,6 +654,47 @@ fn more_rows_are_the_same_question_with_ten_times_the_limit() -> TestResult {
     Ok(())
 }
 
+/// What went without an answer is told for what it was: a status, a search with what it asked
+/// for, or the next rows of its list.
+#[test]
+fn a_question_without_an_answer_is_told_for_what_it_was() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let reply = |line: &str| match line.contains("\"search\"") {
+        true if limit_of(line) <= FIRST_ROWS && !line.contains("unread") => plain(1000)(line),
+        // What cannot be read is no answer, as one that did not come.
+        _ => Some("no answer".into()),
+    };
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
+    let window = Window::open("what it was", SLOW, wishes, move |_| {
+        fake(reply, lines.clone())
+    })?;
+    let why = window.next(|news| match news {
+        News::NoStatus(why) => Some(why),
+        _ => None,
+    })?;
+    assert!(why.starts_with("No status from the engine"), "{why}");
+    window.list()?;
+    for (wish, text, cause) in [
+        (Wish::More, "f", Cause::More),
+        (
+            Wish::Search(asked("unread", Order::USUAL)),
+            "unread",
+            Cause::Key,
+        ),
+    ] {
+        window.wish(wish)?;
+        let tried = window.next(|news| match news {
+            News::Unanswered(tried, _) => Some(tried),
+            _ => None,
+        })?;
+        assert_eq!((tried.asked.text.as_str(), tried.cause), (text, cause));
+    }
+    Ok(())
+}
+
 /// A question that is too long to be answered is asked once: by hand, and at each renewal, the
 /// list is asked for with as many rows as it had.
 #[test]
@@ -677,11 +718,11 @@ fn after_more_rows_without_an_answer_the_list_is_asked_for_as_it_was() -> TestRe
     })?;
     assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
     window.wish(Wish::More)?;
-    window.next(|news| matches!(news, News::Unanswered(_)).then_some(()))?;
+    window.next(|news| matches!(news, News::Unanswered(..)).then_some(()))?;
     window.wish(Wish::Again)?;
     let limit = window.next(|news| match news {
         News::List(list) => Some(Some(list.limit)),
-        News::Unanswered(_) => Some(None),
+        News::Unanswered(..) => Some(None),
         _ => None,
     })?;
     assert_eq!(limit, Some(FIRST_ROWS));
@@ -885,7 +926,7 @@ fn a_busy_answer_is_asked_again_and_then_said() -> TestResult {
         fake(reply.take().ok_or("started twice")?, lines.clone())
     })?;
     let (text, refusal) = window.next(|news| match news {
-        News::Refused { text, refusal } => Some((text, refusal)),
+        News::Refused(tried, refusal) => Some((tried.asked.text, refusal)),
         _ => None,
     })?;
     assert_eq!(text, "e");
@@ -1011,7 +1052,7 @@ fn a_list_is_renewed_after_a_renewal_that_was_refused() -> TestResult {
         fake(reply, lines.clone())
     })?;
     assert_eq!(window.list()?.cause, Cause::Again);
-    window.next(|news| matches!(news, News::Refused { .. }).then_some(()))?;
+    window.next(|news| matches!(news, News::Refused(..)).then_some(()))?;
     assert_eq!(window.list()?.cause, Cause::Renewed);
     Ok(())
 }
@@ -1037,7 +1078,7 @@ fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestRe
         fake(reply, lines.clone())
     })?;
     let (text, refusal) = window.next(|news| match news {
-        News::Refused { text, refusal } => Some((text, refusal)),
+        News::Refused(tried, refusal) => Some((tried.asked.text, refusal)),
         _ => None,
     })?;
     assert_eq!((text.as_str(), refusal.code), ("ext:rs", None));
@@ -1109,6 +1150,7 @@ pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
         listing: Listing::as_sent(reply),
         timing,
         made: Instant::now(),
+        next: Next::default(),
     }))
 }
 
@@ -1218,7 +1260,7 @@ fn an_answer_over_the_engines_bound_is_told_as_too_large() -> TestResult {
         serves(&start.root, &service, bounds)
     })?;
     let code = window.next(|news| match news {
-        News::Refused { refusal, .. } => Some(refusal.code),
+        News::Refused(_, refusal) => Some(refusal.code),
         _ => None,
     })?;
     assert_eq!(code, Some(Code::TooLarge));
@@ -1353,7 +1395,7 @@ fn refused_after_f(
     })?;
     assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
     window.wish(Wish::Search(asked(next, Order::USUAL)))?;
-    window.next(|news| matches!(news, News::Refused { .. }).then_some(()))?;
+    window.next(|news| matches!(news, News::Refused(..)).then_some(()))?;
     while asked_lines.try_recv().is_ok() {}
     Ok((window, asked_lines))
 }

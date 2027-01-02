@@ -7,7 +7,7 @@ use kojast::{Code, Reply, Sort};
 
 use super::link::{Connected, Lost, Start};
 use super::worker::{Made, Session, Wanted, Worker};
-use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Refusal, Wish};
+use super::{Asked, BUSY_ASKS_AGAIN, Cause, List, News, Next, Refusal, Tried, Wish};
 use crate::figures::Timing;
 use crate::listing::{Listing, Order, Step, settle};
 use crate::query::{MOST_ROWS, Want, one_line};
@@ -120,9 +120,13 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         // The answer to the first question, kept in case every match is asked for next
         // and cannot be had.
         let mut cut: Option<Reply> = None;
+        let tried = Tried {
+            asked: wanted.asked.clone(),
+            cause,
+        };
         let mut asked_again = 0;
         loop {
-            let refusal = match self.ask_once(engine, want, cost)? {
+            let refusal = match self.ask_once(engine, want, &tried, cost)? {
                 None => {
                     // A question that is too long to be answered is not asked again.
                     if cause == Cause::More {
@@ -165,8 +169,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
                 }
                 _ => {
                     wanted.is_refused = refusal.code != Some(Code::Busy);
-                    let text = wanted.asked.text.clone();
-                    self.tell(News::Refused { text, refusal });
+                    self.tell(News::Refused(tried, refusal));
                     return Ok(None);
                 }
             }
@@ -180,6 +183,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         &self,
         engine: &mut Session,
         want: &Want,
+        tried: &Tried,
         cost: &mut Cost,
     ) -> Result<Option<Result<Reply, Refusal>>, String> {
         let sent = Instant::now();
@@ -201,7 +205,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             Err(Lost::Ended(why)) => Err(why),
             Err(Lost::NotNow(why)) => {
                 let news = format!("No answer from the engine: {why}");
-                self.tell(News::Unanswered(news));
+                self.tell(News::Unanswered(tried.clone(), news));
                 Ok(None)
             }
         }
@@ -240,6 +244,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             source,
             timing,
             made,
+            next: Next::default(),
         })));
         Made {
             asked: question.asked.clone(),

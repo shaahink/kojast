@@ -10,12 +10,12 @@ use super::update;
 use crate::args::Connect;
 use crate::engine::link::{self, Start, Whose};
 use crate::engine::tests::{list_of, seen_after_losses, seen_of};
-use crate::engine::{Asked, Cause, List, News, PROBLEMS_NAMED, Refusal, Wish};
+use crate::engine::{Asked, Cause, List, News, Next, PROBLEMS_NAMED, Refusal, Tried, Wish};
 use crate::format::Steady;
 use crate::health::Recovery;
 use crate::listing::{By, Listing, Order};
 use crate::message::{Act, Effect, Message, Move};
-use crate::model::{Model, NOTE_STAYS, Phase, Scroll, Search};
+use crate::model::{Last, Model, NOTE_STAYS, Phase, Scroll, Search};
 use crate::pace::Attention;
 use crate::platform::instance::{Ask, What};
 use crate::platform::tray::Told;
@@ -63,6 +63,17 @@ fn list_in(order: Order, text: &str, rows: usize, total: usize) -> Result<Box<Li
     Ok(list)
 }
 
+/// A question for `text` in the usual view and order, which brought no list.
+fn tried(text: &str, cause: Cause) -> Tried {
+    let asked = Asked {
+        text: text.into(),
+        view: View::All,
+        order: Order::USUAL,
+        at: Instant::now(),
+    };
+    Tried { asked, cause }
+}
+
 /// The search that is wished for when `text` is typed at `now`, in the usual view and order.
 fn search(text: &str, view: View, order: Order, now: Instant) -> Effect {
     Effect::Ask(Wish::Search(Asked {
@@ -104,7 +115,7 @@ fn what_the_processes_did_is_worked_out_between_two_statuses() -> TestResult {
         busy: Duration::from_secs(busy),
     };
     let mut model = model();
-    model.results.unanswered = Some("No status from the engine".into());
+    model.engine.no_status = Some("No status from the engine".into());
     let now = Instant::now();
     let mut first = seen_of(usage(1))?;
     first.at = now;
@@ -112,7 +123,7 @@ fn what_the_processes_did_is_worked_out_between_two_statuses() -> TestResult {
         update(&mut model, Message::News(1, News::Status(first)), now),
         []
     );
-    assert_eq!(model.results.unanswered, None);
+    assert_eq!(model.engine.no_status, None);
     assert_eq!(model.engine.health.engine_share, None);
 
     let mut second = seen_of(usage(4))?;
@@ -141,8 +152,8 @@ fn what_the_processes_did_is_worked_out_between_two_statuses() -> TestResult {
 fn a_list_that_a_key_asked_for_is_read_from_its_top() -> TestResult {
     let mut model = with_rows(5)?;
     model.results.picked = Some(3);
-    model.results.no_more = Some("no more".into());
-    model.results.more_wished = Some(1);
+    let no_more = News::NoMore("no more".into());
+    update(&mut model, Message::News(1, no_more), Instant::now());
     let count = model.results.figures.count();
 
     model.search.text = "f".into();
@@ -159,7 +170,11 @@ fn a_list_that_a_key_asked_for_is_read_from_its_top() -> TestResult {
     );
     let shown = &model.results;
     assert_eq!((shown.picked, shown.scroll.to_top), (None, true));
-    assert_eq!((&shown.no_more, shown.more_wished), (&None, None));
+    let next = shown.list.as_ref().map(|list| &list.next);
+    assert_eq!(
+        (&shown.last, next),
+        (&Last::Answered, Some(&Next::AsScrolled))
+    );
     assert_eq!(shown.figures.count(), count + 1);
     assert_eq!(shown.waiting.first_drawn, Some((serial, key_at)));
     // It answers what is typed, so nothing is waited for.
@@ -185,7 +200,8 @@ fn a_renewed_list_keeps_the_picked_row_by_its_path() -> TestResult {
         descending: true,
     };
     let mut renewed = list_in(backwards, "", 5, 5)?;
-    renewed.cause = Cause::Renewed;
+    // Of the same search: a list of another one is read from its top.
+    (renewed.cause, renewed.asked.order) = (Cause::Renewed, Order::USUAL);
     let renewed = Message::News(1, News::List(renewed));
     assert_eq!(update(&mut model, renewed, now), []);
     assert_eq!(model.results.picked, Some(1));
@@ -213,10 +229,7 @@ fn a_refused_search_keeps_the_rows_and_the_picked_row() -> TestResult {
         why: "a word with a colon is not built".into(),
         code: None,
     };
-    let refused = News::Refused {
-        text: "rep:".into(),
-        refusal: refusal.clone(),
-    };
+    let refused = News::Refused(tried("rep:", Cause::Key), refusal.clone());
     assert_eq!(
         update(&mut model, Message::News(1, refused), Instant::now()),
         []
@@ -224,7 +237,10 @@ fn a_refused_search_keeps_the_rows_and_the_picked_row() -> TestResult {
     let shown = &model.results;
     assert_eq!(shown.list.as_ref().map(|list| list.listing.len()), Some(3));
     assert_eq!((shown.picked, shown.waiting.since), (Some(1), None));
-    assert_eq!(shown.refused, Some(("rep:".to_string(), refusal)));
+    let Last::Refused(question, why) = &shown.last else {
+        return Err("no refusal".into());
+    };
+    assert_eq!((question.asked.text.as_str(), why), ("rep:", &refusal));
     assert!(shown.refuses("rep:") && !shown.refuses("rep"));
 
     // Only an answer takes their place, and with it the refusal is gone.
@@ -233,7 +249,7 @@ fn a_refused_search_keeps_the_rows_and_the_picked_row() -> TestResult {
         update(&mut model, Message::News(1, answer), Instant::now()),
         []
     );
-    assert_eq!(model.results.refused, None);
+    assert_eq!(model.results.last, Last::Answered);
     assert_eq!(
         model.results.list.as_ref().map(|list| list.listing.len()),
         Some(1)
@@ -250,17 +266,20 @@ fn what_the_engine_did_not_do_is_kept_for_its_line() -> TestResult {
         update(&mut model, Message::News(1, no_more), Instant::now()),
         []
     );
-    assert!(model.results.no_more.is_some() && model.results.waiting.since.is_some());
+    let next = model.results.list.as_ref().map(|list| &list.next);
+    assert!(matches!(next, Some(Next::NotSent(_))));
+    assert!(model.results.waiting.since.is_some());
 
-    let unanswered = News::Unanswered("No answer from the engine".into());
+    let why = "No answer from the engine".to_string();
+    let unanswered = News::Unanswered(tried("", Cause::Key), why);
     assert_eq!(
         update(&mut model, Message::News(1, unanswered), Instant::now()),
         []
     );
-    assert_eq!(
-        model.results.unanswered.as_deref(),
-        Some("No answer from the engine")
-    );
+    let Last::Unanswered(_, why) = &model.results.last else {
+        return Err("no line of it".into());
+    };
+    assert_eq!(why, "No answer from the engine");
     assert_eq!(model.results.waiting.since, None);
     assert!(model.results.list.is_some());
     Ok(())
@@ -378,7 +397,7 @@ fn a_start_ends_the_engine_before_and_asks_for_the_folder_and_its_list() -> Test
     let mut model = with_rows(3)?;
     model.search.text = "rep".into();
     model.screen.message = Some("usage".into());
-    model.results.unanswered = Some("No answer".into());
+    model.results.last = Last::Unanswered(tried("rep", Cause::Key), "No answer".into());
     assert_eq!(
         update(
             &mut model,
@@ -399,7 +418,8 @@ fn a_start_ends_the_engine_before_and_asks_for_the_folder_and_its_list() -> Test
     assert_eq!(effects, expected);
     assert_eq!(model.engine.phase, Phase::Connecting);
     assert_eq!(model.search.started, Some(wished));
-    assert!(model.results.list.is_none() && model.results.unanswered.is_none());
+    assert!(model.results.list.is_none());
+    assert_eq!(model.results.last, Last::Answered);
     assert_eq!(model.screen.message, None);
 
     // No folder, no engine.
@@ -562,8 +582,8 @@ fn more_rows_are_wished_once_for_a_list() -> TestResult {
 
     // Not at all once the engine has said that it sends no more, and not of a list that
     // is whole.
-    model.results.more_wished = None;
-    model.results.no_more = Some("no more".into());
+    let no_more = News::NoMore("no more".into());
+    assert_eq!(update(&mut model, Message::News(1, no_more), now), []);
     assert_eq!(update(&mut model, Message::RowsInView(last), now), []);
     let mut whole = with_rows(3)?;
     assert_eq!(update(&mut whole, Message::RowsInView(Some(2)), now), []);
@@ -1042,13 +1062,14 @@ fn a_list_of_an_earlier_text_does_not_end_the_waiting() -> TestResult {
 fn a_list_takes_away_the_line_of_a_question_without_an_answer() -> TestResult {
     let now = Instant::now();
     let mut model = with_rows(3)?;
-    let unanswered = News::Unanswered("No answer from the engine".into());
+    let why = "No answer from the engine".to_string();
+    let unanswered = News::Unanswered(tried("", Cause::Key), why);
     assert_eq!(update(&mut model, Message::News(1, unanswered), now), []);
-    assert!(model.results.unanswered.is_some());
+    assert!(matches!(model.results.last, Last::Unanswered(..)));
 
     let renewed = News::List(list_of("", 3, 3)?);
     assert_eq!(update(&mut model, Message::News(1, renewed), now), []);
-    assert_eq!(model.results.unanswered, None);
+    assert_eq!(model.results.last, Last::Answered);
     Ok(())
 }
 
@@ -1084,7 +1105,8 @@ fn more_rows_are_wished_forty_rows_before_the_last_one_loaded() -> TestResult {
     assert_eq!(update(&mut model, Message::News(1, list), now), []);
     let in_view = |before_the_end: usize| Message::RowsInView(Some(FIRST_ROWS - before_the_end));
     assert_eq!(update(&mut model, in_view(41), now), []);
-    assert_eq!(model.results.more_wished, None);
+    let next = model.results.list.as_ref().map(|list| &list.next);
+    assert_eq!(next, Some(&Next::AsScrolled));
     assert_eq!(
         update(&mut model, in_view(40), now),
         [Effect::Ask(Wish::More)]
@@ -1150,18 +1172,15 @@ fn a_start_after_an_engine_that_refused_and_ended_has_no_refusal() -> TestResult
         why: "a word with a colon is not built".into(),
         code: None,
     };
-    let refused = News::Refused {
-        text: "rep:".into(),
-        refusal,
-    };
+    let refused = News::Refused(tried("rep:", Cause::Key), refusal);
     assert_eq!(update(&mut model, Message::News(1, refused), now), []);
     let ended = News::Ended("The engine ended: its output ended.".into());
     assert_eq!(update(&mut model, Message::News(1, ended), now), []);
-    assert!(model.results.refused.is_some());
+    assert!(matches!(model.results.last, Last::Refused(..)));
 
     assert_eq!(update(&mut model, Message::Start, now).len(), 3);
     assert_eq!(model.engine.phase, Phase::Connecting);
-    assert_eq!(model.results.refused, None);
+    assert_eq!(model.results.last, Last::Answered);
     Ok(())
 }
 
@@ -1507,13 +1526,11 @@ fn with_rows_that_stay(next: &str, code: Option<Code>) -> Result<Model, String> 
     let rows = News::List(list_of("rep", FIRST_ROWS, 1000)?);
     update(&mut model, Message::News(1, rows), now);
     update(&mut model, Message::TextChanged(next.into()), now);
-    let refused = News::Refused {
-        text: next.into(),
-        refusal: Refusal {
-            why: "a made-up refusal".into(),
-            code,
-        },
+    let refusal = Refusal {
+        why: "a made-up refusal".into(),
+        code,
     };
+    let refused = News::Refused(tried(next, Cause::Key), refusal);
     update(&mut model, Message::News(1, refused), now);
     Ok(model)
 }
@@ -1568,8 +1585,7 @@ fn is_dropped(news: News) -> TestResult {
     assert_eq!((&engine.phase, &engine.which), (&Phase::Connecting, &None));
     assert!(engine.seen.is_none() && engine.health.before.is_none());
     assert!(shown.list.is_none(), "rows of the folder before");
-    assert_eq!((&shown.refused, &shown.unanswered), (&None, &None));
-    assert_eq!(shown.no_more, None);
+    assert_eq!((&shown.last, &engine.no_status), (&Last::Answered, &None));
     assert_eq!(shown.waiting.since, Some(now));
     assert_eq!(model.changes_at(), None);
     Ok(())
@@ -1598,13 +1614,11 @@ fn a_status_of_the_folder_before_is_dropped() -> TestResult {
 
 #[test]
 fn a_refusal_of_the_folder_before_is_dropped() -> TestResult {
-    is_dropped(News::Refused {
-        text: String::new(),
-        refusal: Refusal {
-            why: "made up".into(),
-            code: None,
-        },
-    })
+    let refusal = Refusal {
+        why: "made up".into(),
+        code: None,
+    };
+    is_dropped(News::Refused(tried("", Cause::Key), refusal))
 }
 
 #[test]
@@ -1614,7 +1628,12 @@ fn that_the_folder_before_has_no_more_rows_is_dropped() -> TestResult {
 
 #[test]
 fn a_question_unanswered_in_the_folder_before_is_dropped() -> TestResult {
-    is_dropped(News::Unanswered("made up".into()))
+    is_dropped(News::Unanswered(tried("", Cause::Key), "made up".into()))
+}
+
+#[test]
+fn a_status_that_failed_in_the_folder_before_is_dropped() -> TestResult {
+    is_dropped(News::NoStatus("made up".into()))
 }
 
 #[test]
@@ -1714,6 +1733,59 @@ fn news_from_two_starts_back_is_dropped() -> TestResult {
         assert_eq!(update(&mut model, Message::News(of, list), now), []);
         assert!(model.results.list.is_none(), "a list of start {of}");
         assert_eq!(model.results.waiting.since, Some(now));
+    }
+    Ok(())
+}
+
+/// Issue 202: a list of another search than the one on the screen is shown from its top,
+/// whatever asked for it: a search that the engine was too busy for is answered when the
+/// index changes, or by F5. A list of the same search keeps the place.
+#[test]
+fn a_list_of_another_search_is_read_from_its_top_whatever_asked_for_it() -> TestResult {
+    let now = Instant::now();
+    for cause in [Cause::Renewed, Cause::Again] {
+        for (next, is_another) in [("rep", false), ("repo", true)] {
+            let mut model = model();
+            update(&mut model, Message::TextChanged("rep".into()), now);
+            let rows = News::List(list_of("rep", FIRST_ROWS, 1000)?);
+            update(&mut model, Message::News(1, rows), now);
+            // The list was drawn from its top, and a row further down was picked since.
+            update(&mut model, Message::RowsInView(Some(20)), now);
+            update(&mut model, Message::Picked(50), now);
+
+            update(&mut model, Message::TextChanged(next.into()), now);
+            let mut list = list_of(next, FIRST_ROWS, 1000)?;
+            (list.serial, list.cause) = (2, cause);
+            update(&mut model, Message::News(1, News::List(list)), now);
+            let (to_top, picked) = (model.results.scroll.to_top, model.results.picked);
+            let wanted = if is_another { None } else { Some(50) };
+            assert_eq!(
+                (to_top, picked),
+                (is_another, wanted),
+                "\"{next}\" after \"rep\", {cause:?}: (shown from its top, the picked row)"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The same text in another view or another order is another search.
+#[test]
+fn a_list_in_another_view_or_order_is_read_from_its_top() -> TestResult {
+    let now = Instant::now();
+    let by_size = Order {
+        by: By::Size,
+        descending: true,
+    };
+    for (view, order) in [(View::Tidy, Order::USUAL), (View::All, by_size)] {
+        let mut model = with_rows(5)?;
+        update(&mut model, Message::RowsInView(Some(4)), now);
+        update(&mut model, Message::Picked(3), now);
+        let mut list = list_of("", 5, 5)?;
+        (list.cause, list.asked.view, list.asked.order) = (Cause::Renewed, view, order);
+        update(&mut model, Message::News(1, News::List(list)), now);
+        let shown = &model.results;
+        assert_eq!((shown.picked, shown.scroll.to_top), (None, true));
     }
     Ok(())
 }
