@@ -35,6 +35,8 @@ pub enum Error {
     Service(String),
     /// The text of the query is not searched for.
     Query(Unread),
+    /// A saved index does not have the folder that the text names: which, in words.
+    NotInIndex(String),
     /// The search of an index in a file was not finished.
     Search(Stopped),
     /// Something was listed that the index has no place for, so it can no longer be right.
@@ -75,6 +77,9 @@ impl fmt::Display for Error {
             Error::Unsupported(what) => write!(f, "{what}"),
             Error::Service(why) => write!(f, "{why}"),
             Error::Query(why) => write!(f, "{why}"),
+            Error::NotInIndex(why) => {
+                write!(f, "{why}; a saved index knows only the root it was given")
+            }
             Error::Search(why) => write!(f, "{why}"),
             Error::Misfit(why) => write!(f, "the index cannot hold what was listed: {why}"),
             Error::Worker(why) => write!(f, "a thread failed: {why}"),
@@ -93,6 +98,7 @@ impl std::error::Error for Error {
             | Error::Unsupported(_)
             | Error::Service(_)
             | Error::Query(_)
+            | Error::NotInIndex(_)
             | Error::Search(_)
             | Error::Misfit(_)
             | Error::Worker(_) => None,

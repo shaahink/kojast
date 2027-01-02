@@ -23,8 +23,8 @@ use super::random::Random;
 use super::{Blocks, Limits};
 use crate::live::Look;
 use crate::live::tests::reconciled;
-use crate::model::{Model, Reply, go_on};
-use crate::{Caller, Entry, Index, Kind, Misfit, Query, Row, Sort, Threads, View, Wanted};
+use crate::model::{Model, Reply, go_on, wanted};
+use crate::{Caller, Entry, Index, Kind, Misfit, Query, Row, Sort, Stopped, Threads, View};
 
 /// Names that differ only in case; with letters below and above the separator; whose lower
 /// case is longer, or ASCII; that the view `tidy` knows, and that are not valid Unicode.
@@ -98,6 +98,18 @@ const TEXTS: [&str; 25] = [
     "need two",
 ];
 
+/// Below folders whose names some others have in another case or begin with, and at any depth.
+const BELOW: [&str; 8] = [
+    "/a",
+    "/A e",
+    "\"/a b\" a",
+    "/a/b",
+    "/",
+    "/A/B a",
+    "/target",
+    "\"/a name that is longer than sixty-four letters, so that its upper case letters need two\"",
+];
+
 /// The questions asked after every change.
 fn questions() -> Vec<Query<'static>> {
     let ask = |text, sort, view, limit| Query {
@@ -110,6 +122,13 @@ fn questions() -> Vec<Query<'static>> {
     let mut all = Vec::new();
     for (i, text) in TEXTS.into_iter().enumerate() {
         all.push(ask(text, Sort::Path, View::All, [0, 3, 1][i % 3]));
+    }
+    for (i, text) in BELOW.into_iter().enumerate() {
+        let (sort, view) = (
+            [Sort::Path, Sort::Size][i % 2],
+            [View::All, View::Tidy][i / 2 % 2],
+        );
+        all.push(ask(text, sort, view, [0, 3][i % 2]));
     }
     for text in ["", "a", "txt"] {
         for limit in [0, 3] {
@@ -275,10 +294,13 @@ fn apply(model: &mut Model, blocks: &mut Blocks, change: &Change) -> Result<(), 
 }
 
 fn answer(blocks: &Blocks, query: &Query, threads: &impl Threads) -> Result<Reply, String> {
-    let what = Wanted::new(query).map_err(|why| format!("{query:?}: {why:?}"))?;
-    let hits = blocks.search(&what, threads, &go_on());
-    let hits = hits.map_err(|why| format!("{query:?}: {why:?}"))?;
+    let what = wanted(query).map_err(|why| format!("{query:?}: {why:?}"))?;
+    let hits = match blocks.search(&what, threads, &go_on()) {
+        Err(Stopped::NotInIndex) => return Ok(Reply::default()),
+        hits => hits.map_err(|why| format!("{query:?}: {why:?}"))?,
+    };
     Ok(Reply {
+        has_folder: true,
         total: hits.total(),
         hidden: hits.hidden(),
         rows: hits.rows().collect(),
@@ -313,16 +335,20 @@ fn compare(
     }
     for (query, expected) in answers {
         let given = answer(blocks, query, &Caller)?;
-        let numbers = (given.total, given.hidden);
-        if numbers != (expected.total, expected.hidden) {
-            let should = (expected.total, expected.hidden);
+        let numbers = |reply: &Reply| (reply.has_folder, reply.total, reply.hidden);
+        let (is, should) = (numbers(&given), numbers(expected));
+        if is != should {
             return Err(format!(
-                "{query:?}: total and hidden are {numbers:?} and not {should:?}"
+                "{query:?}: folder, total and hidden are {is:?} and not {should:?}"
             ));
         }
         compare_rows(given.rows.into_iter(), &expected.rows)
             .map_err(|why| format!("{query:?}: {why}"))?;
         counts.answers += 1;
+        if BELOW.contains(&query.text) {
+            counts.below += expected.total;
+            counts.no_folder += usize::from(!expected.has_folder);
+        }
         counts.hidden += expected.hidden;
     }
     Ok(())
@@ -335,6 +361,9 @@ type Snapshot = (Blocks, Vec<Row>, Vec<(Query<'static>, Reply)>, usize);
 struct Counts {
     changes: usize,
     answers: usize,
+    /// Matches of a text that names a folder, and how many of those texts named none there is.
+    below: usize,
+    no_folder: usize,
     /// Matches that the view `tidy` has hidden.
     hidden: usize,
     snapshots: usize,
@@ -472,6 +501,11 @@ fn a_split_at_the_wrong_place_is_found() {
 #[test]
 fn a_capital_lost_is_found() {
     assert_found(Fault::CapitalLost);
+}
+
+#[test]
+fn a_folder_that_ends_one_entry_early_is_found() {
+    assert_found(Fault::FolderEndsEarly);
 }
 
 #[test]

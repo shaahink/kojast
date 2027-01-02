@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use super::{Bounds, Complaints, Place, Service, attend, claim, drop_the_rest, system, write_all};
 use crate::client::reach::{engine_file, exchange, greet, reach, read_engine_file};
+use crate::engine::Root;
 use crate::protocol::{PROTOCOL, hello};
 use crate::questions::Questions;
 use crate::snapshot::{Latest, Snapshot};
@@ -630,7 +631,8 @@ fn a_ninth_client_waits_until_one_of_eight_in_line_is_refused() -> Result<(), St
         }
         let latest = Latest::new(Snapshot::of(&live), || 0, || Ok(None));
         let (owner, _messages) = channel();
-        let mut questions = Questions::new(&root, Arc::new(latest), 1, String::new(), owner)?;
+        let mut questions =
+            Questions::new(&Root::of(&root), Arc::new(latest), 1, String::new(), owner)?;
         questions.patience = Duration::from_secs(2);
         let questions = Arc::new(questions);
         let hello = hello(&root, &root, PROTOCOL)?;
@@ -1435,7 +1437,7 @@ fn why_no_client_can_be_answered_is_said() -> Result<(), String> {
         let first = Snapshot::of(&Live::new());
         let latest = Arc::new(Latest::new(first, || 0, || Ok(None)));
         let (owner, _messages) = channel();
-        let questions = Questions::new(Path::new(""), latest, 1, String::new(), owner)?;
+        let questions = Questions::new(&Root::of(""), latest, 1, String::new(), owner)?;
         let (errors, errors_end) = std::io::pipe()?;
         let listeners = vec![system::Listener::broken()?, system::Listener::broken()?];
         let complaints = Complaints::to(errors_end)?;

@@ -6,6 +6,8 @@
 #![cfg(any(target_os = "linux", windows))]
 
 mod answers;
+mod denied;
+mod forms;
 
 use std::error::Error;
 use std::fs;

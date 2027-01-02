@@ -5,6 +5,7 @@
 //! It is made for `kojast` alone. What other programs use is exported there.
 #![forbid(unsafe_code)]
 
+mod below;
 mod blocks;
 mod entry;
 pub mod exact_path;
@@ -20,6 +21,7 @@ mod search;
 mod view;
 mod words;
 
+pub use below::Roots;
 pub use blocks::Blocks;
 pub use entry::{Entry, Kind, Problem, Row};
 #[cfg(any(test, feature = "shadow-mode"))]

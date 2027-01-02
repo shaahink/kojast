@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use crate::compare::{OsListing, Verdict};
+use crate::compare::{Kind, OsListing, Verdict};
 use crate::fixture::{self, Driver, Workspace};
 use crate::script::{self, Op, Script};
 use crate::shadow::{Totals, question};
@@ -144,11 +144,21 @@ fn change_and_compare(
         watcher.limit = SHADOW_LIMIT;
     }
     // Shadow mode compares answers too.
-    let asks = |n: usize| options.shadow.as_ref().map(|_| question(options.seed, n));
+    let folder = |tree: &Driver, n: usize| {
+        let entries = tree.tree.entries.iter();
+        let folders = entries.filter(|(_, entry)| entry.kind == Kind::Folder);
+        let folders: Vec<_> = folders.map(|(path, _)| path).collect();
+        let some = n.checked_rem(folders.len()).map(|at| folders[at]);
+        some.map_or(root.clone(), |path| root.join(path))
+    };
+    let asks = |tree: &Driver, n: usize| {
+        let shadow = options.shadow.as_ref();
+        shadow.map(|_| question(options.seed, n, &folder(tree, n)))
+    };
     for (n, op) in others.iter().enumerate() {
         op.run(&mut tree, &mut outside)?;
         watcher.send("status")?;
-        asks(n).map_or(Ok(()), |question| watcher.send(&question))?;
+        asks(&tree, n).map_or(Ok(()), |question| watcher.send(&question))?;
     }
     if watcher.status_answer()?.state != "scanning" {
         return Err("the first scan was not held, so a change during it was not tested".into());
@@ -170,7 +180,7 @@ fn change_and_compare(
     };
     for (n, op) in after.iter().enumerate() {
         op.run(&mut tree, &mut outside)?;
-        asks(others.len() + n).map_or(Ok(()), |question| watcher.send(&question))?;
+        asks(&tree, others.len() + n).map_or(Ok(()), |question| watcher.send(&question))?;
     }
     for _ in after.iter().filter(|_| options.shadow.is_some()) {
         watcher.found()?;

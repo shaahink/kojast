@@ -1,9 +1,12 @@
 //! The view `tidy` on the blocks: which entries it hides. What it means and why is in
 //! `view.rs`, with the rules.
 //!
-//! The folders it hides are found first, in one look at all names, and then each match is
-//! asked whether it is in one of them.
+//! The folders it hides are found first, in one look at the names of the blocks that are
+//! searched, and then each match is asked whether it is in one of them.
 
+use std::ops::Range;
+
+use super::below::Below;
 use super::block::Block;
 use super::{Blocks, Place, bits, path};
 use crate::view::Rule::{self, File, Folder, FolderBeside, FolderHolding};
@@ -55,9 +58,9 @@ struct Found {
 }
 
 impl Found {
-    fn look(&mut self, at: usize, block: &Block) {
+    fn look(&mut self, at: usize, block: &Block, places: Range<usize>) {
         let lengths = lengths(|rule| !matches!(rule, File(_)));
-        for i in (0..block.len()).filter(|i| has_length(block, *i, lengths)) {
+        for i in places.filter(|i| has_length(block, *i, lengths)) {
             let (is_folder, is_file) = (block.is_folder(i), block.is_file(i));
             for rule in TIDY {
                 match rule {
@@ -77,11 +80,29 @@ impl Found {
     }
 }
 
-/// Finds the hidden folders.
-pub fn hidden(blocks: &Blocks, threads: &impl Threads, stop: &Stop) -> Result<Hidden, Stopped> {
-    let found = blocks.look_at_all(threads, stop, |at, block, found: &mut Found| {
-        found.look(at, block);
-    })?;
+/// Finds the hidden folders that hold something of `below`: those in it, and those that lead
+/// there, each with what it holds that can mark it.
+pub fn hidden(
+    blocks: &Blocks,
+    below: &Below,
+    threads: &impl Threads,
+    stop: &Stop,
+) -> Result<Hidden, Stopped> {
+    let look = |at, block: &Block, [from, to]: [usize; 2], found: &mut Found| {
+        found.look(at, block, from..to);
+    };
+    let mut found = blocks.look_at_all(below, threads, stop, look)?;
+    let mut leading = Found::default();
+    for folder in &below.folders {
+        let mut look = |(at, i): Place| leading.look(at, &blocks.list[at], i..i + 1);
+        look(*folder);
+        let inside = (blocks.after(*folder), blocks.end_of(*folder));
+        for rule in TIDY.iter().filter(|rule| matches!(rule, FolderHolding(_))) {
+            let marks = blocks.named(&rule.name().to_lowercase(), inside);
+            marks.into_iter().for_each(&mut look);
+        }
+    }
+    found.push(leading);
     let mut folders = Vec::new();
     for found in found {
         folders.extend(found.folders);
