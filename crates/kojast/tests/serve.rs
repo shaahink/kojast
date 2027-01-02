@@ -704,7 +704,7 @@ fn a_sign_that_is_not_built_is_refused_and_named() -> TestResult {
         ("a|b", "|"),
         ("!a", "!"),
         ("regex:x", "regex:"),
-        ("ext:rs", "ext:"),
+        ("size:1kb", "size:"),
         ("date-modified:x", "date-modified:"),
         ("sha256:x", "sha256:"),
         // Not a word of Everything's either.
@@ -913,5 +913,28 @@ fn a_folder_that_others_can_enter_is_not_used() -> TestResult {
         modes.push(mode(&item?.path())?);
     }
     assert_eq!(modes, [0o1600, 0o1600]);
+    Ok(())
+}
+
+/// DK-E5. Whose day it is, is read from the zone's file on Linux, and that is not built. So a
+/// named day is refused by its name, and a span counted back from now is not.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_named_day_is_refused_by_its_name_on_linux_and_a_span_is_not() -> TestResult {
+    let tree = forms::Tree::on_the_disk(|root| forms::write_file(&root.join("old"), 1, 1_000))?;
+    for day in ["dm:today", "dm:yesterday", "dm:2026-12-31", "dm:2026-12"] {
+        for text in [day.to_string(), format!("old {day}")] {
+            let error = tree.refused(&text, "unsupported")?;
+            let words = error["error"].as_str().ok_or("no words")?;
+            // All of it: `dm:` alone is built.
+            assert!(words.contains(day), "{text}: {words}");
+            let said = tree.refused_when_saved(&text)?;
+            assert!(said.contains(day), "{text}: {said}");
+        }
+    }
+    for answer in tree.answers("old dm:7days", &[])? {
+        assert_eq!(answer["total"], 0, "{answer}");
+        assert!(answer["read"]["modified"][0].is_i64(), "{answer}");
+    }
     Ok(())
 }

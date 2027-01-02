@@ -480,8 +480,32 @@ fn a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built() -> Result
         let mut words = read.words().to_vec();
         words.sort();
         assert_eq!(words, ["e", "readme"]);
+        assert!(read.endings().is_empty() && read.name_ends().is_none() && read.kind().is_none());
 
-        for text in ["a|b", "ext:md"] {
+        // DK-E3. A client marks what was asked for by these, and never by the words.
+        for (text, endings, name_ends, kind) in [
+            (
+                "file: ext:.MD;txt",
+                &["md", "txt"][..],
+                None,
+                Some(kojast::Kind::File),
+            ),
+            ("*.Md", &[], Some(".md"), None),
+        ] {
+            let reply = client.search(&Question::new(text))?.read()?;
+            assert_eq!(reply.total(), 1, "{text}");
+            let read = reply.read().ok_or("it does not say how it read the text")?;
+            assert_eq!(
+                (read.endings(), read.name_ends()),
+                (
+                    &endings.iter().map(ToString::to_string).collect::<Vec<_>>()[..],
+                    name_ends
+                )
+            );
+            assert_eq!((read.kind(), read.words()), (kind, &[][..]), "{text}");
+        }
+
+        for text in ["a|b", "ext:m*"] {
             let refused = client.search(&Question::new(text)).map(drop);
             let unanswered = refused.err().ok_or("it was answered")?;
             let Why::Refused(refused) = unanswered.why() else {

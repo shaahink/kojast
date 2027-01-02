@@ -24,6 +24,8 @@ mod tidy;
 #[cfg(test)]
 mod check;
 #[cfg(test)]
+mod endings;
+#[cfg(test)]
 pub(crate) mod fault;
 #[cfg(test)]
 pub(crate) mod random;

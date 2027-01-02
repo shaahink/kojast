@@ -1,5 +1,6 @@
 //! What a search asks for and which names match, for whatever holds the entries.
 
+use std::cmp::Reverse;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::question::{self, HowRead, Unread};
 use crate::words::looked_for;
-use crate::{Roots, View};
+use crate::{Kind, Roots, View};
 
 /// What a search asks for.
 #[derive(Clone, Copy, Debug)]
@@ -113,8 +114,15 @@ pub struct Wanted {
     read: HowRead,
     /// The words that are looked for, in lower case: those that are within no other.
     pub(crate) words: Vec<String>,
-    /// The same, for the blocks.
+    /// What a name has to hold, for the blocks, the longest first: the words, and the ending if it
+    /// is the only one. To look for it among all names at once and then to ask of the few that
+    /// have it costs less than to ask of each name how it ends (`spikes/query/README.md`).
     pub(crate) finders: Vec<Finder<'static>>,
+    /// What a name can end in, in lower case, each with its dot before it, in order. Empty if it
+    /// may end in anything.
+    pub(crate) endings: Vec<String>,
+    /// An entry has to be of each of these kinds: of none if they are two (`folder: ext:rs`).
+    pub(crate) kinds: Vec<Kind>,
     pub(crate) sort: Sort,
     /// The most rows.
     pub(crate) most: usize,
@@ -129,7 +137,8 @@ impl Wanted {
     /// folder), in any order, ignoring case. An empty text matches everything.
     ///
     /// How a text is taken apart into terms, and which terms are words, is said in
-    /// `question.rs`; what is no word is refused, and so are too many words.
+    /// `question.rs`; of what is no word, a folder, endings and a kind narrow what is found and
+    /// the rest is refused, and so are too many words.
     ///
     /// Case is ignored letter by letter in any script; accents still count. A part of
     /// a name that is not valid Unicode can only be matched by the text around it.
@@ -139,10 +148,19 @@ impl Wanted {
     pub fn new(query: &Query) -> Result<Self, Unread> {
         let read = question::read(query.text).map_err(Unread::NotBuilt)?;
         let words = looked_for(&read.words)?;
-        let ready = |word: &String| Finder::new(word).into_owned();
+        let of_files = read.endings.iter().map(|ending| format!(".{ending}"));
+        let mut endings: Vec<String> = of_files.chain(read.name_ends.clone()).collect();
+        endings.sort_unstable(); // With the dots, as they are searched.
+        let of_files = (!read.endings.is_empty()).then_some(Kind::File);
+        let the_only = (endings.len() == 1).then_some(&endings);
+        let mut held: Vec<&String> = words.iter().chain(the_only.into_iter().flatten()).collect();
+        held.sort_by_key(|part| Reverse(part.len()));
+        let ready = |part: &String| Finder::new(part).into_owned();
         Ok(Wanted {
-            finders: words.iter().map(ready).collect(),
+            finders: held.into_iter().map(ready).collect(),
             words,
+            endings,
+            kinds: read.kind.into_iter().chain(of_files).collect(),
             below: read.below.is_none().then(Vec::new),
             read,
             sort: query.sort,

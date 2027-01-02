@@ -15,6 +15,13 @@ A second red commit, on top of DK-C4-1, for two findings of its check-point read
 `tests/forms/below.rs` whose names begin with `a_saved_index_`, and in `xtask/src/watcher.rs`
 `a_folder_that_a_whole_index_refuses_is_not_taken_for_found`. DK-C4-1 makes them green.
 
+A third red commit, on top of DK-C4-2, for what its reader found: four new tests in
+`tests/forms/endings.rs` and the table of `doc:` in the one of `audio:` and its kin, the program in
+`tests/question.md` (methods of a question), five in `xtask/src/churn.rs`, and a part each of
+one in `xtask/src/shadow.rs` and `xtask/src/watcher.rs`. Two more are green before and after:
+`a_letter_that_a_terminal_acts_on_is_escaped_in_an_ending` and
+`what_is_below_an_unlisted_folder_is_not_counted`. DK-C4-2 makes the others green.
+
 ## For the builders of the later forms
 
 What the design note leaves open and the red tests ran into. Points 1 to 5 were about DK-E2b and

@@ -213,7 +213,11 @@ impl Shadow {
         }
         let (words, sort, view) = (&what.words, what.sort, what.view);
         let below = &what.below;
-        let doing = format!("search for {words:?} by {sort:?}, view {view:?}, below {below:?}");
+        let (endings, kinds) = (&what.endings, &what.kinds);
+        let doing = format!(
+            "search for {words:?}, endings {endings:?}, kinds {kinds:?}, by {sort:?}, view {view:?}, \
+             below {below:?}"
+        );
         self.judge(&doing, || {
             let Some(expected) = &expected else {
                 let given = given.map(|hits| hits.total()).err();
@@ -471,6 +475,12 @@ mod tests {
             fault::with(Fault::MatchAcrossNames, || ask(&both, "txtf"))?;
             let said = both.difference().ok_or("no difference")?;
             assert!(said.contains("txtf"), "{said}");
+
+            // By the ending and the kind, as the words alone would not say what was asked.
+            let both = shadow(compared)?;
+            fault::with(Fault::EndingAnywhere, || ask(&both, "ext:tx"))?;
+            let said = both.difference().ok_or("no difference")?;
+            assert!(said.contains(".tx") && said.contains("File"), "{said}");
         }
         Ok(())
     }
