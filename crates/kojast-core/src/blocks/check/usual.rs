@@ -21,8 +21,8 @@ use super::super::random::Random;
 use super::super::search::tests::Many;
 use super::super::{Blocks, Limits, rows_of};
 use super::made_up::{
-    Listing, Question, Style, fixed_questions, folder, made_up, some_children, some_entry,
-    some_folder, some_name, some_question, some_text, varied,
+    Listing, Question, Style, fixed_questions, folder, made_up, some_children, some_ending,
+    some_entry, some_folder, some_name, some_question, some_text, varied,
 };
 use super::{answer, asked_for, compare_rows, made_up};
 use crate::index::shadow;
@@ -583,6 +583,11 @@ fn run(seed: u64, extent: &Extent, counts: &mut Counts) -> Result<(), String> {
         counts.add("matches below a folder", expected.total);
         counts.add("folders asked for and there", expected.has_folder.into());
         counts.add("folders asked for and not", (!expected.has_folder).into());
+        let text = some_ending(of_step, both.model.entries());
+        let question = some_question(of_step, text);
+        let expected = both.model.answer(&question.query())?;
+        compare_answer(&both.blocks, &question, &expected, &[3], counts).map_err(context)?;
+        counts.add("matches of an ending", expected.total);
         both.compare_looseness(is_whole, counts).map_err(context)?;
         look_up(&mut random, &both, counts).map_err(context)?;
 
@@ -781,6 +786,21 @@ fn shares_put_together_in_the_wrong_order_are_found() {
 #[test]
 fn a_listing_that_forgets_the_second_block_is_found() {
     assert_found(Fault::SecondBlockForgotten, ": listing ");
+}
+
+/// A block holds more than one folder here, and a folder fills many blocks.
+#[test]
+fn a_folder_that_ends_one_entry_early_is_found_at_the_usual_limits() {
+    assert_found(
+        Fault::FolderEndsEarly,
+        "folder, total and hidden are (true, ",
+    );
+}
+
+/// Names of any length are made up here, and a fixed list of endings would not meet them.
+#[test]
+fn an_ending_matched_in_the_middle_of_a_name_is_found_at_the_usual_limits() {
+    assert_found(Fault::EndingAnywhere, "folder, total and hidden are ");
 }
 
 /// On request, see `docs/verification.md`, section 2.

@@ -81,12 +81,12 @@ impl fmt::Display for Why {
     }
 }
 
-/// The error an engine gave in place of an answer.
+/// The error an engine gave in place of an answer, or a saved index about a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused(Told);
 
 impl Refused {
-    pub(super) fn new(told: Told) -> Self {
+    pub(crate) fn new(told: Told) -> Self {
         Refused(told)
     }
 

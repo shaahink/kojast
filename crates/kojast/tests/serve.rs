@@ -704,7 +704,7 @@ fn a_sign_that_is_not_built_is_refused_and_named() -> TestResult {
         ("a|b", "|"),
         ("!a", "!"),
         ("regex:x", "regex:"),
-        ("ext:rs", "ext:"),
+        ("size:1kb", "size:"),
         ("date-modified:x", "date-modified:"),
         ("sha256:x", "sha256:"),
         // Not a word of Everything's either.

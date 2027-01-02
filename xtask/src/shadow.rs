@@ -77,11 +77,12 @@ fn say(watcher: &mut Watcher, when: &str) -> Result<Value> {
 /// Texts that match much, little and nothing, one with a quoted space, and some in the case
 /// that a name does not have, with letters that are not ASCII too. The last has a sign in
 /// quotes, which is looked for as a letter: refused, it would be an error line and no answer.
-/// `FOLDER` is a folder, in the case it has on the disk and in another.
+/// `"FOLDER"` is a folder, in the case it has on the disk and in another. The last four ask for
+/// endings and kinds.
 #[rustfmt::skip]
-const TEXTS: [&str; 14] = [
+const TEXTS: [&str; 18] = [
     "", "e", "1", "d 1", ".js", "zqxjkvbw", "\"a b\"", "READ me", "\u{e4}", "\u{c4}RGER", "\u{424}",
-    "\"!\" e", "\"FOLDER\"", "\"folder\" e",
+    "\"!\" e", "\"FOLDER\"", "\"folder\" e", "ext:txt", "*.git", "folder: e", "file: ext:js;tx;TOML",
 ];
 
 /// The number of different questions for one seed.
@@ -92,8 +93,9 @@ const QUESTIONS: usize = TEXTS.len() * 4;
 pub fn question(seed: u64, n: usize, folder: &Path) -> String {
     let folder = folder.to_string_lossy();
     let text = match TEXTS[n % TEXTS.len()] {
-        text if text.contains("FOLDER") => text.replace("FOLDER", &folder),
-        text => text.replace("folder", &folder.to_lowercase()),
+        text if text.contains("\"FOLDER\"") => text.replace("FOLDER", &folder),
+        // With the quotes, or `folder:` would be one too.
+        text => text.replace("\"folder\"", &format!("\"{}\"", folder.to_lowercase())),
     };
     let limit = if (seed + n as u64).is_multiple_of(2) {
         100
@@ -165,7 +167,8 @@ fn scan_and_burst(
     loop {
         asked += 1;
         watcher.send(&question(0, asked, &burst))?;
-        watcher.found()?;
+        // Dropped: how many, or that the folder is not listed yet.
+        let _ = watcher.found_or_refused()?;
         let status = watcher.status()?;
         if status.state != "scanning" && status.pending == 0 {
             break;
@@ -281,4 +284,37 @@ fn until(watcher: &mut Watcher, text: &str, wanted: u64) -> Result<bool> {
         sleep(Duration::from_millis(200));
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A form that is not asked for, or that is spoiled on its way into the question, is compared
+    /// by nobody, and everything stays green.
+    #[test]
+    fn each_text_is_asked_as_it_is_written_by_both_orders_and_in_both_views() -> Result<()> {
+        let mut asked = Vec::new();
+        for n in 0..QUESTIONS {
+            let question: Value = serde_json::from_str(&question(1, n, Path::new("/Tmp/A")))?;
+            let part = |name: &str| question[name].as_str().unwrap_or_default().to_string();
+            asked.push([part("search"), part("sort"), part("view")]);
+        }
+        for text in [
+            "\"/Tmp/A\"",
+            "\"/tmp/a\" e",
+            "ext:txt",
+            "*.git",
+            "folder: e",
+            "file: ext:js;tx;TOML",
+        ] {
+            for sort in ["path", "size"] {
+                for view in ["all", "tidy"] {
+                    let wanted = [text, sort, view].map(String::from);
+                    assert!(asked.contains(&wanted), "{wanted:?} is not asked");
+                }
+            }
+        }
+        Ok(())
+    }
 }

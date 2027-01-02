@@ -213,14 +213,15 @@ impl Shadow {
         }
         let (words, sort, view) = (&what.words, what.sort, what.view);
         let below = &what.below;
-        let doing = format!("search for {words:?} by {sort:?}, view {view:?}, below {below:?}");
+        let (endings, kinds) = (&what.endings, &what.kinds);
+        let doing = format!(
+            "search for {words:?}, endings {endings:?}, kinds {kinds:?}, by {sort:?}, view {view:?}, \
+             below {below:?}"
+        );
         self.judge(&doing, || {
             let Some(expected) = &expected else {
-                return same(
-                    &given.map(|hits| hits.total()).err(),
-                    &Some(Stopped::NotInIndex),
-                )
-                .map(|()| 0);
+                let given = given.map(|hits| hits.total()).err();
+                return same(&given, &Some(Stopped::NotInIndex)).map(|()| 0);
             };
             let given = given.map_err(|why| format!("the blocks give no answer: {why}"))?;
             let numbers = (given.total(), given.hidden());
@@ -474,6 +475,12 @@ mod tests {
             fault::with(Fault::MatchAcrossNames, || ask(&both, "txtf"))?;
             let said = both.difference().ok_or("no difference")?;
             assert!(said.contains("txtf"), "{said}");
+
+            // By the ending and the kind, as the words alone would not say what was asked.
+            let both = shadow(compared)?;
+            fault::with(Fault::EndingAnywhere, || ask(&both, "ext:tx"))?;
+            let said = both.difference().ok_or("no difference")?;
+            assert!(said.contains(".tx") && said.contains("File"), "{said}");
         }
         Ok(())
     }
@@ -507,6 +514,25 @@ mod tests {
         assert!(done && both.search(&what, &Caller, &stop_after(by_map)).is_err());
         assert!(asked.load(Ordering::Relaxed) > by_map);
         assert_eq!(both.difference(), None);
+        Ok(())
+    }
+
+    /// Both ways round: the folder of the text is lost in one of them, and is in the other.
+    #[test]
+    fn a_folder_that_only_one_of_them_has_is_a_difference() -> Result {
+        let query = Query::new("\"/folder 0003\"");
+        let what = crate::model::wanted(&query).map_err(|why| why.to_string())?;
+        for (is_lost_in_map, given) in [(true, Err(Stopped::NotInIndex)), (false, Ok(700))] {
+            let mut both = shadow(Compared::Near)?;
+            match is_lost_in_map {
+                true => both.map.remove("folder 0003".as_ref()),
+                false => both.blocks.remove("folder 0003".as_ref()),
+            }
+            let found = both.search(&what, &Caller, &go_on());
+            assert_eq!(found.map(|hits| hits.total), given);
+            let said = both.difference().ok_or("no difference")?;
+            assert!(said.contains("below Some([\"folder 0003\"])"), "{said}");
+        }
         Ok(())
     }
 

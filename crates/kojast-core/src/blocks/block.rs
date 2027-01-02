@@ -13,8 +13,8 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use memchr::memchr;
 use memchr::memmem::Finder;
+use memchr::{memchr, memrchr_iter};
 
 #[cfg(test)]
 use super::fault;
@@ -342,6 +342,8 @@ impl Block {
     /// The full path of an entry. `known` is the place and path of one that is not after
     /// it, and only what is between the two is looked at. The first entry always serves.
     pub fn path(&self, at: usize, known: (usize, &[u8])) -> Vec<u8> {
+        #[cfg(test)]
+        fault::count_path();
         let (known_at, known) = known;
         if at == known_at {
             return known.to_vec();
@@ -476,6 +478,48 @@ impl Block {
             // Also after a match that runs over into the next name: this was the first one
             // in the name, and any later one runs over too.
             from = name.end;
+        }
+    }
+}
+
+/// What a search asks for beside words, each of the entries found so far: a bit for each in
+/// `found`, which goes if the entry is not wanted.
+impl Block {
+    /// Keeps those of this kind. It reads the column of the kinds alone.
+    pub fn keep_kind(&self, kind: Kind, found: &mut [u64]) {
+        for (word, flags) in found.iter_mut().zip(self.flags.chunks(64)) {
+            let is_it = |flags: &u8| u64::from(flags & KIND == kind_bits(kind));
+            *word &= flags
+                .iter()
+                .rev()
+                .fold(0, |all, flags| all << 1 | is_it(flags));
+        }
+    }
+
+    /// Keeps those whose name ends in one of `endings`, which are in lower case and in order, and
+    /// begin with a dot. So only what follows a dot of the name is looked up among them, and a
+    /// table of twenty costs little more than one.
+    pub fn keep_endings(&self, endings: &[String], found: &mut [u64]) {
+        for (i, word) in found.iter_mut().enumerate() {
+            for bit in bits::each(&[*word]) {
+                #[cfg(test)]
+                fault::count_compared();
+                let name = &self.names[self.bytes_of(i * 64 + bit..i * 64 + bit + 1)];
+                let is_ending = |at: usize| {
+                    let end = &name[at..];
+                    #[cfg(test)]
+                    if fault::is_on(fault::Fault::EndingAnywhere) {
+                        return endings
+                            .iter()
+                            .any(|ending| end.starts_with(ending.as_bytes()));
+                    }
+                    let place = endings.binary_search_by(|ending| ending.as_bytes().cmp(end));
+                    place.is_ok()
+                };
+                if !memrchr_iter(b'.', name).any(is_ending) {
+                    *word &= !(1 << bit);
+                }
+            }
         }
     }
 }

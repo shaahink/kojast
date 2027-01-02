@@ -291,9 +291,12 @@ fn a_folder_is_compared_with_the_root_as_given_and_as_resolved() -> TestResult {
     let mut index = home.command();
     let index = index.args(["index", "--root"]).arg(&link);
     assert_said(&index.arg("--index-file").arg(&saved).output()?, 0, &[]);
-    let saved = ["--index-file", saved.to_str().ok_or("odd path")?];
+    let saved = ["--json", "--index-file", saved.to_str().ok_or("odd path")?];
     let ask = |root: &str| home.search(&typed(Path::new(root), "sub")?, None, &saved);
-    assert_said(&ask(&given)?, 0, &[]);
+    let output = ask(&given)?;
+    assert_said(&output, 0, &[]);
+    let below: Vec<&Item> = items.iter().filter(|item| item.is_below("sub")).collect();
+    assert_rows(&given, &serde_json::from_slice(&output.stdout)?, &below, 4)?;
     for root in [&resolved, plain] {
         let words = ["has no folder", "only the root it was given"];
         assert_said(&ask(root)?, 1, &words);

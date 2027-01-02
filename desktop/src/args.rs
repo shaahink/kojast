@@ -19,7 +19,9 @@ DIR          the folder to search; without it the one of the last time, and the 
              else the one on the PATH
 --connect    auto: use the engine that already serves DIR (kojast watch --serve),
                    and start one if none does; this is the default
-             own: always start an engine of this window's own, which ends with it
+             own: start an engine that ends with this window; if Kojast has already
+                  started one that serves DIR, use that (end it first with --quit
+                  for a new one), and use no engine that somebody else started
              running: only use an engine that already serves DIR
 --settings   where what is chosen is kept; without it the user's own settings.json,
              and nowhere with --script
@@ -40,7 +42,7 @@ pub enum Connect {
     /// The one that serves the root, else one of its own.
     #[default]
     Auto,
-    /// Always one of its own.
+    /// One of its own, or one that Kojast had started already; none of somebody else's.
     Own,
     /// Only one that serves the root.
     Running,

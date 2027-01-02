@@ -526,7 +526,12 @@ fn a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest() -> Te
     save(&index_of(&[("a!b", 1), ("ab", 2)]), &file)?;
     for (text, named) in [
         ("a!b", "! (not)"),
-        ("ext:rs", "ext: (an ending)"),
+        ("size:1kb", "size: (a size)"),
+        ("ext:r*", "ext:r* is not built: write each ending in full"),
+        (
+            "folder:src",
+            "write a space behind the colon, as in folder: src",
+        ),
         ("/srv /a", "below several folders"),
         // As the line `read as:` would show it.
         (
@@ -555,6 +560,13 @@ fn a_saved_index_refuses_what_is_not_built_and_says_how_it_read_the_rest() -> Te
     let answer: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(answer["read"], json!({"words": ["a!b", "b"]}), "{answer}");
     assert_eq!(answer["total"], 1, "{answer}");
+    let text = "file: B ext:.TXT;c";
+    let said = String::from_utf8(kojast(&file, &["search", text], None)?.stdout)?;
+    let line = "read as: \"b\" files ending in \".c\" or \".txt\" files only\n0 matches\n";
+    assert!(said.contains(line), "{said}");
+    let said = String::from_utf8(kojast(&file, &["search", "folder: *.C"], None)?.stdout)?;
+    let line = "read as: names ending in \".c\" folders only\n0 matches\n";
+    assert!(said.contains(line), "{said}");
     // A text that names nothing is read as nothing, and the text for people leaves it out.
     let said = String::from_utf8(kojast(&file, &["search", ""], None)?.stdout)?;
     assert!(!said.contains("read as"), "{said}");

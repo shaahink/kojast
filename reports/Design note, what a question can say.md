@@ -13,13 +13,13 @@ N1 of phase four (`tracker/phase-4/plan.md`, section 9). 2027-01-01, on `phase-4
 **The answer** gets one field, `read`: how the engine took the text.
 
 ```
-"read": { "words": ["report"], "below": "work\\2026", "endings": ["pdf"], "kind": "file",
+"read": { "words": ["report"], "below": "C:\\work\\2026", "endings": ["pdf"], "kind": "file",
           "size": [104857600, null], "modified": [1798761600, null],
           "sort": "modified", "descending": true }
 ```
 
 - `words`: every word the text named, split and lowered as the engine does it, also one that stands within another (`e readme`) and need not be looked for. Each stands in every row's name, so a client marks names by this list and takes no text apart.
-- `below`: the folder, as the index writes it. Bounds are numbers, bytes and seconds since 1970: what was applied, not what was typed.
+- `below`: the folder in full, as the text named it, with the system's separator and none at its end; for the root, the root as it was given. (Changed 2027-01-02 to what is built, K-DK-C4-1-2: this note had said "as the index writes it", a path relative to the root.) Bounds are numbers, bytes and seconds since 1970: what was applied, not what was typed.
 - `sort`, `descending`: the order that was applied. `sort:` in the text beats the request's fields, so a client shows the order from `read`, not the one it asked for.
 - A part the text did not name is left out. `kojast search` prints `read` for people and passes it on with `--json`.
 
@@ -43,7 +43,7 @@ Judged by the owner's test: does it help find a file, or know that there is none
 
 **Three rules of reading, each a red test first:**
 
-1. **A folder.** A term that begins as a full path (`c:\`, `\\server\share\`, `/`) names a folder, with or without a closing separator: `c:\code *.cs` and `c:\code\ *.cs` ask the same. Quotes around it keep its spaces and it is still a folder: the one case where quotes do not make plain letters. It is compared, case ignored, with the root as it was given and as the system resolves it (`watching` and `resolved` in the engine's first line), and with no other spelling. A path through a link, a short name or a mapped letter, a folder outside the root, a file, and a folder that is not there all get the error `not_in_index`: "the index of ROOT has no folder X". It never says "missing", which the engine does not know.
+1. **A folder.** A term that begins as a full path (`c:\`, `\\server\share\`, `/`) names a folder, with or without a closing separator: `c:\code *.cs` and `c:\code\ *.cs` ask the same. Quotes around it keep its spaces and it is still a folder: the one case where quotes do not make plain letters. It is compared, case ignored, with the root as it was given and as the system resolves it (`watching` and `resolved` in the engine's first line; on Windows the second also without its `\\?\`), and with no other spelling. A saved index knows only the root as it was given. (Both added 2027-01-02, as built: K-DK-C4-1-3, K-DK-C4-1-4.) A path through a link, a short name or a mapped letter, a folder outside the root, a file, and a folder that is not there all get the error `not_in_index`: "the index of ROOT has no folder X". It never says "missing", which the engine does not know.
 2. **A word and a colon.** An unquoted term that begins with a letter, goes on with letters, digits or hyphens and then has a colon (`regex:`, `date-modified:`, `sha256:`), and is not built, is refused with `unsupported` and named, whether Everything knows the word or not. A drive (`c:`, `c:\dir`) is the one exception. So no list of Everything's hundreds of functions is kept, and none is searched as letters by accident.
 3. **A sign.** `|`, `!`, `<`, `>`, `*` and `?` outside quotes are refused, but for `*.ending`. So is a term with a separator that is no full path (`src\main`): a word of the path.
 

@@ -165,12 +165,8 @@ impl Map {
             // Asked about every entry, and the rest about a match only.
             let is_hidden = tidy.map(|tidy| tidy.next_is_in_hidden_folder(path, entry));
             // The folder itself is not below itself.
-            let mut names = path.iter();
-            let leads_there = |name: &String| {
-                names
-                    .next()
-                    .is_some_and(|is| lower(&is.to_string_lossy()) == *name)
-            };
+            let mut names = path.iter().map(|name| lower(&name.to_string_lossy()));
+            let leads_there = |name: &String| names.next().as_ref() == Some(name);
             if !folder.iter().all(leads_there) {
                 continue;
             }
@@ -178,7 +174,8 @@ impl Map {
                 is_known |= entry.kind == Kind::Folder;
                 continue;
             }
-            if !name_contains(path, &what.words) {
+            let is_of_kinds = what.kinds.iter().all(|kind| *kind == entry.kind);
+            if !is_of_kinds || !name_contains(path, &what.words) || !ends_so(path, &what.endings) {
                 continue;
             }
             if is_hidden.is_some_and(|is| is || Tidy::hides_file(path, entry)) {
@@ -218,6 +215,15 @@ pub fn row((path, entry): (&PathBuf, &Entry)) -> Row {
         path: path.clone(),
         entry: *entry,
     }
+}
+
+/// Whether the name ends in one of `endings`, or may end in anything.
+fn ends_so(path: &Path, endings: &[String]) -> bool {
+    endings.is_empty()
+        || path.file_name().is_some_and(|name| {
+            let name = lower(&name.to_string_lossy());
+            endings.iter().any(|ending| name.ends_with(ending))
+        })
 }
 
 /// To be called for each entry that is looked at, with its number.

@@ -113,6 +113,7 @@ Saving the compact index is for the next phase (K44).
 - A scan time means nothing without the state of the file cache: the whole drive took 58.9 s, and 29.3 s two minutes later [measured]. Source: `bench/RESULTS.md`, W20.
 - The same search on unchanged code gave 259 to 323 ms in four runs, so a difference under a fifth between two runs is noise. Source: `bench/RESULTS.md`, week one.
 - Heavy builds churn the disk and wrap the journal, and Docker's machine keeps gigabytes after a gate; measure without them. Source: `tracker/week-2.md`; `tools/measure.ps1` checks and frees.
+- A long measurement must not hang on the session that started it: the program that runs the session ended its background commands when memory ran short, and a measuring window with them. Start it through the system's management service, with its log in a file, and wait for its end file. Source: phase four, 2027-01-02, X222.
 - Tools that read the raw volume need admin, and `sudo` is disabled here: put all such work behind one prompt. Source: `bench/windows/elevated_bench.ps1`.
 
 ## Checking
@@ -122,3 +123,6 @@ Saving the compact index is for the next phase (K44).
 - A cold reader of a whole part sees what the readers of its tasks do not: the three high faults of Mark 6 all lie in what the window carries from one search or folder to the next. One was new (#227); the other two (#226) had in part been filed by the tasks' readers and builders, as medium and low (#201, #202). Source: phase four, 2027-01-01, X219.
 - A reader in a cloud session runs Linux only, so code that only Windows compiles is read there and not run. Such a task needs a reader on a Windows machine. Source: phase four, 2027-01-01, both readers of Mark 6.
 - The log of a cloud session cuts what it shows: a message that comes with a command does not appear, and of what a command prints there are 400 characters. A long comment comes whole if the session is a kept one and a second run asks it to write the comment to a file and print it in pieces of 380 characters, one command each. Source: phase four, 2027-01-01, pull request 219.
+- A repair brings faults of its own. Of DK-F5b and DK-F4 the readers said "broken" at the first look, each time for a fault that the change had brought in, with every test and hosted check green; the second look is as needed as the first. Source: phase four, 2027-01-02, X224.
+- A check that takes a refusal for an empty answer cannot see an engine that refuses everything: churn said MATCH of one that knew no folder but its root. Count the refusals, and judge them where a refusal can only be wrong, when the index is quiet. Source: phase four, 2027-01-02, DK-C4-1 (K-DK-C4-1-7).
+- Agents that share one temp folder give their scripts a folder each: one ran another's script of the same name. It changed nothing. Source: phase four, 2027-01-02, the notes of DK-F4.

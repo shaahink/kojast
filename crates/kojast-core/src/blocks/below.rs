@@ -174,6 +174,24 @@ mod tests {
         Ok(())
     }
 
+    /// At the usual limits a folder fills blocks, and those after it can be of a folder whose name
+    /// begins as its own does.
+    #[test]
+    fn a_folder_whose_name_begins_another_ends_where_that_begins() -> Result<(), String> {
+        let mut rows = Vec::new();
+        for (name, files) in [("a", 1500), ("a b", 1500), ("ab", 1500), ("b", 10)] {
+            rows.push(row(name, folder()));
+            rows.extend((0..files).map(|n| row(format!("{name}/file {n:05}"), file(n))));
+        }
+        let blocks = Blocks::from_rows(rows).map_err(|why| why.to_string())?;
+        for (text, total) in [("/a", 1500), ("\"/a b\"", 1500), ("/ab", 1500), ("/b", 10)] {
+            let what = wanted(&asked(text, View::All)).map_err(|why| why.to_string())?;
+            let hits = blocks.search(&what, &Caller, &go_on());
+            assert_eq!(hits.map(|hits| hits.total()), Ok(total), "{text}");
+        }
+        Ok(())
+    }
+
     /// A hundredth of an index of 200 blocks or so. Each look at a name that is not there is one
     /// look at one block; the depths of two blocks at the most are gone over for the end of a
     /// folder, however many blocks it fills.
@@ -188,10 +206,10 @@ mod tests {
         let all = blocks.block_count();
         assert!(all > 190, "{all} blocks");
         assert_eq!(looks("zqxj", View::All), all);
-        for view in [View::All, View::Tidy] {
-            let of_one = looks("\"/Folder 0050\" zqxj", view);
-            assert!((2..=3).contains(&of_one), "{of_one} looks, {view:?}");
-        }
+        let of_one = looks("\"/Folder 0050\" zqxj", View::All);
+        assert!((2..=3).contains(&of_one), "{of_one} looks");
+        // What the view hides is looked for in the same blocks.
+        assert_eq!(looks("\"/Folder 0050\" zqxj", View::Tidy), 2 * of_one);
         let large = Blocks::from_rows(tree(3, 50_000))?;
         for name in 0..3 {
             let place = large.find(format!("folder 000{name}").as_bytes());

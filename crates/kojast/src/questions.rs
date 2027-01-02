@@ -284,8 +284,8 @@ impl Questions {
             Ok(found) => found,
             Err(Stopped::Asked) => return Ok(Some(Made::Line(self.stopped(spent)))),
             Err(Stopped::NotInIndex) => {
-                let why = no_folder(&self.root, wanted.read());
-                return Ok(Some(Made::Line(Refusal::NotInIndex(why, stands).line())));
+                let line = no_folder(&self.root, wanted.read(), stands).line() + "\n";
+                return Ok(Some(Made::Line(line.into_bytes())));
             }
             Err(why) => return Err(Error::Search(why)),
         };

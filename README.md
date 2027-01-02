@@ -70,7 +70,7 @@ It can do what the engine can, and says where the engine cannot: the list under 
 
 ## What it cannot do yet
 
-- Match a part of a path, a wildcard or a regular expression: a search looks at names only, for parts of them, below the whole root or one folder of it.
+- Match a part of a path, a regular expression or a wildcard other than `*.ending`: a search looks at names only, for parts of them, their endings and their kind, below the whole root or one folder of it.
 - Search below several folders, or several roots at once.
 - Start quickly: an engine scans the whole folder at each start, and an index saved by `kojast index` is not kept up to date.
 - Keep the entries of a drive that is unplugged: the engine ends when its root goes away.

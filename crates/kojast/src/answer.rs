@@ -12,7 +12,7 @@ use crate::misleading::{is_misleading, write_json};
 use crate::protocol::{
     Answer, Hello, Problems, Reply, Report, SearchRequest, Status, Taken, Trust, no_folder,
 };
-use crate::{Error, Index, SavedIndex};
+use crate::{Error, Index, Refused, SavedIndex};
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
@@ -45,16 +45,20 @@ impl<'a> From<&'a SearchRequest> for Query<'a> {
 ///
 /// What it finds is said at [`Wanted::new`], and a text that is not searched for is
 /// [`Error::Query`]. A folder in the text is found by the root as the index was given it, and
-/// one that is not there is [`Error::NotInIndex`]. It goes on until it is done. `now` is in seconds since 1970 UTC.
+/// one that is not there is [`Error::NotInIndex`], which has how the index stands. It goes on until it is done. `now` is in seconds since 1970 UTC.
 pub fn search<'a>(index: &'a SavedIndex, query: &Query, now: i64) -> Result<Answer<'a>, Error> {
     let taken = Taken::at(&index.root, index.taken_at, now);
     let trust = trust(index, query.problems, taken);
     let wanted = Wanted::new(query).map_err(Error::Query)?;
     let wanted = wanted.within(&Roots::new(&index.root, None));
+    let stands = (trust.state, trust.status);
     let go_on: Stop = Arc::new(|| false);
     let found = search_trusting(&index.entries, trust, query, &wanted, &Caller, &go_on);
     found.map_err(|why| match why {
-        Stopped::NotInIndex => Error::NotInIndex(no_folder(&index.root, wanted.read())),
+        Stopped::NotInIndex => {
+            let told = no_folder(&index.root, wanted.read(), stands);
+            Error::NotInIndex(Refused::new(told))
+        }
         why => Error::Search(why),
     })
 }
@@ -157,7 +161,20 @@ impl Reply {
             Some(read) => {
                 let below = read.below().map(|folder| shown(Path::new(folder)));
                 let below = below.map(|folder| format!(" below {folder}"));
-                read.words().iter().map(word).chain(below).collect()
+                let ends = |ending: &String| format!("{:?}", format!(".{ending}"));
+                let endings: Vec<String> = read.endings().iter().map(ends).collect();
+                let endings = (!endings.is_empty())
+                    .then(|| format!(" files ending in {}", endings.join(" or ")));
+                let name_ends = read
+                    .name_ends()
+                    .map(|end| format!(" names ending in {end:?}"));
+                let kind = read.kind().map(|kind| format!(" {}s only", kind.word()));
+                let forms = endings
+                    .into_iter()
+                    .chain(name_ends)
+                    .chain(kind)
+                    .chain(below);
+                read.words().iter().map(word).chain(forms).collect()
             }
             None => String::new(),
         };
