@@ -127,9 +127,9 @@ A right click on a row offers the same. A click on a column's title orders by it
 
 `partial` with `Live` is the usual state of a whole drive for an ordinary user: the folders the system refused are counted, and named in the panel. On a drive where much changes, `Catching up` with a count of losses is usual too: when the system drops events the engine lists the whole folder again, and says so until it is done.
 
-**The index panel** (Ctrl+I). Which engine answers and whose it is, with the window's version, the engine's version and the version of the protocol. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, with the most it was, and in real memory), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
+**The index panel** (Ctrl+I). Which engine answers and whose it is, with the window's version, the engine's version and the version of the protocol. The state with its meaning and each reason. Entries, what waits, events applied, events lost and how long the last recovery took. How long the first scan took, as the engine says it; while the scan runs "not over", and for an engine that gives no such figure that it does not say it. The paths something is wrong with, in three lists, the first 200 of each and all on request. Memory of both processes (private, with the most it was, and in real memory), the engine's bytes for each entry, and how much of one processor each used between the last two answers to `status`. The timing of the last search in its parts, and fastest, median and slowest of the last 200.
 
-Measured by the window, not said by the engine, and marked so on hover: the length of the first scan (of its own engine only, from the engine's first answer to between two answers), the time to recover from lost events (no finer than the questions), all memory and processor figures (read from the system), all timings.
+Measured by the window, not said by the engine, and marked so on hover: the time to recover from lost events (no finer than the questions), all memory and processor figures (read from the system), all timings.
 
 **How often `status` is asked:** every 250 ms during the first scan, every 500 ms while catching up, else every 2 s in front, 10 s behind other windows, 30 s when nothing of the window is seen. It asks for one path of each problem list, 200 while the panel is open. A list is renewed by itself when the status shows that the index changed, at most once a second and at most a twentieth of the time.
 
@@ -154,7 +154,7 @@ Each is something the window wanted and the engine does not offer in protocol 2.
 
 | The engine has | Today in the window | Until |
 |---|---|---|
-| The length and the start of the first scan in `status` (`scan_ms`, `scan_began`) | The window measures the length itself, of its own engine only, to within one question | no task yet |
+| The start of the first scan in `status` (`scan_began`) | Not shown | no task yet |
 | The words of a search (`read.words`) | The window splits the text itself by the engine's documented rules (`src/query.rs`) | DK25 |
 
 ## How the code is arranged

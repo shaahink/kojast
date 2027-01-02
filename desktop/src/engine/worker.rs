@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 
 use kojast::State;
 
-use super::link::{Connected, Link, Start, Whose};
+use super::link::{Connected, Link, Start};
 use super::{Asked, Cause, News, TimingLog, Wish};
-use crate::health::ScanClock;
 use crate::pace::{self, Attention, Change};
 use crate::process::Probe;
 use crate::query::{FIRST_ROWS, more_rows};
@@ -65,8 +64,6 @@ pub(super) struct Session {
     /// What the last status said, to tell whether the index has changed since.
     pub(super) marker: Option<Marker>,
     pub(super) next_status: Instant,
-    /// For an engine of the window's own, which began when it first answered.
-    pub(super) clock: Option<ScanClock>,
 }
 
 /// Events applied, entries held, and the state: if none of the three differs, no list
@@ -234,14 +231,11 @@ impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
         held.made = None;
         match (self.connect)(start, &|is| self.tell(News::Waits(is))) {
             Ok(Connected { link, engine }) => {
-                let now = Instant::now();
-                let is_own = matches!(engine.whose, Whose::Own { .. });
                 held.session = Some(Session {
                     link,
                     state: None,
                     marker: None,
-                    next_status: now,
-                    clock: is_own.then(|| ScanClock::new(now)),
+                    next_status: Instant::now(),
                 });
                 self.tell(News::Engine(engine));
                 turn.status = true;

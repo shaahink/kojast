@@ -196,9 +196,6 @@ impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
             Ok(answer) => {
                 cost.bytes += answer.bytes;
                 cost.read += came.elapsed();
-                if let Some(clock) = &mut engine.clock {
-                    clock.saw(&answer.holds.trust().state, sent, came);
-                }
                 Ok(Some(Ok(answer.holds)))
             }
             Err(Lost::Refused(refusal)) => Ok(Some(Err(refusal))),

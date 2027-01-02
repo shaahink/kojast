@@ -12,7 +12,7 @@
 //! | `query.rs` | The question of a search, how many rows are asked for, what a search marks in a name, what the engine does not do with a text |
 //! | `listing.rs` | The rows held, and which orders the window may give them |
 //! | `pace.rs` | How often the window asks by itself |
-//! | `health.rs` | The length of the first scan, and losses of events, told from a run of answers |
+//! | `health.rs` | The pace of the first scan, and losses of events, told from a run of answers |
 //! | `figures.rs` | The timings of the last questions |
 //! | `format.rs` | Counts, sizes, times and names as text |
 //! | `script.rs`, `script/` | A script of key presses, for measuring and for pictures: its lines, the one that plays it, a picture as a file |

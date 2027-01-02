@@ -340,14 +340,7 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
         },
     )];
     let window = Window::open("real", FAST, wishes, move |start| {
-        let mut connected = serves(&start.root, &service, kojast::Bounds::default())?;
-        // As one that this window started: the length of its first scan is measured.
-        connected.engine.whose = Whose::Own {
-            program: start.program.clone(),
-            process: std::process::id(),
-            stays: false,
-        };
-        Ok(connected)
+        serves(&start.root, &service, kojast::Bounds::default())
     })?;
     let engine = window.next(|news| match news {
         News::Engine(engine) => Some(engine),
@@ -366,7 +359,7 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     assert_eq!(seen.report.version(), Some(crate::VERSION));
     assert_eq!(seen.report.protocol(), Some(kojast::PROTOCOL));
     assert_eq!(seen.report.trust().status, Status::Complete);
-    assert!(seen.scanned.is_some());
+    assert!(seen.report.scan_ms().is_some());
     assert!(seen.window.is_some_and(|usage| usage.resident > 0));
     the_searches_are_answered(&window, &root)
 }
@@ -1126,7 +1119,7 @@ fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestRe
 }
 
 /// A status as the thread would tell it, of a live index of 9 entries, with `usage` for
-/// both processes and a first scan of between 7 and 9 seconds.
+/// both processes.
 pub(crate) fn seen_of(usage: Usage) -> Result<Box<Seen>, String> {
     seen_from(&status_line(0), usage)
 }
@@ -1148,10 +1141,6 @@ pub(crate) fn seen_from(line: &str, usage: Usage) -> Result<Box<Seen>, String> {
         at: Instant::now(),
         engine: Some(usage),
         window: Some(usage),
-        scanned: Some(Scanned {
-            at_least: Duration::from_secs(7),
-            at_most: Duration::from_secs(9),
-        }),
     }))
 }
 
