@@ -1,8 +1,8 @@
 ```
 task:     DK-F4
-status:   doing: the repair of the second reader's finding waits for its second look, then the full gate
-gated:    not yet   red: b12b4a0 (branch `task/dk-f4-red`, pull request 250), hosted run 53269596813, red in nine on Linux and seven on Windows; second round 7e6db69, hosted run 53278290974, red in five on both; third round dc672c1, hosted run 53287393646, red in one on both
-gate:     not yet
+status:   done
+gated:    53045b9   red: b12b4a0 (branch `task/dk-f4-red`, pull request 250), hosted run 53269596813, red in nine on Linux and seven on Windows; second round 7e6db69, hosted run 53278290974, red in five on both; third round dc672c1, hosted run 53287393646, red in one on both
+gate:     hosted full gate, run 53290684125: windows GREEN, linux GREEN
 lines:    product none; window +413 -160 outside tests, by `git diff --numstat origin/phase-4...HEAD -- desktop/src` without the files of tests (`tests.rs`); the line to stop at was raised by the run from 300 to 410 and then to 415. The +402 -153 of the second round left out the 7 lines each way that `started.rs` changed in its own tests. Of the added, 54 moved from `link.rs` to `look.rs`, 48 of them unchanged, since `link.rs` would have had over 400; README +16 -7; the stand-in engine 53
 closes:   #218
 differs:  point 3 of #228 came in, since it is the same lines as #218, and point 1 of #191, without which two starts at once could not both be right: both points are repaired here, and the two issues stay open for the rest. What is left of the row is DK-F4-2 (#214, and #228, points 1 and 2) and DK-F4-3 (#221, and #228, point 4)
