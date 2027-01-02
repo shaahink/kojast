@@ -803,3 +803,99 @@ fn started_again_by_hand_an_engine_that_was_there_is_replaced() -> TestResult {
     assert_eq!(report.holds.process(), Some(process));
     Ok(())
 }
+
+/// Two windows at one record, and an engine that serves only after `needs`. The second finds
+/// it in the record, where its own window still waits for it: it waits as long, does not end
+/// it, and uses it then.
+#[cfg(any(windows, target_os = "linux"))]
+fn both_have_the_slow_engine(name: &str, connect: Connect, needs: Duration) -> TestResult {
+    let place = Place::new(name)?;
+    let waits = place.folder.0.join("waits");
+    std::fs::write(&waits, "")?;
+    let (noted, lived, served, first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| place.window(connect));
+        let until = Instant::now() + PATIENCE / 2;
+        while place.noted().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let noted = place.noted();
+        let second = scope.spawn(|| place.window(connect));
+        std::thread::sleep(needs);
+        let lived = noted.as_ref().is_some_and(Process::lives);
+        let served = std::fs::remove_file(&waits);
+        (noted, lived, served, first.join(), second.join())
+    });
+    served?;
+    let noted = noted.ok_or("the first's engine is not noted")?.id;
+    let first = first.map_err(|_| "the first went down")?;
+    let second = second.map_err(|_| "the second went down")?;
+    let mut first = first.map_err(|why| format!("the first has none: {why}"))?;
+    let mut second = second.map_err(|why| format!("the second has none: {why}"))?;
+    assert!(
+        lived,
+        "the first's engine was ended while its window waited"
+    );
+    assert_eq!(first.asks()?, Some(noted), "the first");
+    assert_eq!(second.asks()?, Some(noted), "the second");
+    Ok(())
+}
+
+/// Longer than the first look for an engine may take.
+#[cfg(any(windows, target_os = "linux"))]
+const SLOW: Duration = Duration::from_millis(4500);
+
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_slow_engine_is_left_to_its_window_and_used_by_a_second() -> TestResult {
+    both_have_the_slow_engine("slow-auto", Connect::Auto, SLOW)
+}
+
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_slow_engine_is_left_to_its_window_and_used_by_a_second_with_connect_own() -> TestResult {
+    both_have_the_slow_engine("slow-own", Connect::Own, SLOW)
+}
+
+/// Twice as long: where the second had ended it, the first was left with none.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_very_slow_engine_leaves_neither_window_without_one() -> TestResult {
+    both_have_the_slow_engine("very-slow-auto", Connect::Auto, SLOW * 2)
+}
+
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_very_slow_engine_leaves_neither_window_without_one_with_connect_own() -> TestResult {
+    both_have_the_slow_engine("very-slow-own", Connect::Own, SLOW * 2)
+}
+
+/// Two windows started one each, and only one can serve the folder. The window that lost did
+/// start an engine, and the one that it uses may be the younger.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_window_that_started_an_engine_and_lost_it_is_not_said_to_have_started_none() -> TestResult {
+    let place = Place::new("started-and-lost")?;
+    let _first = place.window(Connect::Own)?;
+    // As one that found none at its first look, since both began at once.
+    let start = Start {
+        root: place.root.clone(),
+        program: Place::program()?,
+        connect: Connect::Own,
+    };
+    let folder = place.folder.0.join("s");
+    let second = start_one(&start, &folder, &place.places, &Stopper::default(), None)?;
+    assert!(matches!(second.engine.whose, Whose::Earlier { .. }));
+
+    let mut sought = crate::model::Search::new("kojast".into(), Connect::Own, String::new());
+    sought.started = Some(start);
+    let engine = crate::model::Engine {
+        which: Some(second.engine),
+        ..Default::default()
+    };
+    let said = crate::says::not_started_here(&sought, &engine);
+    let said = said.map_or(String::new(), |said| said.join(" "));
+    for untrue in ["did not start its engine", "had already started"] {
+        assert!(!said.contains(untrue), "{said}");
+    }
+    Ok(())
+}
