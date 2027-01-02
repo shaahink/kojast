@@ -273,6 +273,11 @@ impl Window {
 #[cfg(any(windows, target_os = "linux"))]
 impl Place {
     fn new(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_root(name, "root")
+    }
+
+    /// The same, whose folder to search has this name.
+    fn with_root(name: &str, root: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let folder = Folder::new(name)?;
         // The library serves only in a folder that nobody else can enter.
         #[cfg(unix)]
@@ -280,7 +285,7 @@ impl Place {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700))?;
         }
-        let (root, record) = (folder.0.join("root"), folder.0.join("engines.json"));
+        let (root, record) = (folder.0.join(root), folder.0.join("engines.json"));
         std::fs::create_dir(&root)?;
         let places = Places {
             service: Ok(folder.0.join("s")),
@@ -1368,5 +1373,108 @@ fn that_another_windows_engine_has_ended_is_told_during_the_wait() -> TestResult
     assert!(window.map_err(|_| "the start went down")?);
     let is_said = place.waited.load(std::sync::atomic::Ordering::SeqCst);
     assert!(!is_said, "it is still said to be waited for");
+    Ok(())
+}
+
+/// Issue 228, point 2. The window draws on the thread that asks these three, while the
+/// engine's own thread waits for an engine to end. This one is made up: a look at it lasts
+/// until the test lets go. So nothing here depends on how long anything takes: who waits for
+/// that look waits for the test, and the test waits for them first.
+#[test]
+fn the_window_does_not_wait_for_the_end_of_an_engine() -> TestResult {
+    use std::sync::mpsc::channel;
+
+    let (looks, is_looked_at) = channel();
+    let (holds, let_go) = channel::<()>();
+    let stopper = Stopper::default();
+    let has_ended = move || {
+        // Dropped: nothing. The test holds the other end for as long as it runs.
+        _ = looks.send(());
+        // The error is that the test has let go.
+        let_go.recv().is_err()
+    };
+    stopper.hold(Held::Made(Box::new(has_ended)), true);
+    let (is_waited_for, has_gone_on) = std::thread::scope(|scope| {
+        scope.spawn(|| stopper.settle());
+        let is_waited_for = is_looked_at.recv_timeout(PATIENCE);
+        let (says, said) = channel();
+        let window = &stopper;
+        scope.spawn(move || {
+            window.stays();
+            window.stop();
+            window.stop_for_good();
+            // Dropped: the error that the test has given up.
+            _ = says.send(());
+        });
+        let has_gone_on = said.recv_timeout(PATIENCE);
+        // Before the scope ends, which waits for both.
+        drop(holds);
+        (is_waited_for, has_gone_on)
+    });
+    is_waited_for.map_err(|_| "nobody waits for the engine")?;
+    has_gone_on.map_err(|_| "the window waits until the engine has ended")?;
+    Ok(())
+}
+
+/// Issue 228, point 1. What the library says of an engine of another protocol, and of a folder
+/// for which no engine runs yet, names the folder. This one is called as the words by which
+/// the first is known.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_is_started_for_a_folder_that_is_named_like_an_error() -> TestResult {
+    let place = Place::with_root("like-an-error", "minutes of the protocol and notes")?;
+    let waits = place.folder.0.join("waits");
+    std::fs::write(&waits, "")?;
+    let (served, window) = std::thread::scope(|scope| {
+        let window = scope.spawn(|| place.window(Connect::Auto));
+        // For the window to ask before the engine serves, and to give up if it does. If it is
+        // later than this, this test sees less and is right too.
+        let until = Instant::now() + TO_FIND;
+        while !window.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (std::fs::remove_file(&waits), window.join())
+    });
+    served?;
+    let mut window = window.map_err(|_| "the start went down")??;
+    window.asks()?.ok_or("it does not name its process")?;
+    Ok(())
+}
+
+/// Ends an engine of `place`, writes `text` into the file it has left and holds that, as one
+/// does that says so.
+#[cfg(any(windows, target_os = "linux"))]
+fn says_of_itself(place: &Place, text: &str) -> Result<std::fs::File, Box<dyn std::error::Error>> {
+    // Not by a window, which the words could keep from starting one.
+    let real = Process::of(place.serves_for_somebody_else()?)?.ok_or("it has gone")?;
+    real.end()?;
+    has_ended(&real);
+    let in_place = std::fs::read_dir(place.folder.0.join("s"))?;
+    let file = in_place
+        .filter_map(|item| Some(item.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|ending| ending == "engine"));
+    let file = file.ok_or("the engine has left no file")?;
+    // The system lets go of an engine's files a moment after its end.
+    let until = Instant::now() + TO_SEE_ITS_END;
+    while let Err(e) = std::fs::write(&file, text) {
+        if Instant::now() >= until {
+            return Err(e.into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    holds_the_place(place)
+}
+
+/// The same in the first look: an engine that cannot be asked for another reason, where the
+/// path that the library names with the reason has the words.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_is_not_understood_is_not_called_one_of_another_version() -> TestResult {
+    let place = Place::new("a of the protocol and b")?;
+    let _held = says_of_itself(&place, &format!(r#"{{"protocol":{}}}"#, kojast::PROTOCOL))?;
+    let why = place.window(Connect::Running).err();
+    let why = why.ok_or("it has an engine")?;
+    assert!(why.contains("is not understood"), "{why}");
+    assert!(!why.contains("of another version"), "{why}");
     Ok(())
 }

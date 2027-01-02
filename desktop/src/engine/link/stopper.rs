@@ -19,6 +19,9 @@ pub enum Held {
     Child(Child),
     /// An earlier window did.
     Earlier(Process),
+    /// Made up by a test, which says whether it has ended. Nothing ends it from here.
+    #[cfg(test)]
+    Made(Box<dyn FnMut() -> bool + Send>),
 }
 
 impl Held {
@@ -27,6 +30,8 @@ impl Held {
         match self {
             Held::Child(child) => drop(child.kill()),
             Held::Earlier(process) => drop(process.end()),
+            #[cfg(test)]
+            Held::Made(_) => {}
         }
     }
 
@@ -34,6 +39,8 @@ impl Held {
         match self {
             Held::Child(child) => !matches!(child.try_wait(), Ok(None)),
             Held::Earlier(process) => !process.lives(),
+            #[cfg(test)]
+            Held::Made(has_ended) => has_ended(),
         }
     }
 }
