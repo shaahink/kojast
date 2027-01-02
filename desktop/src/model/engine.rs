@@ -48,12 +48,16 @@ pub struct Health {
 pub struct Engine {
     /// Whether there is one.
     pub phase: Phase,
+    /// The one that is waited for was started by another window.
+    pub is_anothers: bool,
     /// The number of the last start: each start has one of its own, and so has its news.
     pub start: u64,
     /// Which engine answers.
     pub which: Option<link::Engine>,
     /// Its last answer to `status`.
     pub seen: Option<Box<Seen>>,
+    /// Why the last question for it went without an answer, until one is answered.
+    pub no_status: Option<String>,
     /// What was worked out from its answers.
     pub health: Health,
     /// It ended while rows of it were shown.

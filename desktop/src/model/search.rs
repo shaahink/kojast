@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use kojast::View;
 
 use crate::args::Connect;
-use crate::engine::List;
 use crate::engine::link::Start;
+use crate::engine::{Asked, List};
 use crate::listing::Order;
 
 /// What is typed and chosen.
@@ -58,6 +58,11 @@ impl Search {
 
     /// Whether `list` answers what is typed and chosen now.
     pub fn is_answered_by(&self, list: &List) -> bool {
-        list.asked.is_the_search(&self.text, self.view, self.order)
+        self.is_for(&list.asked)
+    }
+
+    /// Whether `asked` is what is typed and chosen now.
+    pub fn is_for(&self, asked: &Asked) -> bool {
+        asked.is_the_search(&self.text, self.view, self.order)
     }
 }

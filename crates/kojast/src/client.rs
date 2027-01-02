@@ -96,7 +96,7 @@ impl Client {
 fn refused(line: &[u8]) -> Result<(), Why> {
     match refusal_in(line) {
         Ok(None) => Ok(()),
-        Ok(Some((words, code))) => Err(Why::Refused(Refused::new(words, code))),
+        Ok(Some(told)) => Err(Why::Refused(Refused::new(told))),
         Err(e) => Err(not_understood(&e)),
     }
 }

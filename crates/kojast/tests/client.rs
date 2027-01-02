@@ -492,8 +492,44 @@ fn a_client_reads_how_the_text_was_read_and_that_a_sign_is_not_built() -> Result
                 Some(Code::Unsupported),
                 "{text}: {refused:?}"
             );
+            assert_eq!((refused.state(), refused.status()), (None, None), "{text}");
         }
         Ok(())
+    })
+}
+
+/// DK-E2b. The folder is named back, or the error says that the index does not have it, and how
+/// the index stood: in methods, and in the line for a program that passes it on.
+#[test]
+fn a_client_is_told_of_a_folder_and_that_the_index_does_not_have_one() -> Result<(), String> {
+    limited(|| {
+        let home = Home::new()?;
+        let root = home.root("root", &["Readme.md".to_string()])?;
+        let _engine = Engine::serve(&home, &root, Bounds::default())?;
+        let client = home.client().root(&root);
+        let text = |folder: &Path| format!("\"{}\" e", folder.display());
+        let reply = client.search(&Question::new(text(&root)))?.read()?;
+        let read = reply.read().ok_or("it does not say how it read the text")?;
+        assert_eq!(read.below().map(Path::new), Some(&*root));
+
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let refused = client.search(&Question::new(text(&root.join("none"))));
+            let unanswered = refused.map(drop).err().ok_or("it was answered")?;
+            let Why::Refused(refused) = unanswered.why() else {
+                return Err(format!("{unanswered:?}").into());
+            };
+            assert_eq!(refused.code(), Some(Code::NotInIndex), "{refused:?}");
+            let line: serde_json::Value = serde_json::from_str(&refused.line())?;
+            assert_eq!(line["code"], "not_in_index");
+            if refused.state() == Some(State::Live) {
+                assert_eq!(refused.status(), Some(Status::Complete));
+                assert_eq!(line["state"], "live");
+                assert_eq!(line["status"], "complete");
+                return Ok(());
+            }
+            assert!(Instant::now() < until, "{refused:?}");
+        }
     })
 }
 

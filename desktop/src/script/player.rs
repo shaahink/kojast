@@ -19,7 +19,7 @@ use kojast::State;
 use crate::format;
 use crate::listing::By;
 use crate::message::Message;
-use crate::model::{Model, Phase};
+use crate::model::{Last, Model, Phase};
 use crate::platform::tray::Told;
 use crate::script::{self, Column, Pressed, Step};
 
@@ -310,7 +310,7 @@ fn is_settled(model: &Model) -> Option<bool> {
     } = model;
     match (&engine.phase, &results.list) {
         (Phase::Asking | Phase::Ended(_), _) => Some(false),
-        (_, None) if results.refused.is_none() => None,
+        (_, None) if !matches!(results.last, Last::Refused(..)) => None,
         (_, list) => {
             // An answer or a refusal of what is typed now is on the screen.
             let is_answered = list

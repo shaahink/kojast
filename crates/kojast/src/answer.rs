@@ -6,13 +6,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kojast_core::{Caller, Query, Sort, Stop, Stopped, Threads, Wanted};
+use kojast_core::{Caller, Query, Roots, Sort, Stop, Stopped, Threads, Wanted};
 
 use crate::misleading::{is_misleading, write_json};
 use crate::protocol::{
-    Answer, Hello, Problems, Reply, Report, SearchRequest, Status, Taken, Trust,
+    Answer, Hello, Problems, Reply, Report, SearchRequest, Status, Taken, Trust, no_folder,
 };
-use crate::{Error, Index, SavedIndex};
+use crate::{Error, Index, Refused, SavedIndex};
 
 /// The size of the buffer an answer is written through, in bytes. An answer of 100 rows
 /// is about 7 kB; one of 641,000 rows is 98 MB and takes about 380 writes.
@@ -44,13 +44,23 @@ impl<'a> From<&'a SearchRequest> for Query<'a> {
 /// Searches an index that does not follow the disk, such as a saved one.
 ///
 /// What it finds is said at [`Wanted::new`], and a text that is not searched for is
-/// [`Error::Query`]. It goes on until it is done. `now` is in seconds since 1970 UTC.
+/// [`Error::Query`]. A folder in the text is found by the root as the index was given it, and
+/// one that is not there is [`Error::NotInIndex`], which has how the index stands. It goes on until it is done. `now` is in seconds since 1970 UTC.
 pub fn search<'a>(index: &'a SavedIndex, query: &Query, now: i64) -> Result<Answer<'a>, Error> {
     let taken = Taken::at(&index.root, index.taken_at, now);
     let trust = trust(index, query.problems, taken);
     let wanted = Wanted::new(query).map_err(Error::Query)?;
+    let wanted = wanted.within(&Roots::new(&index.root, None));
+    let stands = (trust.state, trust.status);
     let go_on: Stop = Arc::new(|| false);
-    search_trusting(&index.entries, trust, query, &wanted, &Caller, &go_on).map_err(Error::Search)
+    let found = search_trusting(&index.entries, trust, query, &wanted, &Caller, &go_on);
+    found.map_err(|why| match why {
+        Stopped::NotInIndex => {
+            let told = no_folder(&index.root, wanted.read(), stands);
+            Error::NotInIndex(Refused::new(told))
+        }
+        why => Error::Search(why),
+    })
 }
 
 /// [`search`] for what `query` wants, with what is known about how far the entries can be
@@ -147,12 +157,17 @@ impl Reply {
         let status = trust_text(&self.trust, hints.all_problems);
         // As a name that misleads is shown: quoted, and escaped where it must be.
         let word = |word: &String| format!(" {word:?}");
-        let read = match self.read.as_ref().map(|read| read.words()) {
-            Some(words) if !words.is_empty() => {
-                format!("read as:{}\n", words.iter().map(word).collect::<String>())
+        let mut read: String = match &self.read {
+            Some(read) => {
+                let below = read.below().map(|folder| shown(Path::new(folder)));
+                let below = below.map(|folder| format!(" below {folder}"));
+                read.words().iter().map(word).chain(below).collect()
             }
-            _ => String::new(),
+            None => String::new(),
         };
+        if !read.is_empty() {
+            read = format!("read as:{read}\n");
+        }
         text + &format!("{read}{total} {matches}{cut}\n{hidden}{status}")
     }
 }
@@ -258,7 +273,7 @@ fn problems_text<T>(trust: &Trust<T>, root: &Path, hint: &str) -> String {
 
 /// A path on one line. A name that is not Unicode, or holds characters that mislead such
 /// as a line break, is quoted and escaped instead of being shown wrongly.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     match path.to_str() {
         Some(text) if !text.contains(is_misleading) => text.to_string(),
         _ => format!("{path:?}"),

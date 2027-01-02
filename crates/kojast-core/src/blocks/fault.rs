@@ -29,14 +29,19 @@ pub enum Fault {
     SharesReversed,
     /// A listing of a folder in several blocks looks only at the first of them.
     SecondBlockForgotten,
+    /// What is below a folder ends one entry early.
+    FolderEndsEarly,
 }
 
 thread_local! {
     /// For this thread alone: tests run side by side. The search does all on the thread
     /// that asks (`search::Caller`).
     static ON: Cell<Option<Fault>> = const { Cell::new(None) };
-    /// How often this thread has looked for the first word of a search in a block's names.
+    /// How often this thread has looked for the first word of a search in a block's names, or for
+    /// what the view hides.
     static LOOKS: Cell<usize> = const { Cell::new(0) };
+    /// How often this thread has gone over the depths of a block for the end of a folder.
+    static WALKS: Cell<usize> = const { Cell::new(0) };
 }
 
 pub fn is_on(fault: Fault) -> bool {
@@ -45,6 +50,17 @@ pub fn is_on(fault: Fault) -> bool {
 
 pub fn count_look() {
     LOOKS.set(LOOKS.get() + 1);
+}
+
+pub fn count_walk() {
+    WALKS.set(WALKS.get() + 1);
+}
+
+/// How many walks over the depths of a block `run` took.
+pub fn walks(run: impl FnOnce()) -> usize {
+    let before = WALKS.get();
+    run();
+    WALKS.get() - before
 }
 
 /// How many looks `run` took.

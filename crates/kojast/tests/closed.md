@@ -74,7 +74,7 @@ fn all(trust: kojast::Trust<()>) {
 }
 ```
 
-# No kind, order, view, state, status or reason is matched in full
+# No kind, order, view, state, status, reason or error is matched in full
 
 ```compile_fail,E0004
 use kojast::Kind::{self, *};
@@ -109,6 +109,16 @@ fn all(reason: Reason) { match reason { Scanning | Behind | Degraded | Denied | 
 ```compile_fail,E0004
 use kojast::Unread::{self, *};
 fn all(why: Unread) { match why { TooManyWords(_) | NotBuilt(_) => {} } }
+```
+
+```compile_fail,E0004
+use kojast::Error::{self, *};
+fn all(why: Error) {
+    match why {
+        Io { .. } | Format { .. } | Time | Unsupported(_) | Service(_) | Query(_) | NotInIndex(_)
+        | Search(_) | Misfit(_) | Worker(_) => {}
+    }
+}
 ```
 
 # The form of 0.1.0 is not given out

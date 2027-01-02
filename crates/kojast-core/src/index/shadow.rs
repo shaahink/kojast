@@ -198,9 +198,12 @@ impl Shadow {
         threads: &impl Threads,
         stop: &Stop,
     ) -> Result<Hits<'_>, Stopped> {
-        let expected = self.map.search(what, stop)?;
+        let expected = match self.map.search(what, stop) {
+            Err(Stopped::NotInIndex) => None,
+            expected => Some(expected?),
+        };
         if self.difference().is_some() {
-            return Ok(expected);
+            return expected.ok_or(Stopped::NotInIndex);
         }
         let given = self.blocks.search(what, threads, stop);
         if let Err(Stopped::Asked) = given
@@ -209,8 +212,13 @@ impl Shadow {
             return Err(Stopped::Asked);
         }
         let (words, sort, view) = (&what.words, what.sort, what.view);
-        let doing = format!("search for {words:?} by {sort:?}, view {view:?}");
+        let below = &what.below;
+        let doing = format!("search for {words:?} by {sort:?}, view {view:?}, below {below:?}");
         self.judge(&doing, || {
+            let Some(expected) = &expected else {
+                let given = given.map(|hits| hits.total()).err();
+                return same(&given, &Some(Stopped::NotInIndex)).map(|()| 0);
+            };
             let given = given.map_err(|why| format!("the blocks give no answer: {why}"))?;
             let numbers = (given.total(), given.hidden());
             same(&numbers, &(expected.total, expected.hidden))?;
@@ -220,7 +228,7 @@ impl Shadow {
             counts.answers += 1;
             counts.by_one += u64::from(threads.count() <= 1);
         });
-        Ok(expected)
+        expected.ok_or(Stopped::NotInIndex)
     }
 
     /// Makes a change of the map, which gave `expected`, to the blocks too.
@@ -496,6 +504,25 @@ mod tests {
         assert!(done && both.search(&what, &Caller, &stop_after(by_map)).is_err());
         assert!(asked.load(Ordering::Relaxed) > by_map);
         assert_eq!(both.difference(), None);
+        Ok(())
+    }
+
+    /// Both ways round: the folder of the text is lost in one of them, and is in the other.
+    #[test]
+    fn a_folder_that_only_one_of_them_has_is_a_difference() -> Result {
+        let query = Query::new("\"/folder 0003\"");
+        let what = crate::model::wanted(&query).map_err(|why| why.to_string())?;
+        for (is_lost_in_map, given) in [(true, Err(Stopped::NotInIndex)), (false, Ok(700))] {
+            let mut both = shadow(Compared::Near)?;
+            match is_lost_in_map {
+                true => both.map.remove("folder 0003".as_ref()),
+                false => both.blocks.remove("folder 0003".as_ref()),
+            }
+            let found = both.search(&what, &Caller, &go_on());
+            assert_eq!(found.map(|hits| hits.total), given);
+            let said = both.difference().ok_or("no difference")?;
+            assert!(said.contains("below Some([\"folder 0003\"])"), "{said}");
+        }
         Ok(())
     }
 

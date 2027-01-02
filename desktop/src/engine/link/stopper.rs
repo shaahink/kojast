@@ -47,6 +47,8 @@ struct State {
     stays: bool,
     /// Kojast quits: no engine is to run any more.
     is_over: bool,
+    /// What the window asked for last is not wanted any more.
+    is_called_off: bool,
 }
 
 /// The engine that the window may end, if there is one.
@@ -70,9 +72,27 @@ impl Stopper {
         state.held = Some(held);
     }
 
+    /// From now on an engine is looked for, until [`Stopper::stop`].
+    pub fn begin(&self) {
+        let mut state = self.state();
+        state.is_called_off = state.is_over;
+    }
+
+    /// Whether the window has let go since of the engine that is looked for.
+    pub fn is_called_off(&self) -> bool {
+        self.state().is_called_off
+    }
+
+    /// The window lets go of its engine: of one that is there, and of one that is looked for.
+    /// Whether there was one.
+    pub fn stop(&self) -> bool {
+        self.state().is_called_off = true;
+        self.end()
+    }
+
     /// Ends the engine now, if there is one. Its channel ends with it, which whoever waits
     /// for an answer takes as its end. Whether there was one.
-    pub fn stop(&self) -> bool {
+    pub(super) fn end(&self) -> bool {
         let mut state = self.state();
         state.is_told = true;
         if let Some(held) = &mut state.held {
@@ -103,6 +123,14 @@ impl Stopper {
         self.state().is_told
     }
 
+    /// Ends these, each of which an earlier window started.
+    pub(super) fn end_each(&self, all: impl Iterator<Item = Process>) {
+        for process in all {
+            self.hold(Held::Earlier(process), true);
+            self.let_go();
+        }
+    }
+
     /// Waits for the engine to end, and ends it if it has not after [`TO_END`].
     pub fn settle(&self) {
         let until = Instant::now() + TO_END;
@@ -127,7 +155,7 @@ impl Stopper {
     /// free. The window has asked for its end already, but perhaps while that engine was on
     /// its way and nothing was held yet.
     pub fn let_go(&self) {
-        self.stop();
+        self.end();
         self.settle();
     }
 }

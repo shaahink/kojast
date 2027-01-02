@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::protocol::{Code, error_line};
+use crate::protocol::{Code, State, Status, Told};
 
 /// A question that got no answer.
 #[derive(Debug)]
@@ -75,38 +75,46 @@ impl fmt::Display for Why {
                 asked: Some(asked), ..
             } => write!(f, "no engine is running for {asked:?}"),
             Why::WhichRoot(_) => write!(f, "several engines are running"),
-            Why::Refused(refused) => write!(f, "the engine could not answer: {}", refused.words),
+            Why::Refused(refused) => write!(f, "the engine could not answer: {}", refused.words()),
             Why::TimedOut(why) | Why::Failed(why) => write!(f, "{why}"),
         }
     }
 }
 
-/// The error an engine gave in place of an answer.
+/// The error an engine gave in place of an answer, or a saved index about a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refused {
-    words: String,
-    code: Option<Code>,
-}
+pub struct Refused(Told);
 
 impl Refused {
-    pub(super) fn new(words: String, code: Option<Code>) -> Self {
-        Refused { words, code }
+    pub(crate) fn new(told: Told) -> Self {
+        Refused(told)
     }
 
     /// The engine's words, for people. They can change from one engine to the next.
     pub fn words(&self) -> &str {
-        &self.words
+        &self.0.words
     }
 
     /// What kind of error it is, for a program. `None` if the engine names none, or one that
     /// this program does not know.
     pub fn code(&self) -> Option<Code> {
-        self.code
+        self.0.code
+    }
+
+    /// How the index related to the disk, if the error says it: [`Code::NotInIndex`] does.
+    pub fn state(&self) -> Option<State> {
+        self.0.stands.map(|(state, _)| state)
+    }
+
+    /// Whether the index had everything under its root, if the error says it. With
+    /// [`Status::Partial`] a folder that it does not have can still be there.
+    pub fn status(&self) -> Option<Status> {
+        self.0.stands.map(|(_, status)| status)
     }
 
     /// The error as an engine writes it, one line of JSON without its end, for a program
-    /// that passes it on: the words, and the code if [`Refused::code`] has one.
+    /// that passes it on: the words, and what the other methods have.
     pub fn line(&self) -> String {
-        error_line(&self.words, self.code)
+        self.0.line()
     }
 }

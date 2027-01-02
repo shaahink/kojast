@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use kojast::{Answered, Client, Report};
 
+use super::look::OF_ANOTHER;
 use super::stopper::{Held, Stopper};
-use super::{OF_ANOTHER, PATIENCE};
 use crate::format;
 use crate::process::Probe;
 
@@ -26,7 +26,12 @@ const LAST_WORDS: usize = 4096;
 const ELEVATED: &str = "an engine that runs as administrator";
 
 /// How long the window waits before it looks again for an engine that it has just started.
-const LOOK_AGAIN: Duration = Duration::from_millis(20);
+pub(super) const LOOK_AGAIN: Duration = Duration::from_millis(20);
+
+/// What is said of an engine that was started and has not answered in its time.
+pub(super) fn no_answer(why: &str) -> String {
+    format!("The engine was started and does not answer: {why}.")
+}
 
 /// An engine of the window's own.
 pub struct Own {
@@ -107,18 +112,24 @@ impl Own {
         }
     }
 
-    /// Waits until this engine, which is the process with the number `id`, answers `client`.
-    /// The error is for a person: that it ended, that it is of another version of the
-    /// protocol, or that it does not answer.
-    pub(super) fn answers(&self, client: &Client, id: u32) -> Result<Answered<Report>, String> {
-        let until = Instant::now() + PATIENCE;
+    /// Waits until this engine, the process with the number `id`, answers `client`, `most` long.
+    /// Only an answer that names this process is its own. The error is for a person: that it
+    /// ended, that it is of another version of the protocol, or that it does not answer.
+    pub(super) fn answers(
+        &self,
+        client: &Client,
+        id: u32,
+        most: Duration,
+    ) -> Result<Answered<Report>, String> {
+        let until = Instant::now() + most;
         loop {
             let why = match client.status(1).and_then(|said| Ok((said.read()?, said))) {
-                Ok((report, said)) if report.process().is_none_or(|one| one == id) => {
-                    return Ok(said);
-                }
+                Ok((report, said)) if report.process() == Some(id) => return Ok(said),
                 // This one is then about to end, and says so.
-                Ok(_) => "another engine serves the folder".to_string(),
+                Ok((report, _)) => match report.process() {
+                    Some(_) => "another engine serves the folder".to_string(),
+                    None => "what serves the folder does not name its process".to_string(),
+                },
                 Err(why) => why.to_string(),
             };
             if self.has_ended() {
@@ -129,9 +140,7 @@ impl Own {
                 return Err(format!("The engine is of another version: {why}. {build}."));
             }
             if Instant::now() >= until {
-                return Err(format!(
-                    "The engine was started and does not answer: {why}."
-                ));
+                return Err(no_answer(&why));
             }
             thread::sleep(LOOK_AGAIN);
         }
@@ -162,7 +171,7 @@ impl Own {
 impl Drop for Own {
     fn drop(&mut self) {
         if !self.stays {
-            self.stopper.stop();
+            self.stopper.end();
         }
         // One that stays is waited for only if it ends: else it goes on without the window.
         if self.has_ended() || self.stopper.is_told() {

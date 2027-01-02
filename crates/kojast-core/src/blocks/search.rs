@@ -6,6 +6,7 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::sync::{Arc, OnceLock};
 
+use super::below::Below;
 use super::block::Block;
 use super::tidy::{self, Hidden};
 use super::{Blocks, Place, bits, path};
@@ -103,9 +104,21 @@ struct Part {
 }
 
 impl Part {
-    fn look(&mut self, at: usize, block: &Block, what: &Wanted, hidden: &Hidden) {
+    /// Looks at the entries of a block `from` one place `to` another.
+    fn look(
+        &mut self,
+        (at, block): (usize, &Block),
+        [from, to]: [usize; 2],
+        what: &Wanted,
+        hidden: &Hidden,
+    ) {
         let mut found = std::mem::take(&mut self.found);
         block.search(&what.finders, &mut found);
+        if to - from < block.len() {
+            for (i, word) in found.iter_mut().enumerate() {
+                *word &= bits::within(i, from, to);
+            }
+        }
         if what.view == View::Tidy && !crate::fault::BLOCKS_HIDE_NOTHING {
             self.hidden += hidden.take_from(at, block, &mut found);
         }
@@ -133,7 +146,8 @@ pub struct Hits<'a> {
     hidden: usize,
     most: usize,
     sort: Sort,
-    /// Blocks with matches in path order, and a bit for each. Empty if `by_size` was there
+    /// Blocks with matches in path order, and a bit for each; a block can be there twice, with
+    /// the matches below one folder and then those below another. Empty if `by_size` was there
     /// from the start.
     matches: Vec<(usize, Vec<u64>)>,
     by_size: OnceLock<Vec<BySize>>,
@@ -331,22 +345,25 @@ fn folders_in(block: &Block) -> Vec<u16> {
 }
 
 impl Blocks {
-    /// Finds every entry whose name has all the words, counts them, and keeps the first in
-    /// the order asked for. What it means is at [`Wanted::new`].
+    /// Finds every entry whose name has all the words, below the folder if one is wanted,
+    /// counts them, and keeps the first in the order asked for. What it means is at [`Wanted::new`].
     pub fn search(
         &self,
         what: &Wanted,
         threads: &impl Threads,
         stop: &Stop,
     ) -> Result<Hits<'_>, Stopped> {
+        let below = what.below.as_ref().and_then(|names| self.find_below(names));
+        let below = below.ok_or(Stopped::NotInIndex)?;
         let hidden = match what.view {
             View::All => Hidden::default(),
-            View::Tidy => tidy::hidden(self, threads, stop)?,
+            View::Tidy => tidy::hidden(self, &below, threads, stop)?,
         };
         let shared = what.clone();
-        let parts = self.look_at_all(threads, stop, move |at, block, part: &mut Part| {
-            part.look(at, block, &shared, &hidden);
-        })?;
+        let look = move |at, block: &Block, places, part: &mut Part| {
+            part.look((at, block), places, &shared, &hidden);
+        };
+        let parts = self.look_at_all(&below, threads, stop, look)?;
         #[cfg(test)]
         let parts = match super::fault::is_on(super::fault::Fault::SharesReversed) {
             true => parts.into_iter().rev().collect(),
@@ -379,29 +396,31 @@ impl Blocks {
         })
     }
 
-    /// Shows `look` every block with its number, and gives what each share came to, in
-    /// order. With several threads there are four shares for each: some take longer, and
+    /// Shows `look` every block that holds something of `below`, with its number and the places
+    /// of that in it, and gives what each share came to, in order. With several threads there are four shares for each: some take longer, and
     /// who is done early then finds more to do.
     pub fn look_at_all<T: Default + Send + 'static>(
         &self,
+        below: &Below,
         threads: &impl Threads,
         stop: &Stop,
-        look: impl Fn(usize, &Block, &mut T) + Send + Sync + 'static,
+        look: impl Fn(usize, &Block, [usize; 2], &mut T) + Send + Sync + 'static,
     ) -> Result<Vec<T>, Stopped> {
         let shares = match threads.count() {
             0 | 1 => 1,
             count => count * 4,
         };
-        let size = self.list.len().div_ceil(shares).max(1);
-        let count = self.list.len().div_ceil(size);
+        let blocks = self.parts(below);
+        let size = blocks.len().div_ceil(shares).max(1);
+        let count = blocks.len().div_ceil(size);
         let (list, stop) = (Arc::clone(&self.list), Arc::clone(stop));
         let parts = threads.share_out(count, move |share| {
             let mut part = T::default();
-            for (at, block) in list.iter().enumerate().skip(share * size).take(size) {
+            for (at, places) in blocks.iter().skip(share * size).take(size) {
                 if stop() {
                     return None;
                 }
-                look(at, block, &mut part);
+                look(*at, &list[*at], *places, &mut part);
             }
             Some(part)
         });

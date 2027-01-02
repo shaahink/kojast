@@ -8,7 +8,7 @@ use super::{News, Refusal, Seen};
 use crate::pace::Attention;
 use crate::process::Probe;
 
-impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
+impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
     /// Asks for the status and tells it. The error is that the engine is gone.
     pub(super) fn status(
         &self,
@@ -23,9 +23,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
             Err(Lost::Ended(why)) => return Err(why),
             Err(Lost::NotNow(why) | Lost::Refused(Refusal { why, .. })) => {
                 engine.next_status = Instant::now() + (self.tempo.status_every)(None, attention);
-                self.tell(News::Unanswered(format!(
-                    "No status from the engine: {why}"
-                )));
+                self.tell(News::NoStatus(format!("No status from the engine: {why}")));
                 return Ok(());
             }
         };

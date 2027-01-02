@@ -5,10 +5,10 @@ use egui::{Align, Label, Layout, RichText, TextEdit, Ui};
 use kojast::{Code, Status, View};
 
 use super::look::{self, Tone};
-use crate::engine::{BUSY_ASKS_AGAIN, List};
+use crate::engine::{BUSY_ASKS_AGAIN, List, Next};
 use crate::format;
 use crate::message::Message;
-use crate::model::{Model, Phase};
+use crate::model::{Last, Model, Phase};
 use crate::query;
 use crate::says::{self, More, Shown};
 
@@ -118,11 +118,11 @@ fn more_of(model: &Model, list: &List) -> More {
     let held = list.listing.len();
     // Of rows that stay after a refusal, or after a search without an answer, none is asked
     // for, and the next of a list only once.
-    let is_still = has_earlier_rows(model)
-        && (!model.search.is_answered_by(list) || model.results.more_wished == Some(list.serial));
+    let is_still = list.next == Next::NotHad
+        || (has_earlier_rows(model) && !model.search.is_answered_by(list));
     if held as u64 >= list.total {
         More::AllHeld
-    } else if model.results.no_more.is_some() {
+    } else if matches!(list.next, Next::NotSent(_)) {
         More::EngineRefuses
     } else if query::more_rows(held, list.limit, list.total as usize).is_none() {
         More::WindowFull
@@ -136,7 +136,7 @@ fn more_of(model: &Model, list: &List) -> More {
 /// Whether the last search brought no rows: the engine refused it, or did not answer. Those
 /// that are shown are then of a search before it, unless it asked for the same.
 fn has_earlier_rows(model: &Model) -> bool {
-    model.results.refused.is_some() || model.results.is_left
+    model.results.tried().is_some()
 }
 
 /// What is on the screen of a list, for the sentences about it.
@@ -168,7 +168,10 @@ pub(super) fn list_line(model: &Model, list: &List) -> String {
 fn result_line(model: &Model, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let Some(list) = &model.results.list else {
-            let text = match (&model.results.refused, &model.engine.phase) {
+            // What the last question ended with is not said of one that is on its way.
+            let is_on_its_way = model.results.waiting.since.is_some();
+            let tried = model.results.tried().filter(|_| !is_on_its_way);
+            let text = match (tried, &model.engine.phase) {
                 (Some(_), _) => "No answer to this search",
                 (None, Phase::Connecting) => "Finding or starting the engine",
                 (None, _) => "Waiting for the first answer",
@@ -239,30 +242,40 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     if let Some(since) = results.waiting.since
         && since.elapsed().as_millis() >= SAYS_IT_WAITS
     {
-        let text = format!(
-            "The engine has not answered for {} s. The list below answers an earlier \
-             question.",
-            since.elapsed().as_secs().max(1)
-        );
+        let below = match results.list {
+            Some(_) => " The list below answers an earlier question.",
+            None => "",
+        };
+        let seconds = since.elapsed().as_secs().max(1);
+        let text = format!("The engine has not answered for {seconds} s.{below}");
         ui.colored_label(warn, text);
     }
-    // With no list the refusal has the page in the middle.
-    if let (Some((text, refusal)), Some(list)) = (&results.refused, &results.list) {
-        let asked = match refusal.code {
-            Some(Code::Busy) => 1 + BUSY_ASKS_AGAIN,
-            _ => 1,
-        };
-        let text = says::refused(text, refusal, asked);
-        ui.add(Label::new(RichText::new(text).color(warn)).truncate())
-            .on_hover_text(hover(model, list));
+    let say =
+        |ui: &mut Ui, text: String| ui.add(Label::new(RichText::new(text).color(warn)).truncate());
+    match (&results.last, &results.list) {
+        (Last::Refused(tried, refusal), Some(list)) => {
+            let asked = match refusal.code {
+                Some(Code::Busy) => 1 + BUSY_ASKS_AGAIN,
+                _ => 1,
+            };
+            let text = says::refused(&tried.asked.text, refusal, asked);
+            say(ui, text).on_hover_text(hover(model, list));
+        }
+        // With no list the refusal has the page in the middle.
+        (Last::Refused(..), None) | (Last::Answered, _) => {}
+        (Last::Unanswered(_, why), _) => {
+            let text = format!("A question went without an answer: {why}. F5 asks again.");
+            say(ui, text);
+        }
     }
-    if let Some(why) = &results.unanswered {
-        let text = format!("A question went without an answer: {why}. F5 asks again.");
-        ui.add(Label::new(RichText::new(text).color(warn)).truncate());
+    if let Some(Next::NotSent(why)) = results.list.as_ref().map(|list| &list.next) {
+        say(ui, format!("No more rows: {why}"));
     }
-    if let Some(why) = &results.no_more {
-        let text = format!("No more rows: {why}");
-        ui.add(Label::new(RichText::new(text).color(warn)).truncate());
+    if let Some(why) = &model.engine.no_status {
+        say(ui, format!("{why}. It is asked for again by itself."));
+    }
+    if let Some([line, more]) = says::not_started_here(&model.search, &model.engine) {
+        say(ui, line.into()).on_hover_text(more);
     }
 }
 

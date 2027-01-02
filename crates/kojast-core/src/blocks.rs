@@ -5,13 +5,14 @@
 //!
 //! The parts: `block.rs` keeps the entries of one block, `build.rs` makes blocks,
 //! `listing.rs` takes a folder's listing as one change, `search.rs` answers questions, with
-//! `tidy.rs` for the view. `path.rs` and `bits.rs` serve them all. `check.rs` compares it all
+//! `below.rs` for the folder they name and `tidy.rs` for the view. `path.rs` and `bits.rs` serve them all. `check.rs` compares it all
 //! with the map (`model.rs`). Ported from `spikes/live-index`; what was decided is in
 //! `reports/Design note, the blocks in the product.md`.
 //!
 //! The engine and every saved index hold their entries in them, behind `Index`.
 #![deny(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
+mod below;
 mod bits;
 mod block;
 mod build;
@@ -442,17 +443,23 @@ impl Blocks {
         }
     }
 
-    /// The first place after everything below an entry.
-    fn end_of(&self, (block, at): Place) -> Place {
-        let depth = self.list[block].depth(at);
-        let mut from = at + 1;
-        for (i, next) in self.list.iter().enumerate().skip(block) {
-            if let Some(end) = next.end_of_deeper(from, depth) {
-                return (i, end);
-            }
-            from = 0;
+    /// The first place after everything below an entry. Blocks that hold nothing else are
+    /// stepped over by the paths of their first entries: no depth in them is looked at.
+    fn end_of(&self, (number, at): Place) -> Place {
+        let block = &self.list[number];
+        let depth = block.depth(at);
+        if let Some(end) = block.end_of_deeper(at + 1, depth) {
+            return (number, end);
         }
-        (self.list.len(), 0)
+        let after = number + 1;
+        let path = block.path(at, (0, &block.first));
+        let is_below = |next: &Arc<Block>| path::is_below(&next.first, &path);
+        let last = number + self.list[after..].partition_point(is_below);
+        if last == number {
+            return (after, 0);
+        }
+        let end = self.list[last].end_of_deeper(0, depth);
+        end.map_or((last + 1, 0), |end| (last, end))
     }
 
     /// Where the entries below a folder begin and end. `None` if no folder is known there.

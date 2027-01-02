@@ -4,6 +4,7 @@
 
 use kojast::{Code, Reason, State, Status, Trust, View};
 
+use crate::args::Connect;
 use crate::engine::link::Whose;
 use crate::engine::{Asked, Refusal};
 use crate::format::{count, plain};
@@ -19,7 +20,7 @@ pub enum More {
     /// More rows are asked for when the end of the list comes into view.
     AsScrolled,
     /// They are not asked for: the engine refused the search after these rows, or the next
-    /// of them.
+    /// of them, or did not answer.
     Still,
     /// The window holds as many as it ever does.
     WindowFull,
@@ -263,6 +264,20 @@ pub fn index(engine: &Engine) -> Option<String> {
         said.push(format!("{} losses of events", count(report.lost())));
     }
     Some(said.join(" · "))
+}
+
+/// Of a window that was to start an engine of its own and uses one of another window: the line
+/// for it, and what else there is to know. `None` for every other.
+pub fn not_started_here(sought: &Search, engine: &Engine) -> Option<[&'static str; 2]> {
+    let wants_own = sought.started.as_ref()?.connect == Connect::Own;
+    let is_earlier = matches!(engine.which.as_ref()?.whose, Whose::Earlier { .. });
+    (wants_own && is_earlier).then_some([
+        "This window uses an engine that another window of Kojast started.",
+        "So the folder was not scanned anew for this window, and the engine can be of another \
+         build than the one this window would start. It goes on when this window closes; Quit \
+         ends it, also for another window that uses it. For a new one, use \"Start the engine \
+         again\" in the index panel, or start kojast-desktop --quit first.",
+    ])
 }
 
 /// The line of the icon beside the clock: the state of the index, and whether Quit would

@@ -12,17 +12,18 @@ use crate::engine::{List, Refusal};
 use crate::format;
 use crate::keys;
 use crate::message::Message;
-use crate::model::{Model, Phase};
+use crate::model::{Last, Model, Phase};
 
 /// Draws the middle.
 pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     let results = &model.results;
-    match (&model.engine.phase, &results.refused, &results.list) {
+    match (&model.engine.phase, &results.last, &results.list) {
         (Phase::Asking, _, _) => which_folder(model, ui, out),
         (Phase::Ended(why), _, _) => no_engine(model, why, ui, out),
         // A refusal has the page only while there are no rows of an earlier text to keep.
-        (_, Some((text, refusal)), None) => refused(text, refusal, ui),
-        (_, None, None) => waiting(model, ui),
+        (_, Last::Refused(tried, refusal), None) => refused(&tried.asked.text, refusal, ui),
+        (_, Last::Unanswered(tried, why), None) => unanswered(&tried.asked.text, why, ui),
+        (_, _, None) => waiting(model, ui),
         (_, _, Some(rows)) if rows.listing.len() == 0 => nothing(rows, ui),
         (_, _, Some(_)) => list::show(model, ui, out),
     }
@@ -144,7 +145,25 @@ fn refused(text: &str, refusal: &Refusal, ui: &mut Ui) {
             }
             _ => {}
         }
-        ui.weak(format!("Searched for: {}", format::plain(text)));
+        searched_for(text, ui);
+    });
+}
+
+/// What the search was for that the page is about.
+fn searched_for(text: &str, ui: &mut Ui) {
+    ui.weak(match text.trim() {
+        "" => "Searched for: what the empty search box lists".to_string(),
+        _ => format!("Searched for: {}", format::plain(text)),
+    });
+}
+
+/// The search for `text` went without an answer, and no rows of an earlier text are there.
+/// That F5 asks again is in the line at the top.
+fn unanswered(text: &str, why: &str, ui: &mut Ui) {
+    page(ui, |ui| {
+        ui.heading("The engine did not answer this search");
+        ui.colored_label(look::tone(ui, Tone::Bad), format::plain(why));
+        searched_for(text, ui);
     });
 }
 
@@ -154,10 +173,12 @@ fn waiting(model: &Model, ui: &mut Ui) {
         let text = match (&model.engine.phase, &model.search.started) {
             (Phase::Connecting, Some(start)) => {
                 let root = start.root.to_string_lossy();
-                format!(
-                    "Finding or starting the engine for {}",
-                    model.screen.steady.figure(format::plain(&root))
-                )
+                let root = model.screen.steady.figure(format::plain(&root));
+                let looks = match model.engine.is_anothers {
+                    true => "Waiting for the engine that another window started",
+                    false => "Finding or starting the engine",
+                };
+                format!("{looks} for {root}")
             }
             (_, _) => "Waiting for the first answer of the engine".to_string(),
         };

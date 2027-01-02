@@ -64,8 +64,19 @@ impl Window {
         name: &'static str,
         tempo: Tempo,
         wishes: Vec<Wish>,
-        connect: impl FnMut(&Start) -> Result<Connected, String> + Send + 'static,
+        mut connect: impl FnMut(&Start) -> Result<Connected, String> + Send + 'static,
     ) -> Result<Self, std::io::Error> {
+        Self::open_that_waits(name, tempo, wishes, move |start, _| connect(start))
+    }
+
+    /// The same, where `connect` can say that it waits for an engine on its way.
+    fn open_that_waits(
+        name: &'static str,
+        tempo: Tempo,
+        wishes: Vec<Wish>,
+        connect: impl FnMut(&Start, &dyn Fn(bool)) -> Result<Connected, String> + Send + 'static,
+    ) -> Result<Self, std::io::Error> {
+        let connect = std::cell::RefCell::new(connect);
         let (wish, taken) = channel();
         let (tell, news) = channel();
         for first in wishes {
@@ -76,7 +87,7 @@ impl Window {
             wishes: taken,
             news: tell,
             wake: Box::new(|| {}),
-            connect,
+            connect: move |start: &Start, waits: &dyn Fn(bool)| connect.borrow_mut()(start, waits),
             roots: Box::new(|| vec!["made up".into()]),
             tempo,
             log: Arc::default(),
@@ -126,6 +137,30 @@ impl Window {
             _ => None,
         })
     }
+}
+
+/// That another window's engine is waited for is told while it is, with the number of the
+/// start: the window can say so, and drop it if it wants another folder by then.
+#[test]
+fn a_wait_for_an_engine_on_its_way_is_told_before_its_end() -> TestResult {
+    let (go_on, waits) = channel::<()>();
+    let start = Start {
+        root: "made up".into(),
+        program: "kojast".into(),
+        connect: Connect::Auto,
+    };
+    let wishes = vec![Wish::Start(7, start)];
+    let window = Window::open_that_waits("waits", SLOW, wishes, move |_, says| {
+        says(true);
+        // Dropped: the error that the test has ended.
+        _ = waits.recv();
+        Err("none".into())
+    })?;
+    let told = window.next_of(|of, news| matches!(news, News::Waits(true)).then_some(of))?;
+    assert_eq!(told, 7);
+    go_on.send(())?;
+    window.next(|news| matches!(news, News::NoEngine(_)).then_some(()))?;
+    Ok(())
 }
 
 const NONE: &str = r#"{"count":0,"first":[]}"#;
@@ -498,10 +533,10 @@ fn what_an_engine_did_not_answer_and_its_end_carry_its_number() -> TestResult {
     let search = |text: &str| Wish::Search(asked(text, Order::USUAL));
     let kinds: [(Wish, IsIt); 4] = [
         (Wish::More, |news| matches!(news, News::NoMore(_))),
-        (search("refused"), |news| {
-            matches!(news, News::Refused { .. })
+        (search("refused"), |news| matches!(news, News::Refused(..))),
+        (search("unread"), |news| {
+            matches!(news, News::Unanswered(..))
         }),
-        (search("unread"), |news| matches!(news, News::Unanswered(_))),
         (search("ends"), |news| matches!(news, News::Ended(_))),
     ];
     for (wish, is_it) in kinds {
@@ -588,7 +623,7 @@ fn a_search_the_engine_refuses_is_told_with_its_reason() -> TestResult {
     })?;
     assert_eq!(window.status()?.problems, 1);
     let refused = window.next(|news| match news {
-        News::Refused { text, refusal } => Some((text, refusal)),
+        News::Refused(tried, refusal) => Some((tried.asked.text, refusal)),
         _ => None,
     })?;
     let stopped = Refusal {
@@ -654,6 +689,47 @@ fn more_rows_are_the_same_question_with_ten_times_the_limit() -> TestResult {
     Ok(())
 }
 
+/// What went without an answer is told for what it was: a status, a search with what it asked
+/// for, or the next rows of its list.
+#[test]
+fn a_question_without_an_answer_is_told_for_what_it_was() -> TestResult {
+    let (lines, _asked_lines) = channel();
+    let reply = |line: &str| match line.contains("\"search\"") {
+        true if limit_of(line) <= FIRST_ROWS && !line.contains("unread") => plain(1000)(line),
+        // What cannot be read is no answer, as one that did not come.
+        _ => Some("no answer".into()),
+    };
+    let wishes = vec![
+        Wish::Start(1, start()),
+        Wish::Search(asked("f", Order::USUAL)),
+    ];
+    let window = Window::open("what it was", SLOW, wishes, move |_| {
+        fake(reply, lines.clone())
+    })?;
+    let why = window.next(|news| match news {
+        News::NoStatus(why) => Some(why),
+        _ => None,
+    })?;
+    assert!(why.starts_with("No status from the engine"), "{why}");
+    window.list()?;
+    for (wish, text, cause) in [
+        (Wish::More, "f", Cause::More),
+        (
+            Wish::Search(asked("unread", Order::USUAL)),
+            "unread",
+            Cause::Key,
+        ),
+    ] {
+        window.wish(wish)?;
+        let tried = window.next(|news| match news {
+            News::Unanswered(tried, _) => Some(tried),
+            _ => None,
+        })?;
+        assert_eq!((tried.asked.text.as_str(), tried.cause), (text, cause));
+    }
+    Ok(())
+}
+
 /// A question that is too long to be answered is asked once: by hand, and at each renewal, the
 /// list is asked for with as many rows as it had.
 #[test]
@@ -677,11 +753,11 @@ fn after_more_rows_without_an_answer_the_list_is_asked_for_as_it_was() -> TestRe
     })?;
     assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
     window.wish(Wish::More)?;
-    window.next(|news| matches!(news, News::Unanswered(_)).then_some(()))?;
+    window.next(|news| matches!(news, News::Unanswered(..)).then_some(()))?;
     window.wish(Wish::Again)?;
     let limit = window.next(|news| match news {
         News::List(list) => Some(Some(list.limit)),
-        News::Unanswered(_) => Some(None),
+        News::Unanswered(..) => Some(None),
         _ => None,
     })?;
     assert_eq!(limit, Some(FIRST_ROWS));
@@ -885,7 +961,7 @@ fn a_busy_answer_is_asked_again_and_then_said() -> TestResult {
         fake(reply.take().ok_or("started twice")?, lines.clone())
     })?;
     let (text, refusal) = window.next(|news| match news {
-        News::Refused { text, refusal } => Some((text, refusal)),
+        News::Refused(tried, refusal) => Some((tried.asked.text, refusal)),
         _ => None,
     })?;
     assert_eq!(text, "e");
@@ -1011,7 +1087,7 @@ fn a_list_is_renewed_after_a_renewal_that_was_refused() -> TestResult {
         fake(reply, lines.clone())
     })?;
     assert_eq!(window.list()?.cause, Cause::Again);
-    window.next(|news| matches!(news, News::Refused { .. }).then_some(()))?;
+    window.next(|news| matches!(news, News::Refused(..)).then_some(()))?;
     assert_eq!(window.list()?.cause, Cause::Renewed);
     Ok(())
 }
@@ -1037,7 +1113,7 @@ fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestRe
         fake(reply, lines.clone())
     })?;
     let (text, refusal) = window.next(|news| match news {
-        News::Refused { text, refusal } => Some((text, refusal)),
+        News::Refused(tried, refusal) => Some((tried.asked.text, refusal)),
         _ => None,
     })?;
     assert_eq!((text.as_str(), refusal.code), ("ext:rs", None));
@@ -1109,6 +1185,7 @@ pub(crate) fn list_from(text: &str, line: &str) -> Result<Box<List>, String> {
         listing: Listing::as_sent(reply),
         timing,
         made: Instant::now(),
+        next: Next::default(),
     }))
 }
 
@@ -1137,6 +1214,7 @@ fn serves(root: &Path, folder: &Path, bounds: kojast::Bounds) -> Result<Connecte
     let places = Places {
         service: Ok(folder.to_path_buf()),
         record: None,
+        to_serve: link::TO_SERVE,
     };
     let there = Start {
         root: root.to_path_buf(),
@@ -1145,7 +1223,7 @@ fn serves(root: &Path, folder: &Path, bounds: kojast::Bounds) -> Result<Connecte
     };
     let until = Instant::now() + LIMIT;
     loop {
-        match link::connect(&there, &places, &Stopper::default()) {
+        match link::connect(&there, &places, &Stopper::default(), &|_| {}) {
             Err(_) if Instant::now() < until => thread::sleep(Duration::from_millis(5)),
             connected => return connected,
         }
@@ -1165,6 +1243,7 @@ fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResul
         let places = Places {
             service: Ok(service.clone()),
             record: Some(folder.0.join("engines.json")),
+            to_serve: link::TO_SERVE,
         };
         assert_eq!(link::served_roots(&places), Vec::<PathBuf>::new());
 
@@ -1189,7 +1268,7 @@ fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResul
             program: folder.0.join("no-such-program"),
             connect: Connect::Auto,
         };
-        let connected = link::connect(&second, &places, &Stopper::default())?;
+        let connected = link::connect(&second, &places, &Stopper::default(), &|_| {})?;
         assert_eq!(connected.engine.whose, Whose::Served);
         assert_eq!(connected.engine.protocol, Some(kojast::PROTOCOL));
     }
@@ -1218,7 +1297,7 @@ fn an_answer_over_the_engines_bound_is_told_as_too_large() -> TestResult {
         serves(&start.root, &service, bounds)
     })?;
     let code = window.next(|news| match news {
-        News::Refused { refusal, .. } => Some(refusal.code),
+        News::Refused(_, refusal) => Some(refusal.code),
         _ => None,
     })?;
     assert_eq!(code, Some(Code::TooLarge));
@@ -1290,8 +1369,9 @@ fn an_engine_of_another_protocol_is_known_by_the_librarys_own_words() -> TestRes
     let places = Places {
         service: Ok(service),
         record: Some(folder.0.join("engines.json")),
+        to_serve: link::TO_SERVE,
     };
-    let refused = link::connect(&start, &places, &Stopper::default()).err();
+    let refused = link::connect(&start, &places, &Stopper::default(), &|_| {}).err();
     let refused = refused.ok_or("it was used")?;
     for part in [
         format!("version {} of the protocol", kojast::PROTOCOL + 1),
@@ -1353,7 +1433,7 @@ fn refused_after_f(
     })?;
     assert_eq!(window.list()?.listing.len(), FIRST_ROWS);
     window.wish(Wish::Search(asked(next, Order::USUAL)))?;
-    window.next(|news| matches!(news, News::Refused { .. }).then_some(()))?;
+    window.next(|news| matches!(news, News::Refused(..)).then_some(()))?;
     while asked_lines.try_recv().is_ok() {}
     Ok((window, asked_lines))
 }
