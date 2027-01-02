@@ -79,8 +79,21 @@ pub(super) fn look_for(
 }
 
 /// What the library says of an engine whose protocol is not this program's
-/// (`Version::refused` in `client/reach.rs` of `kojast`): it has no kind of its own for it.
-pub(super) const OF_ANOTHER: &str = " of the protocol and ";
+/// (`Version::refused` in `client/reach.rs` of `kojast`).
+const OF_ANOTHER: &str = " of the protocol and ";
+
+/// Whether an engine gave no answer because it speaks another protocol. The library has no
+/// kind of its own for it, so it is known by words. The error names a file or a folder too,
+/// which can be called anything: the library writes every path as `{:?}` does, between
+/// quotation marks and with those in it marked, and what stands between them is passed over.
+pub(super) fn is_of_another(why: &Why) -> bool {
+    let Why::Failed(why) = why else {
+        return false;
+    };
+    let unmarked = why.replace(r"\\", "").replace(r#"\""#, "");
+    let mut outside = unmarked.split('"').step_by(2);
+    outside.any(|words| words.contains(OF_ANOTHER))
+}
 
 /// Looks for an engine that serves `root`, by a question for its status: its first line names
 /// the version of its program and of its protocol, and the answer the number of its process,
@@ -101,7 +114,7 @@ fn look(root: &Path, folder: &Path) -> (Found, Option<(Served, Engine)>, Option<
                 Why::NoEngine { .. } => Some(Found::None(format!(
                     "No engine serves {quoted}. Start one with: kojast watch --root DIR --serve"
                 ))),
-                why if why.to_string().contains(OF_ANOTHER) => Some(Found::OfAnother(format!(
+                why if is_of_another(why) => Some(Found::OfAnother(format!(
                     "An engine of another version serves {quoted}: {why}."
                 ))),
                 why => Some(Found::Silent(format!(

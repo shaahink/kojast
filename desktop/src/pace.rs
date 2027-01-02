@@ -23,8 +23,8 @@ pub enum Attention {
 /// How long to wait between two questions for the status. `state` is what the last one
 /// said, `None` before the first.
 ///
-/// During the first scan it is asked four times a second, because the length of the scan
-/// is read from when the answers stop saying `scanning`; while the index is behind, twice;
+/// During the first scan it is asked four times a second, so that the panel
+/// follows it and the list is renewed soon after its end; while the index is behind, twice;
 /// after that every two seconds, and seldom while nobody looks.
 pub fn status_every(state: Option<&State>, attention: Attention) -> Duration {
     let ms = match (state, attention) {

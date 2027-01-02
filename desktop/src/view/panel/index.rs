@@ -1,11 +1,12 @@
 //! The panel's part about the index: its state, why it is partial, and its figures.
 
+use std::time::Duration;
+
 use egui::{Label, RichText, Ui};
 use kojast::{Report, State, Status, Trust};
 
 use super::{figure, measured, title};
 use crate::engine::Seen;
-use crate::engine::link::Whose;
 use crate::format;
 use crate::model::Model;
 use crate::pace;
@@ -32,10 +33,9 @@ pub(super) fn show(model: &Model, seen: &Seen, ui: &mut Ui) {
         model,
         ui,
         "First scan took",
-        scanned(model, seen),
-        "Measured by this window, of its own engine only: from the engine's first answer to \
-         between the last answer that said scanning and the first that did not. The engine \
-         does not say it.",
+        first_scan(report),
+        "The engine's own figure, in the engine's answer to status: from when it began to list \
+         the folders until all of them were listed.",
     );
     asked_every(model, report.trust(), ui);
 }
@@ -117,18 +117,13 @@ fn lost(model: &Model, report: &Report) -> String {
     }
 }
 
-/// How long the first scan took, if this window saw it.
-fn scanned(model: &Model, seen: &Seen) -> String {
-    match (&seen.scanned, &model.engine.which) {
-        (Some(scanned), _) => {
-            let (middle, either_way) = scanned.middle();
-            format!("{} ± {}", format::span(middle), format::span(either_way))
-        }
-        (None, Some(engine)) if engine.whose == Whose::Served => {
-            "not known: the engine ran before this window".to_string()
-        }
-        (None, _) if seen.report.trust().state == State::Scanning => "not over".to_string(),
-        (None, _) => "not known".to_string(),
+/// How long the first scan took, if the engine says it.
+fn first_scan(report: &Report) -> String {
+    match report.scan_ms() {
+        Some(ms) => format::span(Duration::from_millis(ms)),
+        None if report.trust().state == State::Scanning => "not over".to_string(),
+        // One from before it had the figure.
+        None => "the engine does not say it".to_string(),
     }
 }
 

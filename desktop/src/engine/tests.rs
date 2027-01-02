@@ -76,6 +76,17 @@ impl Window {
         wishes: Vec<Wish>,
         connect: impl FnMut(&Start, &dyn Fn(bool)) -> Result<Connected, String> + Send + 'static,
     ) -> Result<Self, std::io::Error> {
+        Self::open_with(name, tempo, wishes, Stopper::default(), connect)
+    }
+
+    /// The same with a stopper that the test holds too.
+    fn open_with(
+        name: &'static str,
+        tempo: Tempo,
+        wishes: Vec<Wish>,
+        stopper: Stopper,
+        connect: impl FnMut(&Start, &dyn Fn(bool)) -> Result<Connected, String> + Send + 'static,
+    ) -> Result<Self, std::io::Error> {
         let connect = std::cell::RefCell::new(connect);
         let (wish, taken) = channel();
         let (tell, news) = channel();
@@ -89,6 +100,7 @@ impl Window {
             wake: Box::new(|| {}),
             connect: move |start: &Start, waits: &dyn Fn(bool)| connect.borrow_mut()(start, waits),
             roots: Box::new(|| vec!["made up".into()]),
+            stopper,
             tempo,
             log: Arc::default(),
             number: 0,
@@ -160,6 +172,66 @@ fn a_wait_for_an_engine_on_its_way_is_told_before_its_end() -> TestResult {
     assert_eq!(told, 7);
     go_on.send(())?;
     window.next(|news| matches!(news, News::NoEngine(_)).then_some(()))?;
+    Ok(())
+}
+
+/// A way to an engine that takes as long to let go of as the test wants.
+struct Lingers {
+    goes: Sender<()>,
+    until: Receiver<()>,
+}
+
+impl Asks for Lingers {
+    fn search(&mut self, _: &Question) -> Result<Answer<Reply>, Lost> {
+        Err(Lost::NotNow("made up".into()))
+    }
+
+    fn status(&mut self, _: usize) -> Result<Answer<Report>, Lost> {
+        Err(Lost::NotNow("made up".into()))
+    }
+
+    fn usage(&self) -> Option<Usage> {
+        None
+    }
+}
+
+impl Drop for Lingers {
+    fn drop(&mut self) {
+        // Dropped, both: the errors that the test has ended.
+        _ = self.goes.send(());
+        _ = self.until.recv();
+    }
+}
+
+/// A third folder is chosen while the engine of the first is let go of for the second. The
+/// window does not wait for that (issue 228, point 2), so its stop comes before the look for
+/// the second begins: that look is called off nevertheless.
+#[test]
+fn a_look_is_called_off_also_before_the_engine_before_has_ended() -> TestResult {
+    let (goes, is_let_go) = channel();
+    let (go_on, until) = channel();
+    let (tells, told) = channel();
+    let stopper = Stopper::default();
+    let (asked, mut first) = (stopper.clone(), Some(Lingers { goes, until }));
+    let (lines, _) = channel();
+    let wishes = vec![Wish::Start(1, start())];
+    let window = Window::open_with("lingers", SLOW, wishes, stopper.clone(), move |_, _| {
+        let mut connected = fake(|_| None, lines.clone())?;
+        match first.take() {
+            Some(lingers) => connected.link = Box::new(lingers),
+            // Dropped: the error that the test has ended.
+            None => _ = tells.send(asked.is_called_off()),
+        }
+        Ok(connected)
+    })?;
+    window.next(|news| matches!(news, News::Engine(_)).then_some(()))?;
+    // As the window does it before each start.
+    stopper.stop();
+    window.wish(Wish::Start(2, start()))?;
+    is_let_go.recv_timeout(LIMIT)?;
+    stopper.stop();
+    go_on.send(())?;
+    assert!(told.recv_timeout(LIMIT)?, "the second is still looked for");
     Ok(())
 }
 
@@ -340,14 +412,7 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
         },
     )];
     let window = Window::open("real", FAST, wishes, move |start| {
-        let mut connected = serves(&start.root, &service, kojast::Bounds::default())?;
-        // As one that this window started: the length of its first scan is measured.
-        connected.engine.whose = Whose::Own {
-            program: start.program.clone(),
-            process: std::process::id(),
-            stays: false,
-        };
-        Ok(connected)
+        serves(&start.root, &service, kojast::Bounds::default())
     })?;
     let engine = window.next(|news| match news {
         News::Engine(engine) => Some(engine),
@@ -366,7 +431,7 @@ fn a_real_engine_answers_the_windows_questions() -> TestResult {
     assert_eq!(seen.report.version(), Some(crate::VERSION));
     assert_eq!(seen.report.protocol(), Some(kojast::PROTOCOL));
     assert_eq!(seen.report.trust().status, Status::Complete);
-    assert!(seen.scanned.is_some());
+    assert!(seen.report.scan_ms().is_some());
     assert!(seen.window.is_some_and(|usage| usage.resident > 0));
     the_searches_are_answered(&window, &root)
 }
@@ -1126,7 +1191,7 @@ fn a_refusal_with_a_code_of_a_later_engine_is_told_once_by_its_words() -> TestRe
 }
 
 /// A status as the thread would tell it, of a live index of 9 entries, with `usage` for
-/// both processes and a first scan of between 7 and 9 seconds.
+/// both processes.
 pub(crate) fn seen_of(usage: Usage) -> Result<Box<Seen>, String> {
     seen_from(&status_line(0), usage)
 }
@@ -1148,10 +1213,6 @@ pub(crate) fn seen_from(line: &str, usage: Usage) -> Result<Box<Seen>, String> {
         at: Instant::now(),
         engine: Some(usage),
         window: Some(usage),
-        scanned: Some(Scanned {
-            at_least: Duration::from_secs(7),
-            at_most: Duration::from_secs(9),
-        }),
     }))
 }
 

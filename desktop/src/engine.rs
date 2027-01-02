@@ -34,7 +34,6 @@ pub use timing_log::TimingLog;
 pub use worker::Worker;
 
 use crate::figures::Timing;
-use crate::health::Scanned;
 use crate::listing::{Listing, Order};
 use crate::pace::Attention;
 use crate::process::Usage;
@@ -183,8 +182,6 @@ pub struct Seen {
     pub engine: Option<Usage>,
     /// What this process uses.
     pub window: Option<Usage>,
-    /// How long the first scan took, once that is known; of the window's own engine only.
-    pub scanned: Option<Scanned>,
 }
 
 /// What the thread tells the window.
@@ -241,6 +238,7 @@ pub fn start(wake: Box<dyn Fn() + Send>, log: Arc<TimingLog>, places: Places) ->
             link::connect(start, &places, &for_child, waits)
         },
         roots: Box::new(move || link::served_roots(&to_look)),
+        stopper: stopper.clone(),
         tempo: Default::default(),
         log,
         number: 0,

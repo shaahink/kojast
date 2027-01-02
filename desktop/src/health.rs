@@ -1,72 +1,12 @@
 //! What the window works out from a run of answers, because the engine does not say it:
-//! how long the first scan took, how fast it goes, and when events were lost and the index
-//! was right again. No input or output; the moments are given.
+//! how fast the first scan goes, and when events were lost and the index was right again.
+//! No input or output; the moments are given.
 //!
-//! All three are as exact as the answers are close together, and say how exact that is.
+//! Both are as exact as the answers are close together, and say how exact that is.
 
 use std::time::{Duration, Instant};
 
 use kojast::State;
-
-/// How long the first scan took: no less than one and no more than the other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Scanned {
-    /// Until the last question whose answer still said `scanning` was sent.
-    pub at_least: Duration,
-    /// Until the first answer that said otherwise was there.
-    pub at_most: Duration,
-}
-
-impl Scanned {
-    /// The middle of the two, and how far either is from it.
-    pub fn middle(&self) -> (Duration, Duration) {
-        let apart = self.at_most.saturating_sub(self.at_least) / 2;
-        (self.at_least + apart, apart)
-    }
-}
-
-/// Follows the answers of an engine from its first one on, to tell how long its first
-/// scan took.
-#[derive(Clone, Copy, Debug)]
-pub struct ScanClock {
-    began: Instant,
-    last_scanning: Option<Instant>,
-    scanned: Option<Scanned>,
-}
-
-impl ScanClock {
-    /// For an engine whose first line came at `began`: it writes that line when no change
-    /// can be missed any more and before it lists the first folder.
-    pub fn new(began: Instant) -> Self {
-        ScanClock {
-            began,
-            last_scanning: None,
-            scanned: None,
-        }
-    }
-
-    /// Takes note of an answer that was asked for at `asked`, was there at `answered` and
-    /// said `state`.
-    pub fn saw(&mut self, state: &State, asked: Instant, answered: Instant) {
-        if self.scanned.is_some() {
-            return;
-        }
-        if *state == State::Scanning {
-            self.last_scanning = Some(asked);
-            return;
-        }
-        let since = |moment: Instant| moment.saturating_duration_since(self.began);
-        self.scanned = Some(Scanned {
-            at_least: self.last_scanning.map_or(Duration::ZERO, since),
-            at_most: since(answered),
-        });
-    }
-
-    /// How long the scan took, once an answer has said that it is over.
-    pub fn scanned(&self) -> Option<Scanned> {
-        self.scanned
-    }
-}
 
 /// How many entries a second the index grows by, from two answers to `status`.
 pub fn rate(before: (u64, Instant), now: (u64, Instant)) -> Option<u64> {
@@ -128,48 +68,6 @@ mod tests {
 
     fn ms(ms: u64) -> Duration {
         Duration::from_millis(ms)
-    }
-
-    #[test]
-    fn the_scan_ended_between_the_last_answer_that_said_so_and_the_first_that_did_not() {
-        let began = Instant::now();
-        let at = |after: u64| began + ms(after);
-        let mut clock = ScanClock::new(began);
-        assert_eq!(clock.scanned(), None);
-        clock.saw(&State::Scanning, at(10), at(11));
-        clock.saw(&State::Scanning, at(260), at(262));
-        assert_eq!(clock.scanned(), None);
-        clock.saw(&State::Live, at(510), at(513));
-        let scanned = Scanned {
-            at_least: ms(260),
-            at_most: ms(513),
-        };
-        assert_eq!(clock.scanned(), Some(scanned));
-        // What comes later changes nothing, not even a new scan after a loss of events.
-        clock.saw(&State::Behind, at(900), at(901));
-        clock.saw(&State::Scanning, at(950), at(951));
-        clock.saw(&State::Live, at(990), at(991));
-        assert_eq!(clock.scanned(), Some(scanned));
-        assert_eq!(
-            scanned.middle(),
-            (
-                ms(386) + Duration::from_micros(500),
-                ms(126) + Duration::from_micros(500)
-            )
-        );
-    }
-
-    /// A small folder is scanned before anything can be asked.
-    #[test]
-    fn a_scan_that_was_over_at_the_first_answer_took_at_most_until_then() {
-        let began = Instant::now();
-        let mut clock = ScanClock::new(began);
-        clock.saw(&State::Behind, began + ms(3), began + ms(4));
-        let scanned = Scanned {
-            at_least: ms(0),
-            at_most: ms(4),
-        };
-        assert_eq!(clock.scanned(), Some(scanned));
     }
 
     #[test]

@@ -17,7 +17,6 @@ impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
         attention: Attention,
         own: &Probe,
     ) -> Result<(), String> {
-        let asked = Instant::now();
         let answer = match engine.link.status(problems) {
             Ok(answer) => answer,
             Err(Lost::Ended(why)) => return Err(why),
@@ -29,9 +28,6 @@ impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
         };
         let (report, at) = (answer.holds, answer.came);
         let state = report.trust().state;
-        if let Some(clock) = &mut engine.clock {
-            clock.saw(&state, asked, at);
-        }
         engine.marker = Some((report.events(), report.entries(), state));
         engine.next_status = at + (self.tempo.status_every)(Some(&state), attention);
         engine.state = Some(state);
@@ -42,7 +38,6 @@ impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
             engine: engine.link.usage(),
             // Dropped: why the system does not say. Then it is shown as unknown.
             window: own.usage().ok(),
-            scanned: engine.clock.and_then(|clock| clock.scanned()),
         })));
         Ok(())
     }
