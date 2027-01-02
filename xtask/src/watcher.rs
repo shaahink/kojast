@@ -259,19 +259,30 @@ impl Watcher {
     }
 
     /// The next answer, which must be one to a search and not an error line, and must say
-    /// how it read the text, with no word that a row's name lacks. How many entries match: none
-    /// below a folder that the index does not have, as one that is not listed yet.
+    /// how it read the text, with no word that a row's name lacks. How many entries match.
     pub fn found(&mut self) -> Result<u64> {
+        let found = self.found_or_refused()?;
+        found.map_err(|line| format!("kojast watch lacks a folder that is there: {line}").into())
+    }
+
+    /// The same, but the text can name a folder that the index does not have: then the line that
+    /// says so. That is right for a folder that is not on the disk, and while a change can still
+    /// be on its way, be the index whole or not: it has what the feed has delivered, and no more
+    /// (`docs/decisions.md`, K54). Who takes it for right must know which of these it is.
+    pub fn found_or_refused(&mut self) -> Result<std::result::Result<u64, String>> {
         let text = self.answer()?;
         let answer: Value = serde_json::from_str(&text)?;
         if answer["code"] == "not_in_index" {
-            return Ok(0);
+            return match (&answer["state"], &answer["status"]) {
+                (Value::String(_), Value::String(_)) => Ok(Err(text)),
+                _ => Err(format!("kojast watch does not say how it stands: {text}").into()),
+            };
         }
         let total = answer["total"].as_u64();
         let total = total.ok_or_else(|| format!("kojast watch gave no answer: {text}"))?;
         match misread(&answer) {
             Some(wrong) => Err(format!("kojast watch {wrong}: {text}").into()),
-            None => Ok(total),
+            None => Ok(Ok(total)),
         }
     }
 
@@ -499,6 +510,22 @@ mod tests {
         assert_eq!(found("readme"), Ok(1));
         let wrong = found("x").err().ok_or("it was found")?;
         assert!(wrong.contains("names the word \"x\""), "{wrong}");
+        Ok(())
+    }
+
+    /// The questions of churn and of shadow mode are about folders that are on the disk. An
+    /// engine that refuses one, and says that it has everything, has lost it; taken for an answer
+    /// with no rows, that would be seen by nobody.
+    #[test]
+    fn a_folder_that_a_whole_index_refuses_is_not_taken_for_found() -> Result<()> {
+        let (output, _out) = std::io::pipe()?;
+        let mut held = held(output, thread::spawn(|| Ok(())))?;
+        let words = r#""error":"the index of /r has no folder /r/d","code":"not_in_index""#;
+        let line = format!(r#"{{{words},"state":"live","status":"complete"}}"#);
+        held.lines.send(Ok(line))?;
+        let found = held.watcher.found().map_err(|e| e.to_string());
+        let wrong = found.err().ok_or("it was taken for found")?;
+        assert!(wrong.contains("not_in_index"), "{wrong}");
         Ok(())
     }
 

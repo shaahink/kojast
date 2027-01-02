@@ -165,7 +165,8 @@ fn scan_and_burst(
     loop {
         asked += 1;
         watcher.send(&question(0, asked, &burst))?;
-        watcher.found()?;
+        // Dropped: how many, or that the folder is not listed yet.
+        let _ = watcher.found_or_refused()?;
         let status = watcher.status()?;
         if status.state != "scanning" && status.pending == 0 {
             break;
