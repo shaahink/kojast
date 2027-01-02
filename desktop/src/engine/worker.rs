@@ -44,7 +44,8 @@ pub struct Worker<C> {
     pub news: Sender<(u64, News)>,
     /// Has the window look at the news.
     pub wake: Box<dyn Fn() + Send>,
-    /// Finds or starts an engine: `link::connect`, or a test's own.
+    /// Finds or starts an engine: `link::connect`, or a test's own. It tells what it is given
+    /// whether it waits for one of another window.
     pub connect: C,
     /// Looks for the folders that engines serve.
     pub roots: Box<dyn Fn() -> Vec<std::path::PathBuf> + Send>,
@@ -174,7 +175,7 @@ struct Held {
     early: Vec<Wish>,
 }
 
-impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
+impl<C: Fn(&Start, &dyn Fn(bool)) -> Result<Connected, String>> Worker<C> {
     /// Runs until the window lets go of the wishes.
     pub fn run(mut self) {
         let mut held = Held {
@@ -231,7 +232,7 @@ impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
         // The engine before is let go of first: its child ends, its place is free.
         held.session = None;
         held.made = None;
-        match (self.connect)(start) {
+        match (self.connect)(start, &|is| self.tell(News::Waits(is))) {
             Ok(Connected { link, engine }) => {
                 let now = Instant::now();
                 let is_own = matches!(engine.whose, Whose::Own { .. });

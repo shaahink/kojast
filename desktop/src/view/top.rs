@@ -274,6 +274,9 @@ fn warnings(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
     if let Some(why) = &model.engine.no_status {
         say(ui, format!("{why}. It is asked for again by itself."));
     }
+    if let Some([line, more]) = says::not_started_here(&model.search, &model.engine) {
+        say(ui, line.into()).on_hover_text(more);
+    }
 }
 
 /// That the list on the screen comes from an index that was not whole, by its own answer:

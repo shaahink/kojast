@@ -64,8 +64,19 @@ impl Window {
         name: &'static str,
         tempo: Tempo,
         wishes: Vec<Wish>,
-        connect: impl FnMut(&Start) -> Result<Connected, String> + Send + 'static,
+        mut connect: impl FnMut(&Start) -> Result<Connected, String> + Send + 'static,
     ) -> Result<Self, std::io::Error> {
+        Self::open_that_waits(name, tempo, wishes, move |start, _| connect(start))
+    }
+
+    /// The same, where `connect` can say that it waits for an engine on its way.
+    fn open_that_waits(
+        name: &'static str,
+        tempo: Tempo,
+        wishes: Vec<Wish>,
+        connect: impl FnMut(&Start, &dyn Fn(bool)) -> Result<Connected, String> + Send + 'static,
+    ) -> Result<Self, std::io::Error> {
+        let connect = std::cell::RefCell::new(connect);
         let (wish, taken) = channel();
         let (tell, news) = channel();
         for first in wishes {
@@ -76,7 +87,7 @@ impl Window {
             wishes: taken,
             news: tell,
             wake: Box::new(|| {}),
-            connect,
+            connect: move |start: &Start, waits: &dyn Fn(bool)| connect.borrow_mut()(start, waits),
             roots: Box::new(|| vec!["made up".into()]),
             tempo,
             log: Arc::default(),
@@ -126,6 +137,30 @@ impl Window {
             _ => None,
         })
     }
+}
+
+/// That another window's engine is waited for is told while it is, with the number of the
+/// start: the window can say so, and drop it if it wants another folder by then.
+#[test]
+fn a_wait_for_an_engine_on_its_way_is_told_before_its_end() -> TestResult {
+    let (go_on, waits) = channel::<()>();
+    let start = Start {
+        root: "made up".into(),
+        program: "kojast".into(),
+        connect: Connect::Auto,
+    };
+    let wishes = vec![Wish::Start(7, start)];
+    let window = Window::open_that_waits("waits", SLOW, wishes, move |_, says| {
+        says(true);
+        // Dropped: the error that the test has ended.
+        _ = waits.recv();
+        Err("none".into())
+    })?;
+    let told = window.next_of(|of, news| matches!(news, News::Waits(true)).then_some(of))?;
+    assert_eq!(told, 7);
+    go_on.send(())?;
+    window.next(|news| matches!(news, News::NoEngine(_)).then_some(()))?;
+    Ok(())
 }
 
 const NONE: &str = r#"{"count":0,"first":[]}"#;
@@ -1179,6 +1214,7 @@ fn serves(root: &Path, folder: &Path, bounds: kojast::Bounds) -> Result<Connecte
     let places = Places {
         service: Ok(folder.to_path_buf()),
         record: None,
+        to_serve: link::TO_SERVE,
     };
     let there = Start {
         root: root.to_path_buf(),
@@ -1187,7 +1223,7 @@ fn serves(root: &Path, folder: &Path, bounds: kojast::Bounds) -> Result<Connecte
     };
     let until = Instant::now() + LIMIT;
     loop {
-        match link::connect(&there, &places, &Stopper::default()) {
+        match link::connect(&there, &places, &Stopper::default(), &|_| {}) {
             Err(_) if Instant::now() < until => thread::sleep(Duration::from_millis(5)),
             connected => return connected,
         }
@@ -1207,6 +1243,7 @@ fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResul
         let places = Places {
             service: Ok(service.clone()),
             record: Some(folder.0.join("engines.json")),
+            to_serve: link::TO_SERVE,
         };
         assert_eq!(link::served_roots(&places), Vec::<PathBuf>::new());
 
@@ -1231,7 +1268,7 @@ fn the_windows_engine_is_found_by_others_while_the_window_asks_it() -> TestResul
             program: folder.0.join("no-such-program"),
             connect: Connect::Auto,
         };
-        let connected = link::connect(&second, &places, &Stopper::default())?;
+        let connected = link::connect(&second, &places, &Stopper::default(), &|_| {})?;
         assert_eq!(connected.engine.whose, Whose::Served);
         assert_eq!(connected.engine.protocol, Some(kojast::PROTOCOL));
     }
@@ -1332,8 +1369,9 @@ fn an_engine_of_another_protocol_is_known_by_the_librarys_own_words() -> TestRes
     let places = Places {
         service: Ok(service),
         record: Some(folder.0.join("engines.json")),
+        to_serve: link::TO_SERVE,
     };
-    let refused = link::connect(&start, &places, &Stopper::default()).err();
+    let refused = link::connect(&start, &places, &Stopper::default(), &|_| {}).err();
     let refused = refused.ok_or("it was used")?;
     for part in [
         format!("version {} of the protocol", kojast::PROTOCOL + 1),

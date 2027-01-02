@@ -243,4 +243,4 @@ Sketches, not commitments. The section is that of the proposal.
 - The MCP server (9)
 - The Everything bridge (3, 12, 15)
 
-To be built, by K252: a search below a folder, by ending, by size and by date, and in order of name and time.
+To be built, by K252: a search by ending, by size and by date, and in order of name and time. The search below a folder is built (section 6).

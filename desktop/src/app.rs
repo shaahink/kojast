@@ -98,6 +98,7 @@ impl App {
         let places = Places {
             service: kojast::service_folder().map_err(|e| e.to_string()),
             record: settings.engines.clone(),
+            to_serve: engine::link::TO_SERVE,
         };
         let thread = engine::start(wake, Arc::clone(&log), places);
         let worker = match thread.handle {
