@@ -194,50 +194,40 @@ fn mixed() -> Fallible<Tree> {
     })
 }
 
-/// Each part narrows the rest, a second of the same form too. `read` has the endings that are
-/// left, and what `*.` asked for beside them.
+/// The parts of `read` that each of two terms gives by itself, together.
+fn both_parts(tree: &Tree, terms: [&str; 2]) -> Fallible<Value> {
+    let mut parts = serde_json::Map::new();
+    for term in terms {
+        let read = &tree.answers(term, &[])?[0]["read"];
+        parts.extend(read.as_object().ok_or("no read")?.clone());
+    }
+    Ok(Value::Object(parts))
+}
+
+/// Each part narrows the rest, a second of the same form too. Two terms of one part are read as
+/// what is left of them; parts beside each other each say what was read.
 #[test]
 fn a_second_term_of_endings_or_of_a_kind_narrows_the_first() -> TestResult {
     let tree = mixed()?;
     for (one, other, endings, read) in [
-        (
-            "audio:",
-            "*.mp3",
-            &["mp3"][..],
-            json!({ "endings": ["mp3"], "name_ends": ".mp3" }),
-        ),
-        (
-            "zip:",
-            "*.tar.gz",
-            &["tar.gz"],
-            json!({ "endings": ["tar.gz"], "name_ends": ".tar.gz" }),
-        ),
-        (
-            "ext:rs",
-            "*.rs",
-            &["rs"],
-            json!({ "endings": ["rs"], "name_ends": ".rs" }),
-        ),
-        (
-            "ext:gz",
-            "ext:tar.gz",
-            &["tar.gz"],
-            json!({ "endings": ["tar.gz"] }),
-        ),
+        ("audio:", "*.mp3", &["mp3"][..], None),
+        ("zip:", "*.tar.gz", &["tar.gz"], None),
+        ("ext:rs", "*.rs", &["rs"], None),
+        ("file:", "ext:rs", &["rs"], None),
+        ("ext:gz", "ext:tar.gz", &["tar.gz"], Some(json!(["tar.gz"]))),
         (
             "ext:mp3;flac",
             "ext:flac;rs",
             &["flac"],
-            json!({ "endings": ["flac"] }),
+            Some(json!(["flac"])),
         ),
-        (
-            "audio:",
-            "ext:mp3;mp4",
-            &["mp3"],
-            json!({ "endings": ["mp3"] }),
-        ),
-        ("ext:rs", "ext:.RS", &["rs"], json!({ "endings": ["rs"] })),
+        ("audio:", "ext:mp3;mp4", &["mp3"], Some(json!(["mp3"]))),
+        ("ext:rs", "ext:.RS", &["rs"], Some(json!(["rs"]))),
     ] {
+        let read = match read {
+            Some(endings) => json!({ "endings": endings }),
+            None => both_parts(&tree, [one, other])?,
+        };
         for text in [format!("{one} {other}"), format!("{other} {one}")] {
             let found = tree.assert_finds(&text, |item| ends_in(item, endings))?;
             assert_eq!(found, read, "{text}");
@@ -256,27 +246,25 @@ fn a_second_term_of_endings_or_of_a_kind_narrows_the_first() -> TestResult {
     Ok(())
 }
 
-/// Terms that leave nothing are no mistake of the text, so they are answered. `read` says that no
-/// entry of any index fits, and has of the parts only those that do not exclude each other.
+/// Terms that leave nothing are no mistake of the text, so they are answered, and `read` says that
+/// no entry of any index fits. A part is left out only when its own terms exclude each other;
+/// every other part says what was read.
 #[test]
 fn terms_that_exclude_each_other_find_nothing_and_read_says_so() -> TestResult {
     let tree = mixed()?;
-    for (one, other, read) in [
-        ("ext:mp3", "ext:flac", json!({ "nothing_fits": true })),
-        ("audio:", "video:", json!({ "nothing_fits": true })),
-        ("*.mp3", "*.flac", json!({ "nothing_fits": true })),
-        ("file:", "folder:", json!({ "nothing_fits": true })),
-        (
-            "audio:",
-            "*.rs",
-            json!({ "nothing_fits": true, "name_ends": ".rs" }),
-        ),
-        (
-            "folder:",
-            "ext:rs",
-            json!({ "nothing_fits": true, "kind": "folder", "endings": ["rs"] }),
-        ),
+    for (one, other, are_of_one_part) in [
+        ("ext:mp3", "ext:flac", true),
+        ("audio:", "video:", true),
+        ("*.mp3", "*.flac", true),
+        ("file:", "folder:", true),
+        ("audio:", "*.rs", false),
+        ("folder:", "ext:rs", false),
     ] {
+        let mut read = match are_of_one_part {
+            true => json!({}),
+            false => both_parts(&tree, [one, other])?,
+        };
+        read["nothing_fits"] = true.into();
         for text in [format!("{one} {other}"), format!("{other} {one}")] {
             for answer in tree.answers(&text, &["--limit", "0"])? {
                 assert_rows(&text, &answer, &[], 0)?;
