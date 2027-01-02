@@ -1,6 +1,6 @@
 # Found and measured, and not yet built
 
-A ledger for planning, as of 2027-01-01 (`029b384`). **Nothing in it is in the product unless its row says "built".** It outlives the phase that began it.
+A ledger for planning, as of 2027-01-02 (`07e2db0`). **Nothing in it is in the product unless its row says "built".** It outlives the phase that began it.
 
 - **A row is added** by a fold, from a task's notes, with the next free number. A number is never used again.
 - **A row leaves** when a task builds it: it then moves to "Built since", at the end, and names the commit.
@@ -29,13 +29,11 @@ A ledger for planning, as of 2027-01-01 (`029b384`). **Nothing in it is in the p
 
 ### Measured in E1, "build it", no byte added to an entry (X-EX1-1)
 
-The desktop plan is `tracker/desktop/plan.md` (K252). Its chunks 3 and 4 build these forms as the note N1 has them. Until they land, no row here is built.
+The desktop plan is `tracker/desktop/plan.md` (K252). Its chunk 4 builds these forms as the note N1 has them, one landing each. Search below one folder (F12, F14, F22) has landed and stands under "Built since".
 
 | Id | What a user could do | Everything 1.5 | Kojast today | State | Figures | Evidence | To build |
 |---|---|---|---|---|---|---|---|
-| F12 | Search below one folder | `"C:\dir\" e` | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | 0.02 to 0.65 / 0.03 to 3.06, by the share it holds; limit 10 / 20 | `spikes/query/README.md`, "below" | What `complete` means for one folder (N1) |
-| F13 | Below several folders | `<"C:\a\" \| "C:\b\"> e` | No | measured, build it | five folders, `e`: 0.43 / 0.65; limit 10 / 20 | the same | With F12 |
-| F14 | Type that folder in another case | Yes | No | **to be built**, as the note N1 has it (K266), see the desktop plan | up to 0.1 more | the same | With F12; two folders that differ only in case are both searched |
+| F13 | Below several folders | `<"C:\a\" \| "C:\b\"> e` | No | measured, build it | five folders, `e`: 0.43 / 0.65; limit 10 / 20 | `spikes/query/README.md`, "below" | F12 is built for one folder; a second one in a text is refused |
 | F15 | One ending | `ext:rs`; asked of 1.4 | No: `.rs` is found anywhere in a name | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | looked for as a word first 0.88 / 2.62; the plain way 1.62 / 6.46; limit 10 / 20 | the same, "filter" | Look for the word, then check that it ends the name |
 | F16 | Several endings | `ext:mp3;flac`; asked of 1.4 | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | 2.27 / 9.30, the plain way only; limit 10 / 20 | the same | The faster way of F15 was not tried for several |
 | F17 | Only folders, or only files | `folder:`, `file:`; the first asked of 1.4 | No | **to be built**, as the note N1 has it (K266), see the desktop plan | only folders 0.48 / 1.36; only files not timed, the same look; limit 10 / 20 | the same | A look at a column |
@@ -43,7 +41,6 @@ The desktop plan is `tracker/desktop/plan.md` (K252). Its chunks 3 and 4 build t
 | F19 | By time of change | `dm:today`, `dm:last7days`; the first asked of 1.4 | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | today 0.64 / 1.79; 7 days 0.61 / 1.78; limit 10 / 20 | the same | Whose midnight "today" is: E1 took UTC |
 | F20 | A filter on top of a word | `e size:>100mb`; asked of 1.4 | No | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | 0.2 to 0.4 / 0.6 to 1.6 more than `e` alone; limit 10 / 20 for the whole | the same | With F17 to F19 |
 | F21 | First 100 rows by name or by time | `sort:name`, `sort:dm`; asked of 1.4 | No; by size is F5 | **to be built**, by the owner's word of 2027-01-01, see the desktop plan | `e` by name 4.30 / 11.82, by time 2.31 / 8.78; limit 10 / 20 | the same, "order" | A pass that keeps the best 100 |
-| F22 | Nothing new to see: where a folder ends, found by binary search | not known | `Blocks::end_of` walks the depths | measured, build it | under 0.001 against 0.65, for 1.4 million entries | X-EX1-2, **whose home is this row: no task has it** | With F12, one function |
 
 ### Measured, and dropped as designed
 
@@ -143,9 +140,11 @@ Two things found about 1.5:
   - The heap keeps 78 to 89 bytes an entry that nobody uses (run 53038678813).
   - Reading the feed into one buffer that is used again cut what is asked for in a million changes from 173 to 42 GiB, and the process did not shrink (run 53038970353).
   - **Not tried, and the first thing to try:** fewer copies of changed blocks for each published state (X-W40s-2-3, for W40).
-- **Three musts were missed at Mark 1** [measured, `TRACKER.md`, Mark 1], each with its task: 90 to 92 bytes an entry on Windows against 80 (W27b); right after a burst of 20,000 files in 5.7 to 5.8 s against 3.3 (W28a); the peak while all rows are sent 2.63 times what is held against 1.25 (W26d2, landed as `f1647de`: by count far less, X-W26d2-1 and X195; the record on the code tree is owed).
-  - `cargo xtask bench-compare` names the missed ones itself since T5 (`312d088`), and apart from them the musts without a figure: `memory_after_2m_changes` and `memory_per_entry_after_500k_changes` on the code tree, and `start_from_saved_index` (F26) on both Windows trees. No session has measured the first; on hosted Windows the process held x 1.17, 1.152, 1.045 and 0.994 in the second million of changes over the first, in four runs (W40s, W40s-2), where 1.05 is wanted; what the program itself holds, which the soak judges since W40s-2, x 1.007 and x 1.009.
+- **Musts that are missed** [measured, the quiet round of 2027-01-02, `TRACKER.md`], each with its task and its issue: 89 and 92 bytes an entry on Windows against 80 (W27b, #240); right after a burst of 20,000 files in 5.66 s against 3.3 (W28a, #241); the process in the second million of changes x 1.119 and x 1.057 of the first against 1.05, and 93.7 and 105.0 bytes an entry after 500,000 changes against 80 (W40, #242). The peak while all rows are sent, missed at Mark 1, is met: 1.03 times what is held by path and 1.20 by size against 1.25 (W26d2, `f1647de`).
+  - `cargo xtask bench-compare` names the missed ones itself since T5 (`312d088`), and apart from them the musts without a figure: `memory_after_2m_changes` and `memory_per_entry_after_500k_changes` on the code tree, and `start_from_saved_index` (F26) on both Windows trees. No session measures the first two; the quiet round took them by the soak. On hosted Windows the process held x 1.17, 1.152, 1.045 and 0.994 in the second million of changes over the first, in four runs (W40s, W40s-2), where 1.05 is wanted; what the program itself holds, which the soak judges since W40s-2, x 1.007 and x 1.009.
 - **Issue 128, Windows,** a file saved through a short path that could be missing for good: repaired by W45-4 (`0f074b1`). What is left of it: issues 157, 158, 170 and 231. Issue 204 is repaired by W45-5a (`a0402c1`).
+- **Slow, and right** [measured on a quiet machine or in three hosted runs]: after a short name goes beside 30,000 files the engine is behind for 1.42 to 1.91 s, where it was under 0.1 (#237); 20 short-lived folders a second beside as many files keep it behind all the while (#153); one more mount beside 10,000 on Linux is followed after 103 to 126 ms, where it was 62 to 88 (#239).
+- **Left by the readers of landings 44 to 46:** in the window, next rows asked for twice and an earlier asking that ends the waiting (#249), engines that stay unknown and four long waits (#255); in the search below a folder, a beginning that is found by stepping over every neighbour, 1.8 to 2.7 ms among 100,000 folders on a machine in use, and a check that asks for only some of the folders (#252). In the checks: a wrong row told as "could not compare" (#254), and a mount test that is red now and then (#238).
 - **Issue 122, Linux:** a new mount with the same line in the table of mounts can be missed [code, not reproduced]. No task.
 - **`kojast --help` and `kojast search --help` are refused** as an unknown option, with exit code 2 and the usage text [measured, the build of `e0f25ad`]. No task.
 - **What agents do with files** was studied for the owner on 2026-12-31. Its summary is part 4 of this ledger; the counts behind it stay outside the repository.
@@ -169,11 +168,11 @@ In the repository by the owner's word of 2027-01-01. A study for the next plan, 
 7. **Agents cut answers themselves:** a third of name searches and four fifths of "the newest" ended in `head` or the like, without a total. More than a quarter left out tool folders by hand.
 8. **Half of all folder listings were of a folder already listed in the same session,** but walking folder by folder and hunting for one name were rare.
 9. **Part of a name is asked more often than an ending,** and "the newest" more often than either.
-10. **The missing piece is the search below a folder.** Experiment E1 measured it as cheap; it is not in the product.
+10. **The missing piece is the search below a folder.** Experiment E1 measured it as cheap. It is in the product since 2027-01-02 (`b836184`), after this study.
 
 ### The main table
 
-Kojast: *today* is built; *E1* is measured in an experiment, not built; *E2, E3* are experiments to come.
+Kojast: *today* is built; *E1* is measured in an experiment and was not built then (the search below a folder is since `b836184`); *E2, E3* are experiments to come.
 
 | Question | How often | Today's tool, median / slowest tenth | Kojast | Gain for an agent |
 |---|---|---|---|---|
@@ -208,4 +207,10 @@ A5. **A trial with real agents, which decides about MCP.** Some twenty tasks wit
 
 ## Built since
 
-None yet.
+The figures are E1's, in the experiment's own process; the built forms were not yet measured on a real tree (DK-O1).
+
+| Id | What a user can do | Figures | Built by |
+|---|---|---|---|
+| F12 | Search below one folder: `C:\dir report`, `"/srv/my dir" report` | 0.02 to 0.65 / 0.03 to 3.06, by the share it holds; limit 10 / 20 | DK-C4-1, `b836184` |
+| F14 | Type that folder in another case; of folders that differ only in case all are searched | up to 0.1 more | DK-C4-1, `b836184` |
+| F22 | Nothing new to see: where a folder ends, found by binary search. Where it begins is not (#252) | under 0.001 against 0.65, for 1.4 million entries | DK-C4-1, `b836184` |

@@ -86,7 +86,7 @@ An engine that somebody else started stays, and the window cannot show its memor
 
 Names only, as the engine does: every word must be in the name, in any order and any case; a phrase in quotes is searched with its spaces. `All` shows every entry, `Tidy` the engine's tidy view, which leaves out what tools keep for themselves and counts what it leaves out. The engine orders by path, and by size with the largest first. The other orders (name, modified, smallest first, path backwards) are arranged by the window, and only when it holds every match (at most 100,000); else the list stays by path and a line says why. The first 200 rows are loaded and more come as you scroll, by asking the same question with a larger limit.
 
-Wildcards, paths, `ext:` and the like, `|` and `!` are not in the engine: outside quotes it refuses such a text and names what it has not built, and the window shows its words under the search box. In quotes each of these is plain letters, so `"a|b"` finds a name that holds the sign; only a full path is refused in quotes too. The rules are in `docs/matches.md`, "What a search matches". How the engine read a text it says with each answer (the field `read`), which the window does not use yet.
+A full path (`C:\dir`, `/dir`), in quotes if it has a space, lists what is below that folder; of one that the index does not have the engine says so. Wildcards, a part of a path, `ext:` and the like, `|` and `!` are not in the engine: outside quotes it refuses such a text and names what it has not built, and the window shows its words under the search box. In quotes each of these is plain letters, so `"a|b"` finds a name that holds the sign; only a full path is a folder in quotes too. The rules are in `docs/matches.md`, "What a search matches". How the engine read a text it says with each answer (the field `read`), which the window does not use yet.
 
 **A search the engine refuses** is shown by the engine's words. The rows of the earlier text stay on the screen, named as those of the earlier text, and only an answer takes their place. What the window does about a refusal it reads from the engine's `code`, never from the words: `too_large` ends the asking for more rows, and `busy` is asked again, three times at most, before it is said. A code the window does not know is an error like any other.
 
@@ -146,7 +146,7 @@ Each is something the window wanted and the engine does not offer in protocol 2.
 | An offset or a continuation for a search | To load the next rows without asking for the first again | More rows are the same question with ten times the limit, up to 100,000 |
 | Orders by name and by time, and both directions | Everything has them | Arranged by the window when it holds every match; else refused with a line that says why |
 | Matching the path, wildcards, regular expressions, "or" and "not" | Everything's search | Not offered; the engine refuses it, and the window shows the engine's words |
-| Filters by extension, size, date and kind; a search below one folder | Everything's search | Not offered |
+| Filters by extension, size, date and kind | Everything's search | Not offered |
 | More than one root in one engine | A machine has several drives | One window, one root |
 | The matched ranges of a name | To mark what matched exactly as the engine matched it | The window marks the places of the words itself (`src/query.rs`) |
 | The count of what a scan will find | A share done for the first scan | Entries so far and entries a second; no bar |
