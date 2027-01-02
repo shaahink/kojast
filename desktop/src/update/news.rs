@@ -32,6 +32,7 @@ pub fn take(
             (engine.which, engine.phase) = (Some(which), Phase::Running);
             return vec![Effect::Title(title)];
         }
+        News::Waits => engine.is_anothers = true,
         News::Status(seen) => status(engine, seen),
         News::List(list) => self::list(sought, shown, list),
         // Something else was typed or chosen meanwhile, and is still waited for.

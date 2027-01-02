@@ -44,6 +44,10 @@ use crate::process::{Probe, Usage};
 /// without the end of its line is none, and the library says so.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// How long an engine that was started gets until it answers: from the window that started
+/// it, and from every other one that finds it in the record.
+pub const TO_SERVE: Duration = Duration::from_secs(20);
+
 /// The engine's program where no option names it: beside this program, else on the PATH.
 pub fn beside_this_program() -> PathBuf {
     let name = format!("kojast{}", std::env::consts::EXE_SUFFIX);
@@ -156,6 +160,8 @@ pub struct Places {
     /// The record of those that Kojast started. Without one, the engine that a window
     /// starts ends with it: nobody could know it later as Kojast's own.
     pub record: Option<PathBuf>,
+    /// [`TO_SERVE`], or less for a test.
+    pub to_serve: Duration,
 }
 
 /// What a look for an engine that serves the folder has found.
@@ -210,7 +216,7 @@ fn what_to_do(found: Found, is_ours: bool, connect: Connect) -> Then {
             let note = format!("{why} An earlier window of Kojast had started it: it was ended.");
             starts(true, Some(note))
         }
-        (Found::None(_), is_ours) => starts(is_ours, None),
+        (Found::None(_), _) => starts(false, None),
         // A second one cannot serve the folder beside it.
         (Found::OfAnother(why) | Found::Silent(why), false) => Then::Refuse(format!(
             "{why} Kojast did not start it and does not end it: end it where it was started, \
@@ -224,8 +230,15 @@ fn what_to_do(found: Found, is_ours: bool, connect: Connect) -> Then {
 /// An engine that already serves the root is used, since a second one cannot serve it: any
 /// with [`Connect::Auto`], and with [`Connect::Own`] one of Kojast's own. If none does, one is
 /// started, which with [`Connect::Auto`] stays.
-/// `stopper` is given the engine if it is Kojast's own.
-pub fn connect(start: &Start, places: &Places, stopper: &Stopper) -> Result<Connected, String> {
+/// `stopper` is given the engine if it is Kojast's own. `waits` is called when it is one on
+/// its way in another window that is waited for.
+pub fn connect(
+    start: &Start,
+    places: &Places,
+    stopper: &Stopper,
+    waits: &dyn Fn(),
+) -> Result<Connected, String> {
+    stopper.begin();
     stopper.let_go();
     let root = &start.root;
     if let Err(e) = std::fs::read_dir(root) {
@@ -238,18 +251,15 @@ pub fn connect(start: &Start, places: &Places, stopper: &Stopper) -> Result<Conn
     let folder = folder.map_err(|why| {
         format!("An engine is asked through a folder of your own, and there is none: {why}.")
     })?;
-    let (found, served, ours) = look_for(root, folder, places);
+    let (found, served, ours) = look_for(start, folder, places, stopper, waits)?;
     match (what_to_do(found, !ours.is_empty(), start.connect), served) {
         (Then::Use, Some(served)) => Ok(use_one(served, ours, stopper)),
         // Not so: what answers was found.
         (Then::Use, None) => Err("the engine was there and is not".into()),
         (Then::Refuse(why), _) => Err(why),
         (Then::Start { ends_other, note }, _) => {
-            for process in ours.into_iter().filter(|_| ends_other) {
-                stopper.hold(Held::Earlier(process), true);
-                stopper.let_go();
-            }
-            start_one(start, folder, places, stopper, note)
+            stopper.end_each(ours.into_iter().filter(|_| ends_other));
+            start_one(start, folder, places, stopper, waits, note)
         }
     }
 }
@@ -283,6 +293,7 @@ fn start_one(
     folder: &Path,
     places: &Places,
     stopper: &Stopper,
+    waits: &dyn Fn(),
     mut note: Option<String>,
 ) -> Result<Connected, String> {
     let (root, program) = (&start.root, &start.program);
@@ -293,16 +304,17 @@ fn start_one(
     let held = record.and_then(|record| started::hold(record).ok());
     let (own, process, probe) = Own::start(program, root, stopper, stays)?;
     drop(held.map(|held| held.note(root, process, None, kojast::PROTOCOL)));
-    let said = match own.answers(&Client::new(folder, TO_FIND).root(root), process) {
+    let client = Client::new(folder, TO_FIND).root(root);
+    let said = match own.answers(&client, process, places.to_serve) {
         Ok(said) => said,
         Err(why) => {
-            stopper.stop();
+            stopper.let_go();
             drop(own);
             // Dropped: the error. An entry of an engine that has ended names none.
             drop(record.map(|record| started::hold(record)?.forget_ended()));
             // Another may have taken the folder in this moment: then that one is asked, if
             // somebody can know whose it is.
-            let (found, served, ours) = look_for(root, folder, places);
+            let (found, served, ours) = look_for(start, folder, places, stopper, waits)?;
             return match (what_to_do(found, !ours.is_empty(), start.connect), served) {
                 (Then::Use, Some(served)) if record.is_some() => Ok(use_one(served, ours, stopper)),
                 (_, Some(_)) => Err(TAKEN.into()),

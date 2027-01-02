@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use kojast::{Answered, Client, Report};
 
-use super::PATIENCE;
 use super::look::OF_ANOTHER;
 use super::stopper::{Held, Stopper};
 use crate::format;
@@ -28,6 +27,11 @@ const ELEVATED: &str = "an engine that runs as administrator";
 
 /// How long the window waits before it looks again for an engine that it has just started.
 pub(super) const LOOK_AGAIN: Duration = Duration::from_millis(20);
+
+/// What is said of an engine that was started and has not answered in its time.
+pub(super) fn no_answer(why: &str) -> String {
+    format!("The engine was started and does not answer: {why}.")
+}
 
 /// An engine of the window's own.
 pub struct Own {
@@ -108,11 +112,16 @@ impl Own {
         }
     }
 
-    /// Waits until this engine, which is the process with the number `id`, answers `client`.
+    /// Waits until this engine, the process with the number `id`, answers `client`, `most` long.
     /// Only an answer that names this process is its own. The error is for a person: that it
     /// ended, that it is of another version of the protocol, or that it does not answer.
-    pub(super) fn answers(&self, client: &Client, id: u32) -> Result<Answered<Report>, String> {
-        let until = Instant::now() + PATIENCE;
+    pub(super) fn answers(
+        &self,
+        client: &Client,
+        id: u32,
+        most: Duration,
+    ) -> Result<Answered<Report>, String> {
+        let until = Instant::now() + most;
         loop {
             let why = match client.status(1).and_then(|said| Ok((said.read()?, said))) {
                 Ok((report, said)) if report.process() == Some(id) => return Ok(said),
@@ -131,9 +140,7 @@ impl Own {
                 return Err(format!("The engine is of another version: {why}. {build}."));
             }
             if Instant::now() >= until {
-                return Err(format!(
-                    "The engine was started and does not answer: {why}."
-                ));
+                return Err(no_answer(&why));
             }
             thread::sleep(LOOK_AGAIN);
         }
@@ -164,7 +171,7 @@ impl Own {
 impl Drop for Own {
     fn drop(&mut self) {
         if !self.stays {
-            self.stopper.stop();
+            self.stopper.end();
         }
         // One that stays is waited for only if it ends: else it goes on without the window.
         if self.has_ended() || self.stopper.is_told() {
