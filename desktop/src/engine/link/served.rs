@@ -17,7 +17,7 @@ pub struct Served {
     client: Client,
     /// The root as it was asked for, to name it.
     root: PathBuf,
-    /// Its process, if it is Kojast's own: of any other its number is not known.
+    /// Its process, if it is Kojast's own: what any other uses is not shown.
     pub(super) probe: Option<Probe>,
     /// It is a child of this window.
     pub(super) own: Option<Own>,

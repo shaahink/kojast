@@ -42,6 +42,10 @@ fn an_engine_that_answers_is_used_and_where_there_is_none_one_is_started() {
         for connect in [Connect::Auto, Connect::Running] {
             assert_eq!(what_to_do(Found::Answers, is_ours, connect), Then::Use);
         }
+        // One of its own: none that somebody else started, and that one is not ended.
+        let then = what_to_do(Found::Answers, is_ours, Connect::Own);
+        let refuses = Then::Refuse(TAKEN.into());
+        assert_eq!(then, if is_ours { Then::Use } else { refuses });
         // One of ours that runs and serves nobody is of no use, and not left behind.
         let none = Found::None("none".into());
         assert_eq!(
@@ -323,8 +327,21 @@ impl Place {
         Ok(Window { connected, stopper })
     }
 
+    /// Starts an engine that is not Kojast's own. The number of its process, once it answers.
+    fn serves_for_somebody_else(&self) -> Result<u32, Box<dyn std::error::Error>> {
+        let mut theirs = Command::new(Self::program()?);
+        theirs.args(["watch", "--root"]).arg(&self.root);
+        let theirs = theirs.arg("--serve").stdin(Stdio::null()).spawn()?;
+        self.saw(theirs.id())?;
+        let until = Instant::now() + PATIENCE;
+        while self.client().status(1).is_err() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(theirs.id())
+    }
+
     fn noted(&self) -> Option<Process> {
-        started::living(&self.record, &self.root)
+        started::living(&self.record, &self.root).into_iter().next()
     }
 
     fn client(&self) -> Client {
@@ -465,14 +482,7 @@ fn an_engine_that_ends_with_its_window_is_noted_before_its_first_answer() -> Tes
 #[cfg(any(windows, target_os = "linux"))]
 fn an_engine_that_is_not_the_noted_process_is_not_called_kojasts_own() -> TestResult {
     let place = Place::new("not-the-noted")?;
-    let mut theirs = Command::new(Place::program()?);
-    theirs.args(["watch", "--root"]).arg(&place.root);
-    let theirs = theirs.arg("--serve").stdin(Stdio::null()).spawn()?;
-    place.saw(theirs.id())?;
-    let until = Instant::now() + PATIENCE;
-    while place.client().status(1).is_err() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let theirs = place.serves_for_somebody_else()?;
     let (ours, _input) = waits()?;
     started::note(
         &place.record,
@@ -483,7 +493,7 @@ fn an_engine_that_is_not_the_noted_process_is_not_called_kojasts_own() -> TestRe
     )?;
 
     let mut window = place.window(Connect::Auto)?;
-    assert_eq!(window.asks()?, Some(theirs.id()));
+    assert_eq!(window.asks()?, Some(theirs));
     assert_eq!(window.connected.engine.whose, Whose::Served);
     assert!(!window.stopper.stop(), "there is one that Quit would end");
     Ok(())
@@ -575,5 +585,221 @@ fn an_engine_without_a_process_number_keeps_its_entry_in_the_record() -> TestRes
         let whose = window.connected.engine.whose.clone();
         assert!(!matches!(whose, Whose::Own { .. }), "{whose:?}");
     }
+    Ok(())
+}
+
+/// It is neither used nor ended, and the page says what can be done; with a record that does
+/// not name it, and where there is no record, as for a second script.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_start_with_its_own_engine_has_none_beside_one_that_is_not_kojasts() -> TestResult {
+    let mut place = Place::new("not-kojasts")?;
+    let theirs = place.serves_for_somebody_else()?;
+    for record in [Some(place.record.clone()), None] {
+        place.places.record = record;
+        let why = place.window(Connect::Own).err().ok_or("it has an engine")?;
+        assert_eq!(why, TAKEN);
+        let report = place.client().status(1)?.read()?;
+        assert_eq!(report.process(), Some(theirs));
+    }
+    Ok(())
+}
+
+/// Two scripts, say: nobody could know the engine of the first as Kojast's own.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn of_two_windows_without_a_record_the_second_has_no_engine() -> TestResult {
+    for connect in [Connect::Own, Connect::Auto] {
+        let mut place = Place::new(&format!("no-record-{connect:?}"))?;
+        place.places.record = None;
+        let mut first = place.window(Connect::Own)?;
+        let of_first = first.asks()?;
+        // As one that found none at its first look, since both began at once.
+        let start = Start {
+            root: place.root.clone(),
+            program: Place::program()?,
+            connect,
+        };
+        let folder = place.folder.0.join("s");
+        let second = start_one(&start, &folder, &place.places, &Stopper::default(), None);
+        assert_eq!(second.err().as_deref(), Some(TAKEN), "{connect:?}");
+        assert_eq!(first.asks()?, of_first, "{connect:?}");
+    }
+    Ok(())
+}
+
+/// The folder was taken, so the start fails. What the record has of another process stays.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_start_that_failed_takes_only_its_own_entry_away() -> TestResult {
+    let place = Place::new("only-its-own")?;
+    place.serves_for_somebody_else()?;
+    let (other, _input) = waits()?;
+    started::note(
+        &place.record,
+        &place.root,
+        other.id(),
+        None,
+        kojast::PROTOCOL,
+    )?;
+    let start = Start {
+        root: place.root.clone(),
+        program: Place::program()?,
+        connect: Connect::Own,
+    };
+    let folder = place.folder.0.join("s");
+    let failed = start_one(&start, &folder, &place.places, &Stopper::default(), None);
+    assert!(failed.is_err());
+    let noted: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(&place.record)?)?;
+    let noted: Vec<_> = noted.iter().map(|one| one["process"].as_u64()).collect();
+    assert_eq!(noted, [Some(u64::from(other.id()))]);
+    Ok(())
+}
+
+/// An engine is in the record before it serves, so another window can find it there and nobody
+/// that answers. It is then on its way, and is not ended.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_on_its_way_in_another_window_is_waited_for() -> TestResult {
+    let place = Place::new("on-its-way")?;
+    let waits = place.folder.0.join("waits");
+    std::fs::write(&waits, "")?;
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| place.window(Connect::Auto));
+        let until = Instant::now() + PATIENCE / 2;
+        while place.noted().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let second = scope.spawn(|| place.window(Connect::Auto));
+        // For the second to look. If it is later than this, it sees less and is right too.
+        std::thread::sleep(Duration::from_millis(300));
+        let served = std::fs::remove_file(&waits);
+        served.map(|()| (first.join(), second.join()))
+    })?;
+    let mut first = first.map_err(|_| "the first went down")??;
+    let mut second = second.map_err(|_| "the second went down")??;
+    assert_eq!(first.asks()?, second.asks()?);
+    assert!(matches!(first.connected.engine.whose, Whose::Own { .. }));
+    assert!(matches!(
+        second.connected.engine.whose,
+        Whose::Earlier { .. }
+    ));
+    Ok(())
+}
+
+/// An engine can answer before the window that started it has written it down. That window
+/// holds the record until then, and who finds the engine meanwhile waits for it.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_answers_before_it_is_noted_is_known_as_kojasts_own() -> TestResult {
+    let place = Place::new("before-its-note")?;
+    let held = started::hold(&place.record)?;
+    let process = place.serves_for_somebody_else()?;
+    let (noted, window) = std::thread::scope(|scope| {
+        let window = scope.spawn(|| place.window(Connect::Own));
+        // For the window to look. If it is later than this, it sees more and is right too.
+        std::thread::sleep(Duration::from_millis(300));
+        let noted = held.note(&place.root, process, None, kojast::PROTOCOL);
+        drop(held);
+        (noted, window.join())
+    });
+    noted?;
+    let window = window.map_err(|_| "the start went down")??;
+    assert_eq!(window.connected.engine.whose, Whose::Earlier { process });
+    Ok(())
+}
+
+/// Issue 191, point 1. Each writer reads the record, adds its engine and writes it whole.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn two_that_note_an_engine_at_once_are_both_in_the_record() -> TestResult {
+    let place = Place::new("two-writers")?;
+    let (one, _input) = waits()?;
+    let (other, _other_input) = waits()?;
+    place.saw(one.id())?;
+    place.saw(other.id())?;
+    let roots = [place.folder.0.join("one"), place.folder.0.join("other")];
+    for round in 0..50 {
+        // Dropped: the error that there is none yet.
+        drop(std::fs::remove_file(&place.record));
+        let at_once = std::sync::Barrier::new(2);
+        let note = |root: &Path, id: u32| {
+            at_once.wait();
+            started::note(&place.record, root, id, None, kojast::PROTOCOL)
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| note(&roots[0], one.id()));
+            let second = note(&roots[1], other.id());
+            (first.join(), second)
+        });
+        first.map_err(|_| "a writer went down")??;
+        second?;
+        let noted = started::all_living(&place.record);
+        assert_eq!(noted.len(), 2, "round {round}: {noted:?}");
+    }
+    Ok(())
+}
+
+/// The lock of the record goes with the process that holds it, however that ends. While it
+/// lives a writer gives up after a while: a start does not wait for ever.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_lock_whose_holder_was_ended_stops_nobody() -> TestResult {
+    use std::io::{BufRead, BufReader};
+
+    let place = Place::new("dead-holder")?;
+    let (engine, _input) = waits()?;
+    let note = || {
+        started::note(
+            &place.record,
+            &place.root,
+            engine.id(),
+            None,
+            kojast::PROTOCOL,
+        )
+    };
+    let mut holder = Command::new(Place::program()?);
+    holder
+        .arg("holds")
+        .arg(place.folder.0.join("engines.json.lock"));
+    let mut holder = holder.stdout(Stdio::piped()).spawn()?;
+    place.saw(holder.id())?;
+    let mut line = String::new();
+    let says = holder.stdout.take().ok_or("no output")?;
+    BufReader::new(says).read_line(&mut line)?;
+    assert_eq!(line.trim(), "held");
+    let held = note().err().map(|e| e.kind());
+    holder.kill()?;
+    holder.wait()?;
+    assert_eq!(held, Some(std::io::ErrorKind::TimedOut));
+    note()?;
+    assert_eq!(place.noted().map(|one| one.id), Some(engine.id()));
+    Ok(())
+}
+
+/// "Start the engine again", in a window that uses one that was there: that one is ended, and
+/// the window has a new one of its own.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn started_again_by_hand_an_engine_that_was_there_is_replaced() -> TestResult {
+    let place = Place::new("by-hand")?;
+    place.window(Connect::Auto)?.end_from_outside();
+    let left = place.noted().ok_or("it is not noted")?;
+    let uses = place.window(Connect::Own)?;
+    let start = Start {
+        root: place.root.clone(),
+        program: Place::program()?,
+        connect: Connect::Own,
+    };
+    drop(uses.connected);
+    let mut again = super::connect(&start, &place.places, &uses.stopper)?;
+    let Whose::Own { process, .. } = again.engine.whose else {
+        unreachable!("{:?}", again.engine.whose);
+    };
+    place.saw(process)?;
+    assert!(!left.lives(), "the one before goes on");
+    let report = again.link.status(1).map_err(|lost| format!("{lost:?}"))?;
+    assert_eq!(report.holds.process(), Some(process));
     Ok(())
 }

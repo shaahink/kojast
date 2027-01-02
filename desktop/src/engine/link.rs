@@ -3,13 +3,15 @@
 //!
 //! - **An engine that this window started:** `kojast watch --root DIR --serve` as a child
 //!   (`own.rs`). It serves others too and goes on without its window; `started.rs` has the
-//!   record by which a later window knows it. With `--connect own`, or with no place for that
+//!   record by which another window knows it. With `--connect own`, or with no place for that
 //!   record, the window ends it when it closes.
 //! - **An engine that was there.**
 //!
 //! How the window chooses between them is in [`what_to_do`]. Kojast ends only an engine
-//! that it started.
+//! that it started. Whose an engine is, is told by the number of its process, which it names
+//! itself: it is Kojast's own if the record has a living process with that number.
 
+mod look;
 mod own;
 mod served;
 mod started;
@@ -18,7 +20,9 @@ mod stopper;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kojast::{Client, Question, Reply, Report, Why};
+use kojast::{Client, Question, Reply, Report};
+use look::look_for;
+pub use look::served_roots;
 use own::Own;
 pub use served::Served;
 use stopper::Held;
@@ -102,7 +106,7 @@ pub enum Whose {
         /// It goes on without the window.
         stays: bool,
     },
-    /// Kojast's own: an earlier window started it.
+    /// Kojast's own: another window started it, which may have ended.
     Earlier {
         /// The number of its process.
         process: u32,
@@ -183,11 +187,19 @@ enum Then {
     Refuse(String),
 }
 
-/// What is done with what was `found`, if the window may use an engine that serves.
-/// `is_ours`: Kojast started the one that is there.
+/// Why there is no engine beside one that serves the folder and that the window may not use.
+const TAKEN: &str = "An engine already serves this folder, and Kojast has no note that it \
+    started it: this window neither uses it nor ends it, and no second one can serve the folder. \
+    End it where it was started, with Ctrl+C there or by closing the window that it belongs to, \
+    and start again; or start with --connect auto, which uses it.";
+
+/// What is done with what was `found`. `is_ours`: Kojast started the one that is there. To
+/// have an engine of its own, a window uses one that is Kojast's own as well: to end it could
+/// take it from a window that uses it.
 fn what_to_do(found: Found, is_ours: bool, connect: Connect) -> Then {
     let starts = |ends_other, note| Then::Start { ends_other, note };
     match (found, is_ours) {
+        (Found::Answers, false) if connect == Connect::Own => Then::Refuse(TAKEN.into()),
         (Found::Answers, _) => Then::Use,
         (Found::OfAnother(why) | Found::Silent(why) | Found::None(why), _)
             if connect == Connect::Running =>
@@ -209,8 +221,9 @@ fn what_to_do(found: Found, is_ours: bool, connect: Connect) -> Then {
 
 /// Finds or starts the engine for `start`. The error is for a person.
 ///
-/// With [`Connect::Auto`] an engine that already serves the root is used, since a second
-/// one would hold the whole index a second time; if none does, one is started that stays.
+/// An engine that already serves the root is used, since a second one cannot serve it: any
+/// with [`Connect::Auto`], and with [`Connect::Own`] one of Kojast's own. If none does, one is
+/// started, which with [`Connect::Auto`] stays.
 /// `stopper` is given the engine if it is Kojast's own.
 pub fn connect(start: &Start, places: &Places, stopper: &Stopper) -> Result<Connected, String> {
     stopper.let_go();
@@ -225,19 +238,14 @@ pub fn connect(start: &Start, places: &Places, stopper: &Stopper) -> Result<Conn
     let folder = folder.map_err(|why| {
         format!("An engine is asked through a folder of your own, and there is none: {why}.")
     })?;
-    if start.connect == Connect::Own {
-        return start_one(start, folder, places, stopper, None);
-    }
-    let ours = places.record.as_ref();
-    let ours = ours.and_then(|record| started::living(record, root));
-    let (found, served) = look(root, folder);
-    match (what_to_do(found, ours.is_some(), start.connect), served) {
+    let (found, served, ours) = look_for(root, folder, places);
+    match (what_to_do(found, !ours.is_empty(), start.connect), served) {
         (Then::Use, Some(served)) => Ok(use_one(served, ours, stopper)),
         // Not so: what answers was found.
         (Then::Use, None) => Err("the engine was there and is not".into()),
         (Then::Refuse(why), _) => Err(why),
         (Then::Start { ends_other, note }, _) => {
-            if let (true, Some(process)) = (ends_other, ours) {
+            for process in ours.into_iter().filter(|_| ends_other) {
                 stopper.hold(Held::Earlier(process), true);
                 stopper.let_go();
             }
@@ -246,14 +254,14 @@ pub fn connect(start: &Start, places: &Places, stopper: &Stopper) -> Result<Conn
     }
 }
 
-/// An engine that answers, as the window uses it. `ours` is its process, if Kojast started
+/// An engine that answers, as the window uses it. `ours` has its process, if Kojast started
 /// it: then it can be ended.
 fn use_one(
     (mut served, mut engine): (Served, Engine),
-    ours: Option<Process>,
+    ours: Vec<Process>,
     stopper: &Stopper,
 ) -> Connected {
-    if let Some(process) = ours {
+    if let Some(process) = ours.into_iter().next() {
         engine.whose = Whose::Earlier {
             process: process.id,
         };
@@ -267,8 +275,9 @@ fn use_one(
     }
 }
 
-/// Starts an engine, and notes it in the record if there is one. It stays unless the window
-/// is to have one of its own, or nobody could know it later.
+/// Starts an engine, and notes it in the record if there is one: at once, since the window can
+/// be ended from outside before it answers, and again with its version. It stays unless the
+/// window is to have one of its own, or nobody could know it later.
 fn start_one(
     start: &Start,
     folder: &Path,
@@ -278,29 +287,38 @@ fn start_one(
 ) -> Result<Connected, String> {
     let (root, program) = (&start.root, &start.program);
     let stays = start.connect != Connect::Own && places.record.is_some();
+    let record = places.record.as_deref();
+    // Dropped, here and for the note: the error. It is noted again below, and said if that
+    // fails too. Held from before the start, so that whoever finds the engine finds its note.
+    let held = record.and_then(|record| started::hold(record).ok());
     let (own, process, probe) = Own::start(program, root, stopper, stays)?;
+    drop(held.map(|held| held.note(root, process, None, kojast::PROTOCOL)));
     let said = match own.answers(&Client::new(folder, TO_FIND).root(root), process) {
         Ok(said) => said,
         Err(why) => {
             stopper.stop();
             drop(own);
-            // Another may have taken the folder in this moment: then that one is asked.
-            return match look(root, folder).1 {
-                Some(served) if stays => Ok(use_one(served, None, stopper)),
-                _ => Err(why),
+            // Dropped: the error. An entry of an engine that has ended names none.
+            drop(record.map(|record| started::hold(record)?.forget_ended()));
+            // Another may have taken the folder in this moment: then that one is asked, if
+            // somebody can know whose it is.
+            let (found, served, ours) = look_for(root, folder, places);
+            return match (what_to_do(found, !ours.is_empty(), start.connect), served) {
+                (Then::Use, Some(served)) if record.is_some() => Ok(use_one(served, ours, stopper)),
+                (_, Some(_)) => Err(TAKEN.into()),
+                (_, None) => Err(why),
             };
         }
     };
     let hello = said.engine();
     let version = hello.version().map(String::from);
-    if let Some(record) = &places.record {
-        let noted = started::note(record, root, process, version.clone(), hello.protocol());
-        if let Err(e) = noted {
-            note = Some(format!(
-                "The engine could not be noted as Kojast's own ({e}): a later window will not \
-                 end it."
-            ));
-        }
+    let noted = record.map_or(Ok(()), |record| {
+        started::note(record, root, process, version.clone(), hello.protocol())
+    });
+    if let Err(e) = noted {
+        note = Some(format!(
+            "The engine could not be noted as Kojast's own ({e}): a later window will not end it."
+        ));
     }
     // By the root on the disk a question finds the engine without asking the disk.
     let mut served = Served::new(folder, hello.resolved(), PATIENCE);
@@ -319,61 +337,6 @@ fn start_one(
             protocol: Some(hello.protocol()),
         },
     })
-}
-
-/// What the library says of an engine whose protocol is not this program's
-/// (`Version::refused` in `client/reach.rs` of `kojast`): it has no kind of its own for it.
-const OF_ANOTHER: &str = " of the protocol and ";
-
-/// Looks for an engine that serves `root`, by a question for its status: its first line names
-/// the version of its program and of its protocol.
-fn look(root: &Path, folder: &Path) -> (Found, Option<(Served, Engine)>) {
-    let quoted = format::quoted(root);
-    let hello = match Client::new(folder, TO_FIND).root(root).status(1) {
-        Ok(said) => Some(said.engine().clone()),
-        Err(unanswered) => {
-            let found = match unanswered.why() {
-                // It answers, which is what was asked.
-                Why::Refused(_) => None,
-                Why::NoEngine { .. } => Some(Found::None(format!(
-                    "No engine serves {quoted}. Start one with: kojast watch --root DIR --serve"
-                ))),
-                why if why.to_string().contains(OF_ANOTHER) => Some(Found::OfAnother(format!(
-                    "An engine of another version serves {quoted}: {why}."
-                ))),
-                why => Some(Found::Silent(format!(
-                    "An engine serves {quoted} and could not be asked: {why}."
-                ))),
-            };
-            if let Some(found) = found {
-                return (found, None);
-            }
-            None
-        }
-    };
-    let engine = Engine {
-        root: std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()),
-        whose: Whose::Served,
-        note: None,
-        protocol: hello.as_ref().map(|hello| hello.protocol()),
-        version: hello.and_then(|hello| Some(hello.version()?.to_string())),
-    };
-    let served = Served::new(folder, root, PATIENCE);
-    (Found::Answers, Some((served, engine)))
-}
-
-/// The folders that engines of this user serve now.
-pub fn served_roots(places: &Places) -> Vec<PathBuf> {
-    let Ok(folder) = &places.service else {
-        return Vec::new();
-    };
-    // Of a folder that no engine serves, the one the engines are noted in, the library
-    // says which others are served.
-    let asked = Client::new(folder, TO_FIND).root(folder).status(1);
-    match asked.as_ref().map_err(|unanswered| unanswered.why()) {
-        Err(Why::NoEngine { served, .. } | Why::WhichRoot(served)) => served.clone(),
-        Ok(_) | Err(_) => Vec::new(),
-    }
 }
 
 #[cfg(test)]

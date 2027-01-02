@@ -5,6 +5,8 @@
 //! - It serves in the folder `s` beside DIR, and not where the engines of this user are.
 //! - While there is a file `waits` beside DIR it does not serve yet.
 //! - It ends by itself after [`LIFE`], so that a test that is cut short leaves none behind.
+//!
+//! With `holds FILE` it is no engine: it locks FILE, says so in a line, and waits for its end.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -19,8 +21,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::thread::sleep(LIFE);
         std::process::exit(3);
     });
-    let root = std::env::args_os().nth(3).ok_or("no folder is named")?;
-    let root = PathBuf::from(root);
+    let words: Vec<_> = std::env::args_os().collect();
+    if let [_, holds, file] = words.as_slice()
+        && holds == "holds"
+    {
+        let held = std::fs::File::create(file)?;
+        held.lock()?;
+        println!("held");
+        std::thread::sleep(LIFE);
+    }
+    let root = PathBuf::from(words.get(3).ok_or("no folder is named")?);
     let above = root.parent().ok_or("nothing is above the folder")?;
     while above.join("waits").try_exists()? && began.elapsed() < LIFE {
         std::thread::sleep(Duration::from_millis(10));
