@@ -54,3 +54,8 @@ pub use watch::{watch, watch_and_serve};
 #[cfg(doctest)]
 #[doc = include_str!("../tests/closed.md")]
 struct Closed;
+
+/// What a question can say by its methods; read by `cargo test` alone.
+#[cfg(doctest)]
+#[doc = include_str!("../tests/question.md")]
+struct Asked;

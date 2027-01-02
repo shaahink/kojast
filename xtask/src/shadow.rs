@@ -307,6 +307,10 @@ mod tests {
             "*.git",
             "folder: e",
             "file: ext:js;tx;TOML",
+            // Joined: with a folder, and with another of the same form.
+            "\"/Tmp/A\" ext:txt;rs",
+            "audio: *.mp3",
+            "folder: *.git",
         ] {
             for sort in ["path", "size"] {
                 for view in ["all", "tidy"] {

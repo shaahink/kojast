@@ -5,7 +5,7 @@ use std::fs;
 use kojast::Kind;
 use serde_json::{Value, json};
 
-use super::{Item, Tree, write_file};
+use super::{Item, Tree, assert_rows, write_file};
 use crate::{Fallible, TestResult};
 
 fn tree() -> Fallible<Tree> {
@@ -148,7 +148,7 @@ fn audio_and_its_kin_find_the_files_of_their_table() -> TestResult {
     let known: [(&str, &[&str]); 6] = [
         ("audio:", &["flac", "mp3"]),
         ("zip:", &["zip"]),
-        ("doc:", &["docx"]),
+        ("doc:", &["docx", "txt", "htm", "html"]),
         ("exe:", &["exe"]),
         ("image:", &["png"]),
         ("video:", &["mp4"]),
@@ -171,5 +171,173 @@ fn audio_and_its_kin_find_the_files_of_their_table() -> TestResult {
     }
     let is_row = |item: &Item| ends_in(item, &["mp3", "flac"]) && item.name().contains("g.f");
     tree.assert_finds("audio: g.f", is_row)?;
+    Ok(())
+}
+
+/// A tree for what two terms find together: names of two dots, and files of two tables.
+fn mixed() -> Fallible<Tree> {
+    Tree::on_the_disk(|root| {
+        for file in [
+            "a.b.rs",
+            "main.rs",
+            "backup.tar.gz",
+            "notes.gz",
+            "tar.gz",
+            "media/Song.MP3",
+            "media/song.flac",
+            "media/film.mp4",
+            "src.rs/inside.txt",
+        ] {
+            write_file(&root.join(file), 1, 1_000_000_000)?;
+        }
+        Ok(())
+    })
+}
+
+/// Each part narrows the rest, a second of the same form too. `read` has the endings that are
+/// left, and what `*.` asked for beside them.
+#[test]
+fn a_second_term_of_endings_or_of_a_kind_narrows_the_first() -> TestResult {
+    let tree = mixed()?;
+    for (one, other, endings, read) in [
+        (
+            "audio:",
+            "*.mp3",
+            &["mp3"][..],
+            json!({ "endings": ["mp3"], "name_ends": ".mp3" }),
+        ),
+        (
+            "zip:",
+            "*.tar.gz",
+            &["tar.gz"],
+            json!({ "endings": ["tar.gz"], "name_ends": ".tar.gz" }),
+        ),
+        (
+            "ext:rs",
+            "*.rs",
+            &["rs"],
+            json!({ "endings": ["rs"], "name_ends": ".rs" }),
+        ),
+        (
+            "ext:gz",
+            "ext:tar.gz",
+            &["tar.gz"],
+            json!({ "endings": ["tar.gz"] }),
+        ),
+        (
+            "ext:mp3;flac",
+            "ext:flac;rs",
+            &["flac"],
+            json!({ "endings": ["flac"] }),
+        ),
+        (
+            "audio:",
+            "ext:mp3;mp4",
+            &["mp3"],
+            json!({ "endings": ["mp3"] }),
+        ),
+        ("ext:rs", "ext:.RS", &["rs"], json!({ "endings": ["rs"] })),
+    ] {
+        for text in [format!("{one} {other}"), format!("{other} {one}")] {
+            let found = tree.assert_finds(&text, |item| ends_in(item, endings))?;
+            assert_eq!(found, read, "{text}");
+        }
+    }
+    let is_row = |item: &Item| item.name().ends_with(".b.rs");
+    let read = tree.assert_finds("*.rs *.b.rs", is_row)?;
+    assert_eq!(read, json!({ "name_ends": ".b.rs" }));
+    for (text, kind, word) in [
+        ("file: file:", Kind::File, "file"),
+        ("folder: folder:", Kind::Folder, "folder"),
+    ] {
+        let read = tree.assert_finds(text, |item| item.kind == kind)?;
+        assert_eq!(read, json!({ "kind": word }), "{text}");
+    }
+    Ok(())
+}
+
+/// Terms that leave nothing are no mistake of the text, so they are answered. `read` says that no
+/// entry of any index fits, and has of the parts only those that do not exclude each other.
+#[test]
+fn terms_that_exclude_each_other_find_nothing_and_read_says_so() -> TestResult {
+    let tree = mixed()?;
+    for (one, other, read) in [
+        ("ext:mp3", "ext:flac", json!({ "nothing_fits": true })),
+        ("audio:", "video:", json!({ "nothing_fits": true })),
+        ("*.mp3", "*.flac", json!({ "nothing_fits": true })),
+        ("file:", "folder:", json!({ "nothing_fits": true })),
+        (
+            "audio:",
+            "*.rs",
+            json!({ "nothing_fits": true, "name_ends": ".rs" }),
+        ),
+        (
+            "folder:",
+            "ext:rs",
+            json!({ "nothing_fits": true, "kind": "folder", "endings": ["rs"] }),
+        ),
+    ] {
+        for text in [format!("{one} {other}"), format!("{other} {one}")] {
+            for answer in tree.answers(&text, &["--limit", "0"])? {
+                assert_rows(&text, &answer, &[], 0)?;
+                assert_eq!(answer["hidden"], 0, "{text}: {answer}");
+                assert_eq!(answer["read"], read, "{text}");
+            }
+        }
+        // Each by itself has rows, so that it is the two together that have none.
+        for text in [one, other] {
+            assert_ne!(tree.answers(text, &[])?[0]["total"], 0, "{text}");
+        }
+    }
+    let told = tree.told("song ext:mp3 ext:flac")?;
+    assert!(told.contains("nothing can match"), "{told}");
+    Ok(())
+}
+
+/// A quotation mark inside a term is a letter, and the term ends at the space. Who types
+/// `ext:"a b"` means neither the ending `"a` nor the word `b"`.
+#[test]
+fn a_quotation_mark_behind_ext_is_refused() -> TestResult {
+    let tree = mixed()?;
+    for (text, named) in [
+        ("ext:\"a b\"", "ext:\"a"),
+        ("ext:\"rs\"", "ext:\"rs\""),
+        ("song ext:mp3;\"flac\"", "ext:mp3;\"flac\""),
+    ] {
+        let error = tree.refused(text, "unsupported")?;
+        let words = error["error"].as_str().ok_or("no words")?.to_string();
+        for words in [words, tree.refused_when_saved(text)?] {
+            for part in [named, "without quotation marks"] {
+                assert!(words.contains(part), "{text}: {words}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_empty_ending_in_a_list_is_refused_as_such() -> TestResult {
+    let tree = mixed()?;
+    for text in ["ext:rs;", "ext:;rs", "ext:rs;;c"] {
+        let error = tree.refused(text, "unsupported")?;
+        let words = error["error"].as_str().ok_or("no words")?;
+        for part in [text, "an ending of the list is empty"] {
+            assert!(words.contains(part), "{text}: {words}");
+        }
+    }
+    Ok(())
+}
+
+/// Green before and after: what a terminal acts on is escaped in an ending as in a word.
+#[test]
+fn a_letter_that_a_terminal_acts_on_is_escaped_in_an_ending() -> TestResult {
+    let tree = mixed()?;
+    for text in ["ext:r\u{1b}[31m", "*.r\u{1b}[31m"] {
+        let told = tree.told(text)?;
+        assert!(
+            told.contains(r"r\u{1b}[31m") && !told.contains('\u{1b}'),
+            "{told:?}"
+        );
+    }
     Ok(())
 }

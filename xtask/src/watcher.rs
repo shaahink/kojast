@@ -506,6 +506,8 @@ mod tests {
             let said = misread(&answer(wrong.clone()));
             assert!(said.is_some_and(|said| said.contains(why)), "{wrong}");
         }
+        let nothing = answer(serde_json::json!({"nothing_fits": true}));
+        assert!(misread(&nothing).is_some_and(|said| said.contains("nothing")));
         let folder = serde_json::json!({
             "read": {"endings": ["rs"]}, "results": [{"path": "a.rs", "kind": "folder"}],
         });
