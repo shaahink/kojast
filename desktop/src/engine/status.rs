@@ -8,7 +8,7 @@ use super::{News, Refusal, Seen};
 use crate::pace::Attention;
 use crate::process::Probe;
 
-impl<C: FnMut(&Start) -> Result<Connected, String>> Worker<C> {
+impl<C: Fn(&Start, &dyn Fn()) -> Result<Connected, String>> Worker<C> {
     /// Asks for the status and tells it. The error is that the engine is gone.
     pub(super) fn status(
         &self,

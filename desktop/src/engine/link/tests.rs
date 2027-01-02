@@ -46,12 +46,11 @@ fn an_engine_that_answers_is_used_and_where_there_is_none_one_is_started() {
         let then = what_to_do(Found::Answers, is_ours, Connect::Own);
         let refuses = Then::Refuse(TAKEN.into());
         assert_eq!(then, if is_ours { Then::Use } else { refuses });
-        // One of ours that runs and serves nobody is of no use, and not left behind.
         let none = Found::None("none".into());
         assert_eq!(
             what_to_do(none.clone(), is_ours, Connect::Auto),
             Then::Start {
-                ends_other: is_ours,
+                ends_other: false,
                 note: None
             }
         );
@@ -87,6 +86,7 @@ fn without_a_folder_to_serve_in_no_engine_is_started_and_the_page_says_why() {
     let places = Places {
         service: Err("LOCALAPPDATA does not name this user's folder".into()),
         record: None,
+        to_serve: TO_SERVE,
     };
     for connect in [Connect::Auto, Connect::Own, Connect::Running] {
         let start = Start {
@@ -94,7 +94,7 @@ fn without_a_folder_to_serve_in_no_engine_is_started_and_the_page_says_why() {
             program: "no-such-program".into(),
             connect,
         };
-        let why = super::connect(&start, &places, &Stopper::default()).err();
+        let why = super::connect(&start, &places, &Stopper::default(), &|| {}).err();
         let why = why.unwrap_or_default();
         assert!(why.contains("LOCALAPPDATA does not name"), "{why}");
         assert!(!why.contains("no-such-program"), "{why}");
@@ -243,6 +243,8 @@ struct Place {
     record: PathBuf,
     /// Every process that the test knows of.
     seen: std::sync::Mutex<Vec<Process>>,
+    /// A window of it has said that it waits for another's engine.
+    waited: std::sync::atomic::AtomicBool,
     folder: Folder,
 }
 
@@ -283,12 +285,14 @@ impl Place {
         let places = Places {
             service: Ok(folder.0.join("s")),
             record: Some(record.clone()),
+            to_serve: TO_SERVE,
         };
         Ok(Place {
             root,
             places,
             record,
             seen: Default::default(),
+            waited: Default::default(),
             folder,
         })
     }
@@ -314,13 +318,18 @@ impl Place {
 
     /// A start of the window.
     fn window(&self, connect: Connect) -> Result<Window, String> {
+        self.window_with(connect, Stopper::default())
+    }
+
+    /// The same, whose engine is held where the test can reach it.
+    fn window_with(&self, connect: Connect, stopper: Stopper) -> Result<Window, String> {
         let start = Start {
             root: self.root.clone(),
             program: Self::program()?,
             connect,
         };
-        let stopper = Stopper::default();
-        let connected = super::connect(&start, &self.places, &stopper)?;
+        let waits = || self.waited.store(true, std::sync::atomic::Ordering::SeqCst);
+        let connected = super::connect(&start, &self.places, &stopper, &waits)?;
         if let Whose::Own { process, .. } = connected.engine.whose {
             self.saw(process)?;
         }
@@ -555,7 +564,7 @@ fn an_answer_without_a_process_number_is_not_taken_for_the_childs() -> TestResul
     let stopper = Stopper::default();
     let (own, process, _) = Own::start(&Place::program()?, &place.root, &stopper, false)?;
     place.saw(process)?;
-    let said = own.answers(&place.client(), process);
+    let said = own.answers(&place.client(), process, TO_SERVE);
     assert!(said.is_err(), "another engine was taken for the child");
     Ok(())
 }
@@ -621,7 +630,14 @@ fn of_two_windows_without_a_record_the_second_has_no_engine() -> TestResult {
             connect,
         };
         let folder = place.folder.0.join("s");
-        let second = start_one(&start, &folder, &place.places, &Stopper::default(), None);
+        let second = start_one(
+            &start,
+            &folder,
+            &place.places,
+            &Stopper::default(),
+            &|| {},
+            None,
+        );
         assert_eq!(second.err().as_deref(), Some(TAKEN), "{connect:?}");
         assert_eq!(first.asks()?, of_first, "{connect:?}");
     }
@@ -648,7 +664,14 @@ fn a_start_that_failed_takes_only_its_own_entry_away() -> TestResult {
         connect: Connect::Own,
     };
     let folder = place.folder.0.join("s");
-    let failed = start_one(&start, &folder, &place.places, &Stopper::default(), None);
+    let failed = start_one(
+        &start,
+        &folder,
+        &place.places,
+        &Stopper::default(),
+        &|| {},
+        None,
+    );
     assert!(failed.is_err());
     let noted: Vec<serde_json::Value> =
         serde_json::from_str(&std::fs::read_to_string(&place.record)?)?;
@@ -793,7 +816,7 @@ fn started_again_by_hand_an_engine_that_was_there_is_replaced() -> TestResult {
         connect: Connect::Own,
     };
     drop(uses.connected);
-    let mut again = super::connect(&start, &place.places, &uses.stopper)?;
+    let mut again = super::connect(&start, &place.places, &uses.stopper, &|| {})?;
     let Whose::Own { process, .. } = again.engine.whose else {
         unreachable!("{:?}", again.engine.whose);
     };
@@ -837,6 +860,8 @@ fn both_have_the_slow_engine(name: &str, connect: Connect, needs: Duration) -> T
     );
     assert_eq!(first.asks()?, Some(noted), "the first");
     assert_eq!(second.asks()?, Some(noted), "the second");
+    let has_said = place.waited.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(has_said, "nothing was said of the wait");
     Ok(())
 }
 
@@ -883,7 +908,14 @@ fn a_window_that_started_an_engine_and_lost_it_is_not_said_to_have_started_none(
         connect: Connect::Own,
     };
     let folder = place.folder.0.join("s");
-    let second = start_one(&start, &folder, &place.places, &Stopper::default(), None)?;
+    let second = start_one(
+        &start,
+        &folder,
+        &place.places,
+        &Stopper::default(),
+        &|| {},
+        None,
+    )?;
     assert!(matches!(second.engine.whose, Whose::Earlier { .. }));
 
     let mut sought = crate::model::Search::new("kojast".into(), Connect::Own, String::new());
@@ -896,6 +928,240 @@ fn a_window_that_started_an_engine_and_lost_it_is_not_said_to_have_started_none(
     let said = said.map_or(String::new(), |said| said.join(" "));
     for untrue in ["did not start its engine", "had already started"] {
         assert!(!said.contains(untrue), "{said}");
+    }
+    Ok(())
+}
+
+/// The one number for both, short here. An engine that never serves: the window that started
+/// it ends it then and has none; so does another that finds it in the record, and says the
+/// same. One that is to start none ends none.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_never_serves_has_the_same_time_from_every_window() -> TestResult {
+    let mut place = Place::new("never-serves")?;
+    place.places.to_serve = Duration::from_millis(700);
+    std::fs::write(place.folder.0.join("waits"), "")?;
+    let of_first = place.window(Connect::Auto).err().ok_or("it has one")?;
+    let begins = "The engine was started and does not answer: ";
+    assert!(of_first.starts_with(begins), "{of_first}");
+
+    for connect in [Connect::Running, Connect::Auto, Connect::Own] {
+        let (one, _input) = waits()?;
+        let (other, _other_input) = waits()?;
+        for left in [&one, &other] {
+            let (id, protocol) = (left.id(), kojast::PROTOCOL);
+            started::note(&place.record, &place.root, id, None, protocol)?;
+        }
+        let left = started::living(&place.record, &place.root);
+        assert_eq!(left.len(), 2, "{connect:?}");
+        let began = Instant::now();
+        let why = place.window(connect).err().ok_or("it has one")?;
+        assert_eq!(why, of_first, "{connect:?}");
+        assert!(began.elapsed() >= place.places.to_serve, "{connect:?}");
+        for process in &left {
+            assert_eq!(process.lives(), connect == Connect::Running, "{connect:?}");
+            process.end()?;
+            has_ended(process);
+        }
+    }
+    Ok(())
+}
+
+/// Another folder is chosen, or Kojast quits, while a window waits for another's engine: the
+/// thread is free at once, and nothing is ended or started.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn a_wait_for_anothers_engine_ends_when_the_window_wants_it_no_more() -> TestResult {
+    let place = Place::new("not-wanted")?;
+    let (theirs, _input) = waits()?;
+    let id = theirs.id();
+    started::note(&place.record, &place.root, id, None, kojast::PROTOCOL)?;
+    for stops in [
+        |stopper: &Stopper| _ = stopper.stop(),
+        Stopper::stop_for_good,
+    ] {
+        let stopper = Stopper::default();
+        place
+            .waited
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let (took, window) = std::thread::scope(|scope| {
+            let window = scope.spawn(|| place.window_with(Connect::Auto, stopper.clone()));
+            let until = Instant::now() + PATIENCE / 2;
+            while !place.waited.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let stopped = Instant::now();
+            stops(&stopper);
+            let window = window.join();
+            (stopped.elapsed(), window)
+        });
+        assert!(window.map_err(|_| "it went down")?.is_err());
+        assert!(took < TO_SERVE / 2, "it was waited for: {took:?}");
+        let noted = started::living(&place.record, &place.root);
+        assert_eq!(noted.iter().map(|one| one.id).collect::<Vec<_>>(), [id]);
+    }
+    Ok(())
+}
+
+/// Two entries of one folder are usual for a moment, and the one that serves can be either.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_is_known_as_kojasts_own_by_any_entry_of_its_folder() -> TestResult {
+    for serves_first in [true, false] {
+        let place = Place::new(&format!("any-entry-{serves_first}"))?;
+        let process = place.serves_for_somebody_else()?;
+        let (other, _input) = waits()?;
+        let ids = match serves_first {
+            true => [process, other.id()],
+            false => [other.id(), process],
+        };
+        for id in ids {
+            started::note(&place.record, &place.root, id, None, kojast::PROTOCOL)?;
+        }
+        let window = place.window(Connect::Own)?;
+        assert_eq!(window.connected.engine.whose, Whose::Earlier { process });
+    }
+    Ok(())
+}
+
+/// Holds the place of the engine of `place`, as one does that hangs: what it has left there
+/// when it ended is held as its own process held it.
+#[cfg(any(windows, target_os = "linux"))]
+fn holds_the_place(place: &Place) -> Result<std::fs::File, Box<dyn std::error::Error>> {
+    let in_place = std::fs::read_dir(place.folder.0.join("s"))?;
+    let file = in_place
+        .filter_map(|item| Some(item.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|ending| ending == "engine"))
+        .ok_or("the engine has left no file")?;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Others may read it and delete it, and not write it.
+        open.share_mode(5);
+    }
+    let held = open.open(file)?;
+    #[cfg(unix)]
+    held.lock()?;
+    Ok(held)
+}
+
+/// An engine of Kojast's own that holds its place and does not answer: it is ended when it has
+/// had its time, a new one is started in its place, and the panel says so.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn an_engine_that_hangs_is_ended_and_another_started_in_its_place() -> TestResult {
+    let mut place = Place::new("hangs")?;
+    place.places.to_serve = TO_FIND;
+    let real = place.window(Connect::Auto)?;
+    real.stopper.stop();
+    drop(real);
+    let held = holds_the_place(&place)?;
+    let (hangs, _input) = waits()?;
+    let id = hangs.id();
+    started::note(&place.record, &place.root, id, None, kojast::PROTOCOL)?;
+    let left = place.noted().ok_or("it is not noted")?;
+    let (has_ended, window) = std::thread::scope(|scope| {
+        let window = scope.spawn(|| place.window(Connect::Auto));
+        // Its place goes with it.
+        let until = Instant::now() + PATIENCE;
+        while left.lives() && !window.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let has_ended = !left.lives();
+        drop(held);
+        (has_ended, window.join())
+    });
+    assert!(has_ended, "it runs on");
+    let window = window.map_err(|_| "the start went down")??;
+    assert!(matches!(window.connected.engine.whose, Whose::Own { .. }));
+    let note = window.connected.engine.note.unwrap_or_default();
+    assert!(note.ends_with("it was ended."), "{note}");
+    Ok(())
+}
+
+/// Whoever holds the record and sees an engine that a window started finds its note, since
+/// that window holds the record from before the start. The window is stopped between the two
+/// by its own stopper, which waits here for a process that does not end.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn no_engine_is_seen_unnoted_while_nobody_holds_the_record() -> TestResult {
+    let place = Place::new("unnoted")?;
+    let start = Start {
+        root: place.root.clone(),
+        program: Place::program()?,
+        connect: Connect::Auto,
+    };
+    let (slow, _input) = waits()?;
+    let stopper = Stopper::default();
+    stopper.hold(Held::Child(slow), true);
+    let folder = place.folder.0.join("s");
+    let (seen, window) = std::thread::scope(|scope| {
+        let settles = scope.spawn(|| stopper.settle());
+        // For the other to take its place. If it is later, this test sees less.
+        std::thread::sleep(Duration::from_millis(100));
+        let window =
+            scope.spawn(|| start_one(&start, &folder, &place.places, &stopper, &|| {}, None));
+        let until = Instant::now() + PATIENCE;
+        while place.client().status(1).is_err() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let held = started::hold(&place.record);
+        let seen = held.map(|_held| place.noted());
+        (seen, (settles.join(), window.join()).1)
+    });
+    let window = window.map_err(|_| "the start went down")??;
+    let Whose::Own { process, .. } = window.engine.whose else {
+        unreachable!("{:?}", window.engine.whose);
+    };
+    place.saw(process)?;
+    assert_eq!(seen?.map(|one| one.id), Some(process), "it is not noted");
+    Ok(())
+}
+
+/// What is ended when the time is up is a process that the record names for this folder, by
+/// its number and its beginning: not one that the system has given the number since, not the
+/// engine of another folder, and not one that the record does not name.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn when_the_time_is_up_only_a_process_that_the_record_names_is_ended() -> TestResult {
+    let mut place = Place::new("only-the-named")?;
+    place.places.to_serve = Duration::from_millis(700);
+    let (ours, _input) = waits()?;
+    let (renumbered, _input_2) = waits()?;
+    let (of_another_folder, _input_3) = waits()?;
+    let (unnamed, _input_4) = waits()?;
+    for child in [&ours, &renumbered, &of_another_folder, &unnamed] {
+        place.saw(child.id())?;
+    }
+    let (root, other) = (&place.root, &place.folder.0);
+    for (root, child) in [
+        (root, &ours),
+        (root, &renumbered),
+        (other, &of_another_folder),
+    ] {
+        started::note(&place.record, root, child.id(), None, kojast::PROTOCOL)?;
+    }
+    let text = std::fs::read_to_string(&place.record)?;
+    let mut all: Vec<serde_json::Value> = serde_json::from_str(&text)?;
+    for one in &mut all {
+        if one["process"].as_u64() == Some(u64::from(renumbered.id())) {
+            one["began"] = "another moment".into();
+        }
+    }
+    std::fs::write(&place.record, serde_json::to_string(&all)?)?;
+
+    let why = place
+        .window(Connect::Auto)
+        .err()
+        .ok_or("it has an engine")?;
+    assert!(why.contains("was started and does not answer"), "{why}");
+    let lives = |child: &Child| Process::of(child.id()).map(|now| now.is_some_and(|p| p.lives()));
+    assert!(!lives(&ours)?, "ours goes on");
+    for child in [&renumbered, &of_another_folder, &unnamed] {
+        assert!(lives(child)?, "another was ended");
     }
     Ok(())
 }

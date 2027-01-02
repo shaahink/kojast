@@ -1180,7 +1180,7 @@ fn that_the_engine_was_not_started_by_this_window_is_said_where_one_was_wanted()
         process: 42,
         stays: false,
     };
-    let line = "This window did not start its engine";
+    let line = "another window of Kojast started";
     let said = drawn_with(Connect::Own, earlier())?;
     assert_eq!(said.matches(line).count(), 2, "{said}");
     assert!(said.contains("not scanned anew"), "{said}");
@@ -1189,4 +1189,17 @@ fn that_the_engine_was_not_started_by_this_window_is_said_where_one_was_wanted()
         assert!(!said.contains(line), "{said}");
     }
     Ok(())
+}
+
+/// While the engine is not there the page says whose is waited for.
+#[test]
+fn the_page_says_that_another_windows_engine_is_waited_for() {
+    let mut model = model();
+    model.engine.phase = Phase::Connecting;
+    let (finds, waits) = ("Finding or starting the engine for", "that another window");
+    let said = drawn(&egui::Context::default(), &model).0;
+    assert!(said.contains(finds) && !said.contains(waits), "{said}");
+    told(&mut model, News::Waits);
+    let said = drawn(&egui::Context::default(), &model).0;
+    assert!(said.contains(waits) && !said.contains(finds), "{said}");
 }
