@@ -1165,3 +1165,63 @@ fn when_the_time_is_up_only_a_process_that_the_record_names_is_ended() -> TestRe
     }
     Ok(())
 }
+
+/// The page says whose engine is waited for. Another window's ends during the wait, and this
+/// window starts its own: from then on its page speaks of no other window.
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn the_page_speaks_of_no_other_window_once_this_one_has_started_its_own_engine() -> TestResult {
+    use crate::engine::{Thread, Wish};
+    use crate::model::{Model, Phase, Search};
+    use crate::{engine, message::Message, update::update};
+
+    let place = Place::new("whose-is-waited-for")?;
+    let waits_file = place.folder.0.join("waits");
+    std::fs::write(&waits_file, "")?;
+    let (theirs, _input) = waits()?;
+    let id = theirs.id();
+    started::note(&place.record, &place.root, id, None, kojast::PROTOCOL)?;
+    let theirs = place.noted().ok_or("it is not noted")?;
+
+    let start = Start {
+        root: place.root.clone(),
+        program: Place::program()?,
+        connect: Connect::Auto,
+    };
+    let mut model = Model::new(
+        Search::new("kojast".into(), Connect::Auto, String::new()),
+        None,
+    );
+    (model.engine.phase, model.engine.start) = (Phase::Connecting, 1);
+    model.search.started = Some(start.clone());
+    let Thread { wishes, news, .. } =
+        engine::start(Box::new(|| {}), Default::default(), place.places.clone());
+    wishes.send(Wish::Start(1, start))?;
+    // What the thread has told until now, or until `is_so`.
+    let mut hears = |is_so: fn(&Model) -> bool| {
+        let until = Instant::now() + PATIENCE / 2;
+        while !is_so(&model) && Instant::now() < until {
+            if let Ok((of, one)) = news.recv_timeout(Duration::from_millis(5)) {
+                update(&mut model, Message::News(of, one), Instant::now());
+            }
+        }
+        is_so(&model)
+    };
+    let of_another = hears(|model| model.engine.is_anothers);
+    theirs.end()?;
+    let until = Instant::now() + PATIENCE / 2;
+    let is_own = |one: &Process| *one != theirs;
+    while !place.noted().as_ref().is_some_and(is_own) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let has_started = place.noted().as_ref().is_some_and(is_own);
+    // What was told before the start is there by now: there is time for it nevertheless.
+    let of_its_own = hears(|model| !model.engine.is_anothers);
+    let is_there = std::fs::remove_file(&waits_file).is_ok()
+        && hears(|model| model.engine.phase == Phase::Running);
+    assert!(of_another, "nothing was said of the other window's engine");
+    assert!(has_started, "this window started none");
+    assert!(of_its_own, "its page still speaks of another window");
+    assert!(is_there, "its engine is not there");
+    Ok(())
+}
