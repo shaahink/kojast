@@ -15,6 +15,7 @@ use crate::engine::link::Whose;
 use crate::format;
 use crate::message::Message;
 use crate::model::Model;
+use crate::says;
 
 /// Draws the panel.
 pub fn show(model: &Model, ui: &mut Ui, out: &mut Vec<Message>) {
@@ -86,6 +87,10 @@ fn engine(model: &Model, ui: &mut Ui) {
         "The engine's first answer, or the folder that was asked for.",
     );
     whose(model, &engine.whose, ui);
+    let not_ours = says::not_started_here(&model.search, &model.engine);
+    for text in not_ours.into_iter().flatten() {
+        ui.add(Label::new(RichText::new(text).weak()).wrap());
+    }
     let theirs = match &engine.version {
         Some(version) => format!("engine {}", format::plain(version)),
         None => "the engine does not say its version".to_string(),
@@ -144,16 +149,17 @@ fn whose(model: &Model, whose: &Whose, ui: &mut Ui) {
             model,
             ui,
             "Whose",
-            format!("Kojast's own, of an earlier window, process {process}"),
-            "Found on this machine's channel for the folder, and noted by an earlier window \
-             as one that it started. Quit ends it.",
+            format!("Kojast's own, of another window, process {process}"),
+            "Found on this machine's channel for the folder, and noted by another window, \
+             which may have ended, as one that it started. Quit ends it.",
         ),
         Whose::Served => figure(
             ui,
             "Whose",
             "not started by Kojast: Quit leaves it running",
-            "Found on this machine's channel for the folder (kojast watch --serve). It does \
-             not say which process it is, so its memory is not known here.",
+            "Found on this machine's channel for the folder (kojast watch --serve), \
+             and its process is not one that Kojast has noted. Its memory is shown only for \
+             an engine that Kojast started.",
         ),
     }
 }
