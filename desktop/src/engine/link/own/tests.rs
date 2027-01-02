@@ -1,6 +1,7 @@
 //! The tests of `engine/link/own.rs`.
 
 use super::*;
+use crate::engine::link::PATIENCE;
 use crate::platform::process::Process;
 
 /// The window asks only an engine that serves, and holds neither end of its lines.
@@ -20,7 +21,10 @@ fn an_engine_that_ends_at_once_is_told_with_its_last_words() -> Result<(), Strin
     let (own, process, _) = Own::start(&program, Path::new("made up"), &stopper, false)?;
     let began = Instant::now();
     let client = Client::new("no such folder", PATIENCE);
-    let why = own.answers(&client, process).err().unwrap_or_default();
+    let why = own
+        .answers(&client, process, PATIENCE)
+        .err()
+        .unwrap_or_default();
     assert!(why.starts_with("The engine ended: "), "{why}");
     assert!(why.contains("It said: ") && why.contains("root"), "{why}");
     assert!(began.elapsed() < PATIENCE, "it was waited for");

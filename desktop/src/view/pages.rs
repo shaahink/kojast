@@ -173,10 +173,12 @@ fn waiting(model: &Model, ui: &mut Ui) {
         let text = match (&model.engine.phase, &model.search.started) {
             (Phase::Connecting, Some(start)) => {
                 let root = start.root.to_string_lossy();
-                format!(
-                    "Finding or starting the engine for {}",
-                    model.screen.steady.figure(format::plain(&root))
-                )
+                let root = model.screen.steady.figure(format::plain(&root));
+                let looks = match model.engine.is_anothers {
+                    true => "Waiting for the engine that another window started",
+                    false => "Finding or starting the engine",
+                };
+                format!("{looks} for {root}")
             }
             (_, _) => "Waiting for the first answer of the engine".to_string(),
         };

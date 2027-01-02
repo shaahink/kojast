@@ -1158,3 +1158,51 @@ fn a_failed_status_is_not_said_of_another_folder() -> TestResult {
     assert!(!texts_of(&model).contains("a made-up silence"));
     Ok(())
 }
+
+/// `--connect own` promises less where Kojast has an engine already, and the window says so
+/// above the list and, with what follows from it, in the panel. Not to who chose otherwise.
+#[test]
+fn that_the_engine_was_not_started_by_this_window_is_said_where_one_was_wanted() -> TestResult {
+    let drawn_with = |connect: Connect, whose: Whose| -> Result<String, String> {
+        let mut model = with_an_engine(true)?;
+        model.search.started = Some(Start {
+            root: "made up".into(),
+            program: "kojast".into(),
+            connect,
+        });
+        model.engine.which.as_mut().ok_or("no engine")?.whose = whose;
+        model.screen.is_panel_open = true;
+        Ok(drawn(&egui::Context::default(), &model).0)
+    };
+    let earlier = || Whose::Earlier { process: 42 };
+    let own = Whose::Own {
+        program: "kojast".into(),
+        process: 42,
+        stays: false,
+    };
+    let line = "another window of Kojast started";
+    let said = drawn_with(Connect::Own, earlier())?;
+    assert_eq!(said.matches(line).count(), 2, "{said}");
+    assert!(said.contains("not scanned anew"), "{said}");
+    for (connect, whose) in [(Connect::Auto, earlier()), (Connect::Own, own)] {
+        let said = drawn_with(connect, whose)?;
+        assert!(!said.contains(line), "{said}");
+    }
+    Ok(())
+}
+
+/// While the engine is not there the page says whose is waited for.
+#[test]
+fn the_page_says_that_another_windows_engine_is_waited_for() {
+    let mut model = model();
+    model.engine.phase = Phase::Connecting;
+    let (finds, waits) = ("Finding or starting the engine for", "that another window");
+    let said = drawn(&egui::Context::default(), &model).0;
+    assert!(said.contains(finds) && !said.contains(waits), "{said}");
+    told(&mut model, News::Waits(true));
+    let said = drawn(&egui::Context::default(), &model).0;
+    assert!(said.contains(waits) && !said.contains(finds), "{said}");
+    told(&mut model, News::Waits(false));
+    let said = drawn(&egui::Context::default(), &model).0;
+    assert!(said.contains(finds) && !said.contains(waits), "{said}");
+}
