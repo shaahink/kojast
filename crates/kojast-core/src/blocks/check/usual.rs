@@ -783,6 +783,15 @@ fn a_listing_that_forgets_the_second_block_is_found() {
     assert_found(Fault::SecondBlockForgotten, ": listing ");
 }
 
+/// A block holds more than one folder here, and a folder fills many blocks.
+#[test]
+fn a_folder_that_ends_one_entry_early_is_found_at_the_usual_limits() {
+    assert_found(
+        Fault::FolderEndsEarly,
+        "folder, total and hidden are (true, ",
+    );
+}
+
 /// On request, see `docs/verification.md`, section 2.
 #[test]
 #[ignore = "takes too long for the gate"]

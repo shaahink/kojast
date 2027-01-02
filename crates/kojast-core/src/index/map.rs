@@ -165,12 +165,8 @@ impl Map {
             // Asked about every entry, and the rest about a match only.
             let is_hidden = tidy.map(|tidy| tidy.next_is_in_hidden_folder(path, entry));
             // The folder itself is not below itself.
-            let mut names = path.iter();
-            let leads_there = |name: &String| {
-                names
-                    .next()
-                    .is_some_and(|is| lower(&is.to_string_lossy()) == *name)
-            };
+            let mut names = path.iter().map(|name| lower(&name.to_string_lossy()));
+            let leads_there = |name: &String| names.next().as_ref() == Some(name);
             if !folder.iter().all(leads_there) {
                 continue;
             }

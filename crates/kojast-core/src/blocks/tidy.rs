@@ -89,6 +89,8 @@ pub fn hidden(
     stop: &Stop,
 ) -> Result<Hidden, Stopped> {
     let look = |at, block: &Block, [from, to]: [usize; 2], found: &mut Found| {
+        #[cfg(test)]
+        super::fault::count_look();
         found.look(at, block, from..to);
     };
     let mut found = blocks.look_at_all(below, threads, stop, look)?;

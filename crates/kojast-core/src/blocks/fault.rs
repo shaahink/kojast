@@ -37,7 +37,8 @@ thread_local! {
     /// For this thread alone: tests run side by side. The search does all on the thread
     /// that asks (`search::Caller`).
     static ON: Cell<Option<Fault>> = const { Cell::new(None) };
-    /// How often this thread has looked for the first word of a search in a block's names.
+    /// How often this thread has looked for the first word of a search in a block's names, or for
+    /// what the view hides.
     static LOOKS: Cell<usize> = const { Cell::new(0) };
     /// How often this thread has gone over the depths of a block for the end of a folder.
     static WALKS: Cell<usize> = const { Cell::new(0) };
