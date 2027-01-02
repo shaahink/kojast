@@ -35,3 +35,15 @@ are ruled (`DK-C4-1.md`).
   option's order, which is wrong for `sort:size` in the text. `dm:today` by a made-up rule (a clock
   set back, a midnight that is skipped) could not be red before its interface is there, and `dm:today`
   on Windows has no test: DK-E5's builder adds both.
+
+## Changelog
+none
+
+## Decisions
+none
+
+## Findings
+none
+
+## Bugs for GitHub
+none
