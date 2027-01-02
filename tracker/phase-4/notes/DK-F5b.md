@@ -10,7 +10,9 @@ differs:  one `cargo fmt` ran outside `tools/slot.ps1`; it built nothing. The se
 
 **What was done.** How the last question for rows ended is one value, `results.last` (`Last` in `desktop/src/model/results.rs`): `Answered`, `Refused(tried, refusal)` or `Unanswered(tried, why)`. It is replaced whole when a question ends, and by a start; while a question is on its way the end of the one before holds, so that no line comes and goes with every key.
 
-**What becomes of the next rows is not in it.** It is `next` of the list itself (`Next` in `desktop/src/engine.rs`): `AsScrolled`, `Wished`, `NotHad`, or `NotSent(why)`. At 8d7da42 it was in `Last`, and a failed renewal then wiped out that the engine sends no more rows. The two have different lives: how a question ended is over with the next question, while what the engine sends of a list is true of that list, whatever is asked after it. Kept in the list it goes with the list, with no reset by hand; only `NotSent` is handed on, to the same list made again by itself or by F5.
+**What becomes of the next rows is not in it.** It is `next` of the list itself (`Next` in `desktop/src/engine.rs`): `AsScrolled`, `Wished`, `NotHad`, or `NotSent(why)`. At 8d7da42 it was in `Last`, and a failed renewal then wiped out that the engine sends no more rows. The two have different lives: how a question ended is over with the next question, while what the engine sends of a list is true of that list, whatever is asked after it. Kept in the list it goes with the list, and a new list begins anew; only `NotSent` is handed on, to the same list made again by itself or by F5. It is still set by hand in one place when a question fails, `brought_nothing` in `update/news.rs`, in two cases: next rows that failed are `NotHad`, and after any other failure a wish that is out goes back to `AsScrolled`, since the thread may have passed it over. The second has a cost: the window cannot tell such a wish from one that still waits in the thread, so a second can be made (X-DK-F5b-4).
+
+**Changed on purpose:** after the next rows failed, a failed F5 does not allow another try by scrolling; that waits for a new list.
 
 | Before | Now |
 |---|---|
@@ -87,6 +89,11 @@ Left without a guard, of the reader's twelve: 9 to 12, which harm no user.
 | X-DK-F5b-1 | DK-F5b, its second reader | At 8d7da42 a failed renewal or F5 of a list wiped out that the engine sends no more rows of it, and a scroll asked the refused question again | repaired in this task |
 | X-DK-F5b-2 | DK-F5b, its second reader | An earlier asking of the same text, view and order that fails still ends the waiting for the newer one (`is_for`); the rest of #226, 3 | left: the following task |
 | X-DK-F5b-3 | DK-F5b, its second reader | "No more rows" stays over a renewed list that is whole; older than this task | left: the following task |
+| X-DK-F5b-4 | DK-F5b, its second reader, second look | A failed F5, or a late failure that is dropped, while a wish for more rows is out allows a second wish, and the list grows two steps (`brought_nothing`). The same comes without a failure when a renewal is answered meanwhile, which is older. The cause: a wish for more rows does not say of which list | left: the following task; filed by the orchestrator |
+| X-DK-F5b-5 | DK-F5b, its second reader, second look | No test guards `next: Next::default()` in `engine/fetch.rs`: told as `Wished`, no more rows would ever be asked for | left: the following task; filed by the orchestrator |
+| X-DK-F5b-6 | DK-F5b, its second reader, second look | No test guards that a list of the same search that a key asked for is a new list, read from its top (`list` in `update/news.rs`) | left: the following task; filed by the orchestrator |
+| X-DK-F5b-7 | DK-F5b, its second reader, second look | No test holds the behaviour changed on purpose (above) | left: the following task; filed by the orchestrator |
+| X-DK-F5b-8 | DK-F5b, its second reader, second look | The README, on when the line of a search without an answer goes, leaves out the end of the engine | left: the following task; filed by the orchestrator |
 
 ## Bugs for GitHub
 none
